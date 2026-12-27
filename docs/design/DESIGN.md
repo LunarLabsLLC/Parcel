@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.7 |
+| Version | 0.13 |
 | Last reviewed | 2026-12-27 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
-| Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md) |
+| Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
 
 This page is the implementation contract for Parcel's interface. It is not a mood board. People and coding agents follow it unless a maintainer approves an exception in writing. When code and this page disagree, fix the code or change this page in the same pull request with the reason.
 
@@ -204,16 +204,18 @@ When the brand package changes:
 ### 4.1 Model
 
 ```text
-Instance                      one Parcel deployment
-└─ Organization               tenant: members, roles, credentials, quotas, audit log
+Instance                      one Parcel deployment: sign-in providers, the quota of each organization
+└─ Organization               tenant: members, teams, roles, service accounts, credentials, audit log
    └─ Project                 working context: everything below belongs to one project
-      ├─ Buckets → Objects    object storage
+      ├─ Buckets → Objects    object storage. A bucket is managed by Parcel, or attached from an S3 bucket that already exists
       ├─ Assets               media view over objects, with variants
       ├─ Zones → Rules        CDN delivery
       ├─ Repositories → Packages → Versions
       ├─ Releases → Files
-      └─ Share links
+      └─ Share links          each opens one object
 ```
+
+Three kinds of actor work in an organization: a person, a service account and a team. A team is never signed in; it only carries grants for the people in it. They are told apart by shape everywhere: a person is a round avatar, a service account is a square tile with `cpu`, a team is a square tile with `people`.
 
 The API names these `orgs` and `projects`. The interface says "organization" and "project". The screen that older notes call workspace selection is the organization chooser ([section 15.3](#153-organization-chooser)).
 
@@ -226,7 +228,7 @@ There are four scopes. Each has its own sidebar content inside the same shell, a
 | Scope | Entered from | Sidebar header shows | Sidebar content |
 | --- | --- | --- | --- |
 | Project | Default after sign-in | Organization tile, `organization / project` | The eleven project areas below |
-| Organization | Switcher, "Organization settings" | Organization tile and name, "Back to project" row | Projects, Members, Roles, API credentials, Audit log, General. Usage and quotas joins them when the server reports it |
+| Organization | Switcher, "Organization settings" | Organization tile and name, "Back to project" row | Projects, Members, Teams, Roles, Service accounts, API credentials, Sharing, Security, Usage and quotas, Audit log, General, in that order. Teams, Service accounts, Security and Usage and quotas each join when the server has them. Sharing is there for a person with `shares.settings.manage` |
 | Account | Account menu | The person's avatar and name, "Back" row | Profile, Sign-in and security, Sessions, Appearance, Accessibility, Notifications |
 | Instance | Account menu, instance admins only | Instance host name, "Exit admin" row | See [section 15.18](#1518-instance-administration) |
 
@@ -244,12 +246,12 @@ Order is fixed. It is never reordered by usage or role.
 | 4 | CDN | `global` | Zones, hostnames, cache rules, purge, edge regions |
 | 5 | Registries | `box` | Package repositories and packages |
 | 6 | Releases | `tag` | Versions, release files, download pages |
-| 7 | Sharing | `link-2` | Share links and their limits |
+| 7 | Sharing | `link-2` | Share links, quick shares, upload tools and the project's sharing settings |
 | | *8 px gap* | | |
 | 8 | Analytics | `chart-2` | Traffic, storage and download measurements |
 | 9 | Activity | `activity` | Audit trail for the project |
 | | *8 px gap* | | |
-| 10 | Access | `key` | Members of the project, API credentials, publishing tokens |
+| 10 | Access | `key` | The people, teams and service accounts that reach the project, API credentials, publishing tokens |
 | 11 | Settings | `setting-2` | Project name, defaults, quotas, deletion |
 
 The gaps are space, not labelled groups. An area a person's role can never open is hidden; the order of the rest does not change. A direct link to a hidden area shows the permission-denied state. An area with no page yet is absent, not a placeholder: Settings appears when project settings exist, and it never holds appearance, which belongs to the account ([section 15.17](#1517-account)).
@@ -302,8 +304,13 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/:org/:project` | Project overview |
 | `/:org/:project/storage/:bucket/*key` | Bucket browser and object details |
 | `/:org/:project/assets`, `/cdn/:zone`, `/registries/:repository/:package/:version`, `/releases/:release`, `/sharing`, `/analytics`, `/activity`, `/access`, `/settings` | Project areas |
-| `/:org/-/…` | Organization scope |
-| `/account/…` | Account scope |
+| `/:org/:project/sharing`, `/sharing/links/:link`, `/sharing/tools`, `/sharing/settings` | Sharing: the links, one link, upload tools ([sections 15.25](#1525-sharing) to [15.27](#1527-upload-tools)) and the project's sharing settings ([section 15.37](#1537-sharing-policy-and-settings)). `:link` is the link's id, never its public address |
+| `/:org/:project/storage/-/attach` | Attach a bucket ([section 15.29](#1529-attached-buckets)) |
+| `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general` |
+| `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)) |
+| `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
+| `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
+| `/s/{link}`, on the content address | The public page of a share link, with `/raw`, `/download` and `/oembed` under it ([section 15.11](#1511-public-share-page)). The server renders it and the router never draws it |
 | `/:org/:project/storage/-/restricted` | Restricted objects of a project ([section 15.24](#1524-restricted-objects-of-a-project)). A bucket name has at least three characters and starts with a letter or digit, so `-` is never a bucket |
 | `/admin/…` | Instance scope. Every page needs a sign-in from the last hour ([section 15.23](#1523-sign-in-again-for-instance-administration)) |
 | `/admin/moderation`, `/admin/moderation/cases/:case`, `/admin/moderation/suspensions`, `/admin/moderation/scanners`, `/admin/moderation/policy` | Moderation ([section 15.19](#1519-moderation)) |
@@ -312,6 +319,34 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | Public, outside the app shell | Download page and share page |
 
 List state lives in the URL: prefix, filters, sort, view mode, selected object. A copied URL reopens the same view.
+
+### 4.7 Who decides what
+
+Phase 2 adds settings at three levels. Each lives at exactly one, and the other levels read it without a control. A person who cannot change a setting is told who can, by role and never by a guess at a name.
+
+| Setting | Decided by | Where | What everyone else sees |
+| --- | --- | --- | --- |
+| Whether public buckets and signed links are served. Share links follow signed links | Instance administrator | Instance, Moderation, Policy ([section 15.19](#1519-moderation)) | The reason beside the disabled control ([sections 15.21](#1521-moderation-states-in-the-workspace) and [15.25](#1525-sharing)) |
+| Sign-in providers, and whether passwords and passkeys are offered | Instance administrator | Instance, Authentication ([section 15.30](#1530-single-sign-on)) | The buttons on the sign-in screen |
+| The quota of an organization | Instance administrator | Instance, Organizations ([section 15.36](#1536-usage-and-quotas)) | Organization, Usage and quotas, read only, with "Set by the operator of" the host |
+| Which endpoints a bucket may be attached from, and whether its objects may leave the organization | Instance administrator | The server's configuration | The refusal in the attach form, and "Members only" on the bucket's page ([section 15.29](#1529-attached-buckets)) |
+| Whether the S3 endpoint is on, and its address | Instance administrator | The server's configuration | The connection details of a bucket ([section 15.28](#1528-s3-access)) |
+| Requiring two-step sign-in in an organization | Owners of the organization | Organization, Security ([section 15.32](#1532-requiring-two-step-sign-in)) | A member without it gets the set-up state for that organization only |
+| Custom roles, teams, service accounts, grants | Members with the permission, in the organization | Organization scope ([sections 15.33](#1533-roles) to [15.35](#1535-service-accounts)) | Read-only pages, or none where the role cannot read them |
+| The quota of a bucket | Members with `bucket:update` | The bucket | The bar in the bucket list |
+| The sharing policy: how long links live, who can open them, how uploads are named, and whether projects and members may choose differently | Members with `shares.settings.manage` in the organization | Organization, Sharing ([section 15.37](#1537-sharing-policy-and-settings)) | The value and "Set by" the organization, in the project's settings and beside each control it fixes |
+| A project's sharing settings: its bucket for quick shares, its own values where the organization allows, and stricter limits | Members with `shares.settings.manage` on the project | Project, Sharing, Settings (section 15.37) | Everyone who creates links reads the tab, and each dialog starts from it |
+| How long the links of one key live | The key's creator, or a member with `shares.settings.manage` | The key ([section 15.13](#1513-api-credentials)) | The column "Links expire" of the upload keys |
+| What a device uploads: the bucket, and file names, folder and whether a link is made where they differ from the project's settings | Whoever sets the device up, with `api_key:create` and `shares.create`, inside the settings above | Project, Sharing, Upload tools. A choice that differs is written into the device's set-up file | The key in the list of credentials, with its bucket |
+| A person's password, passkeys, authenticator app and connected providers | That person | Account, Sign-in and security | An owner sees only whether two-step sign-in is on |
+
+Rules:
+
+- **No setting has two homes.** An organization page never shows a control for something the instance decides, and the instance scope never edits a team or a role.
+- **Sharing is the one setting with levels**, since version 0.9: the organization, the project, the key and the link. Each level has its own control for its own value. A level never shows a control for a value another level fixed: it shows the value, a lock and the name of that level. Section 15.37 has the rules.
+- **Instance pages keep the five markers** of [section 15.18](#1518-instance-administration), ink buttons and the recent sign-in included. A page that an owner uses has none of them.
+- **A value from the server's configuration is shown and cannot be changed.** It reads "Set in the server's configuration", and names the variable when the server reports it.
+- An administrator of the instance who is also an owner of an organization meets the same setting in two places with two looks. That is intended: the look says which hat is on.
 
 ---
 
@@ -705,7 +740,7 @@ Names below were confirmed to exist in the set. Confirm each glyph by eye when a
 | Search | `search-normal` | Filter | `filter` |
 | Sort | `sort` | More actions | `3-dots-more` |
 | Add | `add` | Remove | `minus` |
-| Disclosure and menus | `arrow-down4` and its `up`, `left`, `right` siblings | Go to | `arrow-right3` |
+| Disclosure and menus | `arrow-down4`, `arrow-up3`, `arrow-left3`, `arrow-right4` | Go to | `arrow-right3` |
 | Refresh, retry | `refresh-arrow` | Purge cache | `flash` |
 | Folder, open folder | `folder-2`, `folder-open` | New folder | `folder-add` |
 | Document | `document-text` | Code | `code` |
@@ -724,8 +759,13 @@ Names below were confirmed to exist in the set. Confirm each glyph by eye when a
 | Scanner | `scan` | Abuse report | `message-text` |
 | Legal hold | `judge` | Quarantine | `shield-cross` |
 | Release, dismiss | `shield-tick` | Suspend | `slash` |
+| Paste from the clipboard | `clipboard-text` | Screenshot tool | `monitor` |
+| Attached bucket | `cloud-connection` | Audio | `audio-square` |
+| Single sign-on | `security-user` | Two-step sign-in | `password-check` |
+| Role | `user-tag` | Service account | `cpu` |
+| Opens in a new tab | `export-arrow2` | | |
 
-The eight in the last four rows were confirmed against the server for version 0.3. `flag` is the area and the act of reporting. It is never the status of an object: an object under review takes the `warning` icon of section 6.4.
+The eight from `shield-security` to `slash` were confirmed against the server for version 0.3. The eight after them were confirmed for version 0.8, each in linear, bold and bulk. A team is `people` and a passkey is `finger-scan`, which the table already had. `flag` is the area and the act of reporting. It is never the status of an object: an object under review takes the `warning` icon of section 6.4. Version 0.9 adds no icon. A rule that a level above fixed takes `lock`, the link of an upload key takes `key`, and the callout on someone else's link takes `info-circle`. The three were looked up on the server again, each in linear, bold and bulk. Version 0.11 corrects the chevrons. In the set they do not share a number: the four are `arrow-down4`, `arrow-up3`, `arrow-left3` and `arrow-right4`. `arrow-up4` is an arrow in a circle and `arrow-left4` an arrow in a square, and neither is a chevron. The four were looked up on the server in the linear style. Version 0.11 also adds `export-arrow2`, a box with an arrow leaving it, for a link that opens in a new tab. It is never `export-arrow`, which is Upload. It was looked up on the server in the linear style.
 
 Status icons are listed in [section 6.4](#64-accent-and-status-never-share-a-shape).
 
@@ -885,7 +925,7 @@ The bucket is empty. Deleting it cannot be undone.
 - Typing is also required for a moderation decision that cannot be taken back from the interface, that closes a whole organization, or that lets kept evidence be deleted: removing an object, suspending an organization, releasing a legal hold, and dismissing a case whose object Parcel holds only as a kept copy ([section 15.19](#1519-moderation)). The person types the organization's slug or the short reference of the case. Nobody is asked to type an object's key: a reported key can be long, and it can be something no one should have to type.
 - Once the action has run, a result replaces the question: the title says what happened ("Deleted 2 objects"), each row carries its status icon and word, and the warning is gone.
 - The confirming button repeats the verb and noun. It is the only place `danger-solid` appears.
-- Where undo is possible (removing a share link, deleting one object in a versioned bucket), act at once and offer Undo in a toast instead of asking.
+- Where undo is possible (revoking one's own share link, deleting one object in a versioned bucket, removing a member from a team), act at once and offer Undo in a toast instead of asking. A revoked share link can be restored for ten minutes ([section 15.25](#1525-sharing)). Revoking someone else's share link asks first, although it can be undone: the question is where the person reads whose link it is and that the audit log records the act.
 
 ### 11.5 Inspector
 
@@ -968,6 +1008,7 @@ The identity pattern for how a stored thing is delivered. It appears on object d
 - Connected by `arrow-right3` in `text-tertiary`.
 - Each step is a link to its page. A failing step shows its status label.
 - On a phone the line stacks top to bottom.
+- **0.13.** A line that does not fit never scrolls sideways. The names of the earlier steps end in an ellipsis, and the last step stays whole. Stacked, no step is wider than the line.
 - It is a list for assistive technology: an ordered list of links.
 
 ---
@@ -1064,6 +1105,7 @@ No feature is complete until each of these exists and has been captured in a scr
 | **Read only** | The instance or bucket is in read-only mode, or the quota is exhausted | A callout states it. Write actions are disabled with the reason |
 | **Pending** | A change was sent and is not yet confirmed | The row shows the new value with a spinner. On failure it reverts and shows the error on the row |
 | **Suspended** | The operator of the instance has suspended the organization, and the API answers `403` `organization_suspended` | One state fills the work area of every page of that organization, with the operator's message. See [section 15.21](#1521-moderation-states-in-the-workspace) |
+| **Set-up needed** | The organization requires two-step sign-in and the person has none | One state fills the work area of every page of that organization, with the way to set it up. The person's other organizations work. See [section 15.32](#1532-requiring-two-step-sign-in) |
 
 Rules:
 
@@ -1165,15 +1207,22 @@ The briefs describe the whole product. `packages/contracts/openapi.yaml` decides
 | Organizations, personal and team; members; built-in roles; API keys with rotation; the audit log | Custom roles, organization quotas, project-level membership |
 | Projects; buckets with visibility and quota; objects with metadata, checksums and cache control; signed URLs; multipart uploads | Object versions |
 | Moderation: cases with findings, reports and history, and with a severity and a reach from the server; the six decisions; legal hold; policy; scanner status; suspensions. A queue that puts the most severe cases first, with filters for several categories, legal hold and a reference. Abuse reports without an account, as an API and as the server's page at `/report`. The moderation state and the operator's notice on objects and organizations. A list of a project's flagged and quarantined objects. A sign-in from the last hour before the instance scope. `account_disabled` with the operator's notice at sign-in. Notices for closed links on the content address. Public sharing: the policy's `public_exposure`, its limit from the configuration, the state the server reports in `exposure`, the attestation and whether one is permitted, the number of public buckets, a dry run of a change to the policy, the refusal `403` `public_exposure_blocked`, and `public_sharing` in `GET /auth/config`. Changes that name the version they were made on: `expected_updated_at` on a decision, on a change of the policy and on its dry run, `expected_created_at` on lifting a suspension, the refusals `409` `case_changed`, `policy_changed` and `suspension_changed` with the current state, and an `Idempotency-Key` on all three | Reading a reported object as an administrator, an appeal form, email to reporters and owners, a contact address of the operator |
-| | Assets, CDN, registries, releases, sharing, analytics, and the rest of instance administration |
+| Sharing: share links with expiry, password, download limit, sender and link preview; revoking, and restoring for ten minutes; one request that uploads a file or text and returns a link; a ShareX configuration with its key; API keys limited to one bucket; the eight `shares.*` permissions, with a person's own links apart from everyone's; `owner`, `revoked_by` and `reach` on a link; a search and filters for the list; sharing settings of the organization and the project with `effective` and `sources`; the lifetime of a key's links; the refusal `422` `share_policy_violation`; the pages of a link on the content address | An address of the owner's choice, a filter for the owner of a link, a setting that deletes an object when its link expires, a link's history for a person without `audit:read` |
+| | Assets, CDN, registries, releases, analytics, and the rest of instance administration |
 
 Public sharing is briefed since version 0.5: the Policy page of [section 15.19](#1519-moderation) holds the setting, and [section 15.21](#1521-moderation-states-in-the-workspace) holds what an owner reads when the instance refuses to share. Since version 0.6 no part of it waits for the server: the review reads a dry run, "Give attestation" follows `attestation_permitted`, and the workspace reads `public_sharing` before anyone tries. Since version 0.7 a decision, a save of the policy and the lifting of a suspension are refused when they were made on an outdated page, and each can be sent again without being applied twice.
+
+**Phase 2 is briefed since version 0.8, ahead of its API.** Sharing, quick shares, upload tools, the public pages of a share link, S3 access, attached buckets, single sign-on, two-step sign-in and passkeys, custom roles, teams, service accounts and organization quotas are in [sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas) and in the phase 2 parts of sections 15.1, 15.10 and 15.11. Sharing reached the contract while this version was written: share links, the request that uploads and returns a link, the ShareX configuration, and a key limited to one bucket. Sections 15.11 and 15.25 to 15.27 follow that contract, field for field. Nothing else of phase 2 is in it, and the rule holds: an element with no API behind it is left out. In sections 15.30 to 15.36 the names of fields, codes and permissions are what the design needs, not what the server has. Each is a question in [section 16.4](#164-questions-for-the-feasibility-review), numbers 19 to 38, and the server's answer wins.
+
+**Version 0.9 follows three decisions of the owner** from 2026-12-27: sharing settings for the organization and the project, a lifetime for every link with 30 days as the start, and permissions that tell a person's own links from everyone's. The server built them the same day, and [section 15.37](#1537-sharing-policy-and-settings) and the changes to sections 15.13, 15.16, 15.25 to 15.27 and 15.33 follow its contract. In sections 15.25 to 15.27 every changed line begins with **0.9**, and a table at the head of section 15.25 lists the changes. What the contract does not answer is in questions 39 to 46.
+
+**Version 0.10 follows the server's answers to questions 31 and 32.** S3 access and attached buckets are built on the branch `feat/s3-endpoint-attached-buckets`, and [sections 15.28](#1528-s3-access) and [15.29](#1529-attached-buckets) follow its contract, field for field. Both sections are rewritten, and each begins with a table of what changed. The branch is not merged: the table above lists what `packages/contracts/openapi.yaml` holds today, and it gains S3 access keys and attached buckets when the branch arrives. That branch has no share links, so what a share link does with an attached object is question 47.
 
 ### 15.1 Authentication
 
 **Question:** How do I get in? **Template:** Stage.
 
-Covers sign in, create account, accept an invitation, recover access and the second factor. The server's authentication settings decide what appears: registration is open, by invitation only, or in first-run setup. A method the server does not offer is absent, not disabled.
+Covers sign in, create account, accept an invitation, recover access, sign-in providers, the second step and passkeys. The server's authentication settings decide what appears: registration is open, by invitation only, or in first-run setup. A method the server does not offer is absent, not disabled.
 
 ```text
 ┌─────────────────────────────────────────────────────────────┐
@@ -1201,11 +1250,91 @@ Covers sign in, create account, accept an invitation, recover access and the sec
 - The instance host name is shown under the heading, so a person always knows which Parcel they are signing in to. It is the address in the browser, port included, and as a machine value it is set in `code` and `text-secondary`. Approval captures are taken on a named host, not on a development address.
 - Focus starts in the first empty field. `Enter` submits. Paste works in every field. Passwords have show and hide and a Caps Lock notice, and the stated minimum length comes from the server.
 - Errors appear beside the field and say the fix. Nothing shakes and nothing is cleared. A wrong sign-in never says which of the two values was wrong.
-- When the server offers a second factor, it is the next step on the same stage: the heading changes and the mark stays where it is.
+- The second step of a two-step sign-in is the next step on the same stage: the heading changes and the mark stays where it is. See "Second step" below.
 - **Invitation.** The page reads the token from the URL fragment and then clears the fragment. It shows the organization, the role and the invited email address before asking for anything. If an account with that address exists it offers sign-in; otherwise it offers to create the account.
 - **First run.** On an instance with no account yet, registration asks for the setup token together with the first account's details, and links to the self-hosting guide for where the operator finds it.
 - States: instance unreachable ("Cannot reach storage.acme.dev"), registration by invitation only (says so and offers sign-in), invitation expired or already used, too many attempts (says when to try again).
 - One quiet link, "Report a file", sits at the foot of the column on the sign-in screen and leads to the report page ([section 15.20](#1520-report-a-file)). It is the way to the operator for someone who has only the instance's address.
+
+**Single sign-on.** Phase 2. The settings are in [section 15.30](#1530-single-sign-on).
+
+- Providers come from `oidc_providers` in `GET /auth/config`, in the server's order. Under the divider "or", each is one secondary button of the column's width: "Continue with Keycloak", with the name as the server gives it.
+- A provider button carries no mark and no icon. Provider marks are trademarks ([section 9.6](#96-ecosystem-marks)) and none is committed (open decision 3), and no icon stands in for one.
+- With no provider the divider and the buttons are absent. Where the server says that passwords are off, the fields, "Forgot?" and the stage button are absent and the provider buttons are the form. With exactly one provider and no passwords, its button is the stage button.
+- Pressing a button leaves for the provider with a full page load. The button is pending until the page unloads. Parcel never shows the provider's page inside its own.
+- The provider sends the browser back to the server, and the server to `/login/continue`. That is the same stage with the mark where it was, at the step the server names: signed in, the second step, the connect step, or the sign-in form with one of the lines below as an `info` callout above the fields.
+
+| Came back because | Line |
+| --- | --- |
+| The person cancelled at the provider | Sign-in with Keycloak was cancelled. |
+| The provider did not answer, or answered with an error | Keycloak did not answer. Try again, or sign in another way. |
+| The attempt is older than the server allows, or is not the one this browser started | This sign-in took too long and was stopped. Start again. |
+| The account is disabled | The disabled state below, as after a password |
+
+**Connect step.** Parcel never joins accounts by email address. A sign-in at a provider that is connected to no account gets this step, whether or not an account with that address exists. The page does not say which.
+
+```text
+                     [ Folio 48 ]
+              Connect Keycloak to Parcel
+                   storage.acme.dev
+
+      Keycloak signed you in as
+      Mira Okafor · mira@acme.dev
+
+      This sign-in is not connected to a Parcel account.
+      Parcel never connects accounts by email address.
+
+      [ Sign in to my Parcel account     │ → ]
+      [ Create a new account               ]
+
+      Sign in another way
+```
+
+- The name and the address are what the provider reported, as plain text under the provider's name. Nothing here says that Parcel knows the address.
+- **"Sign in to my Parcel account"** is the stage button. The next step asks for the email address and password of the Parcel account, empty, and then for the second step if that account has one. The address may differ from the provider's. After it the provider is connected, the person is in the workspace, and a toast says "Connected Keycloak to your account".
+- **"Create a new account"** is a secondary button. It is there when registration is open, or when the person came with an invitation. Its step asks for a name, filled in from the provider and editable, and for nothing else. Where the server refuses because the address already has an account, the line reads "An account with this address exists. Sign in to it to connect Keycloak.", which is what registration says today.
+- Where registration is by invitation only and there is no invitation, the second button is absent and one line stands in its place: "New accounts need an invitation on this instance."
+- "Sign in another way" is a link back to the empty form. The provider's sign-in is then dropped.
+- An invitation offers the provider buttons too. Its token never travels to the provider: the server keeps the pending invitation while the browser is away (question 33).
+- A provider can also be connected from inside the account, which needs no connect step ([section 15.30](#1530-single-sign-on)).
+
+**Second step.** Phase 2. An account with two-step sign-in gets this step after the right password. The settings are in [section 15.31](#1531-sign-in-and-security).
+
+```text
+                     [ Folio 48 ]
+                   Enter your code
+                   storage.acme.dev
+
+      Code from your authenticator app
+      [ 123 456                        ]
+      [ Continue                 │ → ]
+
+      Use a passkey
+      Use a recovery code
+      I cannot use any of these
+```
+
+- It is the next step on the same stage. The heading changes and the mark stays.
+- One field in `code`, six digits, with the numeric keyboard on a phone. Paste works and spaces are ignored. `Enter` or the stage button sends it. The field never sends itself on the sixth digit: a change of step that nobody asked for breaks the predictability of [section 14](#14-accessibility), and a slip would use up an attempt.
+- The links under the button are the other methods this account has, and only those. "Use a passkey" changes the step to "Use your passkey", whose stage button starts the browser's own prompt. The prompt never opens by itself. "Use a recovery code" changes the heading to "Enter a recovery code" and the field to one code, with the line "Each code works once."
+- An account whose only second step is a passkey lands on "Use your passkey".
+- "I cannot use any of these" opens one paragraph on the same stage: "Only the operator of storage.acme.dev can reset your sign-in. Write to them." It gives no address (open decision 11) and offers "Back".
+- The server checks the second step before it says that an account is disabled, as the threat model requires. The disabled state below therefore comes after this step.
+
+| Answer | Design |
+| --- | --- |
+| Wrong code | "That code did not work. Codes change every 30 seconds. Enter the one your app shows now." beside the field, which keeps focus with its text selected |
+| Wrong recovery code | "That recovery code did not work, or was used before." |
+| The passkey prompt was closed or failed | "No passkey was used." The stage button stays |
+| Too many attempts | "Too many attempts. Try again at 14:04.", the time from `Retry-After` |
+| The step took longer than the server allows | The sign-in form, with "This sign-in took too long and was stopped. Start again." |
+
+- After a sign-in with a recovery code, Sign-in and security opens with a `caution` callout: "You signed in with a recovery code. 6 of 10 are left."
+- "Remember this device" is not offered.
+
+**Passkey as the whole sign-in.** Where the server offers it, a secondary button "Sign in with a passkey", with `finger-scan`, is the first button under the divider. A passkey signs in without a password and without a second step: the device holds the key and checks the person. The button is absent in a browser that cannot use passkeys.
+
+**An organization that requires two-step sign-in** does not change this screen. A member without it signs in as before and gets the set-up state when they open that organization ([section 15.32](#1532-requiring-two-step-sign-in)).
 
 **Disabled account.** After the right password, the server answers `403` `account_disabled` for an account the operator disabled, and creates no session. A wrong password and an unknown address still get the same `401` `invalid_credentials`, so only someone who knows the password sees this state. It replaces the form on the same stage, and the mark stays where it is:
 
@@ -1326,7 +1455,7 @@ acme / web-assets / Object storage / release-artifacts ● Private / builds /   
                          └─────────────────────────────────┘     │
 ```
 
-**Bucket list** (the area's landing page). A table of buckets: name, visibility (Private or Public, as a status label with `lock` or `global`), object count, size against quota with a 4 px bar, created. Space reserved by unfinished uploads counts toward the quota and is drawn as a second, lighter segment of the bar, with its figure in the tooltip. Primary action "Create bucket", a dialog: name with live validation of the naming rules, visibility defaulting to Private, and an optional quota.
+**Bucket list** (the area's landing page). A table of buckets: name, visibility (Private or Public, as a status label with `lock` or `global`), object count, size against quota with a 4 px bar, created. Space reserved by unfinished uploads counts toward the quota and is drawn as a second, lighter segment of the bar, with its figure in the tooltip. Primary action "Create bucket", a dialog: name with live validation of the naming rules, visibility defaulting to Private, and an optional quota. Since phase 2 the button is a menu button whose second item is "Attach a bucket". An attached bucket carries the tag "Attached", shows how old its index is, and in read-only mode keeps its write controls disabled with the reason ([section 15.29](#1529-attached-buckets)). The bucket's menu also holds "Connect with S3" ([section 15.28](#1528-s3-access)).
 
 **Visibility.** Making a bucket public is a confirmation that states the effect in the server's terms: anyone with an object's URL can read it, and listing stays private. The bucket's visibility is a status badge beside the bucket segment of the breadcrumb, always visible. An instance can refuse public buckets and signed download links. The app reads that in advance and says so beside the action; what the browser shows then is in [section 15.21](#1521-moderation-states-in-the-workspace). Previews are not sharing and stay.
 
@@ -1360,7 +1489,7 @@ acme / web-assets / Object storage / release-artifacts ● Private / builds /   
 
 **Versions.** When the server supports object versions, "Show versions" expands each object into its versions: version id in mono, size, modified, and a "Current" tag, with Download, Restore as current and Delete this version. Until then the control is absent.
 
-**Row menu and context menu.** Open, Download, Copy key, Copy public URL (public buckets only), Create signed URL, Edit metadata, Delete. Folder rows offer Open and Copy prefix; the API has no folder deletion, so a folder is emptied by selecting what is in it. Rename, Move and Copy appear only when the server offers each as one operation; the interface never imitates them with a download and a second upload. "Create share link" appears when sharing exists.
+**Row menu and context menu.** Open, Download, Copy key, Copy public URL (public buckets only), Create signed URL, Edit metadata, Delete. Folder rows offer Open and Copy prefix; the API has no folder deletion, so a folder is emptied by selecting what is in it. Rename, Move and Copy appear only when the server offers each as one operation; the interface never imitates them with a download and a second upload. "Create share link" opens the create dialog of [section 15.25](#1525-sharing) with the object fixed. It is absent until share links exist in the contract.
 
 **Bulk bar.** With a selection: Delete, and the count and total size. Deleting many objects confirms with the count and size and no typing, covers loaded, selected rows only, and runs as a visible job with a result per row. Download of several objects joins when the API offers it.
 
@@ -1380,7 +1509,7 @@ acme / web-assets / Object storage / release-artifacts ● Private / builds /   
 - **Checksums.** SHA-256 is shown in lowercase hex. An object uploaded in parts carries a composite checksum, the SHA-256 of its part digests, which does not equal the SHA-256 of the file. It is labelled "SHA-256, composite of parts" with one line of explanation, and it is never offered as the value to compare with a locally computed hash. The ETag is shown as the server returns it and is never described as a hash of the content.
 - **Editing.** Content type, cache control and custom metadata can be changed. The metadata editor shows the whole table and saves it as one change, because a save replaces all custom metadata.
 - **Route line** ([section 11.15](#1115-route-line)) under the facts: bucket, the zones that serve it, edge regions, and whether it is public. Before CDN exists the line has two steps: bucket and public or private.
-- **URLs.** A block with tabs. Public: the object's public URL in a public bucket; in a private bucket the tab says the bucket is private and points to Signed. Signed: a form for the method (download or upload) and an expiry of up to seven days, and for uploads the exact content type and a maximum size; the result shows when it stops working. A signed URL is a bearer credential: it is shown in the dialog with a copy button and never in a toast, a route, a log or an approval screenshot. CDN: one URL per zone and hostname, when zones exist. Each tab also gives the CLI and cURL command.
+- **URLs.** A block with tabs. Public: the object's public URL in a public bucket; in a private bucket the tab says the bucket is private and points to Signed. Signed: a form for the method (download or upload) and an expiry of up to seven days, and for uploads the exact content type and a maximum size; the result shows when it stops working. A signed URL is a bearer credential: it is shown in the dialog with a copy button and never in a toast, a route, a log or an approval screenshot. CDN: one URL per zone and hostname, when zones exist. Each tab also gives the CLI and cURL command. **0.13.** Who is offered the Signed tab and "Create signed URL", what the sharing settings limit in the form, and its refusals are in [section 15.37](#1537-sharing-policy-and-settings).
 - **Access.** Who and what can read or write this object and why: the bucket's visibility and the roles that grant access, each with a link to where it is changed.
 - **Activity.** Audit events for this key.
 - **Moderation.** The title block carries the object's moderation status beside the visibility badge, a callout under it says in one or two sentences what the operator or the scanner did and what still works, and the facts list has a "Scan" row. See [section 15.21](#1521-moderation-states-in-the-workspace).
@@ -1480,6 +1609,8 @@ States: no releases (empty state with Create release and the CLI command); draft
 
 **Question, from a visitor:** Which file is mine, and can I trust it? **Template:** Public. No app shell, no sign-in.
 
+Two pages carry this name. The download page of a release is described here and ships with releases. The download page of a share link is this page reduced to one file. It ships in phase 2 and is briefed with the share page in [section 15.11](#1511-public-share-page).
+
 ```text
 [project or instance logo]                                              Parcel 1.4.2 · Stable
 
@@ -1518,30 +1649,156 @@ Earlier versions   1.4.1 · 1.4.0 · 1.3.9 · all versions
 
 ### 15.11 Public share page
 
-**Question, from a visitor:** What was I sent, and how do I get it? **Template:** Public.
+**Question, from a visitor:** What was I sent, and how do I get it? **Template:** Public, on the content address. No app shell, no sign-in, no account, no script. Phase 2.
+
+A share link opens one object. Here Parcel says "file", the visitor's word. The workspace side is [section 15.25](#1525-sharing).
+
+A browser that opens a link gets one of two pages. The server chooses:
+
+| Page | When | It shows |
+| --- | --- | --- |
+| **Share page** | The file is a type Parcel displays (a picture, video, audio or text), and the link has no download limit | The file itself, its facts and "Download" |
+| **Download page** | Every other link: a type Parcel does not display, and every link with a download limit | The facts and "Download". Nothing of the file is sent before the visitor asks |
+
+A link with a download limit never displays its file, because displaying it is a download. A visitor who only looked would use one up, and so would a chat app that fetches a picture for its preview.
 
 ```text
 [instance logo]
 
-▣  quarterly-report.pdf
-   2.4 MiB · PDF document · shared by mira@acme.dev
-   Expires in 3 days · 2 of 5 downloads used
+▣  dashboard-error.png
+   Image · 1.2 MiB · shared by Mira Okafor
+   Expires on 3 Jan 2027, 14:02 UTC
 
-   [ preview ]
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                                                                              │
+│                                 the picture                                  │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
 
-   [ Download ]      Copy link
+[ Download · 1.2 MiB ]     Open original
+
+──────────────────────────────────────────────────────────────────────────────
+Delivered by Parcel · Report this file
 ```
 
-- One column, 560 px for a single file and 960 px for a folder or several files, which show as a table with per-file download and "Download all".
-- States the facts a cautious person wants before clicking: file name, size, type, who shared it where the sharer allowed that, when it expires and how many downloads remain.
-- Preview for images, video, audio, PDF and text within a size limit. Other types show the tile and facts. Shared HTML and SVG are never rendered as live documents.
-- **Password.** A protected link shows the name of the sharer and one password field first. Nothing about the content appears until it is correct. Paste works.
-- **Raw and embed.** An image or video link opened directly by a browser or an embedding service returns the file itself where the sharer enabled that; the page is for people.
-- No sign-in prompt, no advertising, no upsell. The footer is one line: "Delivered by Parcel" and "Report this file", which opens the report page with this link filled in ([section 15.20](#1520-report-a-file)). On a password-protected link the footer link is there before the password is entered.
-- Works without JavaScript for the facts and the download.
-- States: expired ("This link expired on 24 Dec 2026"); download limit reached; revoked by the sender; wrong password with the attempts left; file removed; file still being checked ("This file is being checked. Try again in a minute.", with the time from `Retry-After`, and no download button); file not available because the operator blocked it or is reviewing it ("This file is not available." and no reason, because the link itself answers `404`); too many requests.
+```text
+[instance logo]
 
-**Sharing area, in the workspace.** A table of share links: name or file, link in mono with a copy button, status (Active, Expired, Limit reached, Revoked), expires, downloads used of the limit, protected or open, created by. Creating a link is a dialog: what to share, expiry, download limit, password, whether to show the sender. Revoking acts at once and offers Undo.
+▣  parcel-1.4.2-linux-amd64.tar.gz
+   gzip archive · 48.1 MiB
+   Expires on 3 Jan 2027, 14:02 UTC · 2 of 5 downloads used
+
+SHA-256   9f2c41d0c7a05be1…77b0e41a
+
+[ Download · 48.1 MiB ]
+
+──────────────────────────────────────────────────────────
+Delivered by Parcel · Report this file
+```
+
+**Place**
+
+- The server renders both pages from `backend/internal/publicpage`, at `/s/{link}` on the content address. `/s/{link}/raw` is the file itself, `/s/{link}/download` the file as a download, and `/s/{link}/oembed` its description for chat services. The app's router draws none of them.
+- The pages never read a session, so a signed-in member gets the same page as anyone. The one cookie they set is the one that remembers a right password.
+- They carry no script. Everything on them works as a plain document: the facts, the picture, the player, the text, the password form and the download.
+- The share page uses the 960 px column of the Public template. The download page, the password page and every closed state use 560 px. The logo is that of the report page ([section 15.20](#1520-report-a-file)). Light or dark by the visitor's setting, with no theme picker.
+- **Type.** Archivo and Inter, as rule 9 asks. This is the page of Parcel that strangers see most, and the system fallback of [section 15.22](#1522-closed-links) is not enough for it. How the two files reach a page on the content address is question 21.
+- The title of the page is the file's name, ` · ` and the host. Search engines are told not to list a share link.
+
+**Title block**
+
+- A 40 px tile from the type, never a thumbnail. Then the name as the page's one `h1`, in `title-1`. It wraps anywhere up to two lines and then truncates in the middle, with the whole name in its `title`.
+- The name is not set in `display`. `display` is for a heading that is a sentence. A stored name can be twelve random characters, and at 32 px it would be the loudest thing on the page for no reason.
+- First line of facts, in `small` and `text-secondary`: the kind in words, the size in binary units, and "shared by" a name where the owner allowed that. A fact the server does not have is left out.
+- Second line: "Expires on" with the absolute date and time, and "2 of 5 downloads used" for a link with a limit. A link with neither has no second line.
+
+**The file, on the share page**
+
+| Kind | Display |
+| --- | --- |
+| Picture, SVG included | As wide as the column and at most 70% of the window's height, never larger than its own size. A 1 px `border-subtle` and the `lg` radius, on `bg-sunken`, so a transparent picture has a ground. Its text alternative is "Preview of" and the name |
+| Video | The browser's own player with its controls. It never starts by itself and never loops. At most 70% of the window's height |
+| Audio | The browser's own player, as wide as the column |
+| Text, a text snippet, JSON, XML, HTML source | The text in `code` on `bg-sunken` with the `md` radius and 12 px of padding. The block is at most 70% of the window's height and scrolls inside itself in both directions. It can be reached and scrolled by keyboard and is named "Contents of" and the name |
+| PDF, and everything else | Not displayed. The link gets the download page. A PDF is asked for in question 21 |
+
+- Text is always shown as text. HTML and Markdown are never rendered, and there are no syntax colours and no line numbers.
+- **Long text.** The server shows the start of a long text and says so under the block: "Only the start of the file is shown. Download it to read the rest."
+- A text that is not valid text gets the download page.
+
+**Actions**
+
+- "Download", with the size, is the one primary button. It is a plain link to `/download`.
+- "Open original" is a link to `/raw`, on the share page only.
+- The download page shows the SHA-256 under the facts, in `code`, whole and selectable, on two lines where it has to wrap. The row is absent when the server has no digest.
+- Nothing else: no "Copy link" (the visitor has the link), no sign-in prompt, no advertising, no upsell and no counter of other visitors.
+
+**Password**
+
+```text
+[instance logo]
+
+This file has a password
+Whoever sent you the link has the password.
+
+Password
+[                                        ]
+[ Open file ]
+
+──────────────────────────────────────────────────────────
+Delivered by Parcel · Report this file
+```
+
+- Until the right password is given the page says nothing about the file: no name, no kind, no size, no date and no count. The title of the page is "Protected file" and the host.
+- The line under the heading reads "Mira Okafor shared it with you." where the owner allowed their name, and otherwise "Whoever sent you the link has the password."
+- One field. Paste works. The form is an ordinary form with the field `password`. "Open file" is the primary button.
+- After the right password that browser is let in for one hour. A new password, set by the owner, closes the link again for everyone.
+- "Report this file" is in the footer before the password is given.
+
+| Answer | Design |
+| --- | --- |
+| `403` `share_password_wrong` | "That password is wrong. Check it and try again." under the field, with the `danger` icon. The field is empty again and has focus |
+| `429` | "Too many attempts. Try again in 2 minutes.", the time from `Retry-After`. The page does not count down |
+
+**What a chat app shows.** The owner sets it on the link's page ([section 15.25](#1525-sharing)): a title, a description and a colour, or nothing.
+
+| Link | Preview |
+| --- | --- |
+| Open, no limit | The title, which is the file's name unless the owner wrote another, the description, the colour, and the picture or video itself |
+| With a download limit | The text only. A preview never uses up a download |
+| With a password | None |
+| Preview turned off, or a link that does not open | None |
+
+**Footer.** One line: "Delivered by Parcel" and "Report this file", which opens the report page with this link filled in ([section 15.20](#1520-report-a-file)).
+
+**A link that does not open**
+
+Each is one heading and one sentence in the 560 px column, laid out as the notices of [section 15.22](#1522-closed-links). A program gets the problem document with the same code. None shows a name, a kind, a size or a sender. None has "Report this file": a file that is not served gives a visitor nothing to report.
+
+| State | Answer | Heading | Sentence |
+| --- | --- | --- | --- |
+| Expired | `410` `share_expired` | This link has expired | Ask whoever sent it for a new one. |
+| Limit reached | `410` `share_limit_reached` | This link has been used up | Every download it allowed was used. Ask whoever sent it for a new one. |
+| Revoked | `410` `share_revoked` | This link was turned off | Whoever shared this file turned the link off. |
+| Not available | `404` | This file is not available | Check the link, or ask whoever sent it to you. |
+| Being checked | `503` `awaiting_scan` | This file is being checked | Try again in 5 seconds. Followed by the link "Try again" |
+| Sharing off | `403` `public_exposure_blocked` | This file is not available | Public sharing is turned off on this server. |
+| Too many requests | `429` | Too many requests | Try again in 2 minutes. |
+
+- **"Not available" is one page for five cases**: a link that never existed, a file that was deleted, a file under review, a quarantined file and a suspended organization. It is the same page, byte for byte, and it never says which.
+- A link's own end (expired, used up, revoked) is answered before anything about its file. That gives nothing away: the `404` is the same for a blocked file and for a link that never was.
+- "Being checked" and "Sharing off" are the notices of section 15.22, word for word.
+- A download that starts after the last allowed one was used gets "Limit reached", even when the page that offered it still said "4 of 5".
+- A protected link that has ended shows its state without asking for the password.
+
+**Accessibility**
+
+- One `h1`. The facts are paragraphs. The players are the browser's own, with its controls and its keyboard.
+- The error of the password form is tied to the field, is announced when the page comes back, and the field has focus.
+- Every target is at least 44 px high on a coarse pointer.
+- The pages hold at 320 px and at 200% zoom. A picture scales down, and a text block scrolls inside itself, never the page.
+
+**Not in phase 2:** a link to a folder or to several files with "Download all", a link with an address of the owner's choice, displaying a PDF, zooming a picture, syntax colours, comments and a QR code.
 
 ### 15.12 Analytics
 
@@ -1564,6 +1821,7 @@ Earlier versions   1.4.1 · 1.4.0 · 1.3.9 · all versions
 **Question:** What can talk to Parcel as us, with what rights, and is any of it stale? **Template:** List. Lives in Organization, API credentials. The project's Access page shows every key that can reach that project: those limited to it and those of the whole organization, each row saying which in its "Limited to" column. After a key is created the list returns to the scope it was created in, with the new row in view.
 
 - A table: name, token prefix in mono (the part that is safe to show), scopes as tags, limited to (one project, or "Whole organization"), created by, created, last used, expires, status (Active, Expiring, Expired, Revoked).
+- Since phase 2 "Limited to" can also name one bucket. A key limited to a bucket that carries `shares.create` alone is an upload key of [section 15.27](#1527-upload-tools). Version 0.8 named that scope `share:upload`. S3 access keys are a list of their own. The table shows both lists together, newest first, with a column "Kind" and its filter: API key or S3 access key. An S3 access key has no "Rotate" and no link expiry ([section 15.28](#1528-s3-access)). "Created by" becomes "Acts as": a round avatar for a person, a square tile for a service account ([section 15.35](#1535-service-accounts)).
 - A key not used for 90 days or expiring within 14 days carries a caution status. A key that can write or delete across the whole organization carries a "Whole organization" tag in the caution tone.
 - **Create.** A page, not a dialog: name; scopes as a checklist grouped by area (organization, members, API keys, audit log, projects, buckets, objects) with read kept apart from write and delete; an optional limit to one project; and expiry, which must be chosen. Presets are 30 days, 90 days and one year, and "No expiry" is a deliberate, labelled choice. The summary at the bottom reads back in a sentence what the key will be able to do, and states that a key never has more rights than the person who made it.
 - **Reveal once.** After creation the token is shown one time:
@@ -1581,9 +1839,23 @@ Token   ••••••••••••••••••••••••
   The sheet cannot be dismissed by the scrim or `Esc`. "Done" is enabled after the box is ticked. Nothing on the page moves or animates.
 - **Rotate** replaces the secret. Only the person who created a key can rotate it, because the key acts as them; for anyone else the action is absent and the row names the creator. The dialog asks how long the old secret keeps working: not at all, which is the default, or a period of up to seven days. The confirmation states when the old secret stops working, and the new token is revealed once in the same sheet.
 - **Revoke** acts after one confirmation that names the key and when it was last used.
+- **Link expiry of a key**, since version 0.9. A key that carries `shares.create` has a lifetime for the links it creates, apart from its own expiry ([section 15.37](#1537-sharing-policy-and-settings)).
+
+  | Where | Design |
+  | --- | --- |
+  | Create | One more field appears once `shares.create` is ticked, in a group of its own under the scopes, headed "Links this key creates": the select "Links from this key expire after". "Follow the project: 30 days now" is chosen and stores nothing. For a key of the whole organization it reads "Follow each project". The other choices are the periods the person may choose, and "Never" where no limit applies. The line under it names the limit and its level. Help: "This is the end of each link. The key's own end is Key expires." |
+  | The summary sentence | Gains "Links it creates expire after 7 days." or "… follow the sharing settings of web-assets." |
+  | The scope checklist | "Share links" is an area with the seven `shares.*` a key may carry. `shares.settings.manage` is not among them: no key can hold it |
+  | The key's page | A fact "Links expire after": the period and where it comes from, as in the table of section 15.27, with "Change" beside it |
+  | "Change link expiry" | In the row menu and on the key's page, for the key's creator and for a person with `shares.settings.manage`. A dialog of `--pc-layout-dialog-sm`, sketched in section 15.27: the select, the limit, and the fixed sentence "Counts for links this key creates from now on. Links that exist keep their expiry. No object is deleted." |
+  | The key is not theirs | The callout of "Someone else's link" in [section 15.25](#1525-sharing), in its words for a key: "This is Jon Abel's key. The audit log records your change with your name." |
+  | `422` `share_policy_violation` | "Longer than web-assets allows now. The longest is 30 days." under the select, with the settings read again |
+  | `409` `api_key_revoked` | "This key was revoked and cannot be changed." The dialog closes on "Close", and the row reads again |
+  | The settings got stricter later | The key keeps its value, and the limit wins at each upload. The fact and the table keep the key's period, with the `warning` icon and both periods in the tooltip |
+
 - A key's detail page shows its scopes, its limit and its events from the audit log, as a facts list and a table, not as prose.
 - Tokens never appear in the table, in a URL, in a toast or in an error.
-- Other kinds of credential, such as S3-compatible access keys and registry publishing tokens, join this table as their own kind when the server provides them.
+- Registry publishing tokens join this table as their own kind when the server provides them.
 - States: no keys (empty state with what a key is for); creation not permitted for this role (names the missing permission); token already dismissed (explains that a new key or a rotation is needed).
 
 ### 15.14 Organization settings
@@ -1593,10 +1865,14 @@ Token   ••••••••••••••••••••••••
 | Page | Content |
 | --- | --- |
 | Projects | Table of projects: name, slug, description, created. "Create project" asks for a name, a slug and an optional description |
-| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke |
-| Roles | The built-in roles with their permissions as a read-only matrix of areas against actions |
+| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke. Since phase 2: the column "Two-step sign-in" ([section 15.32](#1532-requiring-two-step-sign-in)), and an inspector that lists where a member's access comes from ([section 15.34](#1534-teams-and-project-access)) |
+| Teams | Named groups of members, and their grants on projects. [Section 15.34](#1534-teams-and-project-access) |
+| Roles | The built-in roles with their permissions as a read-only matrix of areas against actions. Since phase 2 also custom roles, in the same matrix made editable. [Section 15.33](#1533-roles) |
+| Service accounts | Actors without a password that own keys. [Section 15.35](#1535-service-accounts) |
 | API credentials | [Section 15.13](#1513-api-credentials) |
-| Usage and quotas | Storage per project against its bucket quotas. Joins the sidebar when the server reports organization totals |
+| Sharing | The organization's sharing policy: how long links live, who can open them, how uploads are named, and whether projects and members may choose differently. Since version 0.9. [Section 15.37](#1537-sharing-policy-and-settings) |
+| Security | Whether the organization requires two-step sign-in. [Section 15.32](#1532-requiring-two-step-sign-in) |
+| Usage and quotas | What the organization stores against the quota its operator set, per project and per bucket. [Section 15.36](#1536-usage-and-quotas) |
 | Audit log | Dated list: time with offset, actor, action, resource, project, address. Filters for the fields the API can search. Each event opens its full record. Export |
 | General | Name and slug, with what changes when the slug does, and deletion |
 
@@ -1625,6 +1901,20 @@ Token   ••••••••••••••••••••••••
 - A dated list, newest first, grouped by day with sticky day headings: time, actor, action in plain words, resource as a link, address. Plain words means a sentence-case phrase per audit action ("Uploaded object", "Revoked API key"), never the identifier; the identifier stays in mono in the event's details, and an action the interface does not know falls back to its identifier in sentence case.
 - Actors are told apart by shape as well as name: a round avatar for a person, `key` for an API key, `link-2` for a signed URL and `setting-2` for the system.
 - A decision of the instance's operator arrives as an event of the actor "Instance operator". It shows `shield-security` in place of `setting-2`, and its details show the operator's message when there is one. The plain words: "Object held for review" (`object.flag`), "Object quarantined" (`object.quarantine`), "Object released" (`object.release`), "Object removed by the operator" (`object.remove`), "Organization suspended" (`organization.suspend`), "Suspension lifted" (`organization.unsuspend`). The event never names a scanner, a reporter or an administrator, and the interface adds no guess about the cause.
+- **Sharing**, since version 0.9. The resource of a link's event is the object's key, and it leads to the link's page. The details show the owner, the bucket, and one row for each value that differs between `before` and `after`. A password is "Set", "Changed" or "Removed" and nothing more. An address of a link is never in an event.
+
+  | Action | Plain words | When `administrative` is true |
+  | --- | --- | --- |
+  | `share.create` | "Created share link" | Never: a new link is its creator's |
+  | `share.update` | "Edited share link" | "Edited someone else's share link" |
+  | `share.revoke` | "Revoked share link" | "Revoked someone else's share link" |
+  | `share.restore` | "Restored share link" | "Restored someone else's share link" |
+  | `share.limit_reached` | "Download limit reached" | The system is the actor, with `setting-2` |
+  | `share.password_limit_reached` | "Too many wrong passwords" | The system is the actor. At most one an hour for a link |
+  | `share_settings.update` | "Changed sharing policy" for an organization, "Changed sharing settings" for a project | [Section 15.37](#1537-sharing-policy-and-settings) |
+  | `api_key.update` | "Changed link expiry of API key" | The details give the period before and after, and "Follow the project" for none |
+
+  The row of an act on someone else's link names the owner after the resource, "q4-report.pdf · Jon Abel's link", so that it can be read without opening the event. A link that an upload key made has the key as its actor, with `key`. Parcel records nothing about a visitor, and no event names one.
 - Filters: actor, action, resource type and time range, as far as the API can search them. Each is a picker with human labels; nobody types an action identifier or an actor id.
 - The page states its scope as a control, this project or the whole organization, and the request carries it. It never filters one loaded page and presents the result as complete.
 - The inspector shows the full event: request id, address, client and the event's recorded details.
@@ -1636,7 +1926,7 @@ Token   ••••••••••••••••••••••••
 **Question:** How do I sign in, where am I signed in, and how does Parcel look for me? **Template:** Form, in the account scope.
 
 - **Profile.** Name and email.
-- **Sign-in and security.** Change password. Passkeys (name, created, last used, remove), two-factor methods and recovery codes, shown once as a sheet to save, appear when the server offers them.
+- **Sign-in and security.** Change password, two-step sign-in with an authenticator app, passkeys, recovery codes and connected sign-in providers. Each group appears when the server offers it. [Section 15.31](#1531-sign-in-and-security).
 - **Sessions.** Table of sessions: device and browser, address, signed in, last active, expires, with "This device" marked. Sign out any other session.
 - **Appearance.** Theme with live previews, each a small sample carrying its own `data-theme`; the system pairing of a day and a night theme; accent presets and a custom colour; density; motion. It lives at `/account/appearance`, reached from the account menu at the foot of the sidebar and from the command palette, never under a project's Settings, and it says that these choices are kept in this browser.
 - **Accessibility.** Single-key shortcuts on or off, and a link to the shortcut list.
@@ -1664,10 +1954,10 @@ Instance administration affects every organization. It must be impossible to mis
 | Health | Components in a table: API, database, storage drivers, cache, edge nodes, background jobs, mail. Each with status, since when, latency or queue depth, and version. Problems first. A "Needs attention" list above |
 | Storage | Drivers and their backends: type, endpoint, capacity used and free, object count, status. Credentials are write-only fields. Integrity and garbage-collection jobs with last run and result |
 | Edge | Edge nodes: name, region, version, status, last heartbeat, load. Enrolment of a new node shows the exact command with a one-time token |
-| Organizations | Every organization: name, owner, projects, storage used against quota, status. Suspend with a reason that members will see. Quota editing |
-| People | Every account: email, organizations, two-factor status, last sign-in, status. Disable, require password change, grant or remove instance admin |
+| Organizations | Every organization: name, owner, projects, storage used against quota, status. Suspend with a reason that members will see. Quota editing. The list and the quota are briefed in [section 15.36](#1536-usage-and-quotas) |
+| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin |
 | Moderation | Reported and flagged objects, decisions, suspensions, scanners and the policy. [Section 15.19](#1519-moderation). The only page of this scope in the contract today |
-| Authentication | Sign-in methods, registration policy, password and session policy, single sign-on providers |
+| Authentication | Sign-in methods, registration policy, password and session policy, single sign-on providers. Methods and providers are briefed in [section 15.30](#1530-single-sign-on) |
 | Mail and notifications | Delivery settings with a "Send test message" that reports the real result |
 | Policies | Defaults and limits for every organization: quotas, maximum object size, allowed registry formats, retention |
 | Jobs | Background work: type, state, progress, started, duration, with retry for failed ones |
@@ -1934,6 +2224,7 @@ History                                                           │   Kept    
 | `moderation.place_hold` | Placed legal hold |
 | `moderation.release_hold` | Released legal hold |
 | `moderation.lift_suspension` | Lifted suspension |
+| `moderation.file_changed` | Object changed at its source |
 
 *Facts rail*, 320 px, groups headed in `title-3`. Every value has a copy button. Below `xl` the groups follow Findings in the main column, in the same order.
 
@@ -1997,6 +2288,7 @@ Every dialog is 560 px wide and has the same fields in the same order:
 
 - The number of days and the date in "Remove object" come from the policy's `retention_days`. When the policy cannot be read, the sentence says "for the retention time of the policy" and gives no date.
 - An object's name in a title is the last segment of its key, truncated in the middle at 48 characters.
+- **0.10** A case whose file is `attached` has neither "Remove object" nor "Place legal hold": Parcel does not store that file, and the server answers both with `409` `file_not_stored_here`. The case says why, in the words of [section 15.29](#1529-attached-buckets).
 - "Suspend organization" has one checkbox, "Also disable the accounts of its owners". Help: "They cannot sign in to any organization until the suspension is lifted. Administrators of this instance are not disabled. When a disabled owner gives the right password, the sign-in screen says that the account is disabled and shows the notice to members."
 - Pressing "Dismiss case" on a case that is on legal hold opens a dialog with no confirming button: the title is "Case 4f9c21d8 is on legal hold" and the body is "Release the legal hold before you dismiss this case."
 - **Result.** Once a decision has run, the result replaces the question, as in [section 11.4](#114-dialog-and-sheet): a title in the past tense ("Object quarantined", "Case dismissed", "Legal hold placed"), one or two facts read from the case the server returned, and "Close". After a decision that settles the case (dismiss, quarantine, remove), "Next open case" is the focused button; when no open case is left it reads "Back to queue". No toast is shown.
@@ -2530,7 +2822,7 @@ Delivered by Parcel
 - **Logo.** `logo/horizontal/primary.svg` in light and `reverse.svg` in dark, 24 px high, inline in the page and switched by the visitor's colour scheme. `currentColor.svg` is for forced colours only. The instance's own logo replaces it once an instance can set one.
 - **Type.** Archivo and Inter, as everywhere. The page loads them from the app's address as cached files with `font-display: swap`. They are not embedded in the page, so they add nothing to its size. Mono falls back to the system's until open decision 2 is closed. How the files reach this page is open decision 14.
 - **Field labels** on this page are `body` at 600 in `text-primary`. Help and errors stay `caption`. The `caption` label of [section 11.2](#112-fields) is made for a dense workspace; on a form that anyone may have to fill in once it is too quiet, and it leaves the legend of the optional group as the loudest thing in the form.
-- **Links it accepts.** The address of a file, `/c/{bucket ID}/{key}`, on any host this instance answers: public, signed or preview. The query and the fragment are dropped before anything is stored, so no signature is kept. The address of a share link, a release and a package is added before each of those pages ships; the threat model keeps this as a gate.
+- **Links it accepts.** The address of a file, `/c/{bucket ID}/{key}`, on any host this instance answers: public, signed or preview. The query and the fragment are dropped before anything is stored, so no signature is kept. Since phase 2 also the address of a share link. The address of a release and a package is added before each of those pages ships; the threat model keeps this as a gate.
 - The page links the app's favicon, so its tab shows Folio.
 - It is reached from the footer link "Report this file" on every download and share page, from "Report a file" on the sign-in screen, and from wherever the operator publishes its address.
 - **Filling in the link.** A footer link is `/report#url=` followed by that page's own address, percent-encoded and without its query string. A script on the report page moves the value into the field and clears the fragment, as the invitation page does, so the address is in no server log before the person sends the report. Without JavaScript the field is empty and the person pastes the link.
@@ -2910,6 +3202,1733 @@ Object                  State             Bucket       Changed       Size       
 | Offline | The callout of section 13. Loaded rows stay and are marked stale |
 | Suspended | The state of section 15.21 takes the work area |
 
+### 15.25 Sharing
+
+**Question:** Which links to our objects are out there, and can each still be opened? **Template:** List, with a Detail page per link. **Route:** `/:org/:project/sharing`. Phase 2.
+
+A share link opens one object for anyone who has the link, until it expires, is used up or is revoked. It is its own grant: it works for an object in a private bucket, and the bucket stays private. The pages a visitor gets are in [section 15.11](#1511-public-share-page).
+
+The area has three tabs under the page header, each with its own route: **Links**, **Upload tools** ([section 15.27](#1527-upload-tools)) and **Settings** ([section 15.37](#1537-sharing-policy-and-settings)).
+
+**What version 0.9 changes in sections 15.25 to 15.27.** Each changed paragraph, row and bullet below begins with **0.9**. Everything without that mark stands as version 0.8 wrote it.
+
+| # | Change | Where |
+| --- | --- | --- |
+| 1 | A third tab, Settings | This section, and section 15.37 |
+| 2 | The permissions are the eight `shares.*`. `share:read`, `share:write` and `share:upload` are gone | Every place in the three sections that names a permission |
+| 3 | A member sees their own links. A person with `shares.read.all` sees everyone's, with an "Owner" column and filter | "Whose links" and the table |
+| 4 | Changing or revoking someone else's link says whose it is and that the audit log records it. Revoking it asks first | "Someone else's link" and "Revoke" |
+| 5 | The status of a link is read from `reach`, and the filters are the server's | "Status" and "Filter" |
+| 6 | Expiry starts at the project's setting, 30 days unless someone changed it, and nothing longer than the person may choose is offered. "In 7 days" is no longer the fixed start | "Create link", section 15.26, section 15.27 |
+| 7 | A required password, a refusal `422` `share_policy_violation`, and the state "Share links are off" | "Create link" and "Share links are off" |
+| 8 | The sentence that expiry deletes nothing | Under every expiry field |
+| 9 | Quick share reads its bucket, names and folder from the project's settings. Nothing is remembered in the browser | Section 15.26 |
+| 10 | An upload tool follows the project's settings unless its set-up says otherwise. The lifetime of its links is kept with the key and can be changed | Section 15.27 |
+
+```text
+acme / web-assets / Sharing                                                                  [ Create link ▾ ]
+Links     Upload tools     Settings
+[ Search key or address…  ]  [ Owner ▾ ]  [ Status ▾ ]  [ Password ▾ ]
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+☐  Object                    Address         Status            Expires       Downloads  Password  Owner                   Created
+☐  ▣ dashboard-error.png     /s/Xk3pQ9…  ⧉   ✓ Active          in 29 days    14         None      ◔ Mira Okafor · you     2 h ago
+☐  ▣ q4-report.pdf           /s/b7Tm2a…  ⧉   ✓ Active          in 2 days     2 of 5     🔒 Set    ◔ Jon Abel              1 d ago
+☐  ▣ r4vK0pQz81Lm.png        /s/Qw81Zr…  ⧉   ◌ Awaiting scan   in 30 days    0          None      ◔ Jon Abel              3 min ago
+                                                                                                    ⚿ ShareX on desk-pc
+☐  ▣ teaser.mp4              /s/r9KpLw…  ⧉   ⊖ Expired         24 Dec 2026   31         None      ◔ Mira Okafor · you     9 d ago
+☐  ▣ old-notes.txt           /s/m2Xc7d…  ⧉   ⛔ Revoked         —             7          None      —                       3 w ago
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                        All links of web-assets · 200 loaded · more available
+```
+
+**Links**
+
+| Column | Content | Shown from |
+| --- | --- | --- |
+| Object | A 20 px tile from the type, never a thumbnail. The last segment of `key` at 600, truncated in the middle, with the whole key in the tooltip and on copy. Row header | Phone |
+| Address | The path of `url` in `code-small`, with a copy button that copies `url` whole. **0.11.** The path is shown whole or not at all: the column is as wide as the path, and Object gives up the width. Below `lg` the cell is the copy button alone, under the header "Link". A path cut to four characters names no link. The interface never builds an address | The path from `lg`. The copy button from a phone up |
+| Status | The status label from the table below | Phone |
+| Expires | `expires_at`: relative while it is in the future, the absolute date once it has passed, "Never" when null. The absolute time is in the tooltip. **0.12.** Where `reach` is `ended`, the cell is in `text-tertiary`: beside "Revoked", a full-weight "in 30 d" reads as a contradiction | `md` |
+| Downloads | `downloads`, or "2 of 5" with `max_downloads`. Right aligned, tabular | `md` |
+| Password | `lock` and "Set", or the plain word "None". Never the password | `lg` |
+| Owner | **0.9.** In place of "Created by", and only for a person with `shares.read.all`. `owner`: a round avatar and the name, with "you" after it in `text-tertiary` on the person's own rows. When `created_by` is an API key, a second line in `caption` names the key, with the `key` icon. An en dash when `owner` is null: the account is gone | `lg` |
+| Created | Relative, with the absolute time in the tooltip | `xl` |
+
+**Status.** **0.9.** The label is read from `reach`, and from `status` when `reach` is `ended`. The interface compares no dates, counts no downloads and reads no moderation state of its own.
+
+| Label | Tone | Icon | Read from |
+| --- | --- | --- | --- |
+| Active | `success` | `tick-circle` | `reach` is `open` |
+| Awaiting scan, Scan delayed, Under review, Quarantined | As in [section 15.21](#1521-moderation-states-in-the-workspace) | | `reach` is `awaiting_scan`, `scan_delayed`, `under_review` or `quarantined` |
+| Links closed | `caution` | `warning` | `reach` is `sharing_closed` |
+| Members only | neutral | `lock` | **0.13.** `reach` is `members_only` |
+| Expired | neutral | `minus-circle` | `reach` is `ended` and `status` is `expired` |
+| Limit reached | neutral | `minus-circle` | `reach` is `ended` and `status` is `limit_reached` |
+| Object deleted | neutral | `minus-circle` | `reach` is `ended` and `status` is `file_deleted` |
+| Revoked | `danger` | `danger` | `reach` is `ended` and `status` is `revoked` |
+
+- **0.13. Members only.** The link points to a file of an attached bucket whose objects may not leave the organization now ([section 15.29](#1529-attached-buckets)). The link has not ended: `status` stays `active`, no download is counted, and it opens again when sharing is allowed again, unless its time ran out meanwhile. A visitor reads "This file is not available". The label is neutral, with the icon and the word of a private bucket, because nothing is broken and nothing is lost. Its tooltip, and the line under the status on the link's page, read: "Only members can open this file now. Objects of its bucket cannot leave the organization." The bucket's page gives the reason. Nothing in the row is disabled: the address can still be copied, and Edit and Revoke work. The value arrives with attached buckets (question 47).
+- **Order.** The server's: newest first, ended links included. The headers are not sort controls, because the list is paged.
+- **Filter.** **0.9.** The server filters, so a result is complete and not a cut of the loaded rows. A search field for a part of the key or an address (`search`), and menus for Status (`status`) and Password (`password_protected`). A person with `shares.read.all` also has "Owner": "Anyone", "Me", then the members and the upload keys by name. It sends `created_by`, which matches the links a person made by hand or the links of one key. The links of a person's keys are not under the person's name until the list takes an owner (question 39), and the menu says so in one `caption` line: "A person's name lists the links they made by hand."
+- **Selection** exists for one bulk action, "Revoke". **0.9.** A row the person may not revoke has no checkbox.
+- **Row.** On hover and always for keyboard and touch: "Copy link" and "Open page", which opens the visitor's page in a new tab. The menu adds Open details, Open object, Copy file address, Edit and, last and in `danger-text`, Revoke. **0.9.** Edit and Revoke follow the table under "Whose links".
+- **Opening.** `Enter` or a double click opens the link's page.
+- **Phone.** Object, status and the copy button. The rest is in the row's expansion. **0.12.** The status label stands under the name, inside the Object cell: the name on the first line, the label with its icon on the second, in `caption`. There is no Status column, and the row is 56 px high. A name is never cut to a letter or two.
+
+**Whose links.** **0.9.** A link belongs to the person who created it: `owner`. A link that an upload key made belongs to the person who made the key. A link whose owner's account is gone belongs to nobody.
+
+| The person holds | The list shows | Owner column and filter | The status line begins |
+| --- | --- | --- | --- |
+| `shares.read.own` | The links they own. The server sends no others | Absent | "Your links" |
+| `shares.read.all` | Every link of the project | Present | "All links of web-assets" |
+
+The status line always says which of the two the list is, so that a member never takes their own links for all of the project's.
+
+| Action | On a link the person owns | On any other link |
+| --- | --- | --- |
+| Read: the row, the link's page, Copy link | `shares.read.own` or `shares.read.all` | `shares.read.all` |
+| Edit, and the link preview | `shares.update.own` or `shares.update.all` | `shares.update.all` |
+| Revoke | `shares.revoke.own` or `shares.revoke.all` | `shares.revoke.all` |
+| Restore, within ten minutes | The permission to edit it, when the person revoked it themselves. `shares.update.all` when someone else did | `shares.update.all` |
+
+- An action the person may not take is absent from the row, from its menu and from the link's page. It is not shown disabled.
+- The interface reads `owner.id` against the signed-in person and applies this table. The server decides again on every request, and its refusal is shown in place.
+- By default a Developer creates links and reads, changes and revokes their own. An Admin and an Owner do the same for everyone's and manage the settings. A Viewer has no `shares.*` and no Sharing area. A custom role sets each of the eight on its own ([section 15.33](#1533-roles)).
+
+**Someone else's link.** **0.9.** Whoever changes, revokes or restores a link they do not own is told two things before it happens: whose link it is, and that the audit log records the act with their name.
+
+```text
+Edit link
+
+ⓘ This is Jon Abel's link. The audit log records your change with your name.
+
+Object    ▣ q4-report.pdf · 2.4 MiB
+Expires   [ On a date                  ▾ ]   [ 2027-01-10 ]  [ 14:00 ]  UTC
+…
+                                                     Cancel   [ Save changes ]
+```
+
+- **Edit** and the dialog of the link preview carry one callout above their fields, in the `info` tone with `info-circle`. It is the first thing in the dialog and the first thing read aloud. The form is the confirmation, and no second dialog follows.
+- **Revoke asks first.** Revoking one's own link acts at once and offers Undo. Revoking someone else's opens the confirmation below, with the `danger-solid` button of [section 11.4](#114-dialog-and-sheet).
+
+```text
+Revoke link to "q4-report.pdf"?
+
+This is Jon Abel's link. It stops working at once for everyone who has it.
+2 of 5 downloads were used. A download that is already running is not cut off.
+The audit log records that you revoked it. You can restore it for 10 minutes.
+
+                                                     Cancel   [ Revoke link ]
+```
+
+- "You can restore it for 10 minutes." is absent for a person who may not restore the link. The sentence about the audit log always stays.
+- A link of nobody: "This link has no owner any more." in place of the first sentence.
+- **Several at once.** The dialog of "Revoke" for a selection says how many are the person's own and whose the others are: "5 are yours. 7 belong to Jon Abel, Ana Ruiz and 1 other person. The audit log records each of the 7 with your name." It names up to three people.
+- **Restoring a link that someone else revoked** shows the same callout in a confirmation: `Restore link to "q4-report.pdf"?` and "Sam Lee revoked this link 4 minutes ago. The audit log records that you restored it." `revoked_by` names the person.
+- **The owner is not told by Parcel.** There is no notification. The link's History and the project's Activity show who did what, and no text promises more.
+- **The link's page** of someone else's link has one `caption` line under the address: "Jon Abel's link. The audit log records what you change here." A person who can read it and not change it reads: "Jon Abel's link. You can read it and not change it."
+
+**Create link.** The primary button opens a menu, as "Upload" does in the bucket browser:
+
+| Item | Leads to |
+| --- | --- |
+| From an object in a bucket | The dialog below, with a field to choose the object |
+| Upload files | The file chooser, then a quick share ([section 15.26](#1526-quick-share)) |
+| Paste from the clipboard | A quick share that waits for a paste. `Ctrl V` on this page does the same |
+| Write a text snippet | The snippet dialog of section 15.26 |
+
+"Create share link" in the row menu of the bucket browser, in the inspector and on object details opens the same dialog with the object fixed. The command palette offers "Create share link", "Share from the clipboard" and "Write a text snippet".
+
+```text
+Create link
+
+Object    ▣ builds/parcel-1.4.2-linux-amd64.tar.gz · 48.1 MiB
+          release-artifacts · Private. The link opens this object only. The bucket stays private.
+
+Expires                               Download limit (optional)
+[ In 30 days                     ▾ ]  [          ]
+Stops working on 26 Jan 2027, 14:02 UTC. The object stays in release-artifacts.
+web-assets allows at most 90 days.
+
+Password (optional)
+[                                  Show ]
+
+☐ Show my name on the page
+☑ Let chat apps show a preview
+
+                                                Cancel   [ Create link ]
+```
+
+A dialog of `--pc-layout-dialog-md` with six fields. **0.9.** It reads the project's sharing settings when it opens ([section 15.37](#1537-sharing-policy-and-settings)), and they are never older than a minute, as `public_sharing` is.
+
+| Field | Rules |
+| --- | --- |
+| Object | Opened from an object: a fixed line with tile, key, size, bucket and visibility. Opened from Sharing: a bucket select and a combo box that finds objects by the start of their key. A folder cannot be chosen. An object under review or quarantined cannot be shared, with the reason of section 15.21. An object that waits for its scan can, with the line "The link opens when the scan finishes." |
+| Expires | **0.9.** In 1 hour, In 1 day, In 7 days, In 30 days, On a date, Never. The period of "Links expire after" is chosen, and joins the list when it is none of these. A period longer than the person may choose is not in the list, and neither is "Never" while a limit applies. "On a date" shows a date and a time field, names the time zone, and takes no date beyond the limit: "Later than web-assets allows. The latest is 27 Mar 2027, 14:02 UTC." "Never" is a labelled choice, with "This link works until someone revokes it." |
+| The lines under Expires | **0.9.** First the absolute time and what happens then: "Stops working on 26 Jan 2027, 14:02 UTC. The object stays in release-artifacts." Then, while a limit applies, the limit and its level: "web-assets allows at most 90 days." or "acme allows at most 90 days." The level is the one `sources` names for the rule that sets the limit |
+| Download limit | A whole number from 1. Empty means no limit. Help: "Showing the file counts as a download. A link with a limit opens as a download page, and a chat app gets no picture." |
+| Password | Empty means none. At least 8 characters, with show and hide and paste. Help: "Parcel cannot show it again. Send it apart from the link." **0.9.** Where a link must have a password, the label is "Password" without "(optional)", and a line under the help carries the `lock` icon: "Required by acme." The button does not send an empty one. A link must have one where the most open value the person may choose is "Anyone with the link and the password" ([section 15.37](#1537-sharing-policy-and-settings)): the settings require a password, or members have no choice and new links open with one. The level is the one `sources` names for `visibility`. Where "New links open for" is "Anyone with the link and the password" and the person may choose, the label is also "Password", and one checkbox under the field, unticked, reads "Create without a password". The request always names `visibility`: `password` with a password and `public` without, so the server never has to guess which the person meant. **0.13.** While the field holds a password, one more `caption` line stands under the help: "While this link is active, signed URLs that download this object stop working. They would open it without the password." It also stands in Edit when a link gets its first password. No number is given, because the server counts no signed URLs. |
+| Show my name on the page | Unticked. Help: "Visitors read: shared by Mira Okafor." |
+| Let chat apps show a preview | Ticked. It sends the file's name as the title. Title, description and colour are set on the link's page. With a password it is unticked and disabled: "A link with a password gives chat apps nothing." |
+
+- The address of a link is the server's and cannot be chosen (open decision 22).
+- **0.9.** The person needs `shares.create` and `object:read` for the object: everyone with the link can read it.
+- **0.9.** The dialog has no field for names or folders: the object exists, and a link moves nothing.
+
+Once the link exists, the result replaces the form in the same dialog and focus moves to "Copy link":
+
+```text
+Link created
+
+https://files.acme.dev/s/Xk3pQ9aT2mLd                            [ Copy link ]
+Stops working on 26 Jan 2027, 14:02 UTC · no password · no download limit
+
+Open link details                                                        Done
+```
+
+**0.11.** "Copy link" is the primary button, because focus lands on it and `Enter` copies. "Done" is a default button.
+
+The password is never repeated. A link whose file waits for its scan shows the status label "Awaiting scan" and "The link opens when the scan finishes."
+
+| Answer | Design |
+| --- | --- |
+| Pending | The button is pending and keeps its width. "Creating link" is announced |
+| `409` `object_under_review`, `403` `object_quarantined` | The reason of section 15.21 under the object line. The button is disabled |
+| `403` `public_exposure_blocked` | "Not created. The operator of this instance does not allow share links at the moment." The form keeps its values |
+| `422` `share_policy_violation` | **0.9.** The settings changed after the dialog opened. A `caution` callout, "Not created. The sharing settings of web-assets changed.", and under each field the server names in `errors` its sentence from the table below. The dialog reads the settings again, and the form keeps what still fits |
+| The object is gone | "This object no longer exists." under the object line |
+| `403` `permission_denied` | Names the missing permission and who can grant it |
+| No response | "Parcel got no answer. The link may have been created. Check the list before you try again." A repeated request makes a second link, so the dialog never sends one by itself |
+
+**0.9.** The server's refusal names a field and gives a reason. The interface has one sentence for each, and shows the server's own `detail` for a field it does not know.
+
+| `field` in `errors` | Under | Sentence |
+| --- | --- | --- |
+| `expires_at`, `expires_in_seconds` | Expires | "Longer than web-assets allows now. The longest is 30 days." The period is read from the settings again, never from the refusal |
+| `password` | Password | "A password is required now." |
+| `visibility` | The button | "Share links are turned off in web-assets." |
+| `naming`, `folder`, `date_pattern` | The field of that name, in a quick share and in the set-up of an upload tool | "Names and folders are fixed now." |
+| `share_expires_in_seconds` | "Links from this key expire after" | "Longer than web-assets allows now. The longest is 30 days." |
+
+**The link's page**
+
+```text
+acme / web-assets / Sharing / dashboard-error.png                       [ Copy link ]  [ Edit ]  [ Revoke ]
+
+▣ dashboard-error.png   ✓ Active
+https://files.acme.dev/s/Xk3pQ9aT2mLd  ⧉    Open page ↗
+
+▣ shares           →   ▣ /s/Xk3pQ9…     →   anyone with the link
+  bucket · Private       link · Active        until 3 Jan 2027
+
+Downloads  14
+Counts every time the file was sent, also for the picture on its page and in a chat app's preview.
+──────────────────────────────────────────────────────────────────      Object         2026-12/dashboard-error.png  ⧉
+History                                                                 Bucket         shares · Private
+27 Dec 2026, 16:40 UTC   ◔ Mira Okafor changed the expiry               Size           1.2 MiB
+27 Dec 2026, 14:02 UTC   ◔ Mira Okafor created the link                 Type           image/png
+                                                                        Scan           Nothing found
+Link preview                                               Edit         File address   https://files.acme.dev/s/…/raw  ⧉
+Title         dashboard-error.png                                       Expires        3 Jan 2027, 14:02 UTC
+Description   —                                                         Limit          None
+Colour        —                                                         Password       None
+                                                                        Sender         Hidden
+                                                                        Owner          ◔ Mira Okafor · you
+                                                                        Created        27 Dec 2026, 14:02 UTC
+```
+
+- **Title block.** A 40 px tile, the object's name in `title-1` and the status badge. Under it `url` whole, in `code`, with a copy button, and "Open page", which opens the visitor's page in a new tab.
+- **Route line** ([section 11.15](#1115-route-line)): the bucket with its visibility, the link with its status, and who can open it. For a protected link the last step reads "anyone with the link and the password". When the link does not open, the last step carries the status label and reads "Nobody".
+- **Access figures come from the server and from nowhere else.** Today that is one figure: `downloads`, as a count or as "2 of 5" with a 4 px bar. It is an inline figure, a label in `caption` and a value in `title-2`, and the `caption` line under it says what the server counts. A figure the server does not report is absent. It is never a zero, a dash or an estimate. **0.9.** "Last download" follows it as a second figure, from `last_downloaded_at`, relative with the absolute time in the tooltip, and absent while it is null. Wrong passwords are not counted: the History line "Too many wrong passwords" says that someone is guessing.
+- **No chart.** The server reports no downloads per day. A chart is drawn only when it does, by the rules of [section 15.12](#1512-analytics).
+- **Nothing about visitors.** The page shows no address, country, referrer or browser. **0.9.** The server confirmed that it keeps none, so one more `caption` line says so: "Parcel does not record who downloaded."
+- **History** is the link's events from the audit log as a dated list, newest first, in plain words: created the link, changed the expiry, set a password, removed the password, changed the download limit, revoked the link, restored the link. **0.9.** An event whose `administrative` is true ends with "· not the owner" in `text-tertiary`: "Sam Lee revoked the link · not the owner". The two events without a person read "Download limit reached" and "Too many wrong passwords". A person who may not read the audit log has no History, and one line says so in the words of [section 15.16](#1516-activity).
+- **Facts rail**, 320 px wide at `xl` and under the main column below that. "Object" is a link to the object. "Scan" follows section 15.21. "File address" is `file_url`, the file itself. **0.9.** "Owner" is `owner`, as in the table, and is on the page for everyone. A revoked link adds "Revoked by", from `revoked_by`.
+- **Link preview.** What a chat app receives: title, description and colour, or the one word "Off". "Edit" opens a dialog with "Let chat apps show a preview", Title, Description and Colour. An empty title uses the file's name. Colour is a field for a hex value in `code` with a 16 px square of that colour beside it. It is data for the chat app and paints nothing in Parcel.
+- **Edit** opens the form of "Create link" without the object, which is shown as text. A link with a password has "Change password" and "Remove password" in place of the field, with the line "A new password closes the link for everyone who opened it with the old one." A later expiry or a higher limit makes an expired or used-up link work again. A revoked link has no Edit. **0.9.** The settings of the moment count for two changes only: a later expiry, and a removed password. The longest lifetime counts from the day the link was created, so the line under Expires reads "The latest is 26 Jan 2027, 14:02 UTC: 30 days after this link was created." Where a password is required, "Remove password" is absent, with the locked line "Required by acme." A link that is older than a rule keeps what it has until someone changes one of these two.
+- **A link follows its object.** When the object is replaced, the link opens the new content once it has been checked. When the object is deleted, the link ends, and a new object under the same key does not bring it back. The upload conflict dialog and the delete confirmation of the bucket browser each gain one line where the server reports the number (question 27): "2 share links open this object and will open the new file." and "2 share links open this object and will stop working." **0.9.** Only a person with `shares.read.all` gets the whole number. With `shares.read.own` the list holds their own links, and the lines read "2 of your share links open this object…". Without either the line is absent.
+
+**Revoke**
+
+- Revoking acts at once and offers Undo, as [section 11.4](#114-dialog-and-sheet) asks wherever undo is real. The toast reads `Revoked link to "dashboard-error.png"` with "Undo". **0.9.** That holds for a link the person owns. Someone else's link asks first, as "Someone else's link" describes, and its toast reads `Revoked Jon Abel's link to "q4-report.pdf"`.
+- **0.9.** Undo needs the permission to change the link, which a role may lack while it can revoke. Then the toast has no Undo, and revoking asks first, also for the person's own link: `Revoke link to "dashboard-error.png"?` and "It stops working at once. You cannot restore it." Its button is `danger-solid`.
+- **Undo works for 10 minutes**, which is longer than a toast stays. While `revoked_at` is less than ten minutes old, the row's menu and the link's page offer "Restore link", and the page carries a neutral callout: "Revoked 2 minutes ago. It can be restored until 14:12." **0.9.** When someone else revoked it, the callout names them, "Revoked 2 minutes ago by Sam Lee.", and "Restore link" is there only for a person with `shares.update.all`.
+- A restored link has the limits it had. Someone who entered its password before enters it again.
+- After ten minutes the server answers `409` `share_revoked`, and the line reads: "This link was revoked more than 10 minutes ago and cannot be restored. Create a new link." "Restore link" is then gone.
+- Several at once ask first, because twelve links are not one slip: `Revoke 12 links?` gives how many of them are active and their downloads in total. Its button reads "Revoke 12 links", the result has a line per link, and the toast's Undo restores all of them. **0.9.** It also says how many are the person's own and whose the others are, as "Someone else's link" describes.
+- A download that is already running is not cut off, and the dialog for several says so.
+
+**The instance closes share links.** Share links follow signed links: they are open while `public_sharing.signed_links` is true. While it is false, the Links tab carries one `caution` callout under the tabs: "Share links are closed. The operator of this instance does not allow share links at the moment. Visitors read that the file is not available." "Create link" is disabled, with that reason as its description, and so is "Create a share link" in a quick share. Everything else follows section 15.21: the value is never older than a minute, nothing is disabled on a guess, and the operator is given no motive.
+
+**Share links are off.** **0.9.** An organization or a project can turn share links off for itself: "New links open for" is "Members only" and members have no choice ([section 15.37](#1537-sharing-policy-and-settings)). This is not the instance's closing, and it reads differently.
+
+| | The instance closes share links | The organization or the project turns them off |
+| --- | --- | --- |
+| Links that exist | Stop opening until the instance allows them again | Keep working. The rule counts for new links |
+| Callout under the tabs | `caution`: "Share links are closed. The operator of this instance…" | Neutral, with `info-circle`: "Share links are turned off in web-assets. Uploads stay private, and the links that exist keep working. Set by acme." |
+| "Create link", and "Create a share link" in a quick share | Disabled, with the reason | Disabled, with "Share links are turned off in web-assets." The uploads of a quick share work and stay private |
+| Who can change it | The operator. No name and no motive is given | The level the callout names. Its name is a link to the settings for a person who may open them |
+
+**Who may do what.** **0.9.** This table replaces the row "Permission denied" of version 0.8. An action a role can never take is absent. An action that a rule or a state blocks is disabled, with the reason beside it.
+
+| Missing | What the person meets |
+| --- | --- |
+| Every `shares.*` | No Sharing in the sidebar, and no "Create share link" anywhere. A direct address shows the permission-denied state of section 13: it names `shares.read.own` and who can grant it |
+| `shares.create` | No "Create link" button, no "Create share link" on an object, no command in the palette, and no Settings tab unless the person manages the settings. A paste or a drop on the page does nothing. The list and the person's own links stay |
+| `object:write`, while `shares.create` is held | "Create link" offers "From an object in a bucket" alone. The three ways to upload are absent, and so is the form of Upload tools, with one line that names `object:write` |
+| `shares.read.all` | The person's own links, under "Your links". The page of someone else's link answers `404`, and the page shows the neutral not-found text of section 13 and names no permission: the server does not say whether the link exists |
+| `shares.read.own` and `shares.read.all`, while `shares.create` is held | "Create link" and the result with its address work. The list is replaced by one line: "You can create links. Reading them afterwards needs `shares.read.own`." with who can grant it |
+| `shares.update.own` | No Edit and no "Edit" of the link preview on the person's own links. Revoking asks first, because Undo needs this permission |
+| `shares.revoke.own` | No Revoke on the person's own links, and no checkboxes |
+| `shares.update.all`, `shares.revoke.all` | The rows of other people have no Edit, or no Revoke and no checkbox. Their page says "You can read it and not change it." |
+| `shares.settings.manage` | The Settings tab is read only for a person with `shares.create`, and absent for everyone else ([section 15.37](#1537-sharing-policy-and-settings)) |
+| `object:read` for the object | "Create share link" is absent on that object. In the dialog opened from Sharing, the object cannot be found |
+| A permission that was taken away while the page was open | The server's `403` `permission_denied`, in place: in the dialog or on the row, with the permission it names and who can grant it. The list reads again |
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the tabs, the toolbar and eight rows |
+| Empty, first use | A 56 px coral tile with `link-2`. "No share links yet". "A share link opens one object for anyone who has it, until it expires or you revoke it." Primary "Create link", and one line that points to Upload tools. **0.9.** For a person who sees only their own, the title is "You have no share links yet" |
+| Empty, no results | **0.9.** "No link matches these filters." and "Clear filters" |
+| Error, offline, suspended | Section 13 |
+| Permission denied | **0.9.** The table "Who may do what" above |
+| Pending | A revoked row shows "Revoked" with a spinner until the server confirms, and goes back with its error when it refuses |
+
+### 15.26 Quick share
+
+**Question:** How do I turn what I have in front of me into a link, now? **Template:** a dialog, in the Sharing area. Phase 2.
+
+Three ways in, one dialog. Each sends to one bucket and gets a link back, through the request that ShareX uses too. Nothing is uploaded before the person has seen what it is and pressed the button: a clipboard can hold something its owner forgot.
+
+| Way in | Starts with |
+| --- | --- |
+| **Paste.** `Ctrl V` or `⌘ V` anywhere on the Sharing page outside a text field | The dialog, holding what was pasted |
+| **Drop.** Files dragged onto the Sharing page | The whole work area shows `accent-subtle`, a dashed `accent-border` and the label "Drop to share from shares". Then the dialog, holding the files |
+| **Menu.** "Upload files", "Paste from the clipboard" and "Write a text snippet" under "Create link" | The file chooser, the waiting state below, or the snippet dialog |
+
+"Paste from the clipboard" in the menu opens the dialog in a waiting state: one line, "Press Ctrl V to paste a picture, a file or text.", and on a coarse pointer a text field labelled "Paste here". **0.12.** On a coarse pointer the line reads "Paste a picture, a file or text into the field.", because a phone has no key chord. The dialog reads a paste and never asks the browser for the clipboard by itself.
+
+```text
+Share from the clipboard
+
+┌────────┐  Pasted picture
+│ thumb  │  PNG image · 1.2 MiB
+└────────┘
+Goes to      shares / screenshots / YYYY-MM · Private           Change
+File name    (•) Random    ( ) Keep the name
+Expires      [ In 30 days               ▾ ]
+             Stops working on 26 Jan 2027, 14:02 UTC. The object stays in shares.
+Password (optional)
+[                                  Show ]
+☑ Create a share link
+
+                                   Cancel   [ Upload and create link ]
+```
+
+**0.9.** The dialog reads the project's sharing settings when it opens ([section 15.37](#1537-sharing-policy-and-settings)). Each control starts at the value that applies, and a rule that leaves no choice replaces its control with the locked line of that section:
+
+```text
+File name    🔒 Random
+             Set by acme.
+```
+
+- A dialog of `--pc-layout-dialog-md`, titled "Share from the clipboard" or "Share 3 files".
+- **What it holds.** One file: a thumbnail of 96 px drawn from the file in the browser for a picture, otherwise a 56 px tile, with the name, kind and size. Several files: a table of name, kind and size, with a remove button per row and the total under it.
+- **Goes to.** **0.9.** The bucket of "Quick shares go to", with its visibility, and after it the folder the settings name, with the letters of "Folder by date" in `code` where one is set. The dialog does not work out today's folder: the server names it, in UTC, and the result shows the key. "Change" opens a select of the buckets the person may upload to, for this upload only. Nothing is remembered in the browser any more: the bucket is the project's setting, and the popover of "Change" says where it is set. While members have no choice of names and folders, the folder is part of the fixed line and only the bucket can change.
+- **File name.** **0.9.** The radio starts at the project's "File names". "Random": the server stores the file under twelve random characters and its extension, so the name it had is shown to nobody. "Keep the name" shows the name in a field, editable for one file. Nothing is ever replaced: a kept name that exists is refused, and the row says so. While members have no choice, the radio is the locked line.
+- **Expires** and **Password** follow the create dialog of [section 15.25](#1525-sharing), with its limit, its required password and its two lines under Expires. A download limit and the link's preview are set on its page afterwards.
+- **"Create a share link"** **0.9.** is ticked unless "New links open for" is "Members only". Unticked, the upload is private: the button reads "Upload", Expires and Password are hidden, and the result says where the object is. Where the settings are "Members only" and the person may choose, the box is unticked and can be ticked. Where share links are off it is unticked and disabled, with the reason of section 15.25.
+- **What is sent.** **0.9.** The upload carries what the dialog shows, also where that is the project's own value. When the settings changed in between, the server refuses and the dialog says what changed. A file is never stored under a rule the person did not see.
+- **Pasted text** becomes a snippet and opens the snippet dialog, filled in. A pasted address is text like any other: Parcel never fetches an address someone pastes.
+- **A project with no bucket chosen yet** gets the select first, with the line "Choose where quick shares go." **0.9.** A person with `shares.settings.manage` also gets the link "Set a bucket for everyone", to the Settings tab.
+
+**Upload.** The files run in the transfers dock like every upload, with the same progress and retry. The dialog shows the rows of its own batch. "Continue in the background" closes the dialog and leaves the rows in the dock. The link of a file exists when its upload finishes, also after the dialog was closed. A file too large for one request uploads in parts, as in the bucket browser, and gets its link when it is complete. Leaving the page asks first, as for any transfer.
+
+```text
+Link created
+
+https://files.acme.dev/s/Xk3pQ9aT2mLd                            [ Copy link ]
+Stops working on 26 Jan 2027, 14:02 UTC · no password
+
+Open link details                                                        Done
+```
+
+- The result replaces the form, and focus moves to "Copy link", so `Enter` copies. The dialog does not write to the clipboard by itself. **0.11.** "Copy link" is the primary button and "Done" is a default button, as in section 15.25.
+- Several files: a table of name and address with a copy button per row, and "Copy all links", which copies one address per line. **0.12.** When every file got its link, "Copy all links" is the primary button and "Done" a default button, as for one link.
+- **0.12.** The title of a finished batch says how it ended. Every file got its link: "Link created", or "Links created" for several. Some did and some failed: the count, "2 of 3 shared". None did: "Not shared yet".
+- A row that finished in the dock after the dialog was closed carries a quiet "Copy link" button, and the Links tab offers its "1 new" control.
+- A private upload ends with "Uploaded to shares" and the link "Open in bucket".
+
+**Text snippet**
+
+```text
+Write a text snippet
+
+Text
+┌──────────────────────────────────────────────────────────────────────┐
+│                                                                      │
+│                                                                      │
+└──────────────────────────────────────────────────────────────────────┘
+1.4 KiB
+Name (optional)  [                              ]     Goes to  shares · Private   Change
+Expires   [ In 30 days               ▾ ]              Password (optional) [            Show ]
+☑ Create a share link
+
+                                   Cancel   [ Save and create link ]
+```
+
+- A dialog of `--pc-layout-dialog-lg`. The text field is in `code`, 16 lines high, and scrolls beyond that. Focus starts in it.
+- `Tab` moves focus out of the field, as everywhere. The field is not a code editor: no line numbers, no colours, no completion.
+- A snippet is an ordinary object, stored as text. Without a name the server gives it a random one. A name decides nothing about how it is shown: a visitor always gets it as text ([section 15.11](#1511-public-share-page)).
+- The line under the field gives the size. Above the instance's limit for one upload it takes the `danger` tone, with "Too long by 2.1 KiB.", and the button is disabled.
+- Closing a dialog that holds text asks first: "Discard this snippet?"
+
+| State | Design |
+| --- | --- |
+| Nothing usable was pasted | "The clipboard holds nothing Parcel can share. Paste a picture, a file or text." The dialog stays in its waiting state |
+| The browser gave no file for the paste | The same sentence, and "Use Upload files." as a link that opens the file chooser |
+| A file of a refused type, or too large for the instance | Its row says so before the upload, in the words of [section 15.21](#1521-moderation-states-in-the-workspace), and is left out. The others go ahead |
+| `412` `object_exists` | The row reads "An object with this name exists. Nothing was replaced." with "Use a random name", which sends it again |
+| Bucket over its quota | A `danger` callout with the figures. The button is disabled with that reason |
+| Share links closed by the instance | "Create a share link" is unticked and disabled, with the reason of section 15.25. The upload itself works |
+| Share links turned off by the organization or the project | **0.9.** The same, with the other reason of section 15.25 |
+| `422` `share_policy_violation` | **0.9.** Nothing was stored. The row says so with the sentence for the field the server names ([section 15.25](#1525-sharing)), the dialog reads the settings again, and the other rows wait until the person presses the button once more |
+| An upload fails | Its row says why and keeps its retry, as in the dock. Finished rows keep their links |
+| The link fails after an upload in parts | The row reads "Uploaded. The link was not created." with the server's reason and "Create link", which opens the create dialog for that object |
+| No permission to upload here | **0.9.** The dialog names the permission the server names, `shares.create` or `object:write`, and who can grant it |
+| Offline | The button is disabled with "Connection lost." What was pasted or typed is kept |
+
+- **Keyboard.** Every way in has a path without a drag and without a paste: the file chooser and the snippet dialog. `Esc` closes a dialog that holds nothing.
+- **Announcements.** "Pasted 1 picture", then the progress at the start, at each quarter and at the end, then "Link created".
+- **Phone.** A sheet from the bottom edge. Drop is absent, and the menu is the way in.
+
+### 15.27 Upload tools
+
+**Question:** How do I make my screenshot tool send captures here and hand me a link? **Template:** Form, then a List. **Route:** `/:org/:project/sharing/tools`. Phase 2.
+
+A desktop tool uploads with an **upload key**: an API key that is limited to one bucket and carries `shares.create` alone (**0.9**; it was `share:upload`). It can add new files there and gets their links. It cannot list, read, replace or delete anything, and it cannot read, change or revoke a link. Each device gets its own, so one can be revoked without touching the others.
+
+```text
+acme / web-assets / Sharing
+Links     Upload tools     Settings
+
+Set up a device
+Tool           [ ShareX | Flameshot | cURL ]
+Key name       [ ShareX on desk-pc                         ]
+Bucket         [ shares                                 ▾ ]
+Links expire   [ Follow the project: 30 days now        ▾ ]     Kept with the key. It can be changed later.
+File names     [ Follow the project: Random now         ▾ ]
+Folder         [ Follow the project: screenshots / YYYY-MM ▾ ]
+After upload   [ Follow the project: a share link now   ▾ ]     Download limit (optional)  [        ]
+Key expires    [ In 1 year                              ▾ ]
+This key can add files to shares and gets a link for each. It cannot list, read, replace or delete anything.
+"Follow the project" means the sharing settings of web-assets as they are at each upload.
+
+                                                                     [ Create key and set-up file ]
+
+Upload keys of this project
+Name                 Key          Bucket    Created by       Links expire          Last used    Expires      Status       ⋯
+▣ ShareX on desk-pc  pcl_8fk2…    shares    ◔ Mira Okafor    30 days · project     3 min ago    in 364 d     ✓ Active     ⋯
+▣ Flameshot laptop   pcl_x02m…    shares    ◔ Jon Abel       7 days · this key     Never        in 12 d      ⚠ Expiring   ⋯
+```
+
+**The form**
+
+| Field | Rules |
+| --- | --- |
+| Tool | A segmented control of three names: ShareX, Flameshot and cURL. **0.11.** The segments carry no icon, since two segments of three with one would look uneven. The `monitor` icon stays on the tile of a key in the table below. The marks of ShareX and Flameshot are trademarks ([section 9.6](#96-ecosystem-marks)) and are not used |
+| Key name | Required. Filled in with the tool's name. It is the name in every list of keys and in the audit log |
+| Bucket | A select of the project's buckets. **0.9.** The bucket of "Quick shares go to" is chosen, where the project has one |
+| Links expire | **0.9.** A select. "Follow the project: 30 days now" is chosen and stores nothing with the key, so the project's "Links expire after" counts at each upload. The other choices are the periods of the create dialog of [section 15.25](#1525-sharing), up to what the person may choose, and "Never" where no limit applies. A choice is kept with the key as `share_expires_in_seconds` and is not written into the set-up file. The line under the field names the limit, as in the create dialog |
+| File names | **0.9.** A select: "Follow the project: Random now", "Random", "Keep the name". With a kept name an upload whose name exists is refused, and the tool shows the server's message |
+| Folder | **0.9.** A select: "Follow the project", with the project's folder and the letters of its "Folder by date", "The top of the bucket", and "Another folder", which shows a field in `code` and a second select for "Folder by date" |
+| After upload | **0.9.** A select: "Follow the project: a share link now", "A share link" (`public`), "A share link with a password" (`password`), "A private file" (`members`). With a private file the tool gets back the object's address in the web app, which asks for a sign-in, and "Links expire" and "Download limit" are hidden |
+| A link that needs a password | **0.9.** No field. A set-up file never holds a link's password, and neither does the script or the command. Where a link needs one (required by the settings, or "After upload" is "A share link with a password"), one line in the `caution` tone with `warning` stands under "After upload": "Links from this device need a password. You add it on the device, and the next step says where." The reveal sheet then has that step: for ShareX, the header `X-Share-Password` in its uploader. For Flameshot and cURL the script and the command read it from `$PARCEL_SHARE_PASSWORD`. Every link from the device opens with that one password. An upload without it is refused, and the tool shows the server's message |
+| Download limit | As in the create dialog of section 15.25 |
+| Key expires | Must be chosen, as for every key: 30 days, 90 days, 1 year or "No expiry", which is a labelled choice. It is the end of the key. "Links expire" is the end of each link. The two fields never share a row or a label |
+| The sentence under the fields | Reads back what the key can do. It always ends with what it cannot do |
+
+- **0.9. Three places hold what a device does**, and the form says which. In place of the 0.8 line that every choice travels in the set-up file, two `caption` lines stand under the form: the sentence about "Follow the project" in the sketch, and "Any other choice is written into the set-up file and stays with the device until it is set up again."
+
+| Choice | Kept | Changed by |
+| --- | --- | --- |
+| "Follow the project" | Nowhere. The server applies the project's settings at each upload | The Settings tab, for every device at once |
+| Links expire | With the key, on the server | "Change link expiry" in the table |
+| File names, Folder, After upload and Download limit, when they are not "Follow the project" | In the set-up file on the device | Setting the device up again, and revoking the old key |
+| The password of the links | On the device only, added by the person | On the device |
+
+- **0.9. While members have no choice** ([section 15.37](#1537-sharing-policy-and-settings)), "File names" and "Folder" are the locked line, "Set by acme.", and nothing about them is written into the file. "After upload" offers nothing more open than the settings allow.
+- **0.9. A set-up outlives the rules it was made under.** When the settings later forbid what a file asks for, the server refuses each upload with `422` `share_policy_violation`, and the tool shows its sentence. A lifetime kept with a key is not refused: the server gives such a link the longest lifetime the settings allow. The review of a change to the settings says both before it is saved.
+- **0.9.** The person needs `api_key:create` and `shares.create`, and a role that may write objects: an upload is refused without `object:write`.
+
+**Reveal once.** "Create key and set-up file" opens the sheet of [section 15.13](#1513-api-credentials):
+
+```text
+Save this now. It cannot be shown again.
+
+[ Download parcel-web-assets.sxcu ]      This file contains the key. Keep it like a password.
+
+Then
+1. Open the file. ShareX offers to add "Parcel · web-assets" as an uploader.
+2. Take a screenshot. The link is in your clipboard.
+
+☐ I have stored the file.                                         [ Done ]
+```
+
+- The sheet cannot be closed by the scrim or `Esc`. "Done" is enabled after the box is ticked. Nothing on it moves.
+
+| Tool | What the sheet holds |
+| --- | --- |
+| ShareX | The uploader file, as the server returns it with the key inside. One download button, and no separate key |
+| Flameshot | A shell script that passes a capture on to the upload request, built in the browser from the new key. One download button, and the key as a second row for those who want to write their own script |
+| cURL | The key, shown once, and the command in a code block with the placeholder `$PARCEL_UPLOAD_KEY`, never the key ([section 11.13](#1113-code-and-commands)) |
+
+- **A file that holds the key says so**, beside its button, in the `caution` tone with the `warning` icon.
+- **The steps under "Then"** are written for the tool's current release and tried against it before the page ships. The brief fixes their place and their number, at most three, and not their words. A step that was not tried is not shown.
+- The file's name carries the project's slug and never the key.
+
+**The table** lists the keys of this project that are limited to a bucket and carry `shares.create` (**0.9**). They are ordinary API keys and also stand in Organization, API credentials, with the bucket under "Limited to".
+
+- Columns: name with a 20 px tile and `monitor`, the prefix in `code-small`, bucket, created by, links expire, last used, expires, status. The words and the caution rules are those of section 15.13.
+- **0.9. Links expire.** The lifetime of the links this key creates, and after it in `text-tertiary` where it comes from: "7 days · this key" for a key with its own, "30 days · project" or "30 days · acme" for a key that follows. A key whose own lifetime is longer than the settings now allow keeps its period in the cell, with the `warning` icon and the tooltip "This key asks for 1 year. web-assets allows 90 days, and the limit wins." A link's own expiry stays in the Links tab, and this column never says when a link ends.
+- "Last used" is the only sign that a device works. A new key reads "Never" until its first upload arrives. The page claims no connection it cannot see.
+- **Row menu.** **0.9.** "Change link expiry" first, for the key's creator and for a person with `shares.settings.manage`. Then Rotate, which follows section 15.13 and shows the new key once, with the line "Put it into the tool's set-up, or set the device up again." Then Revoke, in `danger-text`, with the confirmation of that section.
+- Opening a row leads to the key's page of section 15.13, with its events.
+
+**0.9. Change link expiry** is the dialog of [section 15.13](#1513-api-credentials), the same from this table, from the list of credentials and from the key's page:
+
+```text
+Link expiry of "ShareX on desk-pc"
+
+Links from this key expire after
+[ 7 days                                   ▾ ]
+web-assets allows at most 90 days.
+Counts for links this key creates from now on. Links that exist keep their expiry. No object is deleted.
+
+                                              Cancel   [ Save ]
+```
+
+| State | Design |
+| --- | --- |
+| No bucket in the project | In place of the form: "Upload tools need a bucket to send to." and "Create bucket" |
+| No permission to create keys | The form is absent. One line names the permission and who can grant it. The table stays for those who can read keys |
+| No upload keys | The form, and under it one line: "No device is set up yet." No tile and no second button |
+| Share links closed by the instance | The `caution` callout of [section 15.25](#1525-sharing) under the tabs, and under "After upload": "While share links are closed, an upload that asks for a link is refused and stores nothing." |
+| Share links turned off by the organization or the project | **0.9.** The neutral callout of section 15.25 under the tabs. "After upload" is the locked line "A private file", with "Set by acme." |
+| `422` `share_policy_violation` on "Create key and set-up file" | **0.9.** No key was made. The sentence for the field the server names stands under that field ([section 15.25](#1525-sharing)), and the form reads the settings again |
+| A key's bucket was deleted | The row's status is "No bucket", `danger`, and its menu offers only Revoke |
+| No answer after "Create key and set-up file" | For all three tools: "Parcel got no answer. A key may have been created. Revoke it in the table, then make a new one." The request carries an `Idempotency-Key`, but a repeat answers `409` `idempotency_secret_not_replayable` and never shows the key again (question 29) |
+| Loading, error, offline, suspended | Section 13 |
+
+- **Phone.** The form is one column. The table keeps name and status, and the rest is in the row's expansion.
+
+### 15.28 S3 access
+
+**Question:** How do I point an S3 tool at this bucket? **Template:** none of its own. A dialog on a bucket, and a kind of credential in [section 15.13](#1513-api-credentials). Phase 2.
+
+Parcel answers S3 clients on an endpoint of its own ([S3 compatibility](../storage/s3-compatibility.md#parcel-as-a-server)). An S3 access key is a credential of its own kind, with its own list. It signs requests to the S3 endpoint, and Parcel's API does not accept it. It has two halves: an access key ID, which is an identifier and stays readable, and a secret access key, which is shown once.
+
+Since version 0.10 this section follows the server's answer to question 31. The answer is on the branch `feat/s3-endpoint-attached-buckets` and reaches `packages/contracts/openapi.yaml` when the branch is merged.
+
+**What version 0.10 changes**
+
+| Version 0.8 | Version 0.10 |
+| --- | --- |
+| Region `parcel` | The server's `region`, today `us-east-1` |
+| The entry is absent where the server does not say whether the endpoint is on | `s3` of `GET /auth/config` says it: an object, or `null` while the endpoint is off. The entry is always there |
+| An S3 key has the scopes of an API key and its limit to one project | Its own request and its own four scopes, limited to a project or to a bucket |
+| S3 keys are rows of the API key list | Two lists, shown as one table with the column "Kind" |
+| Rotate gives a new secret or a new pair | There is no Rotate. The key's page says what to do |
+| Tabs for AWS CLI, rclone and mc | Five tabs: AWS CLI, rclone, restic, mc and s3cmd |
+| State "Not configured" | State "Endpoint off", read from `s3` |
+
+**Requests**
+
+| What | Request | Needs |
+| --- | --- | --- |
+| Endpoint, region, addressing | `GET /auth/config`, field `s3` | Nothing. `null` while the endpoint is off |
+| The keys | `listS3Keys`, `GET /orgs/{org}/s3-keys`, newest first, with a cursor | `api_key:read` |
+| Create | `createS3Key`, `POST /orgs/{org}/s3-keys`, with an `Idempotency-Key` | `api_key:create`, in a signed-in session |
+| Revoke | `revokeS3Key`, `DELETE /orgs/{org}/s3-keys/{s3_key_id}` | The creator. Someone else's key needs `api_key:revoke` |
+
+**Connection details.** "Connect with S3" is in the bucket's menu and in the row menu of the bucket list. It opens a dialog of `--pc-layout-dialog-md`:
+
+```text
+Connect to "release-artifacts" with S3
+
+Endpoint     https://s3.storage.acme.dev            ⧉
+Region       us-east-1                              ⧉
+Bucket       release-artifacts                      ⧉
+Addressing   Path style
+
+[ AWS CLI | rclone | restic | mc | s3cmd ]
+  …the tool's configuration for this bucket…                    ⧉
+
+You need an S3 access key.                    [ Create S3 access key ]
+```
+
+- Endpoint, Region and Addressing are `s3.endpoint`, `s3.region` and `s3.addressing`. Bucket is the bucket's name. Each is a read-only field on `bg-sunken` with a copy button. The interface builds no endpoint and guesses no region.
+- Addressing reads "Path style" for `path`, the only value. It is text with no choice and no copy button. Under it, in `caption`: "Virtual-hosted style also works where the operator has set up a wildcard name. Parcel cannot see whether that is so."
+- The tabs are the command-line clients that [S3 compatibility](../storage/s3-compatibility.md#tested-clients) lists as tested, and only those. Each block is complete for this bucket, in path style, with the placeholders `$PARCEL_S3_ACCESS_KEY_ID` and `$PARCEL_S3_SECRET_ACCESS_KEY` in place of the secrets, and is tried against the client before it ships. The two SDKs of that list get no tab: their set-up is code, and the four values above are all it needs.
+- On an attached bucket ([section 15.29](#1529-attached-buckets)) one line stands above the tabs: "This bucket is attached. S3 tools can read it and cannot write to it."
+- "Create S3 access key" leads to the create page with the kind chosen and "Limited to" set to this bucket. A member without `api_key:create` reads who can in its place.
+- **Endpoint off.** While `s3` is `null` the entry stays, and the dialog holds one neutral line in place of the values, the tabs and the button: "The S3 endpoint is not turned on for this instance. Its operator sets it in the server's configuration."
+
+**The key.** The create page of section 15.13 gains a first field, **Kind**, as a radio group with one line under each:
+
+| Kind | Line under it |
+| --- | --- |
+| API key | "For Parcel's API, the CLI and upload tools." |
+| S3 access key | "For S3 tools such as the AWS CLI, rclone and restic. Parcel's API does not accept it." |
+
+While `s3` is `null` the second is disabled with the reason "The S3 endpoint is not turned on for this instance." A create that still meets `409` `s3_endpoint_disabled` shows that sentence in the form's alert.
+
+With "S3 access key" chosen the page holds these fields, and no other:
+
+| Field | Sent as | Design |
+| --- | --- | --- |
+| Name | `name` | As for an API key |
+| What it may do | `scopes` | A checklist of the four S3 scopes, in the server's order: `bucket:read` "List buckets", `object:read` "List and read objects", `object:write` "Upload, replace and copy objects", `object:delete` "Delete objects". At least one |
+| Limited to | `project_id` or `bucket_id` | "The whole organization", one project or one bucket |
+| Expires | `expires_at` | As for an API key: it must be chosen. "No expiry" is sent as `null` |
+
+- The summary at the foot is built from the checklist and the limit: "S3 tools can list, read, upload and delete objects in release-artifacts." Under it, always: "The key never does more than you may do yourself. When your role changes, the key's rights change with it."
+- "Links from this key expire after", the `shares.*` scopes and everything else that belongs to an API key alone are absent.
+- The reveal sheet is drawn from the answer `CreatedS3Key`: the key, the secret and `s3`.
+
+```text
+Copy the secret now. It cannot be shown again.
+
+Access key ID       PCLAK7Q2M4X6T3B5ZD7F                         ⧉
+Secret access key   ••••••••••••••••••••••••••••••••    Show    ⧉
+Endpoint            https://s3.storage.acme.dev                  ⧉
+Region              us-east-1                                    ⧉
+
+[ Download credentials ]
+
+☐ I have stored the secret.                                      [ Done ]
+```
+
+- A repeated create never returns the secret, as for an API key: it answers `409` `idempotency_secret_not_replayable`, and the row "No answer" of [section 15.27](#1527-upload-tools) applies.
+
+**In the credentials table**
+
+- **Two lists, one table.** The page reads `listApiKeys` and `listS3Keys` and shows them in one table, newest first, with the column "Kind" and its filter: API key or S3 access key. Each list is paged on its own. A row is shown only when both lists are loaded as far back as its creation time, so the order never changes when more rows load. With a kind chosen in the filter, only that list is read.
+- A row of an S3 key: the kind "S3 access key", the access key ID whole in `code` with a copy button in the column that holds an API key's prefix, "Limited to" with the project or the bucket, and Last used, Expires and Status as for an API key.
+- **No Rotate.** The row menu and the key's page have no "Rotate" for an S3 key. It is absent and not disabled, because no request stands behind it. In its place the key's page has one line: "An S3 access key cannot be rotated. Create a new key, then revoke this one." with "Create S3 access key", which opens the create page with this key's scopes and limit filled in.
+- "Change link expiry" is absent for an S3 key.
+- **Revoke.** The confirmation reads: "Requests and presigned URLs signed with this key stop working at once. This cannot be undone." A person revokes their own keys. Someone else's key needs `api_key:revoke`, and without it "Revoke" is absent.
+- The caution rules for unused and expiring keys are those of section 15.13.
+- **Activity.** `s3_key.create` reads "Created S3 access key" and `s3_key.revoke` "Revoked S3 access key". An upload or a deletion through the S3 endpoint names the key as its actor, drawn as an API key is in [section 15.16](#1516-activity).
+
+| State | Design |
+| --- | --- |
+| Loading | The dialog opens with skeletons for endpoint, region and addressing. The bucket's name is already there |
+| Empty | The filter "S3 access key" with no key: "No S3 access keys." and "Create S3 access key" for a person who may create one |
+| Error | "The connection details could not be read.", the request id and "Try again". The tabs are absent, because a block is never drawn around a missing value |
+| Endpoint off | The line above in the dialog, and the disabled kind on the create page |
+| Permission denied | A member without `bucket:read` never reaches the bucket. A member without `api_key:create` still reads the details. Without `api_key:read` the credentials page is the denied state of section 15.13 |
+| Offline | The loaded values stay and are marked stale. "Create S3 access key" is disabled with the reason |
+
+### 15.29 Attached buckets
+
+**Question:** Can Parcel show the bucket we already have, and what does it do to it? **Template:** Form, to attach. Afterwards the bucket browser of [section 15.5](#155-bucket-browser). **Route:** `/:org/:project/storage/-/attach`. Phase 2.
+
+An attached bucket is an S3 bucket that exists somewhere else. Parcel keeps a list of its objects and reads them when someone asks. It copies nothing and never writes there: an attached bucket has no mode for writing ([ADR 0002](../adr/0002-storage-abstraction.md#attaching-existing-buckets-without-migration), [S3 compatibility](../storage/s3-compatibility.md#attached-buckets)). The rule of this area is to say exactly what Parcel does with that bucket: it lists and reads, and detaching changes nothing in it.
+
+Since version 0.10 this section follows the server's answer to question 32, on the same branch as section 15.28.
+
+**What version 0.10 changes**
+
+| Version 0.8 | Version 0.10 |
+| --- | --- |
+| "Read only" and "Read and write", "Change mode", and a test that writes | An attached bucket is always read only. No mode, no tag for one, no write test |
+| Five checks | Three: `reach_endpoint`, `list_bucket` and `read_object` |
+| "Addressing" as two radio buttons | One checkbox, "Path style", checked |
+| SHA-256 "Not calculated" until the first read | An attached object never has a SHA-256 |
+| The access key ID among the connection facts | Only its last characters, from `access_key_hint` |
+| "Test connection" on a saved bucket | Absent. "Refresh index" tries the connection, and a failure names its reason |
+| Index states by guess | `sync_state` and `last_error` |
+| The detach dialog counts share links | It counts what `dependents` holds: today the S3 access keys |
+| State "Not configured" | Absent. Attaching is always offered. The operator can only narrow which endpoints are allowed |
+| Signed URLs, share links and public visibility "as far as the server offers each" | The table "What applies to an attached object" |
+
+**Requests**
+
+| What | Request | Needs |
+| --- | --- | --- |
+| Test | `testAttachment`, `POST …/attached-buckets/test` | `bucket:create` |
+| Attach | `attachBucket`, `POST …/attached-buckets`, with an `Idempotency-Key` | `bucket:create` |
+| New credentials | `reconnectAttachedBucket`, `PATCH …/buckets/{bucket}/attachment` | `bucket:update` |
+| Refresh index | `syncAttachedBucket`, `POST …/buckets/{bucket}/attachment/sync` | `bucket:update` |
+| What a detach ends | `getBucketDependents`, `GET …/buckets/{bucket}/dependents` | `bucket:delete` |
+| Detach | `deleteBucket`, `DELETE …/buckets/{bucket}` | `bucket:delete` |
+
+The first four reach the other storage. An organization may send ten of them a minute, together.
+
+**Ways in.** "Create bucket" in Object storage becomes a menu button with two items: "Create bucket" and "Attach a bucket". The command palette offers "Attach a bucket".
+
+```text
+acme / web-assets / Object storage / Attach a bucket
+
+Attach a bucket
+Parcel lists and reads an S3 bucket you already have. It never writes to it and copies nothing.
+
+Where it is
+Endpoint       [ https://s3.eu-central-1.example.com         ]
+Region         [ eu-central-1        ]     ☑ Path style
+Bucket         [ legacy-media        ]     Prefix (optional)  [ public/            ]
+
+Credentials
+Access key ID      [                              ]
+Secret access key  [                         Show ]
+They need to list the bucket and read its objects. Give them nothing else.
+Parcel stores them encrypted and never shows them again.
+
+Name in Parcel
+[ legacy-media          ]
+
+Connection test                                                  [ Test connection ]
+  ✓ Reach the endpoint         Passed
+  ✓ List the bucket            Passed
+  ✓ Read one object            Passed
+
+                                                      Cancel   [ Attach bucket ]
+```
+
+**The form**
+
+| Field | Sent as | Rules |
+| --- | --- | --- |
+| Endpoint | `endpoint` | In `code`. An address without a path, such as `https://s3.example.com`, at most 300 characters. Help: "`https` on a public address, unless the operator of storage.acme.dev has listed this endpoint." |
+| Region | `region` | In `code`. Starts at `us-east-1`, the server's start value |
+| Path style | `path_style` | A checkbox, checked. Help: "Clear it when the storage expects the bucket's name in the host name." |
+| Bucket | `bucket` | In `code`, 3 to 255 characters |
+| Prefix | `prefix` | In `code`, optional. Help: "Parcel sees only objects under this prefix, and shows their keys without it." |
+| Access key ID, Secret access key | `access_key_id`, `secret_access_key` | The secret has show and hide while it is typed and is never returned afterwards. The help names the two rights: `s3:ListBucket` on the bucket and `s3:GetObject` on its objects |
+| Name in Parcel | `name` | The bucket's name in this organization, by Parcel's naming rules. Filled in from Bucket until the person changes it. The test does not look at it |
+
+The form has no field for what Parcel may do, and none for visibility. An attached bucket is read only and starts private.
+
+**Connection test**
+
+- "Test connection" sends the form to `testAttachment`, which stores nothing. Parcel lists one object and starts to read it. It never writes.
+- The rows are the server's `checks`, in its order. Before the first test each reads "Not run".
+
+| `name` | Row |
+| --- | --- |
+| `reach_endpoint` | Reach the endpoint |
+| `list_bucket` | List the bucket. A pass also says that the credentials were accepted, so they have no row of their own |
+| `read_object` | Read one object |
+
+| `result` | Word | Under the row |
+| --- | --- | --- |
+| `passed` | Passed | Nothing |
+| `failed` | Failed | The sentence for `reason` from the table below, then the server's `detail` in `text-secondary` when it has one |
+| `not_run` | Not run | The server's `detail` when it has one. A check is not run after a failed one, and `read_object` is not run while the bucket has no object that can be read |
+
+- Each row has a status icon and its word, never the icon alone.
+- `detail` is the server's own sentence and never text from the endpoint. The interface shows it as plain text.
+- **Reasons.** The same eight values stand in `checks[].reason` of a test and in `errors[0].detail` of a refused attach:
+
+| Reason | Sentence |
+| --- | --- |
+| `unreachable` | "Parcel could not reach this endpoint over HTTPS with a valid certificate." |
+| `private_address` | "This endpoint is on a private network. Only the operator of storage.acme.dev can allow that, in the server's configuration." |
+| `endpoint_refused` | "The operator of storage.acme.dev allows only the endpoints on its list, and this one is not on it." |
+| `unexpected_answer` | "Something answers at this address, but not as an S3 service does." |
+| `access_denied` | "These credentials cannot list the bucket." |
+| `bucket_not_found` | "The endpoint has no bucket with this name." |
+| `wrong_region` | "The bucket is in another region." |
+| `read_refused` | "These credentials can list the bucket but cannot read an object. They need `s3:GetObject`." |
+
+- A reason the interface does not know shows "Parcel could not attach this bucket." and the request id.
+- Changing a field under "Where it is" or "Credentials" sets every row back to "Not run".
+- **Attach.** "Attach bucket" needs no test first: the server runs the same checks before it stores anything. A refusal is `422` `attachment_refused`. The field is the one `errors[0].field` names, the sentence is the one for `errors[0].detail`, and the field is scrolled into view. The form keeps its values, and the secret stays in its field until the page is left.
+- `422` `validation_failed` marks its fields as any form does.
+- **No field allows a refused endpoint.** `private_address` and `endpoint_refused` are the operator's to change ([section 4.7](#47-who-decides-what)).
+- The test never shows the credentials, and no sentence of it holds them.
+
+**After attaching.** The person lands in the bucket, which lists while they watch.
+
+| Place | Design |
+| --- | --- |
+| Bucket list | The row carries the tag "Attached" with `cloud-connection` after its name, and the endpoint's host in `code-small` under it. The Size cell holds `used_bytes` and never a quota bar |
+| Breadcrumb | The tag follows the visibility badge |
+| Status line of the browser | The index state of the table below, and a quiet "Refresh index" button for a person with `bucket:update` |
+| Object details, facts | "SHA-256" reads "None. Parcel does not calculate one for attached objects." "Storage" reads "Attached · s3.eu-central-1.example.com". "Type" carries the note "From the file name". Metadata and cache control are absent: Parcel does not read them from the other storage |
+| Bucket page, Connection | A facts list: Endpoint, Region, Bucket, Prefix, Addressing ("Path style" or "Virtual-hosted style", from `path_style`), Access key ID ("Ends in 7Q2M", from `access_key_hint`), Sharing (from `shareable`, see below), Last index, Objects found, and "Left out" when `skipped_objects` is above 0. Actions: "Update credentials", "Refresh index" and "Detach bucket" |
+
+**Index states**, from `sync_state`, as a status label in the status line and in the bucket list:
+
+| `sync_state` | Label | Tone | Icon | Design |
+| --- | --- | --- | --- | --- |
+| `pending` | Waiting to index | none | `refresh-circle` | "Waiting for its turn." An organization indexes one bucket at a time |
+| `syncing` | Indexing | `info` | `refresh-circle` | "Indexing · 12,400 objects so far", from `found_objects`. The rows that are listed can be used. The bucket's object count and size change when the index is complete, and no total is shown before |
+| `ready` | none | none | | "Indexed 14:02" from `synced_at`, with the absolute time in the tooltip. No green tick: an index is a copy, and a copy can be out of date |
+| `failed` | Index failed | `caution` | `warning` | "Index failed at 14:02." from `last_attempt_at`, and the sentence for `last_error`. The objects found before stay listed, with "Indexed 13:47" when `synced_at` has a time. "Try again" is "Refresh index" |
+
+| `last_error` | Sentence | Action beside it |
+| --- | --- | --- |
+| `unreachable` | "Parcel could not reach s3.eu-central-1.example.com." | Try again |
+| `unexpected_answer` | "The endpoint answers, but not as an S3 service does." | Try again |
+| `access_denied` | "The storage refused Parcel's credentials." | Update credentials |
+| `credentials_unreadable` | "Parcel can no longer read the stored credentials. Enter them again." | Update credentials |
+| `bucket_not_found` | "The storage no longer has this bucket." | Detach bucket |
+| `wrong_region` | "The bucket is in another region than the one saved here. Detach it and attach it again with the right region." | Detach bucket |
+| `private_address` | "The endpoint is on a private network now. Only the operator of storage.acme.dev can allow that." | None |
+| `endpoint_refused` | "The operator of storage.acme.dev no longer allows this endpoint." | None |
+| `too_many_objects` | "The bucket has more objects than Parcel indexes in one bucket. Detach it and attach it again with a prefix." | Detach bucket |
+| `too_slow` | "Listing the bucket took too long. Try again, or attach it again with a prefix." | Try again |
+
+- The limits behind `too_many_objects` and `too_slow` are the server's. No sentence names a number, because the answer carries none.
+- **Refresh index** sends `syncAttachedBucket`. The button is disabled while the state is `pending` or `syncing`, with the reason "The index is being refreshed." Parcel also refreshes on its own. While the state is `pending` or `syncing` the bucket is read again every 10 seconds while the page is visible, and when the window regains focus.
+- **Left out.** With `skipped_objects` above 0 the bucket page says: "312 objects are left out. Their keys are not valid in Parcel, or the operator of storage.acme.dev does not allow their type or size." The server gives no list, so the interface shows none.
+- **Update credentials** is a dialog with the two credential fields and the line "Parcel tries them before it stores them." A refusal is `422` `attachment_refused` with a reason of the form's table, shown in the dialog. A success closes it with the toast "Credentials updated. The index is being refreshed." Endpoint, region, bucket and prefix cannot be changed: the dialog says "To change where the bucket is, detach it and attach it again."
+
+**What applies to an attached object**
+
+| Feature | Attached bucket | In the interface |
+| --- | --- | --- |
+| Browse, download, ranges, previews | Yes | As for any bucket |
+| The S3 endpoint | Reading | "Connect with S3" with the line of section 15.28 |
+| Scans, quarantine, reports | Yes | Sections 15.19 to 15.21, unchanged for the owner |
+| The operator's "Remove object" and "Place legal hold" | No: `409` `file_not_stored_here` | Both are absent on a case whose file is `attached`, and the case says: "This object is in attached storage. Parcel can quarantine it, but cannot delete it or keep its bytes." |
+| Signed URLs | Only while `shareable` is true | Otherwise disabled with the reason below |
+| Public visibility | Only while `shareable` is true | Otherwise disabled with the reason below |
+| Share links | Only while `shareable` is true (question 47, answered) | **0.13.** Otherwise "Create link" is disabled with the reason below. A link from before stays in the list as "Members only" ([section 15.25](#1525-sharing)) |
+| Upload, New folder, Replace, Edit metadata, Delete | Never: `409` `bucket_read_only` | In their places and disabled, each with the reason "Parcel never writes to an attached bucket." A drag over the list shows that sentence in place of the drop label |
+| Quota | Never | No quota bar and no quota field. Its size is not part of the organization's usage |
+| SHA-256, metadata, cache control | None | As in the table "After attaching" |
+
+- **Members only.** While `shareable` is false, the fact "Sharing" on the bucket page reads "Members only" and, under it: "The operator of storage.acme.dev has not listed this endpoint, so its objects cannot leave the organization." With `shareable` true it reads "Allowed, by the rules for every bucket." **0.13.** `shareable` needs two things: the operator trusts the endpoint (`trusted`), and the rule "Attached storage" allows sharing for this bucket ([section 15.37](#1537-sharing-policy-and-settings)). With `trusted` true and the rule at "Members only", the line under the fact reads: "Sharing files of attached storage is not allowed for this bucket." The fact also holds the bucket's own choice of that rule, which section 15.37 describes.
+- The disabled controls carry one reason: "Objects of this bucket cannot leave the organization. Only the operator of storage.acme.dev can allow that for its endpoint." A request that still meets `403` `attachment_not_trusted` shows the same sentence. **0.13.** Where the rule is the reason, and for `403` `attachment_sharing_off`, the sentence is: "Objects of this bucket cannot leave the organization. Sharing files of attached storage is not allowed for it." A person with `shares.settings.manage` gets the link "Change" after it, which leads to the fact "Sharing".
+- **Trust withdrawn.** A bucket whose `visibility` is public while `shareable` is false gets a `caution` callout: "This bucket is public, but its objects are not served. The operator of storage.acme.dev no longer trusts its endpoint." with "Make private".
+- With `shareable` true, signed URLs and public visibility follow the instance's public sharing as for every bucket ([section 15.21](#1521-moderation-states-in-the-workspace)).
+
+**Reading**
+
+- **Changed behind Parcel's back.** `503` `object_changed`: "This object changed in the storage. Parcel has read it again. Try once more." The row is read again and updates in place.
+- **The storage does not answer.** `502` `attachment_unavailable`: "The storage at s3.eu-central-1.example.com did not answer. The object is still listed." with "Try again". A preview shows it as its error state.
+- **Gone in the storage.** The row leaves with the next index. An open details page reads "This object is no longer in the storage."
+- **Parcel never deletes an attached bucket.** "Delete bucket" is absent from its menu. "Detach bucket" stands in its place.
+
+**Detach**
+
+```text
+Detach bucket "legacy-media"?
+
+Nothing in the bucket changes. No object is deleted, moved or rewritten,
+and the bucket keeps working for everything else that uses it.
+
+Parcel forgets its list of 48,212 objects, its settings and its credentials
+for s3.eu-central-1.example.com.
+
+What stops working in Parcel
+  2 S3 access keys limited to this bucket. They are deleted.
+  Its public links at files.acme.dev
+  Signed URLs to its objects. Parcel does not store them and cannot count them.
+
+You can attach it again later. Parcel then lists it from the start.
+Keys, links and settings from before do not come back.
+
+                                                Cancel   [ Detach bucket ]
+```
+
+- **The first sentence is the promise, and it comes before anything else.** Then what Parcel forgets. Then what stops working in Parcel, as a list that names only what exists. With nothing in it, the heading and the list are absent.
+
+| Line | Read from | Shown when |
+| --- | --- | --- |
+| The number of objects | The bucket's `object_count` | Always |
+| S3 access keys | `s3_keys` of `getBucketDependents` | Above 0 |
+| Public links, with the host | `public_base_url` | It is not `null` |
+| Signed URLs, without a number | `shareable` | It is true |
+
+- `dependents` holds the S3 access keys today. Share links and API keys limited to the bucket join it (question 48). The dialog draws a line for every count the answer holds and none for a count it lacks.
+- The list loads with the dialog, as one skeleton line. When it cannot be read the dialog says "Parcel could not read what depends on this bucket." with "Try again", and "Detach bucket" stays disabled: a person does not delete keys they were not told about.
+- The dialog never says "delete" about the bucket or its objects, and never says "remove" without saying from where.
+- No typing: nothing outside Parcel is lost. The button is `danger-solid`, because the keys and settings Parcel forgets cannot be brought back.
+- The result replaces the question: `Detached "legacy-media"`, and under it "Nothing in the bucket was changed."
+
+**Activity**
+
+| Event | Plain words |
+| --- | --- |
+| `bucket.attach` | Attached bucket |
+| `bucket.reconnect` | Updated the credentials of attached bucket |
+| `bucket.sync` | Refreshed the index of attached bucket |
+| `bucket.detach` | Detached bucket |
+
+An entry names the endpoint and the bucket, and never a credential.
+
+| State | Design |
+| --- | --- |
+| Loading | The form is static and needs none. The connection facts of a bucket and the list of the detach dialog load as skeletons |
+| Empty | An index that is `ready` with no objects: "The storage has no objects under public/." The empty state has no Upload |
+| Error | A failed attach keeps the form. A failed detach keeps the dialog and says that nothing was detached |
+| Too many attempts | `429` `rate_limited` on a test, an attach, new credentials or a refresh: "Too many connection attempts in this organization. Try again in a minute." The form keeps its values |
+| Permission denied | "Attach a bucket" is absent without `bucket:create`, and the form's route names the permission. "Update credentials" and "Refresh index" are absent without `bucket:update`, "Detach bucket" without `bucket:delete` |
+| Endpoint not allowed | The reasons `private_address` and `endpoint_refused`, in the test and in the form. No instance is without "Attach a bucket" |
+| Members only | The fact and the disabled controls above, each with its reason |
+| Offline | The test, the attach, the refresh and the detach are disabled with the reason. The form keeps its values, the secret included |
+| Suspended | Section 15.21 |
+
+- **Phone.** The form is one column. The test's rows keep the icon, the word and the name of the check. The sentences move under each row.
+
+### 15.30 Single sign-on
+
+**Question:** Which sign-in providers does this instance trust, and which of them are connected to my account? **Template:** List and Form in the instance scope, and one group of the account's Sign-in and security page. Phase 2.
+
+Parcel signs people in through OpenID Connect providers. A provider belongs to the instance and never to an organization ([section 4.7](#47-who-decides-what)). The sign-in screen, the connect step and the rule that accounts are never joined by email address are in [section 15.1](#151-authentication).
+
+**Instance, Authentication** (`/admin/authentication`). All five markers of [section 15.18](#1518-instance-administration) are present, and the buttons are ink.
+
+```text
+▮ Instance administration · storage.acme.dev                                           Exit admin
+
+Instance / Authentication                                                         [ Add provider ]
+
+Sign-in methods
+Method          Kind        Status        Accounts    Last sign-in
+Password        Built in    ✓ On          212         2 min ago
+Passkeys        Built in    ✓ On          41          1 h ago
+Keycloak        Provider    ✓ On          58          6 min ago        ⋯
+Authentik       Provider    ⊖ Off         0           —                ⋯
+```
+
+- One table of every way to sign in: the built-in methods and each provider. Columns: method, kind, status (On or Off), the number of accounts that can use it and the last sign-in through it. The two numbers appear when the server reports them, and are otherwise absent as columns.
+- A provider's row opens its page. Its menu has Edit, Turn off or Turn on and, last and in `danger-text`, Remove.
+
+**A provider's form** (a page in the Form template):
+
+| Field | Rules |
+| --- | --- |
+| Name | What the button says after "Continue with". The sentence under the field shows it in place: `The button reads "Continue with Keycloak".` |
+| Issuer | The provider's address, in `code`. `https` only |
+| Client ID | In `code` |
+| Client secret | Write-only. A saved secret reads "Stored. Enter a new one to replace it." and is never returned |
+| Redirect address | A value Parcel generated, as a read-only field with a copy button and the line "Enter this address at the provider." |
+| Test | "Test provider" asks the server to try the provider and saves nothing. The checks are the server's, shown as the rows of the connection test in [section 15.29](#1529-attached-buckets): a status icon, a word and the server's sentence when one failed |
+
+- "Save provider" is the primary button. A provider is saved as "Off", and turning it on is a second step from its row, so a half-entered provider never reaches the sign-in screen.
+- **Turn off and Remove** confirm with the numbers the server gives: "58 accounts sign in with Keycloak. 12 of them have no other way to sign in and will be locked out until they get one." Remove takes typing the provider's name when that second number is above zero.
+- **Turning off passwords** is the same confirmation, and it is refused while the administrator who asks has no other way to sign in.
+- **Set in the server's configuration.** Where the server reads its providers from its configuration and offers no API to change them, the page is the table alone. "Add provider" and the row menus are absent, and a neutral callout says: "Sign-in providers are set in the server's configuration. Change them there." with the variable's name when the server reports it. Question 33 decides which form ships.
+
+| State | Design |
+| --- | --- |
+| Loading, error, offline | Section 13 |
+| Empty | The built-in rows are always there. Under the table, one line: "No sign-in provider is set up." |
+| Recent sign-in needed | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration) |
+| Not an administrator | The permission state of the instance scope |
+| A provider that fails its test | Its row keeps the status it had. The test's result is on its page, never a status in the table: a test is one moment and not a state |
+
+**Account, connected providers.** A group of Sign-in and security ([section 15.31](#1531-sign-in-and-security)):
+
+```text
+Sign-in providers
+Provider     Signed in there as        Connected       Last used
+Keycloak     mira@acme.dev             12 Nov 2026     6 min ago       Disconnect
+Authentik    Not connected                                             Connect
+```
+
+- One row for every provider the instance has turned on. "Signed in there as" is the address the provider reported, as plain text. It can differ from the address of the Parcel account, and that is expected.
+- **Connect** leaves for the provider and comes back to this page with a `success` callout: "Connected Authentik." The person is signed in already, so no connect step is needed.
+- **Disconnect** asks once: `Disconnect "Keycloak"?` and "You can no longer sign in to this account with Keycloak. The account and its organizations stay."
+
+| Answer | Design |
+| --- | --- |
+| That sign-in belongs to another account | "That Authentik sign-in is connected to another Parcel account." The other account is not named |
+| The person cancelled at the provider | "Not connected. The sign-in at Authentik was cancelled." |
+| It is the only way to sign in | "Disconnect" is disabled, with the reason beside it: "This is your only way to sign in. Add a password or a passkey first." |
+| The instance has no providers | The group is absent |
+
+### 15.31 Sign-in and security
+
+**Question:** How do I sign in, and what happens if I lose my phone? **Template:** Form, in the account scope. **Route:** `/account/security`. Phase 2.
+
+This page belongs to the person. No owner and no administrator opens it for someone else. An owner learns only whether a member has two-step sign-in on ([section 15.32](#1532-requiring-two-step-sign-in)).
+
+**Words.** The feature is "two-step sign-in". Its methods are "authenticator app", "passkey" and "recovery codes". The interface never says "2FA", "MFA", "TOTP" or "second factor".
+
+```text
+Account / Sign-in and security
+
+Password
+Changed 12 Nov 2026                                                       [ Change password ]
+──────────────────────────────────────────────────────────────────────────────────────────
+Two-step sign-in   ✓ On
+You sign in with your password and a code, or with a passkey alone.
+acme requires two-step sign-in. You cannot turn it off while you are a member.
+
+Authenticator app      Added 12 Nov 2026 · last used 2 h ago                         Remove
+Recovery codes         7 of 10 left · created 12 Nov 2026                  Create new codes
+──────────────────────────────────────────────────────────────────────────────────────────
+Passkeys                                                                    [ Add passkey ]
+Name                   Created         Last used
+MacBook · Safari       12 Nov 2026     2 h ago                                            ⋯
+YubiKey 5C             3 Dec 2026      Never                                              ⋯
+──────────────────────────────────────────────────────────────────────────────────────────
+Sign-in providers
+…
+```
+
+- Groups are separated by space and one hairline. No group is a card.
+- **Two-step sign-in** has a status label: "On" (`success`, `tick-circle`) with an authenticator app or a passkey, otherwise "Off" (neutral, `minus-circle`). One sentence under it says how the person signs in now, built from the methods they have.
+- **Required by.** When an organization of the person requires it, one line names every such organization. Then no control lets the person remove their last method. The control stays, disabled, with that line as its reason.
+- A method the server does not offer is absent, with its group.
+
+**Set up an authenticator app.** A dialog of `--pc-layout-dialog-md`:
+
+```text
+Set up an authenticator app
+
+1  Scan this with your app                 Or enter the key by hand
+   ┌───────────┐                           JBSW Y3DP EHPK 3PXP  ⧉
+   │    QR     │                           Account   mira@example.org
+   └───────────┘                           Issuer    storage.acme.dev
+
+2  Enter the code the app shows
+   [ 123 456            ]
+
+                                                Cancel   [ Turn on ]
+```
+
+- **The code to scan is always dark on white**, with its quiet zone, in every theme. A scanner needs that contrast. It is the one place where a theme does not reach, and it sits on a white square with the `md` radius.
+- The key is in `code`, in groups of four, with a copy button. It is a secret: it is shown in this dialog only, and never in a toast, a URL or a log.
+- The field follows the second step of [section 15.1](#151-authentication). "Turn on" is the primary button.
+- A wrong code keeps the dialog and the key: "That code did not work. Check that your phone's clock is right, then enter the next code."
+- After the right code the dialog becomes the recovery codes sheet. Two-step sign-in is on from that moment.
+
+**Recovery codes.** Shown once, in the sheet of [section 15.13](#1513-api-credentials):
+
+```text
+Save your recovery codes
+Each code signs you in once, if you lose your phone or your passkey. They cannot be shown again.
+
+    4f7k-29pd      x8m2-qq41
+    r0vz-71hc      9dn3-k2ws
+    …five rows of two…
+
+[ Copy codes ]   [ Download as .txt ]
+
+☐ I have stored the codes.                                         [ Done ]
+```
+
+- The codes are in `code`, in two columns, as a list for assistive technology. The sheet cannot be closed by the scrim or `Esc`. "Done" is enabled after the box is ticked. Nothing moves.
+- The page then shows how many are left and never the codes. Three or fewer take the `caution` tone: "2 of 10 left".
+- "Create new codes" confirms first: "The 7 codes you have left stop working." Then the sheet.
+
+**Passkeys**
+
+- A table: name, created, last used. The row menu has Rename and Remove.
+- "Add passkey" starts the browser's own prompt. Parcel draws nothing over it. Afterwards a dialog asks for a name, filled in with the system and the browser as the browser reports them, and editable.
+- A passkey signs in alone where the server allows that. Otherwise it is a second step. The sentence under "Two-step sign-in" says which.
+
+**Changing these**
+
+- Adding or removing a method, creating new codes and connecting a provider need a recent sign-in. When the server asks for one, a dialog asks for the password, or for a passkey on an account without a password. It follows [section 15.23](#1523-sign-in-again-for-instance-administration) in every rule, without the scope line. The interface asks only on the server's answer and keeps no clock.
+- **Remove** names the method and its effect: `Remove authenticator app?` and "You will sign in with your password alone." or "You will sign in with your passkey or your password alone." The second button is `danger-solid`.
+- Where the server ends the person's other sessions after a change, the result says so: "Other sessions were signed out."
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the groups, in the final layout |
+| Error | Each group fails on its own, with "Try again". The others stay usable |
+| The browser cannot create passkeys | "Add passkey" is disabled, with "This browser cannot create passkeys." beside it |
+| The passkey prompt was closed or failed | A line under the button: "No passkey was added." |
+| That passkey is already on the account | The server's sentence, under the button |
+| Signed in with a recovery code | A `caution` callout at the top of the page, with the number left and "Create new codes" |
+| No recovery codes left | The row reads "None left", `danger`, with "Create new codes" as a secondary button |
+| An account with a provider and no password | The Password group reads "No password. You sign in with Keycloak." and offers "Set a password" |
+| Locked out of every method | Nothing on this page helps. The second step of section 15.1 names the operator |
+| Offline | Every control that writes is disabled with the reason. The dialogs keep what was typed |
+
+- **Accessibility.** The code to scan has the text alternative "Code to scan for an authenticator app", and the key beside it is the same information as text. Every dialog is modal, and an error is tied to its field and announced.
+- **Phone.** The groups stack. The two tables keep the name and one date. The code to scan sits above the key.
+
+### 15.32 Requiring two-step sign-in
+
+**Question:** Can someone get into this organization with a password alone, and who would be shut out if I stopped that? **Template:** Form with a List, in the organization scope. **Route:** `/:org/-/security`. Phase 2.
+
+An organization can require two-step sign-in of its members. Its owners decide, and the page has none of the instance's markers ([section 4.7](#47-who-decides-what)). A personal organization has no Security page: it has one member, whose own page is [section 15.31](#1531-sign-in-and-security).
+
+```text
+acme / Security
+
+Two-step sign-in   ⊖ Not required
+Members can open acme with a password alone.                        [ Require two-step sign-in ]
+11 of 14 members use two-step sign-in.
+
+Members without two-step sign-in                                                              3
+Person                          Role         Last active
+◔ Jon Abel  jon@acme.dev        Developer    2 h ago
+◔ Ana Ruiz  ana@acme.dev        Viewer       6 d ago
+◔ Sam Lee   sam@acme.dev        Admin        12 min ago
+```
+
+- **Status.** "Not required" (neutral, `minus-circle`) or "Required" (`success`, `tick-circle`), with "since 27 Dec 2026, by Mira Okafor" after it. One sentence under it states the effect in the present tense.
+- **The table** lists the members who do not use two-step sign-in, from the server: person, role and last activity where the server has it. It is there before and after the requirement, because it is the list of who is or would be shut out. With nobody in it: "Every member uses two-step sign-in."
+- The requirement is a button with a review and not a switch. A switch is for a setting that applies at once and harms nobody.
+
+```text
+Require two-step sign-in for "acme"?
+
+11 of 14 members use it already.
+3 members do not. They keep their accounts and their other organizations,
+but they cannot open acme until they set it up:
+    Jon Abel · Developer
+    Ana Ruiz · Viewer
+    Sam Lee · Admin
+API keys, upload keys, S3 access keys and service accounts are not affected.
+
+                                   Cancel   [ Require two-step sign-in ]
+```
+
+- The numbers and the names are the server's, read when the dialog opens. Above ten names the list shows ten and "and 4 more", with a link to the table.
+- **The person who asks must use it themselves.** Otherwise the button on the page is disabled, with the reason and a link beside it: "Set up two-step sign-in for your own account first."
+- The result replaces the question: "acme now requires two-step sign-in." The table stays, under the heading "Shut out until they set it up".
+- **Stop requiring it** is a secondary button on the page, with one confirmation: `Stop requiring two-step sign-in for "acme"?` and "Members can again open acme with a password alone. Nobody's own two-step sign-in is turned off." Its confirming button is the standard primary one. Nothing is destroyed.
+- Both changes are in the audit log, in the plain words "Required two-step sign-in" and "Stopped requiring two-step sign-in".
+- Whether a sign-in through a provider meets the requirement is the server's rule (question 34). The first sentence of the dialog says what counts, in one of two fixed wordings, and the interface never works it out.
+
+**In Members.** The table of [section 15.14](#1514-organization-settings) gains the column "Two-step sign-in" for those who may manage members: "On" (`success`) or "Off" (neutral), and "Shut out" (`caution`, `warning`) for a member without it while it is required. A filter "Without two-step sign-in" joins the toolbar. Nothing else about a member's sign-in is shown: not the method, not the device and not the date.
+
+**For a member without it.** When the server refuses a request because the organization requires two-step sign-in, one state takes the work area of every page of that organization, laid out as the suspended state of [section 15.21](#1521-moderation-states-in-the-workspace):
+
+```text
+[ sidebar: switcher, account ]    ⚠ Set-up needed
+
+                                  acme requires two-step sign-in
+                                  Set up a passkey or an authenticator app to open this organization.
+                                  Your other organizations are not affected.
+
+                                  [ Set up two-step sign-in ]     Switch organization
+```
+
+- The status label "Set-up needed" (`caution`, `warning`), a `title-2` heading that names the organization, two sentences, the primary button and "Switch organization" as a link.
+- The button opens Sign-in and security. After the set-up the person returns to the page they asked for.
+- In the switcher and in the organization chooser such an organization carries the status label "Set-up needed" after its name. It can still be chosen, which is how a member reads why.
+- An invitation to such an organization says so before it is accepted: "acme requires two-step sign-in. You will set it up after you join."
+- The sidebar keeps the switcher and the account menu. The project areas are absent, as in the suspended state.
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the status and eight rows |
+| Error | Section 13. A failed list never reads as "Every member uses two-step sign-in" |
+| Permission denied | A member who cannot change the setting reads the status and its sentence. The button and the table are absent, and one line says that owners decide |
+| The count changed while the dialog was open | The server's refusal, as a `caution` callout: "Not saved. The members changed while this dialog was open." with the list read again and the button to press once more |
+| Not configured | An instance that offers no second step has no Security page |
+| Offline | The button is disabled with the reason. The table stays, marked stale |
+
+### 15.33 Roles
+
+**Question:** What may each role do, and can I make one that fits? **Template:** List, and a Form per role. **Route:** `/:org/-/roles`. Phase 2.
+
+A role is a named set of permissions. Four are built in and cannot be changed. An organization adds its own ([ADR 0004](../adr/0004-tenancy-and-authz.md#permissions-and-roles)). The checks treat both kinds the same, and so does every place that offers a role.
+
+```text
+acme / Roles                                                                        [ Create role ]
+Role             Kind        Permissions   Members   Teams   Service accounts
+▣ Owner          Built in    21            2         —       —
+▣ Admin          Built in    20            3         1       0
+▣ Developer      Built in    14            8         2       3
+▣ Viewer         Built in    7             1         0       0
+▣ Release bot    Custom      5             0         0       2                                    ⋯
+```
+
+- Every role is a row: a 20 px neutral tile with `user-tag`, the name at 600, the kind as a tag ("Built in" or "Custom"), the number of permissions, and how many members, teams and service accounts hold it. The built-in roles come first, from the strongest down, then the custom ones by name.
+- Opening a row leads to the role. The menu of a custom role has Edit, Duplicate and, last, Delete. A built-in role has only "Duplicate as a custom role".
+
+**A role's page**
+
+```text
+acme / Roles / Release bot                                               [ Save changes ]
+
+Name          [ Release bot                    ]      Key   release-bot
+Description   [ Uploads build output            ]
+Held by       2 service accounts
+
+Permissions          Read     Create    Change    Delete    Manage
+Organization          ☑         ·         ☐         ☐ ⓘ       ·
+Members               ☑         ·         ·         ·         ☐ ⓘ
+API keys              ☐         ☐         ·         ☐         ·
+Audit log             ☐         ·         ·         ·         ·
+Projects              ☑         ☐         ☐         ☐         ·
+Buckets               ☑         ☐         ☐         ☐         ·
+Objects               ☑         ☑         ·         ☐         ·
+Share links, own      ☐         ☐         ☐         ☐         ·
+Share links, all      ☐         ·         ☐         ☐         ☐
+
+Can       Read the organization, its members, projects and buckets. Read and write objects.
+Cannot    Delete anything. Manage members or keys. Read the audit log.
+```
+
+- **The matrix is the server's list.** Rows are areas and columns are actions, both in the server's order and under its labels. A cell is a checkbox where that permission exists and empty where it does not. The interface draws what the server lists and holds no list of its own, so a permission of a later phase appears without a change here (question 30).
+- **Share links take two rows**, since version 0.9, because seven of their eight permissions come in pairs. The column "Delete" stands for revoking in these two rows, and the checkbox is named "Share links, own, Revoke".
+
+  | Row | Read | Create | Change | Delete | Manage |
+  | --- | --- | --- | --- | --- | --- |
+  | Share links, own | `shares.read.own` | `shares.create` | `shares.update.own` | `shares.revoke.own` | None |
+  | Share links, all | `shares.read.all` | None | `shares.update.all` | `shares.revoke.all` | `shares.settings.manage` |
+
+  One `caption` line under the two rows: "'All' includes a person's own links. Every change or revocation of someone else's link is in the audit log." A role with "all" and without "own" still reaches the person's own links, so the "own" box is drawn as it is stored and is never ticked or disabled by the interface. Whether the server lists the two rows itself is question 30.
+- It is the read-only matrix that Roles always showed, made editable. A built-in role shows it with every checkbox disabled and the line "Built-in roles cannot be changed. Duplicate this one to make your own."
+- **Nobody gives what they lack.** A cell for a permission the editor does not hold is disabled, with the reason on focus and on hover: "You do not have this permission yourself." A permission that only the Owner role may hold is disabled for everyone, with "Only owners can do this."
+- The interface ticks nothing on its own. A set the server refuses comes back with its sentence beside the matrix.
+- **Can and Cannot** read the set back in two lines, as the summary of an API key does ([section 15.13](#1513-api-credentials)). They change as boxes are ticked.
+- **Key.** Made from the name on creation, shown in `code`, and fixed afterwards. The name can change.
+- **Create role** is the same page, empty, with one more field at the top: "Start from", a select of every role. It fills in the matrix with that role's set, cut down to what the editor may give.
+- The matrix is a grid for the keyboard: arrow keys move between cells and `Space` ticks. Each checkbox is named by its row and its column, "Objects, Delete".
+- Below `lg` the matrix becomes a list of areas, each with its actions as a row of labelled checkboxes. The columns do not shrink until their labels are cut.
+
+**Saving a role that is held** confirms with what changes and for whom:
+
+```text
+Save changes to "Release bot"?
+
+2 service accounts get these rights at once.
+Added      Delete objects
+Removed    Change buckets
+
+                                                Cancel   [ Save changes ]
+```
+
+**Delete.** A role that nobody holds is deleted after one confirmation. A role that is held cannot be deleted, and the server refuses. The dialog then has no destructive button: `Role "Release bot" is still held`, the holders as links, and "Close".
+
+**Choosing a role.** Wherever a role is chosen (Members, invitations, grants, service accounts), custom roles are in the same select, after the built-in ones and a separator. A role the person may not give is disabled there, with the reason.
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the table, or of the matrix with its row and column heads |
+| Empty | The list always holds the four built-in roles. Under it, when there is no custom role: "No custom roles yet." |
+| Error | Section 13. A failed save keeps every tick |
+| Permission denied | A member who cannot manage roles reads every role and its matrix. "Create role", Save and the menus are absent |
+| The role changed while it was open | The server's refusal as a `caution` callout: "Not saved. This role changed while you were editing." with what differs, and the matrix read again with the person's own ticks kept beside it |
+| Name or key taken | "A role with this name exists." beside the field |
+| Offline | The checkboxes are disabled with the reason, and the ticks are kept |
+
+### 15.34 Teams and project access
+
+**Question:** Why can this person see that project? **Template:** List, and a Detail page per team. **Route:** `/:org/-/teams`. Phase 2.
+
+A team is a named group of members. A grant gives a person, a team or a service account a role on one project. Grants only add: a person's rights on a project are their organization role, their own grants and the grants of their teams, together ([ADR 0004](../adr/0004-tenancy-and-authz.md#teams-and-project-membership)). There are no deny rules, so every answer to the question above is a short list, and this area exists to show that list.
+
+```text
+acme / Teams                                                                        [ Create team ]
+Team             Members   Projects                         Created
+▣ Platform       6         web-assets, mobile-builds        12 Mar 2026                           ⋯
+▣ Design         4         web-assets                       2 Apr 2026                            ⋯
+▣ Contractors    2         —                                19 Nov 2026                           ⋯
+```
+
+- A team is a thing and not a person: a square neutral tile with `people`, never a round avatar.
+- Columns: name, number of members, the projects it has grants on (the first two by name, then "+3"), created. "Create team" is a dialog with a name and an optional description.
+
+**A team's page**
+
+```text
+acme / Teams / Platform                                                    [ Add members ]  [ ⋯ ]
+
+▣ Platform
+Runs the delivery pipeline · 6 members · created 12 Mar 2026
+
+Members 6     Project access 2
+
+Person                          Organization role    Added
+◔ Mira Okafor  mira@acme.dev    Admin                12 Mar 2026                            Remove
+◔ Jon Abel     jon@acme.dev     Developer            14 Mar 2026                            Remove
+```
+
+- **Members.** Person, their organization role and the date they were added. "Add members" opens a dialog with a combo box over the members of the organization, where several can be chosen. Only members can be added. Someone who is not a member is invited first, and the dialog says so with a link to Members.
+- Removing a member acts at once and offers Undo in a toast. It is one of the cases where undo is real.
+- **Project access.** A table of the team's grants: project, role, granted by and when, with "Change role" and "Remove" per row. "Grant access" is a dialog with a project and a role.
+- One line stands above both tables, always: "A team only adds access. To give someone less, give them a smaller organization role."
+- **Delete team** is in the page menu. Its confirmation counts what ends: `Delete team "Platform"?` and "6 members lose the access this team gave them on 2 projects. Their accounts and their organization roles stay." It takes no typing.
+
+**Where access comes from.** In Members, a row opens an inspector with the person's access as a list of sources:
+
+```text
+◔ Jon Abel
+jon@acme.dev · joined 14 Mar 2026
+
+Access
+Organization role       Developer                    every project
+Team Platform           Admin                        web-assets
+Team Platform           Developer                    mobile-builds
+Granted to Jon          Viewer                       internal-packages
+
+On web-assets Jon has the rights of Developer and Admin together.
+```
+
+- Each line is one source: its kind, the role and where it applies. A team is a link to its page.
+- The sentence at the foot appears when a project is chosen in the select above the list, and it names the roles that add up. It names roles and counts no permissions.
+- The list is the server's (question 36). The interface adds no line and merges none.
+
+**In a project.** Access, area 10 of the project navigation, gains a first table, "People, teams and service accounts":
+
+| Column | Content |
+| --- | --- |
+| Who | A round avatar for a person, a square tile for a team (`people`) or a service account (`cpu`), then the name |
+| Role here | The role or roles that apply on this project |
+| Through | "Organization role", "Team Platform" or "Granted here". One line per source, so someone with two sources has two lines in one row |
+| Since | The date of the grant, or the date they joined |
+
+- "Grant access" is the primary button for those who may manage members: a dialog with Who (a combo box over members, teams and service accounts) and Role.
+- Only a row that reads "Granted here" has "Change role" and "Remove". A right that comes from the organization role or from a team is changed where it comes from, and the row links there.
+- The table of credentials that was already on this page follows under it.
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton rows in each table |
+| Empty, no teams | A 56 px neutral tile with `people`. "No teams yet". "A team gives several members the same access to a project." Primary "Create team" |
+| Empty, a team without members or grants | One line in the tab, and the tab's own button |
+| Error | Section 13 |
+| Permission denied | A member who cannot manage members reads teams and their members. The buttons are absent. A role that cannot read members has no Teams in the sidebar |
+| Nobody gives what they lack | A role the person may not give is disabled in every role select, with the reason of [section 15.33](#1533-roles) |
+| A personal organization | No Teams page. It has one member |
+| Offline | Controls that write are disabled with the reason |
+
+### 15.35 Service accounts
+
+**Question:** Which machines act in this organization, with what rights, and whose are they? **Template:** List, and a Detail page per account. **Route:** `/:org/-/service-accounts`. Phase 2.
+
+A service account is an actor without a password. It belongs to the organization, holds a role like a member, and owns keys ([ADR 0004](../adr/0004-tenancy-and-authz.md#service-accounts-planned)). Its keys keep working when the person who made them leaves, which is the reason it exists.
+
+```text
+acme / Service accounts                                                  [ Create service account ]
+Name               Role          Keys    Last used     Created by       Created        Status
+▣ ci-release       Release bot   2       4 min ago     ◔ Mira Okafor    12 Mar 2026    ✓ Active       ⋯
+▣ backup-nightly   Viewer        1       9 h ago       ◔ Jon Abel       2 Apr 2026     ✓ Active       ⋯
+▣ old-importer     Developer     0       94 d ago      ◔ Jon Abel       19 Jan 2026    ⊖ Disabled     ⋯
+```
+
+- A service account is a thing: a square neutral tile with `cpu`. It never gets a round avatar, in any list, in Activity or in "Created by".
+- Columns: name, organization role, number of active keys, last use of any of its keys, who created it, created, status. An account whose keys were all unused for 90 days carries the caution status of [section 15.13](#1513-api-credentials).
+- **Create** is a dialog: a name, an optional description and an organization role. The role select follows [section 15.33](#1533-roles): nobody gives a role stronger than their own. The result leads to the account's page, where its first key is made.
+
+**An account's page**
+
+```text
+acme / Service accounts / ci-release                               [ Create key ]  [ ⋯ ]
+
+▣ ci-release   ✓ Active
+Publishes release builds · Release bot · created 12 Mar 2026 by Mira Okafor
+It cannot sign in. It acts only through its keys.
+
+Keys 2     Access 3     Activity
+
+Name          Kind             Key          Limited to      Last used    Expires     Status
+ci-main       API key          pcl_4kd9…    web-assets      4 min ago    in 41 d     ✓ Active      ⋯
+ci-s3         S3 access key    PCLAK7Q2…    web-assets      1 h ago      in 41 d     ✓ Active      ⋯
+```
+
+- The line "It cannot sign in. It acts only through its keys." is always under the title block.
+- **Keys.** The table of section 15.13, limited to this account. "Create key" opens the create page of that section with one difference: the key acts as the service account and not as the person who makes it. The summary says so: "This key acts as ci-release, with at most the rights of Release bot."
+- **Rotate and Revoke** are open to everyone who may manage the account, because the key acts as nobody's person. This is the difference from a person's key, which only its creator rotates.
+- **Access.** The sources of [section 15.34](#1534-teams-and-project-access): the organization role and its grants on projects, with "Change role" and "Grant access".
+- **Activity.** The events of the audit log whose actor is this account, as the dated list of [section 15.16](#1516-activity).
+- **Disable** stops every key of the account at once and keeps them. Its confirmation names the keys. "Enable" brings them back.
+- **Delete** revokes every key with one confirmation, and so it is typed, as [section 11.4](#114-dialog-and-sheet) asks for every credential at once: `Delete service account "ci-release"?`, "Its 2 keys stop working at once and cannot be brought back. Its events stay in the audit log.", and the name to type.
+
+**Elsewhere**
+
+- **API credentials** ([section 15.13](#1513-api-credentials)). The column "Created by" becomes "Acts as": a round avatar for a person, a square tile for a service account.
+- **Activity.** A service account is one more shape among the actors: its square `cpu` tile and its name. A key of a service account shows the account, with the key's name in the details.
+- **Removing a member** who created keys now offers the way out before it happens: "3 keys act as Jon and stop working. To keep automation running, make keys for a service account first." with a link here.
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the table, or of the title block and its tabs |
+| Empty, first use | A 56 px neutral tile with `cpu`. "No service accounts yet". "A service account holds keys for automation, so they keep working when people leave." Primary "Create service account" |
+| Empty, an account without keys | In the Keys tab: "This account has no key and can do nothing yet." and "Create key" |
+| Error | Section 13 |
+| Permission denied | Names the permission and who can grant it. A member who can read and not manage sees the lists without buttons |
+| Disabled | The status badge "Disabled" (neutral). Every key row reads "Stopped" with the same icon. "Create key" is disabled with the reason |
+| Name taken | "A service account with this name exists." beside the field |
+| A personal organization | The page is there. Automation is useful to one person too |
+| Offline | Controls that write are disabled with the reason |
+
+### 15.36 Usage and quotas
+
+**Question:** How much room do we have left, and who decides how much we get? **Template:** Overview in the organization scope, and a List in the instance scope. **Routes:** `/:org/-/usage` and `/admin/organizations`. Phase 2.
+
+Two limits exist. The quota of an organization is set by the operator of the instance and holds across all its buckets. The quota of a bucket is set inside the organization. The organization's page shows both and changes only the second ([section 4.7](#47-who-decides-what)).
+
+**Organization, Usage and quotas**
+
+```text
+acme / Usage and quotas
+
+Storage  412.6 of 500 GiB  ▇▇▇▇▇▇▇▇▁▁          Objects  1,284,031          Held by unfinished uploads  3.1 GiB
+Set by the operator of storage.acme.dev. Owners of acme cannot change it.
+──────────────────────────────────────────────────────────────────────────────────────────────────
+Project              Buckets   Stored       Unfinished uploads   Share of the organization
+▸ web-assets         4         291.0 GiB    2.9 GiB              ▇▇▇▇▇▇▇▁▁▁  71%
+▸ mobile-builds      2         118.4 GiB    0.2 GiB              ▇▇▇▁▁▁▁▁▁▁  29%
+▸ internal-packages  1           3.2 GiB    —                    ▁▁▁▁▁▁▁▁▁▁  <1%
+```
+
+- **First line.** Inline figures and no cards: stored against the quota with a 4 px bar, the number of objects, and the space held by unfinished uploads. That space counts toward the quota and is drawn as a second, lighter segment of the bar, as in the bucket list.
+- **Who set it.** One line in `small` and `text-secondary` under the figures names the operator's host. There is no field, no "Request more" button and no price: Parcel has none of them.
+- **Projects.** A table: project, number of buckets, stored, unfinished uploads and the share of the organization's use, as a bar with the percentage. The order is the largest first. A row expands to its buckets, each with its size against its own quota and "Change quota" for those with `bucket:update`, which opens the bucket's quota dialog.
+- Numbers are the server's totals. The page adds up no rows, and a total the server does not report is an en dash.
+
+| Use | What shows |
+| --- | --- |
+| No quota set | "412.6 GiB stored", no bar, and the line "The operator of storage.acme.dev has set no limit for acme." |
+| Below 80% | The bar in `accent-border` |
+| From 80% | The status label "Over 80% of quota" (`caution`) after the figure, and one row under "Needs attention" of every project overview of the organization |
+| Used up | The read-only state of section 13 in every project of the organization. A `danger` callout under each page header: "acme has used its 500 GiB. Uploads are refused until objects are deleted or the operator raises the quota." Upload controls are disabled with that reason, and a refused transfer reads "Organization over its quota" in the dock, with no retry |
+
+- "To ask for more, write to the operator of storage.acme.dev." follows the callout, in `small`. It has no address (open decision 11).
+- Deleting, downloading and sharing keep working when the quota is used up.
+
+**Instance, Organizations** (`/admin/organizations`). The five markers of [section 15.18](#1518-instance-administration) are present.
+
+```text
+▮ Instance administration · storage.acme.dev                                           Exit admin
+
+Instance / Organizations
+[ Filter by name or slug…   ] [Quota ▾]
+Organization           Owner             Projects   Stored        Quota        Used                 Status
+▣ acme                 ◔ Mira Okafor     3          412.6 GiB     500 GiB      ▇▇▇▇▇▇▇▇▁▁  83%      ⚠ Over 80%     ⋯
+▣ nightfall-labs       ◔ Kai Brandt      1           12.0 GiB     No limit     —                    ✓ Active       ⋯
+▣ mira (personal)      ◔ Mira Okafor     1            0.4 GiB     10 GiB       ▁▁▁▁▁▁▁▁▁▁   4%      ✓ Active       ⋯
+```
+
+- A table of every organization: name and slug, owner, projects, stored, quota, the share used as a bar with the percentage, and status. A suspended organization keeps the status of [section 15.19](#1519-moderation). Nothing here shows what an organization stores.
+- The filter "Quota" offers: Over 80%, Used up, No limit.
+- **Change quota** is in the row menu, and it is the only thing this page changes:
+
+```text
+▮ Instance administration · storage.acme.dev
+
+Change the quota of "acme"
+
+Stored now      412.6 GiB, and 3.1 GiB held by unfinished uploads
+Quota           (•) [ 400    ] [ GiB ▾ ]     ( ) No limit
+
+⚠ acme stores more than 400 GiB. Its uploads are refused at once. Nothing is deleted.
+
+                                                Cancel   [ Change quota ]
+```
+
+- The scope line stands above the title, as in every dialog of the instance scope. The primary button is ink.
+- "No limit" is a labelled choice and never an empty field.
+- The `caution` callout appears when the new quota is below what the organization stores now, and states the effect before it happens. The change is not refused: the operator may want exactly that.
+- The quota of new organizations is a default of the instance. Where the server takes it from its configuration, one line above the table reads "New organizations get 10 GiB. Set in the server's configuration." with the variable's name when the server reports it, and no control. Where the API can change it, it becomes a field under Instance, Policies.
+- Every change is in the instance's audit log with the old and the new value.
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the figures and of eight rows |
+| Empty | An organization without projects shows its figures and the line "No project stores anything yet." The instance list is never empty: the administrator's own organization is in it |
+| Error | Section 13. A figure that failed to load is an en dash with "Try again", never a zero |
+| Partial | A project whose total is still being counted shows a spinner in its cells. The organization's total is the server's own and never the sum of what has loaded |
+| Permission denied | A role that cannot read the organization's use has no Usage and quotas in the sidebar |
+| Not configured | An instance without organization quotas shows the organization page with stored figures and no quota line. The Quota and Used columns of the instance page are absent |
+| Recent sign-in needed | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration), in the instance scope |
+| The quota changed while the dialog was open | The server's refusal, as a `caution` callout with the current value: "Not changed. This quota was changed to 450 GiB while the dialog was open." |
+| Offline | Loaded figures stay, marked stale with their time. "Change quota" is disabled with the reason |
+
+### 15.37 Sharing policy and settings
+
+**Question:** Which rules does a new link of ours follow, where does each rule come from, and who may choose differently? **Template:** Form, with the rules as a table. **Routes:** `/:org/-/sharing` and `/:org/:project/sharing/settings`. Phase 2, briefed in version 0.9.
+
+The organization has a sharing policy. A project has sharing settings under it. A person who creates a link, and a key that an upload tool uses, choose inside both. The server works out what applies and says where each value comes from. The interface shows that answer and works out nothing.
+
+| Level | Decides | Where | Who |
+| --- | --- | --- | --- |
+| Parcel | The value of a rule that nobody has set | Built into the server | Nobody |
+| Organization | A value for every rule, the longest lifetime, and whether projects and members may choose differently | Organization, Sharing | `shares.settings.manage` in the organization |
+| Project | Its own values where the organization allows, and four rules it may always make stricter | Project, Sharing, Settings | `shares.settings.manage` on the project |
+| Bucket | **0.13.** Whether the files of an attached bucket may be shared, and nothing else | The bucket's page, Connection ([section 15.29](#1529-attached-buckets)) | `shares.settings.manage` on the project |
+| API key | The lifetime of the links the key creates | The key ([section 15.13](#1513-api-credentials)) | The key's creator, or `shares.settings.manage` |
+| Link | Its expiry and password and, for an upload, its name and folder, inside the rules above | The create dialog, quick share, the set-up of an upload tool | `shares.create` |
+
+`shares.settings.manage` belongs to a signed-in person. No API key can hold it, and the scope list of a key never offers it.
+
+| Request | For |
+| --- | --- |
+| `getOrganizationShareSettings`, `updateOrganizationShareSettings` | The organization's page. Both need `shares.settings.manage` |
+| `getProjectShareSettings` | The project's tab, and every dialog that creates a link. For `shares.create` or `shares.settings.manage` |
+| `updateProjectShareSettings` | The project's tab. Needs `shares.settings.manage` |
+| `getBucketShareSettings` | **0.13.** The form "Create signed URL", and the fact "Sharing" of an attached bucket. `effective` holds every rule that applies to the bucket. For `shares.create` or `shares.settings.manage` |
+| `updateBucketShareSettings` | **0.13.** The bucket's own choice of "Attached storage". It takes that one field, and any other answers `422` `validation_failed`. Needs `shares.settings.manage` |
+| `updateApiKey` | The link lifetime of a key |
+
+Each answer has four parts: `settings`, what this level set, with `null` for "not set here"; `effective`, what applies; `sources`, the level that decided each value of `effective`; and `updated_at`. A change sends only the fields that differ, and `null` to go back to the level above.
+
+**The rules.** One list, in this order, on both pages. The labels are fixed. The values are the server's.
+
+| Rule | Field | Values | Until someone sets it |
+| --- | --- | --- | --- |
+| Links expire after | `default_expires_in_seconds` | 1 hour, 1 day, 7 days, 30 days, 90 days, 1 year, or "Never" (`0`) | 30 days |
+| Longest lifetime | `max_expires_in_seconds` | The same periods, or "No limit" (`0`) | 30 days |
+| New links open for | `visibility` | "Anyone with the link" (`public`), "Anyone with the link and the password" (`password`), "Members only" (`members`) | Anyone with the link |
+| Password | `require_password` | "Optional", "Required" | Optional |
+| File names | `naming` | "Random" (`random`), "Original name" (`original`) | Random |
+| Folder | `folder` | A path such as `screenshots/desk`, or none | None |
+| Folder by date | `date_pattern` | "None", `YYYY-MM`, `YYYY-MM-DD`, `YYYY/MM`, `YYYY/MM/DD` | None |
+| Quick shares go to | `default_bucket_id` | One bucket of the project, or none. Project page only | None |
+| Signed URLs | `require_revocable_links` | **0.13.** "Allowed" (`false`), "Not allowed" (`true`) | Allowed |
+| Attached storage | `share_attached_files` | **0.13.** "Members only" (`false`), "May be shared" (`true`). Project page and the page of an attached bucket only | Members only |
+| Projects may set their own values | `projects_may_override` | "Yes", "No". Organization page only | Yes |
+| Members may choose | `members_may_override` | "Yes", "No" | Yes |
+
+- **The last column is the server's.** It is printed here so that a reviewer knows what a new organization shows. The pages read it from the answer, where `sources` says `default`, and hold no value of their own.
+- **A period that is not in the list** is shown in words, "45 days", and stays in the select as an option of its own. The server takes any period from one minute to ten years.
+- **"Never" and "No limit" are labelled choices**, never an empty field. A link never expires only where "Longest lifetime" is "No limit" and somebody chooses "Never".
+- **"Members only" makes no link.** An upload is stored, and members open it in Parcel. It is the value `private` had in version 0.8.
+- **"Folder by date" is a folder inside "Folder"**, named for the day or the month of the upload in UTC. The select shows the five values as the server spells them, in `code`, and the line under it says "Dates are in UTC." No page works out today's folder.
+- **Expiry closes a link and deletes nothing.** The object stays in its bucket. The server has no setting that deletes an object when its link expires, and the interface offers none ([open decision 23](#182-open-decisions)).
+- **Public buckets and CDN zones are not share links.** No rule on these pages touches them, and one `caption` line under "Longest lifetime" on the organization's page says so.
+- **0.13. "Signed URLs" at "Not allowed"** means that every link must be one that can be revoked alone. A share link can. A signed URL cannot, so none is created, for a download or for an upload, and the ones that exist stop at their next use. The same holds for the presigned URLs of the S3 endpoint ([section 15.28](#1528-s3-access)). Share links, previews and downloads in Parcel are not touched.
+- **0.13. A signed URL lives no longer than a share link may.** The limit is the one a person has for a share link ("How long a person may choose", below), and a signed URL never lives longer than seven days. It holds for downloads and uploads, and for the presigned URLs of the S3 endpoint. The `caption` line under "Signed URLs" says so on both pages.
+- **0.13. A signed URL never opens what a password protects.** Decided by the owner. A signed URL cannot ask for a password, so one for a download is refused in two cases: where nobody may create a share link without a password ("How open a link may be", below), and while the object has an active share link with a password. One that exists stops at its next use in the same two cases. Uploads are not touched. The same holds for the presigned URLs of the S3 endpoint.
+- **0.13. "Attached storage"** says whether the files of attached buckets ([section 15.29](#1529-attached-buckets)) may leave the organization through a share link, a signed URL or a public bucket. It is "Members only" until a person with `shares.settings.manage` allows it, for a project or for one bucket. The bucket's choice wins over its project's, in both directions. The organization has no such rule, so nobody can allow it for every project at once, and the organization's page says where it is set. The operator must also trust the endpoint of the storage. The rule changes nothing for files that Parcel stores.
+
+**Who may choose differently.** Two values of the organization, for the whole policy and not per rule.
+
+| | Yes | No |
+| --- | --- | --- |
+| Projects may set their own values | A project may set "Links expire after", "New links open for", "File names", "Folder" and "Folder by date" | Those five are the organization's in every project. Values a project set before are kept and not used |
+| Members may choose | A person or a key may choose an expiry up to the longest lifetime, create a link without a password where none is required, and choose names and folders for an upload | An expiry may be shorter than "Links expire after" and never longer. A link is never more open than "New links open for". Names and folders are fixed |
+
+**A project can always be stricter, and never looser.** Whatever the organization allows, a project may set a shorter longest lifetime, require a password, and take the choice from its members. It always chooses its own bucket. It can never set a longer longest lifetime than the organization, drop a password the organization requires, or give members a choice the organization took away. The server refuses each of these, and the page offers none of them. **0.13.** "Signed URLs" is the fourth such rule: a project may set "Not allowed", whatever "Projects may set their own values" says, and never "Allowed" where the organization does not allow them.
+
+**The organization's page**
+
+```text
+acme / Sharing                                                                          [ Save changes ]
+
+Rule                                  Value
+New links
+Links expire after                    [ 30 days                                    ▾ ]
+Longest lifetime                      [ 90 days                                    ▾ ]
+                                      Nobody in acme can make a link that lives longer.
+                                      Public buckets and CDN zones are not share links and do not expire.
+New links open for                    [ Anyone with the link                       ▾ ]
+Password                              [ Optional                                   ▾ ]
+Uploads
+File names                            [ Parcel's default: Random                   ▾ ]
+Folder                                [ screenshots                                  ]
+Folder by date                        [ YYYY-MM                                    ▾ ]
+                                      Dates are in UTC.
+Signed URLs and attached storage
+Signed URLs                           [ Parcel's default: Allowed                  ▾ ]
+                                      A signed URL cannot be revoked one by one. It lives as long as a share
+                                      link may, and seven days at most.
+Who may choose differently
+Projects may set their own values     [ Yes                                        ▾ ]
+Members may choose                    [ Yes                                        ▾ ]
+
+A project can always be stricter: a shorter longest lifetime, a required password, no signed URLs, or no choice for members.
+Where quick shares go is set in each project.
+Whether files of attached storage may be shared is set in each project, or for one bucket.
+```
+
+- **Page.** "Sharing" in the organization's sidebar, after API credentials. One primary button, "Save changes", disabled until something differs. The page has none of the instance's markers ([section 4.7](#47-who-decides-what)).
+- **A table of two columns.** The rule is the row header, in `small` at 600. The group lines ("New links", "Uploads", since 0.13 "Signed URLs and attached storage", and "Who may choose differently") are section rows in `caption`, `text-secondary`, on `bg-sunken`. No card and no box around a group.
+- **Every rule is a select, and "Folder" is a field in `code`.** [Section 11.2](#112-fields) asks for radio buttons for up to five choices. This table is the exception: one column of equal controls that align, and the same control for a rule on both pages.
+- **The first option of every select is "not set here".** On this page it reads "Parcel's default: 30 days". The value is in the label while the rule is not set here, because then it is the one the server reports. Once the organization has its own value the option reads "Parcel's default" alone (question 41). A rule the organization never set shows that option as chosen. An empty "Folder" is "not set here".
+- **What cannot be saved is not offered.** A period longer than "Longest lifetime" is disabled in "Links expire after", with "Longer than the longest lifetime." "Never" is offered only with "No limit". With "Password" at "Required", "Anyone with the link" is disabled in "New links open for", with "A password is required." The server refuses the same and has the last word.
+- **A personal organization** has the page without the group "Who may choose differently": there is nobody to allow.
+- **Phone.** One column: the rule, then its control under it.
+
+**The project's page** is the third tab of Sharing.
+
+```text
+acme / web-assets / Sharing                                                             [ Save changes ]
+Links     Upload tools     Settings
+
+Rule                  Applies here                           From               In this project
+New links
+Links expire after    30 days                                ▣ acme             [ acme's value: 30 days           ▾ ]
+Longest lifetime      7 days                                 This project       [ 7 days                          ▾ ]
+                                                                                acme allows at most 90 days.
+New links open for    Anyone with the link and the password  ▣ acme             [ acme's value                    ▾ ]
+                                                                                acme requires a password.
+Password              Required                               ▣ acme             🔒 Required by acme.
+Uploads
+Quick shares go to    shares · Private                       This project       [ shares                          ▾ ]
+File names            Random                                 Parcel's default   [ Parcel's default: Random        ▾ ]
+Folder                screenshots                            ▣ acme             [ acme's value: screenshots       ▾ ]
+Folder by date        YYYY-MM                                ▣ acme             [ acme's value: YYYY-MM           ▾ ]
+Signed URLs and attached storage
+Signed URLs           Not allowed                            ▣ acme             🔒 Not allowed by acme.
+Attached storage      Members only                           Parcel's default   [ Parcel's default: Members only  ▾ ]
+                                                                                Counts for attached buckets. A bucket can choose for itself.
+Who may choose differently
+Members may choose    No                                     This project       [ No                              ▾ ]
+```
+
+The same tab in an organization that lets no project set its own values:
+
+```text
+Links expire after    30 days                                ▣ acme             🔒 acme decides this for every project.
+Longest lifetime      7 days                                 This project       [ 7 days                          ▾ ]
+New links open for    Anyone with the link                   ▣ acme             🔒 acme decides this for every project.
+```
+
+| Column | Content |
+| --- | --- |
+| Rule | The label from the table of rules. Row header |
+| Applies here | The value the server applies in this project now: `effective`. Plain text in `small`. It is the saved state and does not follow an unsaved choice |
+| From | Where that value comes from: `sources`. The organization's 20 px tile and its name for `organization`, "This project" for `project`, "Parcel's default" for `default`. Plain text, no tag |
+| In this project | The project's own choice: a select, or a locked line |
+
+- **The select.** Its first option is "not set here", named for the level the value then comes from: "acme's value: 30 days", or "Parcel's default: 30 days" when the organization has set none. The value is in the label while this project has none of its own, because then it is the one that applies. Once the project has its own value the option reads "acme's value" alone, until the server reports what the level above holds (question 41).
+- **A locked line** stands where the project has no choice: the `lock` icon at 16 px in `text-secondary`, and one sentence in `small`. It is text, not a disabled control. A disabled select reads as broken, and not everyone can read it.
+
+| Locked because | The line reads | Rows |
+| --- | --- | --- |
+| `projects_may_override` is false | "acme decides this for every project." | Links expire after, New links open for, File names, Folder, Folder by date |
+| The organization requires a password | "Required by acme." | Password |
+| The organization gives members no choice | "acme gives members no choice." | Members may choose |
+| **0.13.** The organization allows no signed URLs | "Not allowed by acme." | Signed URLs |
+
+- **A rule that can only get stricter** keeps its select. "Longest lifetime" lists every period, and those longer than the organization's are disabled, with the line under the select: "acme allows at most 90 days." "Password" offers "Required". "Members may choose" offers "No". Where the organization requires a password, "New links open for" has "Anyone with the link" disabled, with "acme requires a password." **0.13.** "Signed URLs" offers "Not allowed", and while it is "Allowed" the line under it reads as on the organization's page.
+- **0.13. "Attached storage"** is always the project's to set. Its first option is "Parcel's default: Members only", because no organization holds a value for it. The line under it reads: "Counts for attached buckets. A bucket can choose for itself."
+- **A value that is kept and not used.** When the project's own value differs from what applies (the organization took the choice away, or allows less), the row adds one `caption` line: "This project's own value, 1 year, is not used." The server keeps it, and it counts again when the organization allows it.
+- **An unsaved choice.** The row's "From" reads "Not saved" in `text-tertiary` until the save is confirmed. "Applies here" keeps the server's last answer: what a changed rule does to the others is the server's to say.
+- **Quick shares go to** lists the project's buckets with their visibility, and "None", with which a quick share asks each time. A default bucket that was deleted is "None" again.
+- **Without `shares.settings.manage`**, a person with `shares.create` has the tab with its first three columns and no button: they create links under these rules and may read them. One line under the table names the permission and who can grant it. A person with neither has no Settings tab, because the server does not send them the settings.
+- **Phone.** A rule is a block: its name, the value that applies with "From" after it in `caption`, then the control. Nothing scrolls sideways.
+
+**An attached bucket's own choice. 0.13.** The fact "Sharing" in Connection, on the page of an attached bucket ([section 15.29](#1529-attached-buckets)), holds the rule "Attached storage" for that bucket alone. It reads `getBucketShareSettings` and changes `share_attached_files` with `updateBucketShareSettings`.
+
+- **The control.** For a person with `shares.settings.manage`, a select of three: "The project's value: Members only" (not set here, `null`), "May be shared" and "Members only". The bucket's choice wins over the project's in both directions, so both values are offered whatever the project says. Everyone else reads the value as text.
+- **Where the value comes from** stands after it in `caption`, from `sources`: "This bucket", the project's name, or "Parcel's default".
+- **A change asks first**, in a dialog of `--pc-layout-dialog-sm`, because one way lets files leave the organization and the other stops links that exist. It is saved alone, with no review table.
+
+| The value that will apply | Title | Body | Button |
+| --- | --- | --- | --- |
+| May be shared | `Share files of "archive"?` | "Share links and signed URLs can then open files of this bucket to people outside acme, and the bucket can be made public. The files stay in the storage they are in." While `trusted` is false, also: "Nothing opens until the operator of storage.acme.dev lists the endpoint of this storage." | "Allow sharing", primary |
+| Members only | `Keep files of "archive" to members?` | "Share links and signed URLs to files of this bucket stop opening, and its public address is no longer served. The share links are kept, and they open again when sharing is allowed again." | "Keep to members", primary |
+
+- A choice that does not change the value that applies, such as "Members only" on a bucket whose project says the same, is saved without the dialog.
+- The result is a toast, "Sharing of archive saved", and the fact reads its value again.
+
+**Saving** opens a review, on both pages, because a stricter rule can stop an upload tool that somebody else set up.
+
+```text
+Save the sharing policy of "acme"?
+
+Rule                  Now          After
+Longest lifetime      90 days      No limit        ⚠ Looser
+Password              Optional     Required        ⚠ Stops links
+Members may choose    Yes          No
+
+Signed URLs for downloads that exist stop working at their next use, because a signed URL cannot ask for a password.
+Counts for links created from now on, in every project of acme.
+Links that exist stay as they are. A later expiry or a removed password on one of them must fit the new rules.
+A key that asks for a longer lifetime gets the longest one instead.
+An upload tool that asks for more than the new rules allow is refused and shows Parcel's message.
+
+                                                              Cancel   [ Save policy ]
+```
+
+- A dialog of `--pc-layout-dialog-md`. The project's title reads `Save the sharing settings of "web-assets"?` and its button "Save settings". The second line then ends "in web-assets".
+- **Only the rules that differ** are listed, with the value now and after, and only they are sent.
+- **"Looser"** is a status label in the `caution` tone with `warning`, on a row that opens more than before. Nothing else is marked, except by "Stops links" below.
+
+| Marked "Looser" |
+| --- |
+| A longer "Longest lifetime", or "No limit" |
+| "Password" from "Required" to "Optional" |
+| "New links open for" to a more open value: from "Members only" upward, or to "Anyone with the link" |
+| "Projects may set their own values" or "Members may choose" from "No" to "Yes" |
+| **0.13.** "Signed URLs" from "Not allowed" to "Allowed" |
+| **0.13.** "Attached storage" from "Members only" to "May be shared" |
+
+- **0.13. "Stops links"** is a second status label, in the `caution` tone with `warning`, on a row that ends something that exists. Every other rule counts for links created from now on. These three changes do not wait for a new link, so each adds its sentence above the four fixed ones, in `text-primary`.
+
+| Marked "Stops links" | Its sentence |
+| --- | --- |
+| "Signed URLs" to "Not allowed" | "Signed URLs that exist stop working at their next use, for downloads and for uploads. Share links keep working." |
+| A change after which nobody may create a link without a password: "How open a link may be", below, read before and after | "Signed URLs for downloads that exist stop working at their next use, because a signed URL cannot ask for a password." The mark stands on the row that was changed |
+| "Attached storage" to "Members only" | "Share links and signed URLs to files of attached buckets stop opening, and a public attached bucket is no longer served. The share links are kept, and they open again when this is allowed again." |
+
+- **The four sentences are fixed** and say what the server does as it is built: a rule is checked when a link is created, when its expiry is moved later and when its password is removed. Nothing is counted, because the server reports no number of links, keys or projects that a change touches.
+- The button is the standard primary one. Nothing is deleted, and every rule can be set back.
+- The result is a toast, "Sharing policy saved" or "Sharing settings saved", and the page reads its values again.
+
+**Where the rules meet a person.** A value from the settings fills a control in. A rule that leaves no choice replaces the control with the locked line and names the level: "Set by acme." or "Set by web-assets." The name is a link to that page for a person who may open it.
+
+| Place | Expiry | Password | Names and folders | Link or no link |
+| --- | --- | --- | --- | --- |
+| Create link ([section 15.25](#1525-sharing)) | Starts at "Links expire after". Nothing longer than the person may choose is offered, and the line under the field names the limit | "Required" removes "(optional)" and names the level | Not asked: the object exists | Refused while share links are off |
+| Quick share ([section 15.26](#1526-quick-share)) | As above | As above | Start at the settings. Locked while members have no choice | "Create a share link" follows "New links open for" |
+| Upload tools ([section 15.27](#1527-upload-tools)) | Kept with the key. "Follow the project" is the first choice | Never in the set-up file. The person adds it on the device | "Follow the project" is the first choice. Locked while members have no choice | "After upload" follows "New links open for" |
+| API key ([section 15.13](#1513-api-credentials)) | "Links from this key expire after", for a key that carries `shares.create` | Not asked | Not asked | Not asked |
+
+- **How long a person may choose.** With "Members may choose" at "Yes": up to "Longest lifetime". At "No": up to "Links expire after". The limit counts from the moment a link was created, also when it is edited later.
+- **How open a link may be.** With "Members may choose" at "Yes": "Anyone with the link", or with the password where one is required. At "No": no more open than "New links open for".
+- Both follow from five values of `effective`, and the interface applies these two sentences and nothing more. One value from the server for each would replace them (question 40).
+- **Share links are off** where "New links open for" is "Members only" and members have no choice. [Section 15.25](#1525-sharing) has the state. The level it names is the one `sources` gives for `visibility`.
+
+**Signed URLs. 0.13.** A signed URL is not a share link, because nobody can revoke one alone. The sharing settings limit it all the same. This is the form "Create signed URL": in the row menu of the bucket browser ([section 15.5](#155-bucket-browser)) and on the Signed tab of an object's URLs block ([section 15.6](#156-object-details)). It sends `presignObject`, and when it opens it reads `getBucketShareSettings`.
+
+Who is offered what. A download needs `object:read` and `shares.create`. An upload needs `object:write` alone.
+
+| The person has | Offered |
+| --- | --- |
+| `object:read` with `shares.create`, and `object:write` | The form with both methods |
+| `object:read` with `shares.create`, without `object:write` | The form for a download. The method is a line of text, "Download", and not a control with one option |
+| `object:write` without `shares.create` | The form for an upload, in the same way |
+| Neither | No "Create signed URL" in the row menu and no Signed tab. A viewer is never shown the action |
+
+- A method the role can never use is absent, never disabled.
+- A person who may only upload cannot read the sharing settings. For them the form limits nothing in advance, and a refusal says what the settings hold.
+
+What is known before anything is sent. Every row but the fourth is read from `effective`.
+
+| Known in advance | The form |
+| --- | --- |
+| `require_revocable_links` is true | There is no form. In its place stands the locked line: "Signed URLs are not allowed in web-assets. A signed URL cannot be revoked one by one. Set by acme." A person with `shares.create` gets a default button under it, "Create link", which opens the create dialog of [section 15.25](#1525-sharing) for this object. In the row menu "Create signed URL" is disabled, with "Signed URLs are not allowed in web-assets." |
+| What a person may choose is shorter than seven days ("How long a person may choose", above) | "Expires" offers nothing longer, for both methods. The line under it names the limit: "web-assets allows at most 1 day." |
+| Nobody may create a link without a password ("How open a link may be", above) | "Download" is disabled and "Upload" is chosen. Under the method: "web-assets allows no link that opens a file without a password, and a signed URL cannot ask for one. Create a share link instead. Signed upload URLs still work." A person who may not upload has the locked line with this sentence in place of the form |
+| The object has an active share link with a password: `listShares` with `bucket_id`, `key`, `status=active` and `password_protected=true` returns one | "Download" is disabled and "Upload" is chosen. Under the method: "This object has a share link with a password, and a signed URL would open the file without it. Use the share link." An empty answer proves nothing for a person without `shares.read.all`, whose list holds their own links only. For them nothing is disabled on a guess, and the refusal below still stands |
+| `share_attached_files` is false, for an attached bucket | As [section 15.29](#1529-attached-buckets) says for `shareable` |
+
+- The level named is the one `sources` gives for that field: the project, the organization, or neither when the value is Parcel's own. Its name is a link to the settings for a person who may open them.
+
+Still refused, when the settings changed after the form opened. No URL is shown, the form keeps its values, and it reads the settings again, so the rows above apply from then on.
+
+| Answer | What shows |
+| --- | --- |
+| `403` `presigned_links_off` | A `caution` callout above the form: "Not created. Signed URLs are not allowed in web-assets now." The form gives way to the locked line of the first row above |
+| `422` `share_policy_violation`, with `expires_in_seconds` in `errors` | Under "Expires": "Longer than web-assets allows now. The longest is 1 day." The period is read from the settings again, never from the refusal. This is the sentence of [section 15.25](#1525-sharing) |
+| `403` `unprotected_links_off`, for a download | Under the method: "Not created. web-assets allows no link that opens a file without a password now, and a signed URL cannot ask for one." "Download" is disabled from then on |
+| `403` `object_password_protected`, for a download | Under the form: "Not created. This object has a share link with a password, and a signed URL would open the file without it. Use the share link." "Download" is disabled from then on. A person without `shares.read.all` can meet this refusal first, because the link may be someone else's |
+| `403` `permission_denied` | Names the missing permission and who can grant it |
+
+- **What ends later.** A signed URL that was created stops at its next use when "Signed URLs" becomes "Not allowed". One for a download also stops when the settings no longer allow a link without a password, and when the object gets a share link with a password. The result of the form says when the URL expires and adds one `caption` line: "It can stop earlier when the sharing settings change."
+- **The instance's rule comes first.** While the operator allows no signed download links, the form reads as [section 15.21](#1521-moderation-states-in-the-workspace) says, and the sentences of this block stand under those.
+
+**In Activity.** A change is one event, `share_settings.update`, with the organization or the project as its resource, or since 0.13 the bucket ([section 15.16](#1516-activity)).
+
+| Resource | Plain words | Details |
+| --- | --- | --- |
+| Organization | "Changed sharing policy" | One row for each rule that differs between `before` and `after`: the rule's label, the value before, the value after. A rule that did not change is not listed |
+| Project | "Changed sharing settings" | The same |
+| Bucket | **0.13.** "Changed sharing of attached files" | The one rule, "Attached storage", before and after |
+
+| State | Design |
+| --- | --- |
+| Loading | Skeleton of the table with its group lines and ten rows |
+| Nothing set | Not an empty state: every row shows the value that applies, from "Parcel's default" or the organization, and every select is at "not set here" |
+| Error | Section 13. A failed save keeps every choice |
+| `422` `share_policy_violation` | The server's sentence beside each field it names, in the words of [section 15.25](#1525-sharing). The review closes and the choices stay |
+| Permission denied, organization | "Sharing" is absent from the organization's sidebar without `shares.settings.manage`: the server sends the policy to nobody else. A direct address shows the state of section 13 and names the permission |
+| Permission denied, project | The read-only tab described above, or no tab |
+| The settings changed while the page was open | Before the review opens, the page reads the settings again. When `updated_at` differs, a `caution` callout stands above the table, "These settings changed while this page was open.", the table shows the current values, and the person's own choices stay in the selects |
+| No bucket in the project | "Quick shares go to" reads "This project has no bucket." with "Create bucket" |
+| Suspended, set-up needed | Section 13 |
+| Offline | The selects are disabled with the reason, and the choices are kept |
+
 ---
 
 ## 16. Implementation notes
@@ -2973,6 +4992,53 @@ The head script is small, inline, carries the page's nonce and has no dependenci
 
 The answers to questions 10 to 15 are in the [moderation feasibility review](reviews/opus-feasibility-moderation.md). Those to questions 16 to 18 are in [ADR 0007](../adr/0007-content-moderation.md) and in `packages/contracts/openapi.yaml`; no review document was written for them.
 
+**Phase 2, asked in version 0.8.** The briefs of sections 15.25 to 15.36 were written before their API. Each question says what the design assumes until it is answered.
+
+19. **The share link as a resource.** Answered by the contract for most of it: `url` and `file_url` from the server, `status`, `expires_at`, `max_downloads`, `downloads`, `password_protected`, `show_sender`, `embed`, the object's bucket, key, size, type and moderation state. Still asked: one value that says whether a link is served now, so that the interface stops reading three values in an order of its own, as `reach` did for a case. A search over name and address and filters for status, password and creator in the list, which today takes a cursor and nothing else. The creator as an actor with a kind, so that a link made by an upload key names the key. Until then: the status table of section 15.25, a filter over loaded rows, and a person's name or a dash. Answered: a link carries `reach`, from the rules that serve it: `open`, `awaiting_scan`, `scan_delayed`, `under_review`, `quarantined`, `sharing_closed` or `ended`. `ended` means that `status` says why. The list takes `search` (a part of the key, or the address), `status`, `password_protected`, `created_by`, `bucket_id` and `key`; they combine, and `created_by` is one id. `created_by` is an actor with `type` `user` or `api_key`, so an upload names its key. The visitor's page still names the person. The status table and the filter of section 15.25 can follow.
+20. **Which setting closes share links.** Answered: they follow `public_sharing.signed_links`, and a link waits for its scan as a signed link does.
+21. **The page of a link.** Answered: `/s/{link}` on the content address, with `/raw`, `/download` and `/oembed`; the form field `password`, a cookie for one hour, `410` with three codes, `404` for an unknown link and a blocked file alike. Still asked: how Archivo and Inter reach a page on the content address, which is open decision 14 once more. Whether a PDF can be displayed. The SHA-256 and the tile on the page, which the server's first template does not have, and its `h1`, which the brief sets in `title-1`. What an instance with no content address does with share links. Answered: the content address serves the two fonts and the favicon itself, under the versioned paths of the report page, and the policy of the page allows fonts from its own address and nothing else new. The notices of section 15.22 keep the system font, as written there. The server's template now has the 40 px tile, the `h1` in `title-1`, the facts in `small`, "Open original", the SHA-256 and the 960 px column. One difference stays: a long name is shown whole, because its lines cannot be counted without a script and a stranger should see the whole name before a download. A PDF is not displayed on the page: that needs a frame, which the policy forbids. It gets the download page, and `/raw` opens it in the browser. Without a content address, links are on the address of the app: the page, its pictures and its players work, and opening `/raw` downloads.
+22. **What a download limit counts.** Answered: `downloads` counts every time the content was sent, previews included, and a link with a limit shows no preview. Still asked: whether the ranges of one playback of a video count once. Answered: yes, they count once. A request counts when it asks for the file from its first byte. What a player loads later, after a jump or as it goes on, does not count, and neither does a request for the first two bytes alone, with which Safari starts. Tested, and tried with a player: a video with three jumps counted once in Chromium and Firefox. Safari was not tried. Playing it again later may count again. A link with a limit always sends the whole file, so it cannot be fetched in parts.
+23. **Numbers for a link's page.** Asked: the time of the last download, the number of refused passwords, and a count per day or none. And whether Parcel keeps anything about a visitor of a share link. Assumed: counts only, and the line that says so is shown once the server confirms it. Answered: `last_downloaded_at` is the time `downloads` last went up, and null before that. Refused passwords are not counted: the event `share.password_limit_reached` in the link's history says that someone is guessing, at most once an hour, and a number would grow with every typing mistake. There is no count per day; it belongs to analytics in Phase 6. Confirmed: Parcel keeps nothing about a visitor with the link, so the line "Parcel does not record who downloaded." is true. The operator's request log has the address of every client and not which link it opened.
+24. **Revocation.** Answered: it works at once and can be undone for ten minutes. The design follows, with Undo in the toast and "Restore link" on the row.
+25. **Addresses.** A link's address is the server's and cannot be chosen. Whether an address of the owner's choice is wanted is open decision 22.
+26. **Link previews.** Answered: title, description and colour, or none; never for a link with a password, and no picture for a link with a limit. Still asked: what a link gets when `embed` is left out of the request. The dialogs always send it. Answered: a link without `embed` in the request gets a preview with the file's name. `null` turns it off.
+27. **A link and its object.** Answered: a link follows its object and ends when the object is deleted. Still asked: the number of links that open an object, for the two confirmations of section 15.25. Answered: the list with `bucket_id`, `key` and `status=active` is the links that open an object, and their number is the length of the list. With `limit=200`, a `next_cursor` means more than 200. The person needs `share:read`; without it the line is absent. Version 0.9: the whole number needs `shares.read.all`. With `shares.read.own` the list holds the person's own links, and the line says "of your share links".
+28. **Quick shares and snippets.** Answered: one request uploads a file or text and returns the link, with a random or a kept name, and it never replaces anything. Still asked: a folder for these uploads, which today go to the top of the bucket. Sharing settings of a project, so that the bucket and the defaults are not kept in each browser. A file name from the date and time. Answered: `folder` puts an upload into a folder, also in the ShareX file. It sorts and is no limit for the key. A name from the date is the client's: it sends `naming=original` and `filename`, since only it knows the person's time zone, and a taken name answers `412` `object_exists`. Settings for a project are not built. Until the owner asks for them, the choice stays in the browser and the popover says so. Version 0.9: the owner asked, and they are built for the organization and the project. `date_pattern` is a folder by date in UTC. [Section 15.37](#1537-sharing-policy-and-settings).
+29. **Upload keys.** Answered: `bucket_id` on an API key, the scope `share:upload`, and a request that returns the ShareX configuration with its key. The upload options travel in that file and are not kept with the key. Still asked: whether creating an API key accepts an `Idempotency-Key`, as the ShareX request does. An address with which a device can delete its own upload is not offered and not designed. Answered: yes, creating an API key accepts an `Idempotency-Key`, and so does the ShareX request. A repeat makes no second key, but it never returns the first one: it answers `409` `idempotency_secret_not_replayable`, because the secret is not stored. So the row "No answer" of section 15.27 cannot promise the same key. The text for all three tools: the key may have been created, so revoke it in the table and make a new one. Version 0.9: the scope of an upload key is `shares.create`, the lifetime of its links is kept with the key as `share_expires_in_seconds`, and options left out of the set-up follow the project's settings at each upload.
+30. **Permissions.** `share:read`, `share:write` and `share:upload` exist. Version 0.9: they are replaced by `shares.create`, `shares.read.own`, `shares.read.all`, `shares.update.own`, `shares.update.all`, `shares.revoke.own`, `shares.revoke.all` and `shares.settings.manage`, and the list below must give the two rows of section 15.33 for them. Asked: those for teams, roles, service accounts, attaching a bucket and the organization's security setting. And a list of every permission with its area, its action and its label, so that the matrix of section 15.33 draws the server's list.
+31. **S3.** A value a member can read that says whether the endpoint is on, with its address, region and addressing. The S3 access key as a credential: the access key ID readable, the secret once, a kind in the list of credentials, and what Rotate does to the pair. Answered on the branch `feat/s3-endpoint-attached-buckets`, commit `58c8f4c`, not merged: `GET /auth/config` has `s3` with `endpoint`, `region` and `addressing`, or `null` while the endpoint is off. The region is `us-east-1` and the addressing is always `path`. S3 access keys have a list of their own at `/orgs/{org}/s3-keys`. Both lists have the newest first, so the interface shows them as one table with a column "Kind". `access_key_id` is always readable and the secret is shown once. The scopes are `bucket:read`, `object:read`, `object:write` and `object:delete`, and a key can be limited to a project or a bucket. There is no rotation: the interface has no "Rotate" for these keys and says "Create a new key, then revoke this one." Creating a key while the endpoint is off answers `409` `s3_endpoint_disabled`. Section 15.28 follows this.
+32. **Attached buckets.** The fields of an attach. A test that saves nothing, with named checks and their results. Whether the write test writes an object, and under which name. The state of the index: its time, its state, its error and the objects listed so far. Refresh now, new credentials, a change of mode. The refusal for a private address. The numbers for the detach confirmation: objects listed, share links, zones. And which of scanning, quotas, previews, signed URLs, share links and public visibility apply to an attached bucket. Answered on the same branch: the fields are `name`, `endpoint`, `region`, `bucket`, `prefix`, `path_style` (true unless sent), `access_key_id` and `secret_access_key`. `POST …/attached-buckets/test` saves nothing and runs three checks, `reach_endpoint`, `list_bucket` (which includes that the credentials were accepted) and `read_object`, each `passed`, `failed` or `not_run`, with a reason. There is no write test, because an attached bucket is read only and has no other mode. The refusal for a private address is the reason `private_address`, in `checks[].reason` of a test and in `errors[0].detail` of `422` `attachment_refused`; `endpoint_refused` is its sibling for an operator who allows listed endpoints only. The index is `sync_state` (`pending`, `syncing`, `ready`, `failed`), `last_error`, `synced_at`, `last_attempt_at`, `found_objects` and `skipped_objects`. Refresh is `POST {bucket}/attachment/sync`, new credentials are `PATCH {bucket}/attachment`, and a saved connection has no test of its own. Only the end of the access key ID is returned. The detach confirmation reads `object_count`, `public_base_url` and `GET {bucket}/dependents`, which counts the S3 access keys that are deleted with the bucket; there are no zones yet. What applies: scans, quarantine, reports and previews always; signed URLs and public visibility only while `shareable` is true, otherwise `403` `attachment_not_trusted`; quotas never; no SHA-256. An operator cannot turn attaching off, only narrow the endpoints. Section 15.29 follows this. Still asked: questions 47 and 48.
+33. **Sign-in providers.** Whether providers are managed through the API or only in the server's configuration, which decides the form of section 15.30. Fields, a test, the redirect address. What the server hands the app after the provider, at `/login/continue` or elsewhere: the step to show and the reason for a failure. The requests of the connect step: connect after a password, create an account from a provider's sign-in, and how an invitation survives the way to the provider and back. The list of a person's connected providers, and the refusal for the last way to sign in. Whether passwords can be turned off, as a value in `/auth/config`. Whether an account made through a provider has a password.
+34. **Two-step sign-in.** What the sign-in answers when a second step is due, and which methods the account has. Enrolment of an authenticator app, and who draws the code to scan. Recovery codes: how many, the number left, new ones. Passkeys: registration, sign-in, and whether a passkey signs in alone. The recent sign-in before a change, with its code. The requirement of an organization: the code a member without it gets, what happens to sessions that are open when it starts, the field that tells owners whether a member has it on, and whether a provider's sign-in counts. Whether an administrator of the instance can reset a person's methods.
+35. **Roles.** Create, change and delete for custom roles. The number of members, teams and service accounts that hold a role. The refusal when a held role is deleted, with its holders. A description. A change that names the version it was made on.
+36. **Teams and grants.** Teams, their members and grants. For one member, the list of sources of access. For one project, everyone who reaches it with the source. Whether an invitation can name a team.
+37. **Service accounts.** Create, disable and delete. The actor kind in the audit log and in "Created by". Who may rotate and revoke its keys. Whether Delete revokes them.
+38. **Quotas.** The organization's quota, its stored and held bytes and its object count, and totals per project. The request with which an administrator of the instance sets a quota, with the version it was made on. The default for new organizations, and whether only the configuration sets it. The code when the quota is used up, and whether the organization then reports itself as read only.
+
+The answers to questions 19, 21 to 23 and 26 to 29 are from the server as it is built. The reasons are in [ADR 0008](../adr/0008-sharing.md), the fields in `packages/contracts/openapi.yaml`.
+
+The three things version 0.8 left for the owner were decided on 2026-12-27, and the server built them the same day:
+
+| Asked in 0.8 | Decided | Briefed in |
+| --- | --- | --- |
+| Whether a project needs sharing settings on the server | Yes, for the organization and the project: bucket, lifetime, who can open a link, names, folder and password. The organization sets limits and says whether projects and members may choose differently. A project may be stricter | [Section 15.37](#1537-sharing-policy-and-settings) |
+| Whether links from upload tools end by themselves | Yes. A link ends after 30 days unless a setting, a key or the request says otherwise. A permanent link stays possible where the longest lifetime is "No limit". Expiry deletes no object | Sections 15.37, 15.27 and 15.13 |
+| Whether every member who may write links may change and revoke the links of others | No. Eight permissions tell a person's own links from everyone's, and every change or revocation of someone else's link is in the audit log | Sections 15.25, 15.33 and 15.16 |
+
+**Sharing settings and ownership, asked in version 0.9.** Sections 15.25 to 15.27 and 15.37 follow the contract as it stood at the end of 2026-12-27. These are what it does not answer.
+
+39. **Links by owner.** The list filters `created_by`, which is one actor: the links a person made by hand, or the links of one key. Asked: a filter for `owner`, so that a person's name also lists what their keys made and "Me" is complete. Until then the menu is "Owner", sends `created_by`, and says in one line what a name lists.
+40. **What a person may choose, as values.** The longest lifetime the caller may ask for, the most open visibility, and whether names and folders are fixed follow from five values of `effective`. The interface applies the two sentences of section 15.37. Asked: these as fields of the project's answer, and for a key the lifetime it gets now, so that no screen compares a key's period with a limit.
+41. **What the level above holds.** A project's answer has its own values and what applies. Asked: the value each rule falls back to, so that the first option of a select always names it, and "This project's own value is not used" can sit beside the value that is. Until then the option reads "acme's value" without a value once the project has its own.
+42. **A change that names what it was made on.** The settings carry `updated_at`. Asked: `expected_updated_at` on both changes with `409` and the current settings, as the moderation policy has, and a dry run with the numbers a review should show: the projects whose own values a change stops using, and the keys whose lifetime is above a new limit. Until then the page reads the settings again before the review, and the review counts nothing.
+43. **The history of a link for its owner.** History is read from the audit log, which needs `audit:read`. A Developer owns links and cannot read what happened to them. Asked: the events of one link for a person who may read the link. Until then History needs `audit:read`, and `revoked_by` on the link is what an owner without it sees.
+44. **Acts on someone else's link, found.** `administrative` is in the event's details. Asked: a filter for it in the audit log, so that an owner of the organization can list every such act. Until then the plain words differ, and the action filter narrows to edits, revocations and restores.
+45. **The bucket of an organization.** `default_bucket_id` can be set on the organization and counts only in the project that holds that bucket. The organization's page has no control for it. Asked: whether it belongs at that level at all.
+46. **A lifetime the lists do not hold.** The server takes any period from a minute to ten years. Asked: nothing. Recorded so that nobody adds a free field: the selects offer the periods of section 15.37 and show any other value the server holds in words.
+47. **Share links to attached objects.** Asked: whether a share link to an object of an attached bucket follows `shareable` as a signed URL does, which refusal a create gets when it is false, and what the links of a bucket do when the operator withdraws the trust. And for a public bucket whose trust is withdrawn: whether `public_base_url` is `null`. Answered, and built and tested on a trial merge of both branches: it follows `shareable`, which is true while the operator trusts the endpoint and `share_attached_files` of the bucket, or else of its project, allows it. Until somebody with `shares.settings.manage` turns that on it is off, and an organization cannot turn it on for all projects. Otherwise a create gets `403`, with `attachment_not_trusted` or `attachment_sharing_off`. When either ends, the links stop serving but do not end: `status` stays, `reach` is `members_only`, no download is counted, and the same links open again when both hold again, unless their time ran out meanwhile. A visitor gets "Not available", the same `404` as for a missing file, on share links and signed URLs: no visitor can act on the reason. `public_base_url` is `null` while `visibility` stays `public`. An upload with a link and a ShareX configuration for an attached bucket get `409` `bucket_read_only`. `members_only` needs a word in the list of links. Section 15.37 needs two more rules: `share_attached_files` for a project and a bucket, and `require_revocable_links` for an organization, which a project can only turn on. With the second one, creating a signed URL gets `403` `presigned_links_off`, and those from before stop working. A signed URL for a download also needs `shares.create` now, for every bucket, and one for an upload still needs `object:write` alone. Without the right it gets `403` `permission_denied`, so viewers should not be offered "Create signed URL". **0.13.** Briefed: the two rules, the bucket's own choice and the form "Create signed URL" in [section 15.37](#1537-sharing-policy-and-settings), the label "Members only" in [section 15.25](#1525-sharing) and the second reason in [section 15.29](#1529-attached-buckets).
+48. **What a detach ends, counted.** Asked: the share links to the bucket's objects and the API keys limited to the bucket, as further counts of `dependents`. Answered, and built and tested on the same trial merge: `getBucketDependents` holds `s3_keys`, `api_keys` and `share_links`. The keys are those that work, neither revoked nor expired. The links are those that have not ended, also while `shareable` is false. A detach deletes all of them. The dialog of section 15.29 draws a line for each count that is there.
+49. **What a visitor of a stopped signed URL reads.** The sharing settings can stop a signed URL that exists: `403` with `presigned_links_off`, `unprotected_links_off` or `object_password_protected`. As built on 27 Dec 2026 a browser gets the problem document for these, and not a notice page. Asked: the notice of [section 15.22](#1522-closed-links) for a browser, with a sentence that gives a visitor no reason they cannot act on. Until then no page is briefed for it. Answered, built and tested: yes, a browser gets a fourth notice in the layout of section 15.22, with `403`, the heading "This link no longer works", the sentence "Ask whoever sent it for a new one." and no link. These are the words section 15.22 drafted for open decision 15. The page is the same, byte for byte, for all three codes, so it never says which rule applied, that a password exists or what the file is called. A program still gets the problem document with its code, which tells whoever holds a valid signed URL the reason. A signed upload always gets the problem document. A signed URL that has more time left than a shortened limit allows answers `403` `share_policy_violation` on the branch `feat/s3-endpoint-attached-buckets`, and gets the same page when both branches are merged. Not included: an expired or wrong signature, which stays with open decision 15. The recommendation is to give it this page too, because the visitor can do the same thing.
+
 ---
 
 ## 17. Review and approval
@@ -3014,6 +5080,29 @@ For moderation ([sections 15.19 to 15.21](#1519-moderation)), also:
 - The disabled account at sign-in, with and without a message from the operator.
 - In the workspace: a row in each object state, the details of a quarantined object with the operator's message, and a suspended organization.
 - Restricted objects: the list with both states, the empty list, and the overview with more than five restricted objects.
+
+For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas), and the phase 2 parts of sections 15.1 and 15.11), also:
+
+- Share links: the list with every status, a protected link, a link with a limit and a link made by an upload key; the create dialog empty, with a password that disables the preview, and as a result; a link's page with and without a limit, for a protected link, and revoked with "Restore link"; the toast with Undo, the refusal after ten minutes, and the dialog for twelve links; the Links tab while the instance has share links closed.
+- Quick share: a pasted picture, three dropped files with one refused, a kept name that exists, the waiting state, the snippet dialog, the result for one file and for several, and a row that finished in the dock after the dialog was closed.
+- Upload tools: the form, the reveal sheet for each tool, the table with a key that was never used, and a project without a bucket.
+- Sharing policy and settings ([section 15.37](#1537-sharing-policy-and-settings)): the organization's page with nothing set and with every rule set; a personal organization's page; the project's tab with a value from each of the three sources, with each of the three locked lines, with a longest lifetime that can only get shorter, with an own value that is not used and with an unsaved choice; the tab read only; the review with a row marked "Looser" and without one; the refusal `422` under a field; the callout for settings that changed meanwhile.
+- Whose links: the list as a member, under "Your links", and as an admin with the Owner column, a link of an upload key and a link without an owner; the edit dialog and the revoke confirmation for someone else's link; the dialog for twelve links of which seven are other people's; a link revoked by someone else, with and without "Restore link"; revoking as a person who cannot restore; the page of someone else's link, read only.
+- Rules in the dialogs: the create dialog with a limit under Expires, with a required password, with "Create without a password", and refused after the settings changed; a quick share with a locked file name and with share links off; the Links tab with share links off beside the capture of the instance's closing; the upload tools form with "Follow the project" in every select, with locked names and folders, and with the line for a link that needs a password; the table with a key whose lifetime is above the limit; "Change link expiry" for one's own key and for someone else's.
+- Activity: an edit, a revocation and a restore of someone else's link, a change of the sharing policy with its rows of before and after, and a change of a key's link expiry.
+- Each row of "Who may do what" in [section 15.25](#1525-sharing), with a custom role made for it.
+- The public pages of a link at 1440 and 390, light and dark: a picture, a video, a text snippet with a long line, a text of which only the start is shown, the download page, the password page with a wrong password and after too many, and each of the seven states that do not open. Once at 320 px wide.
+- S3: the connection details, the same dialog on an instance whose endpoint is off and on an attached bucket, the create page with the kind "S3 access key", its reveal sheet, the credentials table with both kinds, and the page of an S3 access key with the line that stands in place of "Rotate".
+- Attached buckets: the form with three checks passed, with a failed check, with "Read one object" not run in an empty bucket, and with `private_address` and `endpoint_refused`; the bucket list with an attached bucket; the browser while waiting, while indexing and with a failed index; the bucket page with "Members only", with objects left out and with a public bucket whose trust was withdrawn; the disabled write controls with their reason; an object without a SHA-256; "Update credentials" refused; the detach dialog with keys, with public links, with nothing that stops working and while its list cannot be read, and its result.
+- Sign-in: two provider buttons, one provider with passwords off, the connect step with and without "Create a new account", each line for a return from the provider, the second step with each method and with a wrong code, and the stage film of [section 17.1](#171-required-captures) through password, second step and workspace.
+- Sign-in and security: two-step sign-in off and on, the set-up dialog in a dark theme with its code on white, the recovery codes sheet, two codes left, a passkey being named, a method that cannot be removed because an organization requires it, and the connected providers with the only way to sign in.
+- Requiring two-step sign-in: the page before and after, the review dialog with three and with fourteen members shut out, the set-up state of a member, and the switcher with such an organization.
+- Roles: the list, a built-in role, a custom role with cells the editor may not give, the confirmation of a change with its two lists, and a held role that cannot be deleted.
+- Teams: the list, a team's two tabs, the inspector of a member with four sources, and the project's access table with a person who has two sources.
+- Service accounts: the list, an account's page with an API key and an S3 access key, a disabled account, and the typed delete.
+- Usage and quotas: no quota, below 80%, above it and used up, a project expanded to its buckets, the instance's list, and the change dialog with a quota below what is stored.
+
+Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
 
 **Moderation fixtures are made up.** They use the EICAR test string, invented keys, invented hashes, invented names and addresses from the documentation ranges (`203.0.113.0/24`, `example.org`). No fixture, capture or test ever holds real abuse material, a real hash of it, or a key or description that depicts it.
 
@@ -3071,6 +5160,30 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] No message says "Not sent" for a decision, a save or a lift that may have arrived. A repeated request carries the same key, and nothing is applied twice.
 - [ ] Fixtures are made up, as section 17.1 requires.
 
+**Sharing and access**
+
+- [ ] Every address of a link is the server's. The interface builds none and compares no dates.
+- [ ] A link's page shows only figures the server reports. No chart without a series, and nothing about who downloaded.
+- [ ] A protected link says nothing about its file before the password, on the page and in a preview.
+- [ ] A link with a download limit never displays its file.
+- [ ] "Not available" is one page for a missing link, a deleted file, a file under review, a quarantined file and a suspended organization.
+- [ ] Nothing is uploaded from a paste or a drop before the person has seen it and pressed the button.
+- [ ] A key, a secret, a recovery code and the key of an authenticator app are shown once, in a sheet that cannot be closed by accident. A file that holds a key says so.
+- [ ] The steps for ShareX and Flameshot were tried against the tool's current release.
+- [ ] Every value of a sharing rule, its source and its limit is the server's. No page holds a default of its own, and none works out a date folder.
+- [ ] A rule that leaves no choice is a line with `lock` and the name of the level, never a disabled control.
+- [ ] Under every expiry field: when the link stops working, and that the object stays.
+- [ ] A member's list says "Your links". Nobody takes their own links for all of the project's.
+- [ ] Before a change, a revocation or a restore of someone else's link, the person reads whose it is and that the audit log records the act.
+- [ ] An action a role can never take is absent. An action a rule blocks is disabled, with the reason and the level beside it.
+- [ ] No set-up file, script or command holds the password of a link.
+- [ ] The attach form says what Parcel may do to the bucket, and the detach dialog begins with what does not change.
+- [ ] No account is joined by email address. The connect step is the same whether or not the address has an account.
+- [ ] The words are "two-step sign-in", "authenticator app", "passkey" and "recovery codes".
+- [ ] A setting of the instance has no control in an organization, and a page of the instance has its five markers.
+- [ ] A person is round, and a team and a service account are square, in every list.
+- [ ] The matrix of roles is the server's list, and no cell offers a permission its editor lacks.
+
 **Not allowed**
 
 - [ ] No grid of statistic cards, no bento layout.
@@ -3085,7 +5198,7 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 
 ### 18.1 Changes that need a design review
 
-Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share.
+Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share. In phase 2: which links get the share page and which the download page, what "Not available" covers, that one revocation has Undo and several are confirmed, the words of two-step sign-in, the wording of the detach dialog, the connect step, the table of [section 4.7](#47-who-decides-what), and the shapes of the three kinds of actor. In sharing, since version 0.9: the labels and the order of the rules in [section 15.37](#1537-sharing-policy-and-settings), which changes a review marks "Looser", that a locked rule is a line and not a disabled control, that someone else's link is revoked only after a question, the two sentences every act on someone else's link shows first, and any control that would delete an object when a link expires.
 
 A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.json` must come with the regenerated `tokens.css`, `accent.json` and `contrast.md` in the same change.
 
@@ -3102,6 +5215,16 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 10 | Which categories are Critical, High and Routine. The table in section 15.19 is a proposal of creative direction, not a legal ranking. The server now holds it, so a change is a server change | Owner, with counsel | The table stands |
 | 11 | A contact address of the operator, and an appeal form. The API has neither | Owner and backend | "Write to the operator of" the host, with no address. No appeal control is shown |
 | 14 | How Archivo and Inter reach the report page that the server renders ([section 15.20](#1520-report-a-file)) | Backend | The page falls back to the system font, which the [review of the public pages](reviews/fable-public-pages-review.md) lists as a must-fix |
+| 17 | Marks of sign-in providers, and of ShareX and Flameshot. They are trademarks, and decision 3 is open | Owner | Names in text. An upload key's tile carries the `monitor` icon. A tool's segment and a provider button carry none |
+| 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
+| 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
+| 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
+| 21 | Questions 19 to 48 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
+| 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
+| 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
+| 25 | Limits of the instance above an organization's sharing policy, for an operator who hosts several organizations | Owner | The organization is the top level, and "Parcel's default" is the server's built-in value |
+| 26 | Telling the owner of a link that someone else changed or revoked it | Owner and backend | Nothing is sent. The link's page, its History and Activity show who did it |
 | 15 | A notice for a signed link whose signature is expired or wrong ([section 15.22](#1522-closed-links)). It is not part of public sharing: while sharing is off such a link already gets the "Sharing off" notice, and otherwise the server still sends the problem document | Backend, with creative direction | A browser gets the problem document |
 
 Closed:
@@ -3126,3 +5249,9 @@ Closed:
 | 2026-12-27 | 0.5 | Public sharing. The Policy page is no longer held. It gains "Public sharing" as its first group: what the server serves now and why, read from `exposure`; the values "Off", "After a hash check" and "Without a hash check"; options that `PARCEL_PUBLIC_EXPOSURE` locks, shown and explained; a second mark in the review, "Closes links", with a "What closes" block; a result in the dialog after sharing changed; the attestation as a record, with dialogs to give and to withdraw it. The area's callouts read `exposure` and no longer say that objects are served when nothing is. Section 15.21 gains the wording for `403` `public_exposure_blocked` in the workspace. Decision 13 is closed, 15 is unchanged and 16 is new: "Give attestation" waits for the server's word on whether it is permitted, and "What closes" has no number yet |
 | 2026-12-27 | 0.6 | After the server's answers to questions 16 to 18 ([ADR 0007](../adr/0007-content-moderation.md)). The review of the policy opens on a dry run. "What closes" becomes "Sharing after this change": the state before and after for public buckets and signed links in the words "Open", "Open after a check" and "Closed", the buckets, organizations and files that open and close, the time of the answer and "Check again". "Closes links" marks the review once, on the dry run's word, and no longer one setting by a rule. A save checks once more, stops when sharing or the policy changed meanwhile, lists what changed since the page was opened, and can go out without a check when the dry run fails. "Give attestation" is shown when `attestation_permitted` is true; when it is false the block gives the reason, and a record from before reads "No effect". The refusal is `409` `attestation_forbidden`. The workspace reads `public_sharing` from `/auth/config` and disables "Public", making a bucket public and the signed download method before anyone tries. Previews no longer close with signed links anywhere: the row "Signed links and previews" is "Signed links", both preview sentences and the grid line of section 15.21 are gone, and an object under review has no preview. Decision 16 is closed |
 | 2026-12-27 | 0.7 | After the server's conditional changes ([ADR 0007](../adr/0007-content-moderation.md#decisions-on-outdated-facts)). A decision, a change of the policy, its dry run and the lifting of a suspension name the version they were made on, and the server refuses an outdated one with `409` `case_changed`, `policy_changed` or `suspension_changed` and the current state. Section 15.19 gains: a decision dialog that reads the case again when it opens; the callout "Not saved. This case changed while this dialog was open." with the lines of "What is different" and "Review decision again"; the refusal of a lift, "Not lifted.", with the suspension now in force; a review of the policy that is rebuilt from `current_policy`, also when the save itself is refused. The sentence that the API has no conditional save is gone. "Not sent. Check your connection and try again." is gone from the refusals of a decision and of the policy: a request without an answer reads "Parcel got no answer. The decision may have been saved.", and it can be sent again with the same `Idempotency-Key` without being applied twice. `409` `idempotency_in_progress` is never shown and is sent again with the same key. A `409` is a `caution` callout, and `danger` is kept for a request that failed. Under "After a hash check" the caption of "While an object has no scan result" reads "No effect now. This setting counts only while public sharing is set to Without a hash check.", with or without an attestation. Turning the scan of public objects off under "After a hash check" is no longer described as closing only: with an attestation in effect it leaves public buckets open without any scan, and the checkbox and its consequence say so |
+| 2026-12-27 | 0.8 | Phase 2. Sharing follows the contract that arrived while this version was written; the rest is briefed ahead of its API. New briefs: Sharing with its links, the create dialog, a link's page and revocation with Undo for ten minutes (15.25), quick share by paste, drop and text snippet (15.26), upload tools for ShareX, Flameshot and cURL with a key limited to one bucket (15.27), S3 access (15.28), attached buckets with a connection test and a detach dialog that begins with what does not change (15.29), single sign-on in the instance scope and in the account (15.30), sign-in and security with two-step sign-in, passkeys and recovery codes (15.31), an organization that requires two-step sign-in (15.32), custom roles (15.33), teams and project access (15.34), service accounts (15.35) and usage and quotas for the organization and the instance (15.36). Section 15.11 is rewritten for the pages on the content address: a link gets a share page that displays its file or a download page that does not, a link with a download limit always the second, with the password page and seven states that do not open. A link's status is read from three values of the server. Section 15.1 gains provider buttons, the connect step, the second step and the passkey. Section 15.10 says that two pages carry its name. New section 4.7 says who decides each setting: the instance, the organization, the project's members or the person. The organization's sidebar gains Teams, Service accounts and Security, and section 13 the state "Set-up needed". The feature is called "two-step sign-in" everywhere. Eight icons join the registry. Questions 19 to 38 and decisions 17 to 22 are new. Left out because the contract has no API for them: an address of the owner's choice, sharing settings of a project, and filters for the list of links |
+| 2026-12-27 | 0.9 | Sharing settings, link lifetimes and ownership of links, after three decisions of the owner and the contract that followed them. New brief: sharing policy and settings (15.37), with the organization's page, the project's tab as a table of what applies, where it comes from and what the organization fixed, a review of every save with one mark, "Looser", and the locked line that stands wherever a level above left no choice. Section 15.25: the permissions are the eight `shares.*`; a member sees "Your links" and a person with `shares.read.all` sees all, with an Owner column; a change, a revocation or a restore of someone else's link names the owner and says that the audit log records it, and such a revocation asks first; the table "Who may do what" replaces the permission-denied row; the status is read from `reach` and the filters are the server's; the create dialog starts at the project's lifetime, 30 days unless changed, offers nothing beyond the limit, takes a required password and answers `422` `share_policy_violation` field by field; "Share links are off" is a state of its own beside the instance's closing. Every expiry field says that the object stays. Section 15.26: bucket, names and folder come from the settings, and nothing is kept in the browser. Section 15.27: an upload key carries `shares.create`; every choice starts at "Follow the project"; the lifetime of a key's links is kept with the key, shown in the table and changed in a dialog; no set-up file holds a link's password. Section 15.13 gains the link expiry of a key, section 15.16 the plain words for share events and for acts on someone else's link, section 15.33 two rows for share links, section 4.7 the one setting with levels. The organization's sidebar gains Sharing, and Sharing a third tab. No icon is new. Questions 39 to 46 and decisions 23 to 26 are new |
+| 2026-12-27 | 0.10 | After the server's answers to questions 31 and 32, on the branch `feat/s3-endpoint-attached-buckets`, which is not merged. Sections 15.28 and 15.29 are rewritten to its contract, each with a table of what changed. S3 access: the values come from `s3` of `GET /auth/config`, the region is the server's, and `null` is the state "Endpoint off"; S3 access keys are a list of their own, shown with API keys in one table with a column "Kind"; four scopes, a limit to a project or a bucket, an expiry the person must choose; no "Rotate", and a line that says what to do; five client tabs. Attached buckets: always read only, with no mode, no "Change mode" and no write test; three checks with Passed, Failed and Not run; eight reasons for a refusal, `private_address` and `endpoint_refused` among them; the index read from `sync_state` and `last_error`; "Refresh index" in place of a test of a saved connection; only the end of the access key ID; no SHA-256; a table of what applies to an attached object, with "Members only" while `shareable` is false; a detach dialog that counts what `dependents` holds; no state "Not configured". Section 15.19: a case about an attached file has no "Remove object" and no "Place legal hold". Section 15.13 says that the credentials table holds two lists, and section 4.7 names what the operator decides for attached buckets. No icon is new. Questions 47 and 48 are new |
+| 2026-12-27 | 0.11 | After the [visual review of the sharing screens](reviews/fable-sharing-visual-review-1.md). Six corrections and no new brief. Section 9.4 names the four chevrons, `arrow-down4`, `arrow-up3`, `arrow-left3` and `arrow-right4`, because `arrow-up4` and `arrow-left4` are an arrow in a circle and an arrow in a square, and it gains a row for a link that opens in a new tab, `export-arrow2`. `arrow-up3`, `arrow-left3` and `export-arrow2` are new to its table and were looked up on the server. Section 15.27: the segments of "Tool" carry no icon, and `monitor` stays on the tile of an upload key; decision 17 says the same. Section 15.25: the Address column shows the path whole from `lg` and the copy button alone below that, and in the result of "Create link" the primary button is "Copy link", with "Done" a default button. Section 15.26: the result of a quick share has the same two buttons |
+| 2026-12-27 | 0.12 | After the [second visual review of the sharing screens](reviews/fable-sharing-visual-review-2.md). Five lines and no new brief. Section 15.25: the Expires cell of a link that has ended is in `text-tertiary`, and on a phone the status label stands under the name in a row of 56 px, with no Status column. Section 15.26: on a coarse pointer the waiting dialog reads "Paste a picture, a file or text into the field."; when every file of a batch got its link, "Copy all links" is the primary button and "Done" a default button; and the title of a finished batch is "Link created" or "Links created", a count such as "2 of 3 shared", or "Not shared yet". The first and the third were already built |
+| 2026-12-27 | 0.13 | After the server's sharing rules for signed URLs and attached storage, and the answer to question 47. No new brief. Section 15.37 gains two rules. "Signed URLs" (`require_revocable_links`), for an organization or a project, where a project can only be stricter: "Not allowed" refuses new signed URLs and stops the ones that exist at their next use. "Attached storage" (`share_attached_files`), "Members only" until somebody allows it, for a project or for one bucket, where the bucket wins; the organization has no such rule. A signed URL lives no longer than a share link may. The bucket's own choice is a select on the fact "Sharing" of an attached bucket, with a dialog each way. The review of a save gains a second mark, "Stops links", with a sentence for each of three changes that end something that exists. The form "Create signed URL" is briefed against the settings: who is offered which method, with nothing for a person who may create neither; what `effective` decides in advance; and the refusals `presigned_links_off`, `share_policy_violation`, `unprotected_links_off` and `object_password_protected`. By a decision of the owner a signed URL never opens what a password protects: a download by signed URL is refused where the settings allow no link without a password, and while the object has an active share link with a password. Section 11.15, after the [third visual review of the sharing screens](reviews/fable-sharing-visual-review-3.md): a route line that does not fit never scrolls sideways, the names of the earlier steps end in an ellipsis and the last step stays whole. Section 15.25: the label "Members only" for `reach` `members_only`, and a line under "Password" in the create dialog that says a password on a link stops the signed URLs that download its object. Section 15.29: share links follow `shareable`, which now has a second reason, `attachment_sharing_off`. Section 15.6 points to the form. A change of a bucket's rule is a third resource of `share_settings.update`. Question 49 is new |

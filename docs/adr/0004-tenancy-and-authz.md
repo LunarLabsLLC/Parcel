@@ -36,13 +36,13 @@ A route cannot exist without an access rule. Registration requires one of: publi
 
 ### Permissions and roles
 
-A permission is `area:action`, for example `object:write`. Built-in roles contain each other:
+A permission is `area:action`, for example `object:write`. The permissions for share links have a third part and are written with dots, see [below](#share-links). Both are names in one list, checked by one function. Built-in roles contain each other:
 
 | Role | Adds |
 | --- | --- |
 | Viewer | Read the organization, members, projects, buckets and objects |
-| Developer | Write and delete objects; create and change projects and buckets; create API keys |
-| Admin | Delete projects and buckets; manage members and every API key; read the audit log; rename the organization |
+| Developer | Write and delete objects; create and change projects and buckets; create [share links](0008-sharing.md), and see, change and revoke their own; create API keys |
+| Admin | Delete projects and buckets; manage members and every API key; see, change and revoke every share link; change the sharing settings; read the audit log; rename the organization |
 | Owner | Delete the organization |
 
 Rules that hold for every role:
@@ -53,6 +53,22 @@ Rules that hold for every role:
 4. An invitation works only while the person who sent it could still send it.
 
 Built-in roles come from the code and are synchronized at startup. Custom roles use the same table with an organization ID. The checks already treat both the same way; what is missing is the API to edit them.
+
+### Share links
+
+| Permission | Allows |
+| --- | --- |
+| `shares.create` | Create links, upload a file as a link, and read the sharing settings of the project |
+| `shares.read.own`, `shares.read.all` | See links with their addresses |
+| `shares.update.own`, `shares.update.all` | Change links and undo a revocation |
+| `shares.revoke.own`, `shares.revoke.all` | Revoke links |
+| `shares.settings.manage` | Change the [sharing settings](0008-sharing.md#settings-for-new-links), and the link lifetime of any API key |
+
+- **Own** means made by the same person, signed in or with one of their API keys. A key therefore reaches the links its creator made in any way, if it has the `.own` permission.
+- The route checks that the caller has one of the two permissions. The query then loads the link only if it is visible to the caller, so a hidden link and a missing one give the same `404`.
+- A caller who may see a link but not change it gets `403` with the name of the missing `.all` permission.
+- **A key never does more than its creator.** The formula below removes an `.all` scope when the creator is no administrator any more. Uploading a file as a link also asks the role for `object:write`, because `shares.create` alone must not become a way to store files.
+- **Viewers cannot share**, and do not see links. A link opens a file for people without an account, and its address is all they need.
 
 ### API keys
 
@@ -65,8 +81,10 @@ scopes of the key ∩ current permissions of its creator ∩ permissions a key m
 ```
 
 - Demoting or removing the creator takes effect at once.
-- A key can never delete an organization, manage members, or create, rotate or revoke keys. A leaked key cannot make itself permanent.
+- A key can never delete an organization, manage members, create, rotate or revoke keys, or change sharing settings. A leaked key cannot make itself permanent or loosen the limits for its links.
 - A key can be limited to one project. It then gets `404` for everything outside that project, including organization settings.
+- A key can be limited to one bucket. It then gets `404` for everything outside that bucket, including the project around it, and `403 bucket_key` for the account of its creator. It can have only the scopes `bucket:read`, `object:read`, `object:write`, `object:delete` and `shares.create`, because the others have no effect inside a bucket.
+- `shares.create` alone lets a key limited to a bucket add new files and get their links. It cannot read, list, replace or delete anything. This is the key for [ShareX and scripts](../self-hosting/sharex.md).
 - Expiry must be chosen when the key is created. "Never" is possible and has to be explicit.
 - Rotation gives a new secret. The old one can keep working for up to seven days.
 
@@ -104,4 +122,4 @@ Every change writes an audit event in the same transaction, so there is no chang
 
 ## Evidence
 
-`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table.
+`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table. `shares_test.go` covers keys for one bucket: `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareaccess_test.go` covers own and foreign share links, for people, keys and a custom role: `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`.

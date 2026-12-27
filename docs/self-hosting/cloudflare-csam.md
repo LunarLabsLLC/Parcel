@@ -14,7 +14,7 @@ Cloudflare can compare images that pass through its cache with lists of known ch
 | Image in a public bucket, opened through the Cloudflare domain | Yes, when it enters the cache |
 | Video, archive, document | No. Cloudflare says it ["hashes images"](https://developers.cloudflare.com/changelog/post/2025-02-04-easier-onboarding-for-csam-scanning-tool/) |
 | Public file that nobody has opened yet | No |
-| Signed link, preview, download inside the app | No. Parcel marks these `private, no-store`, so they never enter a cache |
+| Signed link, share link, preview, download inside the app | No. Parcel marks these `private, no-store`, so they never enter a cache |
 | Private bucket | No |
 | Public file opened at an address that does not pass through Cloudflare | No |
 

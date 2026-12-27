@@ -36,15 +36,16 @@ organization
 ├── API keys
 ├── audit events
 └── project
-    └── bucket
-        └── object
+    ├── bucket
+    │   └── object
+    └── share link to one object
 ```
 
 Package repositories, release channels and CDN zones will belong to a project as well.
 
 ## What happens in a request
 
-1. **Host.** Unknown hosts get `421`. The content host serves only `/c/…`, the app host everything else, including the report page at `/report`.
+1. **Host.** Unknown hosts get `421`. The content host serves only files under `/c/…`, share links under `/s/…` with their fonts, and the cookie for previews, the app host everything else, including the report page at `/report`.
 2. **Rate limit** for the client address.
 3. **Route.** Each API route names its access rule. The server refuses to start without one.
 4. **Origin check.** A request with a cookie that changes something must come from the app's own origin.
@@ -58,7 +59,7 @@ Package repositories, release channels and CDN zones will belong to a project as
 2. A row in `storage_cleanup` says "delete this file in 24 hours", in case the server stops halfway.
 3. The bytes go to storage under a random name while SHA-256 is calculated.
 4. One transaction locks the bucket, checks the quota, publishes the object, removes the cleanup row, queues the replaced file for deletion and writes the audit event.
-5. If a scanner is configured and the bucket is public, the same transaction queues a scan. Making a bucket public or creating a signed link queues one too.
+5. If a scanner is configured and the bucket is public, the same transaction queues a scan. Making a bucket public, creating a signed link or a share link queues one too.
 
 Readers see the old file or the new one, never a mix. Files above the single-request limit use multipart uploads, where each part follows steps 2 and 3.
 
@@ -69,11 +70,12 @@ Readers see the old file or the new one, never a mix. Files above the single-req
 | API `…/objects/content` | Members and keys with `object:read` | Never, always a download |
 | Public URL | Anyone, if the bucket is public | Images, audio, video, text and PDF |
 | Signed URL | Anyone with the link until it expires | Same |
+| [Share link](../adr/0008-sharing.md) | Anyone with the link, and the password if it has one, until it expires, is used up or is revoked. New links end after 30 days unless the [sharing settings](../adr/0008-sharing.md#settings-for-new-links) say otherwise | Same, on a page of its own |
 | Preview URL | Only the session that asked, in its own browser, for 15 minutes | Same |
 
-Public and signed URLs work only while the operator allows [public exposure](../adr/0007-content-moderation.md#public-exposure). A new instance does not. Previews do not depend on it, because only signed-in members see them.
+Public URLs, signed URLs and share links work only while the operator allows [public exposure](../adr/0007-content-moderation.md#public-exposure). A new instance does not. Previews do not depend on it, because only signed-in members see them.
 
-Every way passes the same check first. A quarantined file and the files of a suspended organization are never served, and public and signed links wait until the scan is done. See [ADR 0007](../adr/0007-content-moderation.md).
+Every way passes the same check first. A quarantined file and the files of a suspended organization are never served, and public, signed and share links wait until the scan is done. See [ADR 0007](../adr/0007-content-moderation.md).
 
 Files are served from a separate origin, so a script in an uploaded file cannot act as the signed-in user. See [ADR 0005](../adr/0005-untrusted-content-origin.md).
 
@@ -86,7 +88,7 @@ Files are served from a separate origin, so a script in an uploaded file cannot 
 | `backend/internal/httpapi` | Routes, hosts, headers, content delivery |
 | `backend/internal/authz` | Permissions, roles and the one place that decides |
 | `backend/internal/identity`, `apikeys`, `tenancy` | Accounts, keys, organizations and projects |
-| `backend/internal/buckets`, `objects`, `signing` | Storage product |
+| `backend/internal/buckets`, `objects`, `signing`, `shares` | Storage product |
 | `backend/internal/moderation` | Policy, scanners, scan worker, cases, reports and suspensions |
 | `backend/internal/storage` | Driver interface, filesystem, S3, shared test suite |
 | `backend/internal/webapp` | Serves the built web app with its security policy |
@@ -113,5 +115,6 @@ Once a minute the server ends old multipart uploads, deletes files that are due,
 ## Where to go next
 
 - Run it: [single node](../self-hosting/single-node.md)
+- Send files from your computer: [ShareX, Flameshot and the command line](../self-hosting/sharex.md)
 - What works: [readiness](../readiness.md)
 - What can go wrong: [threat model](../security/threat-model.md)

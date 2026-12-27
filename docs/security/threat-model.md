@@ -71,7 +71,7 @@ The operator, PostgreSQL and the storage backend are trusted. An operator with a
 | 17 | [Compromised edge node](#17-compromised-edge-node) | I, T | Gate |
 | 18 | [Domain takeover](#18-domain-takeover) | S | Gate |
 | 19 | [Unauthorized invalidation](#19-unauthorized-invalidation) | T, D | Gate |
-| 20 | [Illegal and harmful content](#20-illegal-and-harmful-content) | T, D, R | Partly covered; gate for sharing, registries and the edge |
+| 20 | [Illegal and harmful content](#20-illegal-and-harmful-content) | T, D, R | Partly covered; gate for registries and the edge |
 
 Actions nobody can deny later (R) are handled by the [audit log](#audit-log).
 
@@ -97,13 +97,22 @@ Someone inside the organization goes beyond their role, or a key goes beyond its
 **Controls**
 
 - A key's rights are its scopes, cut down to the current rights of its creator, on every request.
-- A key can be limited to one project and never manages members or other keys.
-- A signed URL allows one method on one key until it expires, for at most seven days. Changing any part breaks the signature.
+- A key can be limited to one project or one bucket, and never manages members or other keys. A key for uploads (one bucket and `shares.create` alone) adds new files to its bucket and cannot read, list, replace or delete anything.
+- Creating a signed URL that reads needs `shares.create` as well as `object:read`, because everyone with the URL can read the file.
+- A signed URL allows one method on one key until it expires, for at most seven days, and never longer than a share link may live. Changing any part breaks the signature. It cannot be revoked alone. An organization that needs this turns signed URLs off with `require_revocable_links`, also those that exist.
+- **A signed or presigned URL never gets around the password of a share link.** One that reads a file is refused where the sharing settings do not allow a link without a password, and while the file has an active share link with one. The check runs when a REST URL is made and on every use of any URL: `GET`, `HEAD`, presigned S3 reads and lists, and the source of a presigned copy. The [exact rule](../adr/0008-sharing.md#settings-for-new-links) is in the ADR.
+- A trusted storage endpoint does not make its files shareable. The bucket or its project has to allow it with `share_attached_files`, which is off until a signed-in administrator turns it on. The change is in the audit log.
+- A [share link](../adr/0008-sharing.md) has 80 random bits. It can have an end, a password and a download limit, and it can be revoked. Everything is checked on every request, and nothing is cached.
+- The download limit is checked and counted in one SQL statement. Links with a limit ignore range requests, so nobody gets the file in pieces for free.
+- Creating a link for an existing file needs `object:read` as well as `shares.create`, and uploading one needs a role with `object:write`. Changing or restoring a link needs `object:read` too, because it can open the file.
+- **People reach only the share links they made**, themselves or with an API key. Only administrators and owners see, change and revoke those of others. A hidden link answers like a missing one, and lists leave it out.
+- An owner cannot undo what an administrator revoked.
+- **New links end after 30 days**, and nobody can make one that lives longer until an administrator allows it. The server applies the limits of the organization and the project to every way to make or change a link, administrators included. Only a signed-in administrator can change them, never a key.
 - Nobody can hand out a role stronger than their own.
 
-**Proof:** `httpapi`: `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`.
+**Proof:** `httpapi`: `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`, `TestSignedURLsFollowTheSharingSettings`, `TestSignedURLsCannotAvoidAPassword`, `TestAttachedFilesNeedAnExplicitPermission`, `TestShareXKeyOnlyAddsFilesToItsBucket`, `TestShareNeedsReadAccess`, `TestShareIsRevokedAtOnce`, `TestShareExpires`, `TestShareDownloadLimitHoldsUnderConcurrency`, `TestShareFollowsItsObject`, `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`, `TestShareSettings`, `TestSharePolicyHoldsForEveryone`, `TestFilesForMembersNeedAPrivateBucket`, `TestUploadLifetimeComesFromTheClosestLevel`. `authz`: `TestOnlyAdministratorsReachLinksOfOthers`. `shares/settings`: `TestResolve`, `TestForKey`, `TestApply`, `TestLinksAgainstTheLimits`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`.
 
-**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object or replace the signing secret to stop it early.
+**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object, turn on `require_revocable_links` or replace the signing secret to stop it early. A password protects one file at one key: a second share link without a password still opens it where the settings allow one, a member can copy the file under another key, and a presigned list shows the name, size and ETag of a file with a password link. A share link also outlives the access of its creator, and then only an administrator can revoke it. `shares.read.all` shows the addresses of all links of the project, so a key with only this scope can open the shared files without `object:read`. Give it only to keys that may read those files. In a public bucket, a share link protects nothing: everyone can open the file at its public address. The sharing settings do not close public buckets of files that Parcel stores, also not where links need a password: someone with `bucket:update` can still open one.
 
 ### 3. Credential compromise
 
@@ -120,10 +129,13 @@ Passwords are guessed, or a session, key or secret leaks.
 - Everything under `/admin/` needs a sign-in from the last hour, for reading too. Signing in again ends the session it replaces, so a copied cookie never gains the new hour.
 - A disabled account is told so, with the operator's notice, only after the right password. A wrong password and an unknown address still get the same answer after the same work. **A second factor must be checked before this answer.**
 - Secrets in the configuration print as `[redacted]`.
+- Passwords of share links use the same Argon2id. Attempts are limited for each client address and link, and for each link in total. Above the limit even the right password is refused without being checked, so the answer does not help a guesser. The page tells nothing about the file before.
+- The cookie of a share link with a password is `Secure`, `HttpOnly`, `SameSite=Strict`, for the content host and the path of this link only. The server checks its end and its signature on every request. It lasts one hour and contains neither the password nor its hash. A new password or a revocation ends it. Without HTTPS on the content origin, Parcel refuses passwords for links, except on a loopback address.
+- A ShareX file holds a key in readable form. That key can only add files to one bucket. Parcel shows it once and stores a hash.
 
-**Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`.
+**Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`, `TestSharePassword`, `TestSharePasswordCannotBeGuessed`, `TestSharePasswordNeedsHTTPS`, `TestPasswordChangeStopsADownloadThatIsStarting`, `TestShareXUploads`. `signing`: `TestUnlockToken`. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`.
 
-**Gaps:** no second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
+**Gaps:** no second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Someone who floods a share link with wrong passwords from many addresses can lock out people who know the password, until the flood ends. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
 
 ### 4. Cache poisoning
 
@@ -143,17 +155,19 @@ A private file ends up in a shared cache, a referrer header, a log or on another
 
 **Controls**
 
-- Signed responses carry `Cache-Control: private, no-store`. Downloads through the API are `private, no-cache`.
+- Signed responses and share links carry `Cache-Control: private, no-store`. Downloads through the API are `private, no-cache`.
 - Private files without a signature answer `404`.
 - `Referrer-Policy: no-referrer` is sent with every page, file and API answer. The report page alone uses `same-origin`, because browsers otherwise hide the origin of its form.
-- Request logs and traces contain the route pattern, not the path or query, so file names and link signatures stay out.
-- The content host never sees the session cookie. Its own cookie works only for previews and only together with a preview URL.
+- Request logs and traces contain the route pattern, not the path or query, so file names, link signatures and the addresses of share links stay out.
+- A share link with a password gives chat services nothing, and a link with a download limit gives them no picture. All share pages ask search engines not to list them.
+- The content host never sees the session cookie. Its own cookies work only for previews, together with a preview URL, and for share links whose password was given.
 - A browser gets the same page, byte for byte, for a file that is missing, private, under review, quarantined or owned by a suspended organization.
+- A browser gets one other page, also the same byte for byte, for a signed URL that the sharing settings or a link with a password stopped. The reason is only in the problem document for programs, and only for a valid signature.
 - Cloudflare is told to store public files and to ask again for each request. Signed links and previews never carry that header.
 - A preview URL works for 15 minutes, and only with the cookie of the session that asked. Every request checks that the session exists and that the user may still read the bucket. A copied URL answers `403` without looking up the file.
 - The token for that cookie travels in request and response bodies, never in a URL. Only the app origin can hand it in.
 
-**Proof:** `httpapi`: `TestSignedDownloads`, `TestPublicContentIsIsolatedFromTheApp`, `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`, `TestErrorsDoNotLeakInternals`, `TestBrowsersGetAPageInPlaceOfAProblem`, `TestCloudflareKeepsPublicFilesUnderReview`. `app`: `TestRunServesObservesAndStops` sends a signed link and searches the exported traces for its signature and file name.
+**Proof:** `httpapi`: `TestSignedDownloads`, `TestPublicContentIsIsolatedFromTheApp`, `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`, `TestErrorsDoNotLeakInternals`, `TestBrowsersGetAPageInPlaceOfAProblem`, `TestAStoppedSignedURLGivesNoReason`, `TestCloudflareKeepsPublicFilesUnderReview`. `app`: `TestRunServesObservesAndStops` sends a signed link and searches the exported traces for its signature and file name.
 
 **Tests that must exist for the edge:** a private zone never answers from cache without a valid signature; two organizations with the same path never share an entry; a revoked zone key stops working within the configured time.
 
@@ -166,7 +180,7 @@ A forged `Host` or `X-Forwarded-*` header produces links to an attacker's site o
 **Controls**
 
 - Only hosts from the configuration are answered, everything else gets `421`. Health checks are the exception and return a fixed text.
-- Links are built from `PARCEL_PUBLIC_URL` and `PARCEL_CONTENT_URL`, never from the request.
+- Links are built from `PARCEL_PUBLIC_URL` and `PARCEL_CONTENT_URL`, never from the request. This includes share links and the address in a ShareX file.
 - `X-Forwarded-For` counts only when the connection comes from a proxy in `PARCEL_TRUSTED_PROXIES`. `X-Forwarded-Host` is ignored.
 
 **Proof:** `httpapi`: `TestUnknownHostsAreRefused`, `TestForwardedAddressIsOnlyTrustedFromProxies`, `TestWebAppIsServedOnTheAppOriginOnly`.
@@ -190,7 +204,7 @@ A crafted name reads or writes outside the storage area.
 **Controls**
 
 - An object key is a value in PostgreSQL. The file name on disk is random and made by Parcel.
-- Keys with `.` or `..` segments, a leading slash or control characters are refused.
+- Keys with `.` or `..` segments, a leading slash or control characters are refused. New keys with invisible formatting characters are refused too.
 - The filesystem driver opens files through `os.Root`, which refuses paths and symbolic links that leave the directory.
 - The web app is served from files inside the binary.
 
@@ -204,12 +218,13 @@ Someone uploads HTML or SVG with a script, or a file that pretends to be another
 
 **Controls** ([ADR 0005](../adr/0005-untrusted-content-origin.md))
 
-- Uploaded files are served from their own origin, with a `sandbox` content security policy and `nosniff`.
+- Uploaded files are served from their own origin, with a `sandbox` content security policy and `nosniff`. Share links use the same function and the same headers.
+- The page of a share link allows no script. Text is escaped, up to 256 KiB, and HTML is never rendered. Titles and descriptions from the sender are escaped too. New file names with invisible formatting characters are refused. Where Parcel shows an older name, a title or a description, it replaces the characters that reverse the direction of text, so a name cannot hide its real ending.
 - Only images, audio, video, plain text and PDF are displayed. The rest downloads.
 - Without a separate origin everything downloads and previews are refused.
 - The web app has a content security policy with a new nonce for each page load and allows no inline scripts without it.
 
-**Proof:** `httpapi`: `TestPublicContentIsIsolatedFromTheApp`, `TestSharedOriginNeverRendersUploads`, `TestPreviews`. `webapp`: `TestPageGetsAFreshNonce`, `TestContentOriginInPolicy`, `TestMissingBuildAndMissingNonce`. Checked by hand in Chromium and Firefox on 2026-12-27: a script inside an SVG did not run.
+**Proof:** `httpapi`: `TestPublicContentIsIsolatedFromTheApp`, `TestSharedOriginNeverRendersUploads`, `TestPreviews`, `TestSharedFilesAreInert`, `TestSharesOnOneOriginAreDownloads`, `TestNamesCannotHideTheirEnding`, `TestNewNamesHaveNoInvisibleCharacters`. `webapp`: `TestPageGetsAFreshNonce`, `TestContentOriginInPolicy`, `TestMissingBuildAndMissingNonce`. Checked by hand in Chromium and Firefox on 2026-12-27: a script inside an SVG did not run. The same in Chromium for an SVG file behind a share link; an HTML file became a download.
 
 **Gap:** without a configured scanner, Parcel does not look for malware, and a scanner misses things. A public bucket can host a harmful file, so use a content domain you can afford to have blocked. [Section 20](#20-illegal-and-harmful-content) has the details.
 
@@ -371,20 +386,22 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - The queue, the policy and suspensions need the session of an instance administrator who signed in within the last hour. API keys never work there, and every action is in the audit log with a note.
 - Administrators get metadata only. No operation gives them file contents.
 - A decision, a policy change and the lifting of a suspension name the version they were made on. An outdated one is refused with the current state, so an old page cannot release a file that was blocked meanwhile or undo a stop of public sharing. A repeated request is applied once. See [Decisions on outdated facts](../adr/0007-content-moderation.md#decisions-on-outdated-facts).
-- A report never blocks a file. The answer does not reveal whether the file exists. Reports are limited per client address, and Parcel stores no address or browser of the reporter.
+- A report never blocks a file. The answer does not reveal whether the file or the share link exists. Reports are limited per client address, and Parcel stores no address or browser of the reporter.
 - The report form never reads the session, and refuses requests that another site sends through its visitors. Text from reporters is escaped, and the page runs only its own script, allowed by hash.
 - Owners see that a file was blocked. They do not see the scanner, the label, the reporter or the administrator.
 - Owners cannot destroy evidence: a version with an open case outlives its deletion until the retention time ends, and longer under a legal hold.
 - A broken or empty hash list stops the server at startup. If it breaks later, scans fail instead of passing. Errors name the line number and never the hash.
 
-**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
+**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestReportsFollowTheFileNotItsName`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`, `TestShareLinksCanBeReported`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
 
-**Required before sharing, registries and the edge ship**
+**Share links** passed this gate on 2026-12-27: all four addresses are in both tests below, and the report form accepts them.
+
+**Required before registries and the edge ship**
 
 - Every new way to read a file goes through the same guard and is added to `TestQuarantineBlocksEveryServingPath`. If it needs no sign-in, also to `TestClosedExposureRefusesEveryPublicPath`.
 - An edge stops serving when the policy closes public exposure.
 - The edge drops its copies when a file is quarantined or removed, or an organization is suspended.
-- The report form accepts the address of a short link, a package and a release.
+- The report form accepts the address of a package and a release.
 
 **Gaps**
 
@@ -393,6 +410,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - With `public_exposure: allowed` and no scanner, public files are not checked at all. The server says so at startup.
 - An attestation about Cloudflare rests on a person's word. Where the operator set `PARCEL_CLOUDFLARE_ATTESTATION=permitted`, a stolen administrator session could give one. It opens public buckets only. The managed instance of LunarLabs forbids attestations.
 - Any hash list with one entry satisfies the policy. Parcel cannot judge the quality of a list.
+- A blocked file closes its share links, but nobody tells the people who already have a copy.
 - Signed upload links work while sharing is closed. A stranger with one can put files into a private bucket, but nobody can read them without a sign-in.
 - [Cloudflare's CSAM tool](../self-hosting/cloudflare-csam.md) checks images only, after they are public, and reports by email once a day. Its behaviour with Parcel's headers was not tried.
 - With `public_exposure: allowed`, a public file whose owner set a cache time stays in the CDN for that time after it is blocked or sharing is closed. The operator has to purge it.
@@ -404,7 +422,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 
 ## Audit log
 
-Every change writes its audit event in the same transaction, so a change without a record cannot exist. Events name the actor, the address, the user agent and the request ID. The database refuses updates to events.
+Every change writes its audit event in the same transaction, so a change without a record cannot exist. For share links this includes the last allowed download and too many wrong passwords, without the address of the visitor. A change to a share link, to the sharing settings or to the link lifetime of a key has the values before and after. If the link belongs to someone else, the event says so and names that person. Events name the actor, the address, the user agent and the request ID. The database refuses updates to events.
 
 **Proof:** `httpapi`: `TestAuditTrail`.
 

@@ -114,7 +114,7 @@ The Compose file passes on the settings listed in `.env.example`. Add others und
 
 ## Share files publicly
 
-**A new instance shares nothing.** Public buckets and signed download links answer `403 public_exposure_blocked`. Uploads and downloads in the app and with API keys work, and members see previews of their own files. Choose one:
+**A new instance shares nothing.** Public buckets, signed download links and [share links](sharex.md) answer `403 public_exposure_blocked`. Uploads and downloads in the app and with API keys work, and members see previews of their own files. Choose one:
 
 | Your instance | Set |
 | --- | --- |
@@ -136,6 +136,8 @@ The Compose file passes on the settings listed in `.env.example`. Add others und
   Existing links stop with the next request. The API cannot go below the variable: with `requires_hash_scanner` set, it refuses `allowed`.
 - If you used `allowed` behind a CDN, purge the CDN after you close sharing.
 
+To send screenshots and files from your computer, see [Share from ShareX, Flameshot and the command line](sharex.md).
+
 ## Check public files
 
 Do this before strangers can upload or see files. [ADR 0007](../adr/0007-content-moderation.md) has the reasons, the limits and the legal questions to clarify.
@@ -155,7 +157,7 @@ From then on:
 - A new public file answers `503 awaiting_scan` until it is checked. That usually takes less than a second for a small file.
 - Existing public files are closed too, until the scanner has seen them. To keep them online meanwhile, first set `public_without_scan` to `allow` in the moderation policy. This works only with `PARCEL_PUBLIC_EXPOSURE=allowed`.
 - Public files above 100 MiB wait for your decision. Set `oversize_action` to `allow` if you accept the risk, or raise the limits here and in `clamav/clamd.conf`.
-- Someone has to read the queue at `/api/v1/admin/moderation/cases`. The most severe cases come first. The web app has no page for it yet.
+- Someone has to read the queue. It is in the web app under **Moderation** for instance administrators, and in the API at `/api/v1/admin/moderation/cases`. The most severe cases come first.
 - Anyone can report a file at `/report` on your app address, without an account. Publish that address, for example in your terms.
 - Administration asks you to sign in again when your last sign-in is older than one hour.
 
@@ -199,4 +201,7 @@ The database is changed automatically at startup. An older version refuses to st
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
 | `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
+| `403 bucket_key` | The API key is limited to one bucket. It cannot read the account or other places |
+| `409 share_password_needs_https` | `PARCEL_CONTENT_URL` has no HTTPS. Share links with a password need it, except on `localhost` |
+| `410` on a share link | It has expired, was used up or was revoked. The answer says which |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |
