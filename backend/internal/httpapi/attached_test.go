@@ -586,6 +586,9 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 		"the same page":     {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "next")) }},
 		"no token":          {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "")) }},
 		"no XML":            {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html>") }},
+		"a text":            {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "Back soon") }},
+		"a web page":        {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html><p>Back soon</p></html>") }},
+		"nothing":           {"unexpected_answer", func(w http.ResponseWriter, _ int64) {}},
 		"a server error":    {"unexpected_answer", func(w http.ResponseWriter, _ int64) { w.WriteHeader(500) }},
 		"a refusal":         {"access_denied", func(w http.ResponseWriter, _ int64) { w.WriteHeader(403) }},
 		"a missing bucket":  {"bucket_not_found", func(w http.ResponseWriter, _ int64) { w.WriteHeader(404) }},
@@ -594,7 +597,7 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 			w.WriteHeader(301)
 		}},
 		"an endless listing": {"unexpected_answer", func(w http.ResponseWriter, _ int64) {
-			_, _ = io.WriteString(w, "<ListBucketResult>")
+			_, _ = io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
 			for range 40 << 10 {
 				if _, err := io.WriteString(w, strings.Repeat("<x></x>", 150)); err != nil {
 					return
@@ -620,7 +623,7 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 			owner.synced("ready", 1)
 			broken.Store(true)
 			in.sync()
-			if r := owner.want(200, "GET", owner.at(""), nil); r.str("attachment.sync_state") != "failed" || r.str("attachment.last_error") != tc.reason {
+			if r := owner.want(200, "GET", owner.at(""), nil); r.str("attachment.sync_state") != "failed" || r.value("attachment.last_error") != tc.reason {
 				t.Errorf("bucket = %s, want %s", r.body, tc.reason)
 			}
 			owner.want(200, "GET", owner.at("/objects/metadata?key=kept.txt"), nil)

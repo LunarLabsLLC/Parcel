@@ -140,7 +140,11 @@ func (r *remote) list(ctx context.Context, token *string, limit int32) (*s3.List
 	if r.source.Prefix != "" {
 		in.Prefix = &r.source.Prefix
 	}
-	return r.ListObjectsV2(ctx, in)
+	out, err := r.ListObjectsV2(ctx, in)
+	if err == nil && out.Name == nil && out.IsTruncated == nil {
+		return nil, failure{unexpected}
+	}
+	return out, err
 }
 
 type file struct {
