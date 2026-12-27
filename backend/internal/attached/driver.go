@@ -117,7 +117,7 @@ func (s *Service) recheck(ctx context.Context, f indexed) error {
 	if now != nil && now.indexable() {
 		files = []file{*now}
 	}
-	if _, err := s.apply(ctx, f.bucketID, span{to: f.key, only: true}, files); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+	if _, err := s.apply(ctx, f.bucketID, span{to: f.key, only: true}, files, position{}); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 		return err
 	}
 	return changed()

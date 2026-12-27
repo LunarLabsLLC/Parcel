@@ -11,6 +11,7 @@ CREATE TABLE bucket_attachments (
     trusted boolean NOT NULL,
     sync_state text NOT NULL DEFAULT 'pending',
     sync_run uuid,
+    sync_position jsonb NOT NULL DEFAULT '{}',
     sync_not_before timestamptz NOT NULL DEFAULT now(),
     last_error text,
     synced_at timestamptz,

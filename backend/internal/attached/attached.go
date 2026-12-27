@@ -59,6 +59,7 @@ type Service struct {
 	log     *slog.Logger
 	due     chan struct{}
 	probes  chan struct{}
+	slice   time.Duration
 
 	publicOnly, anyAddress *http.Client
 }
@@ -68,7 +69,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, bucketService *buckets.Service
 		return nil, fmt.Errorf("apply trusted endpoints: %w", err)
 	}
 	return &Service{
-		pool: pool, buckets: bucketService, policy: policyStore, vault: vault, cfg: cfg, log: log, due: make(chan struct{}, 1), probes: make(chan struct{}, parallelProbes),
+		pool: pool, buckets: bucketService, policy: policyStore, vault: vault, cfg: cfg, log: log, due: make(chan struct{}, 1), probes: make(chan struct{}, parallelProbes), slice: sliceTime,
 		publicOnly: egress.NewClient(false), anyAddress: egress.NewClient(true),
 	}, nil
 }
