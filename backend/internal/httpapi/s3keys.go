@@ -7,23 +7,21 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 )
 
-type s3Endpoint struct {
-	Endpoint *string `json:"endpoint"`
-	Region   string  `json:"region"`
+type s3Access struct {
+	Endpoint   string `json:"endpoint"`
+	Region     string `json:"region"`
+	Addressing string `json:"addressing"`
 }
 
-func (s *Server) s3Endpoint() s3Endpoint {
-	e := s3Endpoint{Region: s3api.Region}
-	if s.cfg.S3APIURL != nil {
-		origin := s.cfg.S3APIURL.String()
-		e.Endpoint = &origin
+func (s *Server) s3Access() *s3Access {
+	if s.cfg.S3APIURL == nil {
+		return nil
 	}
-	return e
+	return &s3Access{Endpoint: s.cfg.S3APIURL.String(), Region: s3api.Region, Addressing: "path"}
 }
 
 func (s *Server) listS3Keys(rq *transport.Request) error {
@@ -35,10 +33,7 @@ func (s *Server) listS3Keys(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	return rq.JSON(http.StatusOK, struct {
-		paging.List[apikeys.S3Key]
-		s3Endpoint
-	}{list, s.s3Endpoint()})
+	return rq.JSON(http.StatusOK, list)
 }
 
 func (s *Server) createS3Key(rq *transport.Request) error {
@@ -52,7 +47,8 @@ func (s *Server) createS3Key(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	if s.cfg.S3APIURL == nil {
+	access := s.s3Access()
+	if access == nil {
 		return problem.Conflict("s3_endpoint_disabled", "The operator of this instance has not turned on the S3 endpoint. It needs PARCEL_S3_API_URL.")
 	}
 	if !in.ExpiresAt.Set {
@@ -67,8 +63,8 @@ func (s *Server) createS3Key(rq *transport.Request) error {
 	return rq.JSON(http.StatusCreated, struct {
 		Key    apikeys.S3Key `json:"s3_key"`
 		Secret string        `json:"secret_access_key"`
-		s3Endpoint
-	}{key, secret, s.s3Endpoint()})
+		S3     *s3Access     `json:"s3"`
+	}{key, secret, access})
 }
 
 func (s *Server) revokeS3Key(rq *transport.Request) error {

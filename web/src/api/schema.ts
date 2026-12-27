@@ -941,6 +941,7 @@ export interface components {
                 public_links: boolean;
                 signed_links: boolean;
             };
+            s3: components["schemas"]["S3Access"] | null;
             oidc_providers: {
                 id: string;
                 name: string;
@@ -1131,18 +1132,19 @@ export interface components {
             last_used_at: string | null;
             revoked_at: string | null;
         };
-        S3Endpoint: string | null;
+        S3Access: {
+            endpoint: string;
+            region: string;
+            addressing: "path";
+        };
         S3KeyList: {
             data: components["schemas"]["S3Key"][];
             next_cursor: components["schemas"]["NextCursor"];
-            endpoint: components["schemas"]["S3Endpoint"];
-            region: string;
         };
         CreatedS3Key: {
             s3_key: components["schemas"]["S3Key"];
             secret_access_key: string;
-            endpoint: components["schemas"]["S3Endpoint"];
-            region: string;
+            s3: components["schemas"]["S3Access"];
         };
         CreateProjectRequest: {
             name: components["schemas"]["DisplayName"];

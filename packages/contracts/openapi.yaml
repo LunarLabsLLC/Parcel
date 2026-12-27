@@ -558,7 +558,9 @@ paths:
       operationId: listS3Keys
       tags: [s3-keys]
       summary: List S3 access keys
-      description: Also returns the endpoint and region that S3 clients need.
+      description: |
+        S3 access keys are a kind of credential of their own, with their own list. Both lists have the newest first, so an
+        app can show them in one table with a filter for the kind.
       x-parcel-permission: api_key:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1787,7 +1789,7 @@ components:
     AuthConfig:
       type: object
       additionalProperties: false
-      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing]
+      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing, s3]
       properties:
         registration:
           type: string
@@ -1819,6 +1821,11 @@ components:
             signed_links:
               type: boolean
               description: Whether signed `GET` URLs are served and can be created.
+        s3:
+          description: How S3 clients reach this instance. Null while the operator has not set `PARCEL_S3_API_URL`.
+          oneOf:
+            - $ref: "#/components/schemas/S3Access"
+            - type: "null"
         oidc_providers:
           type: array
           description: Empty until single sign-on ships.
@@ -2158,27 +2165,34 @@ components:
         expires_at: { type: [string, "null"], format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
-    S3Endpoint:
-      type: [string, "null"]
-      description: Endpoint URL for S3 clients. Null while the operator has not set `PARCEL_S3_API_URL`.
+    S3Access:
+      type: object
+      additionalProperties: false
+      required: [endpoint, region, addressing]
+      properties:
+        endpoint: { type: string, format: uri }
+        region: { type: string }
+        addressing:
+          type: string
+          enum: [path]
+          description: |
+            The style that always works. Virtual-hosted style also works when the operator has a wildcard DNS name and
+            certificate, but Parcel cannot see whether that is so.
     S3KeyList:
       type: object
       additionalProperties: false
-      required: [data, next_cursor, endpoint, region]
+      required: [data, next_cursor]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/S3Key" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
-        endpoint: { $ref: "#/components/schemas/S3Endpoint" }
-        region: { type: string }
     CreatedS3Key:
       type: object
       additionalProperties: false
-      required: [s3_key, secret_access_key, endpoint, region]
+      required: [s3_key, secret_access_key, s3]
       properties:
         s3_key: { $ref: "#/components/schemas/S3Key" }
         secret_access_key: { type: string }
-        endpoint: { $ref: "#/components/schemas/S3Endpoint" }
-        region: { type: string }
+        s3: { $ref: "#/components/schemas/S3Access" }
     CreateProjectRequest:
       type: object
       additionalProperties: false

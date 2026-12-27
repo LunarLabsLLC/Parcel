@@ -199,7 +199,7 @@ func TestS3KeyLifecycle(t *testing.T) {
 		t.Fatalf("new key = %d %s", r.StatusCode, r.body)
 	}
 	list := alice.want(200, "GET", route, nil)
-	if list.str("endpoint") != s3Origin || list.str("region") != "us-east-1" || list.str("data.0.access_key_id") != key.accessKey || list.value("data.0.last_used_at") == nil {
+	if list.str("data.0.access_key_id") != key.accessKey || list.value("data.0.last_used_at") == nil {
 		t.Errorf("list = %s", list.body)
 	}
 	audit := alice.want(200, "GET", "/orgs/"+alice.org+"/audit-events", nil)
@@ -214,6 +214,11 @@ func TestS3KeyLifecycle(t *testing.T) {
 	bucketKey := alice.want(201, "POST", route, object{"name": "one bucket", "scopes": []string{"object:read"}, "bucket_id": alice.bucket, "expires_at": nil})
 	if bucketKey.str("s3_key.project_id") != alice.project {
 		t.Errorf("bucket key = %s", bucketKey.body)
+	}
+	for _, r := range []response{bucketKey, in.visitor().want(200, "GET", "/auth/config", nil)} {
+		if r.str("s3.endpoint") != s3Origin || r.str("s3.region") != "us-east-1" || r.str("s3.addressing") != "path" {
+			t.Errorf("S3 access = %s", r.body)
+		}
 	}
 	for field, value := range map[string]any{
 		"scopes": []string{"project:read"}, "bucket_id": alice.project, "project_id": alice.bucket, "expires_at": time.Now().Add(-time.Hour), "name": "",
@@ -274,8 +279,8 @@ func TestS3EndpointIsOffWithoutAnAddress(t *testing.T) {
 	in.firstAccount()
 	alice := in.tenant("alice")
 	alice.refused(409, "s3_endpoint_disabled", "POST", "/orgs/"+alice.org+"/s3-keys", object{"name": "x", "scopes": []string{"object:read"}, "expires_at": nil})
-	if list := alice.want(200, "GET", "/orgs/"+alice.org+"/s3-keys", nil); list.value("endpoint") != nil {
-		t.Errorf("list = %s", list.body)
+	if config := in.visitor().want(200, "GET", "/auth/config", nil); config.value("s3") != nil {
+		t.Errorf("config = %s", config.body)
 	}
 	c := s3Client{client: in.visitor(), accessKey: "PCLAAAAAAAAAAAAAAAAA", secret: "x"}
 	if r := c.sign(signing{}, "GET", "/files/a.txt", ""); r.StatusCode != 421 && r.StatusCode != 404 && r.StatusCode != 400 {
