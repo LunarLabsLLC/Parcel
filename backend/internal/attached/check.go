@@ -3,10 +3,13 @@ package attached
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
 
 type Check struct {
@@ -22,7 +25,10 @@ func (s *Service) Test(ctx context.Context, source Source, credentials Credentia
 	if err := s.checkInput(&source, credentials); err != nil {
 		return nil, err
 	}
-	passed, refusal := s.try(ctx, source, credentials)
+	passed, refusal, err := s.try(ctx, source, credentials)
+	if err != nil {
+		return nil, err
+	}
 	checks := make([]Check, len(steps))
 	for i, name := range steps {
 		checks[i] = Check{Name: name, Result: "not_run"}
@@ -37,13 +43,24 @@ func (s *Service) Test(ctx context.Context, source Source, credentials Credentia
 	return checks, nil
 }
 
-func (s *Service) try(ctx context.Context, source Source, credentials Credentials) (passed int, refusal reason) {
+func (s *Service) try(ctx context.Context, source Source, credentials Credentials) (passed int, refusal reason, err error) {
+	select {
+	case s.probes <- struct{}{}:
+		defer func() { <-s.probes }()
+	default:
+		return 0, "", problem.New(http.StatusTooManyRequests, "rate_limited", "This instance is testing other connections right now. Try again in a minute.")
+	}
+	passed, refusal = s.ask(ctx, source, credentials)
+	return passed, refusal, nil
+}
+
+func (s *Service) ask(ctx context.Context, source Source, credentials Credentials) (passed int, refusal reason) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	from, err := s.connect(source, credentials)
 	var out *s3.ListObjectsV2Output
 	if err == nil {
-		out, err = from.list(ctx, nil, 1)
+		out, err = from.list(ctx, query{limit: 1})
 	}
 	var first file
 	if err == nil && len(out.Contents) > 0 {

@@ -31,6 +31,7 @@ import (
 
 const (
 	probeTimeout   = 20 * time.Second
+	parallelProbes = 4
 	maxEndpointLen = 300
 )
 
@@ -57,6 +58,7 @@ type Service struct {
 	cfg     config.Attachments
 	log     *slog.Logger
 	due     chan struct{}
+	probes  chan struct{}
 
 	publicOnly, anyAddress *http.Client
 }
@@ -66,7 +68,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, bucketService *buckets.Service
 		return nil, fmt.Errorf("apply trusted endpoints: %w", err)
 	}
 	return &Service{
-		pool: pool, buckets: bucketService, policy: policyStore, vault: vault, cfg: cfg, log: log, due: make(chan struct{}, 1),
+		pool: pool, buckets: bucketService, policy: policyStore, vault: vault, cfg: cfg, log: log, due: make(chan struct{}, 1), probes: make(chan struct{}, parallelProbes),
 		publicOnly: egress.NewClient(false), anyAddress: egress.NewClient(true),
 	}, nil
 }
@@ -173,9 +175,9 @@ func (s *Service) Attach(ctx context.Context, grant authz.Grant, userID, name st
 }
 
 func (s *Service) probe(ctx context.Context, source Source, credentials Credentials) error {
-	_, refusal := s.try(ctx, source, credentials)
-	if refusal == "" {
-		return nil
+	_, refusal, err := s.try(ctx, source, credentials)
+	if err != nil || refusal == "" {
+		return err
 	}
 	answer := problem.New(http.StatusUnprocessableEntity, "attachment_refused", explanations[refusal])
 	answer.Fields = []problem.Field{{Field: fieldOf[refusal], Detail: string(refusal)}}

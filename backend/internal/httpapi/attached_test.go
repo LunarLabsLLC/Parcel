@@ -436,9 +436,11 @@ func TestConnectionTestStoresNothing(t *testing.T) {
 		case bucket == "no-storage":
 			_, _ = io.WriteString(w, "internal words")
 		case bucket == "empty" && listed:
-			answerXML(w, listing{})
+			answerXML(w, listing{Prefix: "in/"})
 		case listed:
-			answerXML(w, listed1("in/a b.txt"))
+			out := listed1("in/a b.txt")
+			out.Prefix = "in/"
+			answerXML(w, out)
 		case r.URL.Path != "/"+bucket+"/in/a b.txt":
 			t.Errorf("Parcel reads %q", r.URL.Path)
 		case bucket == "unreadable":
@@ -661,6 +663,8 @@ type entry struct {
 
 type listing struct {
 	XMLName               xml.Name `xml:"ListBucketResult"`
+	Name                  string   `xml:",omitempty"`
+	Prefix                string
 	Contents              []entry
 	IsTruncated           bool
 	NextContinuationToken string `xml:",omitempty"`

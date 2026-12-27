@@ -156,7 +156,7 @@ func (s *Service) walk(ctx context.Context, j job) (skipped int64, err error) {
 	var token *string
 	for range maxPages {
 		page, cancel := context.WithTimeout(ctx, pageTimeout)
-		out, err := from.list(page, token, pageSize)
+		out, err := from.list(page, query{token: token, limit: pageSize})
 		cancel()
 		if err != nil {
 			return 0, failure{reasonOf(err)}
@@ -174,7 +174,7 @@ func (s *Service) walk(ctx context.Context, j job) (skipped int64, err error) {
 				return 0, failure{unexpected}
 			}
 			previous = f.key
-			if objects.CheckKey(f.key) != "" || !validETag(f.etag) || f.size < 0 {
+			if !f.indexable() {
 				skipped++
 				continue
 			}
@@ -287,7 +287,7 @@ func (s *Service) apply(ctx context.Context, bucketID string, within span, files
 
 func (s *Service) refresh(ctx context.Context, bucketID, key string, now *file) error {
 	var files []file
-	if now != nil && validETag(now.etag) && now.size >= 0 {
+	if now != nil && now.indexable() {
 		files = []file{*now}
 	}
 	_, err := s.apply(ctx, bucketID, span{to: key, only: true}, files)

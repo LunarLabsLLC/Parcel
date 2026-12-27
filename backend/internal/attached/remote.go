@@ -1,6 +1,7 @@
 package attached
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/egress"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 )
@@ -27,7 +30,11 @@ import (
 const (
 	Marker = "Parcel-Attached"
 
-	maxAnswerBytes = 32 << 20
+	answerBytes = 64 << 10
+	bytesPerKey = 4 << 10
+	bytesPerTag = 64
+
+	maxObjectBytes = 5 << 40
 )
 
 type reason string
@@ -94,17 +101,36 @@ func reasonOf(err error) reason {
 	return unexpected
 }
 
-type boundedAnswers struct{ next *http.Client }
+type guarded struct {
+	http.RoundTripper
+	source Source
+}
 
-func (b boundedAnswers) Do(r *http.Request) (*http.Response, error) {
-	answer, err := b.next.Do(r)
-	if err == nil && (answer.StatusCode >= http.StatusMultipleChoices || r.URL.Query().Has("list-type")) {
-		answer.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.LimitReader(answer.Body, maxAnswerBytes), answer.Body}
+func (g guarded) RoundTrip(r *http.Request) (*http.Response, error) {
+	if at := r.URL.Scheme + "://" + r.URL.Host; !strings.EqualFold(at, g.source.Endpoint) &&
+		!strings.EqualFold(at, strings.Replace(g.source.Endpoint, "://", "://"+g.source.Bucket+".", 1)) {
+		return nil, failure{endpointRefused}
 	}
-	return answer, err
+	answer, err := g.RoundTripper.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	query := r.URL.Query()
+	if answer.StatusCode < http.StatusMultipleChoices && !query.Has("list-type") {
+		return answer, nil
+	}
+	defer answer.Body.Close()
+	keys, _ := strconv.Atoi(query.Get("max-keys"))
+	limit := answerBytes + keys*bytesPerKey
+	raw, err := io.ReadAll(io.LimitReader(answer.Body, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > limit || bytes.Count(raw, []byte("<"))+bytes.Count(raw, []byte("=")) > limit/bytesPerTag {
+		return nil, failure{unexpected}
+	}
+	answer.Body = io.NopCloser(bytes.NewReader(raw))
+	return answer, nil
 }
 
 type remote struct {
@@ -121,7 +147,8 @@ func (s *Service) connect(source Source, c Credentials) (*remote, error) {
 		return nil, failure{endpointRefused}
 	}
 	return &remote{source: source, Client: s3.New(s3.Options{
-		Region: source.Region, BaseEndpoint: &source.Endpoint, UsePathStyle: source.PathStyle, HTTPClient: boundedAnswers{client},
+		Region: source.Region, BaseEndpoint: &source.Endpoint, UsePathStyle: source.PathStyle,
+		HTTPClient:                  &http.Client{CheckRedirect: client.CheckRedirect, Transport: guarded{client.Transport, source}},
 		Credentials:                 credentials.NewStaticCredentialsProvider(c.AccessKeyID, c.SecretAccessKey, ""),
 		RetryMaxAttempts:            2,
 		RequestChecksumCalculation:  aws.RequestChecksumCalculationWhenRequired,
@@ -143,16 +170,31 @@ func (s *Service) reconnect(bucketID string, source Source, sealed []byte) (*rem
 	return s.connect(source, c)
 }
 
-func (r *remote) list(ctx context.Context, token *string, limit int32) (*s3.ListObjectsV2Output, error) {
-	in := &s3.ListObjectsV2Input{Bucket: &r.source.Bucket, ContinuationToken: token, MaxKeys: &limit, EncodingType: types.EncodingTypeUrl}
-	if r.source.Prefix != "" {
-		in.Prefix = &r.source.Prefix
+type query struct {
+	prefix string
+	after  string
+	token  *string
+	limit  int32
+}
+
+func (r *remote) list(ctx context.Context, q query) (*s3.ListObjectsV2Output, error) {
+	in := &s3.ListObjectsV2Input{Bucket: &r.source.Bucket, ContinuationToken: q.token, MaxKeys: &q.limit, EncodingType: types.EncodingTypeUrl}
+	prefix := r.source.Prefix + q.prefix
+	if prefix != "" {
+		in.Prefix = &prefix
+	}
+	if q.after != "" && q.token == nil {
+		in.StartAfter = aws.String(r.source.Prefix + q.after)
 	}
 	out, err := r.ListObjectsV2(ctx, in)
-	if err == nil && out.Name == nil && out.IsTruncated == nil {
+	if err != nil {
+		return nil, err
+	}
+	echoed, err := decodeKey(out, out.Prefix)
+	if err != nil || echoed != prefix && aws.ToString(out.Prefix) != prefix || out.IsTruncated == nil || len(out.Contents) > int(q.limit) {
 		return nil, failure{unexpected}
 	}
-	return out, err
+	return out, nil
 }
 
 type file struct {
@@ -170,21 +212,29 @@ func validETag(etag string) bool {
 	return len(etag) > 2 && len(etag) <= 256 && !strings.ContainsFunc(etag[1:len(etag)-1], func(r rune) bool { return r <= 0x20 || r > 0x7e || r == '"' })
 }
 
+func (f file) indexable() bool {
+	return objects.CheckKey(f.key) == "" && validETag(f.etag) && f.size >= 0 && f.size <= maxObjectBytes
+}
+
 func (f file) same(other file) bool {
 	return f.etag == other.etag && f.size == other.size && f.modified.Unix() == other.modified.Unix()
 }
 
-func (r *remote) decode(out *s3.ListObjectsV2Output, object types.Object) (file, error) {
-	raw := aws.ToString(object.Key)
-	if out.EncodingType == types.EncodingTypeUrl {
-		decoded, err := url.QueryUnescape(raw)
-		if err != nil {
-			return file{}, failure{unexpected}
-		}
-		raw = decoded
+func decodeKey(out *s3.ListObjectsV2Output, raw *string) (string, error) {
+	if out.EncodingType != types.EncodingTypeUrl {
+		return aws.ToString(raw), nil
 	}
+	decoded, err := url.QueryUnescape(aws.ToString(raw))
+	if err != nil {
+		return "", failure{unexpected}
+	}
+	return decoded, nil
+}
+
+func (r *remote) decode(out *s3.ListObjectsV2Output, object types.Object) (file, error) {
+	raw, err := decodeKey(out, object.Key)
 	key, found := strings.CutPrefix(raw, r.source.Prefix)
-	if !found || object.LastModified == nil {
+	if err != nil || !found || object.LastModified == nil {
 		return file{}, failure{unexpected}
 	}
 	return file{key: key, size: aws.ToInt64(object.Size), etag: normalized(object.ETag), modified: object.LastModified.Truncate(time.Second)}, nil
