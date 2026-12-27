@@ -1,0 +1,70 @@
+# LunarLabs Open Source License (LOSL)
+
+Version 1.0
+
+Copyright © 2026 LunarLabs LLC.
+
+## 1. Grant of Permission
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation (the "Software"), to use, reproduce, modify, merge, publish, distribute, sublicense, and sell copies of the Software, subject to the conditions outlined in this License.
+
+## 2. Permitted Use
+
+You are permitted to:
+
+- Use the Software for personal, educational, and commercial purposes.
+- Fork, modify, and extend the Software.
+- Distribute original or modified versions of the Software.
+- Incorporate the Software into other open-source or proprietary projects.
+- Provide hosted services using the Software.
+- Sell products or services incorporating the Software.
+
+## 3. Attribution Requirements
+
+All copies or substantial portions of the Software, including modified versions and derivative works, must retain:
+
+- The original LunarLabs LLC copyright notice.
+- A complete copy of this License.
+- Any applicable third-party copyright and licensing notices.
+
+Contributors and downstream developers may add their own copyright notices for their original contributions but may not remove or misrepresent existing copyright notices.
+
+## 4. Trademarks and Branding
+
+This License does not grant permission to use LunarLabs LLC's trademarks, logos, branding, or product identities except for reasonable attribution and factual references.
+
+Modified versions and derivative projects must not falsely imply that they are officially developed, maintained, sponsored, or endorsed by LunarLabs LLC.
+
+## 5. Contributions
+
+Unless explicitly agreed otherwise, contributions intentionally submitted for inclusion in the Software shall be licensed under the terms of this License.
+
+Contributors retain ownership of their original contributions while granting the permissions necessary for their distribution under this License.
+
+## 6. Intellectual Property
+
+LunarLabs LLC and its respective contributors retain ownership of their original intellectual property.
+
+Nothing in this License transfers ownership of the Software or its underlying intellectual property.
+
+## 7. Disclaimer of Warranty
+
+THE SOFTWARE IS PROVIDED "AS IS," WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+LUNARLABS LLC AND ITS CONTRIBUTORS ARE UNDER NO OBLIGATION TO PROVIDE MAINTENANCE, UPDATES, TECHNICAL SUPPORT, OR CONTINUED DEVELOPMENT.
+
+## 8. Limitation of Liability
+
+IN NO EVENT SHALL LUNARLABS LLC, ITS CONTRIBUTORS, OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS USE.
+
+## 9. Termination
+
+Permissions granted under this License automatically terminate upon failure to comply with its conditions.
+
+Termination does not affect the rights of downstream recipients who remain in compliance with this License.
+
+---
+
+Developed and maintained by LunarLabs LLC and its respective contributors.
+
+Open source. Open collaboration. Proper attribution.

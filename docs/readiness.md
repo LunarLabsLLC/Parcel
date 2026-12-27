@@ -4,7 +4,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 - Last updated: 2026-12-27
 - **Nothing is production-ready.** No independent security review and no load test has happened.
-- License: pending. Until the owner chooses one, there is no permission to use, copy or distribute Parcel.
+- License: LunarLabs Open Source License (LOSL) 1.0. See `LICENSE`.
 
 ✅ yes, ◐ in part, – no
 

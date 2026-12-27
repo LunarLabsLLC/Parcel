@@ -4,7 +4,7 @@ Parcel is a self-hostable platform for object storage, CDN delivery, asset manag
 
 Owner: LunarLabs. Canonical remote: `github.com/LunarLabsLLC/Parcel` (GitHub; Forgejo is retired). Brand family: LunarLabs (`~/Projects/lunarlabs-site`). Parcel replaces Shipyard's artifact, package and OCI registries; Shipyard is prior art only, never imported.
 
-License: deferred by the owner. Do not add a LICENSE file.
+License: LunarLabs Open Source License (LOSL) 1.0, in `LICENSE`. Do not change its text.
 
 Brand marks: `packages/brand/` is owned by the branding work; other agents read it, never write it.
 
