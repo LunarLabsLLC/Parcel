@@ -5,19 +5,21 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/publicpage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
 const contentPrefix = "/c/"
@@ -33,15 +35,23 @@ const (
 	neverStored     = "private, no-store"
 )
 
+var stoppedLinks = []string{"presigned_links_off", "unprotected_links_off", "object_password_protected"}
+
 var uncacheable = regexp.MustCompile(`(?i)\b(no-store|private)\b`)
 
 func (s *Server) serveContentRoute(w http.ResponseWriter, r *http.Request) {
 	secureContentResponse(w.Header())
-	err := s.serveContent(w, r)
-	if err == nil {
-		return
+	if err := s.serveContent(w, r); err != nil {
+		w.Header().Del(cloudflareCache)
+		s.failContent(w, r, err)
 	}
-	w.Header().Del(cloudflareCache)
+}
+
+func (s *Server) failContent(w http.ResponseWriter, r *http.Request, err error) {
+	if buckets.NotShareable(err) {
+		err = problem.NotFound("object")
+	}
+	refusal, _ := errors.AsType[*problem.Error](err)
 	status, notice := http.StatusNotFound, publicpage.Notice{Title: "This file is not available", Sentence: "Check the link, or ask whoever sent it to you."}
 	switch {
 	case errors.Is(err, policy.AwaitingScan()):
@@ -49,6 +59,10 @@ func (s *Server) serveContentRoute(w http.ResponseWriter, r *http.Request) {
 		status, notice = http.StatusServiceUnavailable, publicpage.Notice{Title: "This file is being checked", Sentence: "Try again " + publicpage.In(wait) + ".", Retry: true}
 	case errors.Is(err, policy.ExposureBlocked()):
 		status, notice.Sentence = http.StatusForbidden, "Public sharing is turned off on this server."
+	case refusal != nil && refusal.Status == http.StatusGone:
+		status, notice = http.StatusGone, publicpage.Notice{Title: closedShares[refusal.Code], Sentence: refusal.Detail}
+	case refusal != nil && slices.Contains(stoppedLinks, refusal.Code):
+		status, notice = http.StatusForbidden, publicpage.Notice{Title: "This link no longer works", Sentence: "Ask whoever sent it for a new one."}
 	case !errors.Is(err, problem.NotFound("object")):
 		s.fail(w, r, err)
 		return
@@ -74,7 +88,7 @@ func secureContentResponse(h http.Header) {
 
 func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 	bucketID, key, found := strings.Cut(strings.TrimPrefix(r.URL.Path, contentPrefix), "/")
-	if !found || objects.CheckKey(key) != "" {
+	if !found || objects.CheckStoredKey(key) != "" {
 		return problem.NotFound("object")
 	}
 	method := r.Method
@@ -118,6 +132,11 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if signed {
+		if err := s.checkPresigned(r.Context(), loc, method, 0); err != nil {
+			return err
+		}
+	}
 	if method == http.MethodPut {
 		if !signed {
 			return problem.Forbidden("signature_required", "Uploads to a content URL need a signature.")
@@ -140,7 +159,15 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 	} else if cacheControl == revalidated || uncacheable.MatchString(cacheControl) {
 		w.Header().Set(cloudflareCache, revalidated)
 	}
-	return s.serveObject(w, r, object, audience, s.disposition(object), cacheControl)
+	body, err := transport.OpenObject(w, r, s.Objects, object, audience)
+	if err == nil && signed {
+		err = s.Shares.CheckUnprotected(r.Context(), bucketID, key)
+	}
+	if err != nil {
+		return err
+	}
+	s.sendObject(w, r, object, body, s.disposition(object), cacheControl)
+	return nil
 }
 
 func (s *Server) disposition(object objects.Object) string {
@@ -181,42 +208,21 @@ func displayable(contentType string) bool {
 	return kind == "image" || kind == "audio" || kind == "video" || mediaType == "text/plain" || mediaType == "application/pdf"
 }
 
-var singleRange = regexp.MustCompile(`^bytes=\d+-(\d+)$`)
-
 func (s *Server) serveObject(w http.ResponseWriter, r *http.Request, object objects.Object, audience policy.Audience, disposition, cacheControl string) error {
-	var readEnd int64
-	if match := singleRange.FindStringSubmatch(r.Header.Get("Range")); match != nil {
-		if last, err := strconv.ParseInt(match[1], 10, 64); err == nil {
-			readEnd = last + 1
-		}
-	}
-	body, err := s.Objects.Content(r.Context(), object, audience, readEnd)
-	if errors.Is(err, policy.AwaitingScan()) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(object.ScanWait().Seconds())))
-	}
+	body, err := transport.OpenObject(w, r, s.Objects, object, audience)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
-	h := w.Header()
-	h.Set("Content-Type", object.ContentType)
-	h.Set("Content-Disposition", contentDisposition(disposition, object.Key))
-	h.Set("Cache-Control", cacheControl)
-	h.Set("ETag", object.ETag)
-	if sum := object.RawChecksum(); sum != nil {
-		h.Set("Repr-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(sum)+":")
-	}
-	http.ServeContent(transport.IdleWriter{ResponseWriter: w}, r, "", object.UpdatedAt, body)
-	if err := body.Failure(); err != nil && r.Context().Err() == nil {
-		s.log.ErrorContext(r.Context(), "download stopped early", "object_id", object.ID, "error", err)
-	}
+	s.sendObject(w, r, object, body, disposition, cacheControl)
 	return nil
 }
 
-func contentDisposition(disposition, key string) string {
-	name := path.Base(key)
-	if formatted := mime.FormatMediaType(disposition, map[string]string{"filename": name}); formatted != "" {
-		return formatted
+func (s *Server) sendObject(w http.ResponseWriter, r *http.Request, object objects.Object, body *storage.SeekableObject, disposition, cacheControl string) {
+	h := w.Header()
+	h.Set("Content-Disposition", transport.ContentDisposition(disposition, object.Key))
+	h.Set("Cache-Control", cacheControl)
+	if sum := object.RawChecksum(); sum != nil {
+		h.Set("Repr-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(sum)+":")
 	}
-	return disposition
+	transport.SendObject(w, r, object, body, s.log)
 }

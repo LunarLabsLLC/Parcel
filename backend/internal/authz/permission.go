@@ -25,6 +25,15 @@ const (
 	ObjectRead    Permission = "object:read"
 	ObjectWrite   Permission = "object:write"
 	ObjectDelete  Permission = "object:delete"
+
+	SharesCreate         Permission = "shares.create"
+	SharesReadOwn        Permission = "shares.read.own"
+	SharesReadAll        Permission = "shares.read.all"
+	SharesUpdateOwn      Permission = "shares.update.own"
+	SharesUpdateAll      Permission = "shares.update.all"
+	SharesRevokeOwn      Permission = "shares.revoke.own"
+	SharesRevokeAll      Permission = "shares.revoke.all"
+	SharesSettingsManage Permission = "shares.settings.manage"
 )
 
 var All = Set{
@@ -32,11 +41,14 @@ var All = Set{
 	ProjectCreate, ProjectRead, ProjectUpdate, ProjectDelete,
 	BucketCreate, BucketRead, BucketUpdate, BucketDelete,
 	ObjectRead, ObjectWrite, ObjectDelete,
+	SharesCreate, SharesReadOwn, SharesReadAll, SharesUpdateOwn, SharesUpdateAll, SharesRevokeOwn, SharesRevokeAll, SharesSettingsManage,
 }
 
-var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke}
+var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage}
 
 var Scopes = All.Without(sessionOnly)
+
+var BucketScopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete, SharesCreate}
 
 type Set []Permission
 
@@ -88,6 +100,7 @@ var builtInRoles = []builtInRole{
 		ProjectCreate, ProjectRead, ProjectUpdate,
 		BucketCreate, BucketRead, BucketUpdate,
 		ObjectRead, ObjectWrite, ObjectDelete,
+		SharesCreate, SharesReadOwn, SharesUpdateOwn, SharesRevokeOwn,
 	}},
 	{RoleViewer, "Viewer", Set{OrgRead, MemberRead, ProjectRead, BucketRead, ObjectRead}},
 }

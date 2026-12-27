@@ -17,6 +17,7 @@ type Limiter struct {
 	mu        sync.Mutex
 	perSecond rate.Limit
 	burst     int
+	refill    time.Duration
 	tracked   map[string]*bucket
 	nextSweep time.Time
 }
@@ -27,7 +28,8 @@ type bucket struct {
 }
 
 func New(perSecond float64, burst int) *Limiter {
-	return &Limiter{perSecond: rate.Limit(perSecond), burst: burst, tracked: map[string]*bucket{}}
+	refill := time.Duration(float64(burst) / perSecond * float64(time.Second))
+	return &Limiter{perSecond: rate.Limit(perSecond), burst: burst, refill: max(refill, idleAfter), tracked: map[string]*bucket{}}
 }
 
 func (l *Limiter) Allow(key string, now time.Time) (retryAfter time.Duration, ok bool) {
@@ -54,7 +56,7 @@ func (l *Limiter) sweep(now time.Time) {
 	}
 	l.nextSweep = now.Add(time.Minute)
 	for key, b := range l.tracked {
-		if now.Sub(b.lastSeen) > idleAfter {
+		if now.Sub(b.lastSeen) > l.refill {
 			delete(l.tracked, key)
 		}
 	}

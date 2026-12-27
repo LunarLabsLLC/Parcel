@@ -175,6 +175,16 @@ func (s *Service) Locate(ctx context.Context, bucketID string) (Location, error)
 }
 
 func CheckKey(key string) string {
+	if reason := CheckStoredKey(key); reason != "" {
+		return reason
+	}
+	if strings.ContainsFunc(key, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) {
+		return "must not contain invisible formatting characters"
+	}
+	return ""
+}
+
+func CheckStoredKey(key string) string {
 	switch {
 	case key == "" || len(key) > 1024:
 		return "must have 1 to 1024 bytes"
@@ -193,18 +203,24 @@ func CheckKey(key string) string {
 	return ""
 }
 
-func checkKey(key string) error {
-	if reason := CheckKey(key); reason != "" {
+func refuseKey(reason string) error {
+	if reason != "" {
 		return problem.InvalidField("key", reason)
 	}
 	return nil
 }
 
 func (s *Service) Get(ctx context.Context, loc Location, key string) (Object, error) {
-	if err := checkKey(key); err != nil {
+	if err := refuseKey(CheckStoredKey(key)); err != nil {
 		return Object{}, err
 	}
 	return s.find(ctx, s.pool, loc, key, "")
+}
+
+func (s *Service) ByID(ctx context.Context, loc Location, id string) (Object, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+columns+` FROM objects o WHERE o.organization_id = $1 AND o.bucket_id = $2 AND o.id = $3`,
+		loc.OrgID, loc.BucketID, id)
+	return s.one(loc, rows, err)
 }
 
 func (s *Service) PreviewTypes(ctx context.Context, loc Location, keys []string) (map[string]string, error) {
@@ -314,7 +330,7 @@ type Upload struct {
 }
 
 func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Object, created bool, err error) {
-	if err := checkKey(u.Key); err != nil {
+	if err := refuseKey(CheckKey(u.Key)); err != nil {
 		return Object{}, false, err
 	}
 	contentType, err := resolveContentType(u.ContentType, u.Key)
@@ -456,7 +472,7 @@ type Change struct {
 }
 
 func (s *Service) Update(ctx context.Context, loc Location, key string, c Change) (Object, error) {
-	if err := checkKey(key); err != nil {
+	if err := refuseKey(CheckStoredKey(key)); err != nil {
 		return Object{}, err
 	}
 	var fields validate.Fields
@@ -499,7 +515,7 @@ func (s *Service) Update(ctx context.Context, loc Location, key string, c Change
 }
 
 func (s *Service) Delete(ctx context.Context, loc Location, key string) error {
-	if err := checkKey(key); err != nil {
+	if err := refuseKey(CheckStoredKey(key)); err != nil {
 		return err
 	}
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {

@@ -1,0 +1,46 @@
+{{template "head"}}<link rel="icon" href="{{asset "favicon.ico"}}" sizes="32x32">
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="preload" href="{{asset "Inter-Latin.woff2"}}" as="font" type="font/woff2" crossorigin>
+{{template "share-style"}}
+<title>{{if .File}}{{visible .File.Name}}{{else}}Protected file{{end}} · {{.Host}}</title>
+{{with .File}}{{with .Embed}}<meta property="og:site_name" content="Parcel">
+<meta property="og:url" content="{{$.URL}}">
+<meta property="og:title" content="{{visible .Title}}">
+{{with .Description}}<meta property="og:description" content="{{visible .}}">
+<meta name="description" content="{{visible .}}">
+{{end}}{{with .Color}}<meta name="theme-color" content="{{.}}">
+{{end}}{{if eq $.File.Preview "image"}}<meta property="og:type" content="website">
+<meta property="og:image" content="{{$.FileURL}}">
+<meta property="og:image:type" content="{{$.File.Type}}">
+<meta name="twitter:card" content="summary_large_image">
+{{else if eq $.File.Preview "video"}}<meta property="og:type" content="video.other">
+<meta property="og:video" content="{{$.FileURL}}">
+<meta property="og:video:type" content="{{$.File.Type}}">
+{{else}}<meta property="og:type" content="website">
+{{end}}<link rel="alternate" type="application/json+oembed" href="{{$.URL}}/oembed" title="{{visible .Title}}">
+{{end}}{{end}}</head>
+<body>
+{{template "icons"}}
+{{template "top"}}<main>
+{{if .Lock}}<h1>This file has a password</h1>
+<p class="tagline">{{with .Sender}}{{visible .}} shared it with you.{{else}}Whoever sent you the link has the password.{{end}}</p>
+<form method="post" action="{{.URL}}">
+<div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="off" required autofocus aria-describedby="password-error"{{if .Lock.Problem}} aria-invalid="true"{{end}}>
+<p class="error" id="password-error"{{if .Lock.Problem}} role="alert"{{end}}>{{template "icon" "danger"}}<span>{{.Lock.Problem}}</span></p></div>
+<div><button type="submit" class="primary">Open file</button></div>
+</form>
+{{else}}{{with .File}}<header class="file">{{template "tile" .Tile}}<div><h1>{{visible .Name}}</h1>
+<p>{{.Kind}} · {{.Weight}}{{with $.Sender}} · shared by {{visible .}}{{end}}</p>
+{{if or .ExpiresAt .MaxDownloads}}<p>{{if .ExpiresAt}}Expires on {{.Expires}}{{end}}{{if and .ExpiresAt .MaxDownloads}} · {{end}}{{with .MaxDownloads}}{{$.File.Downloads}} of {{.}} downloads used{{end}}</p>
+{{end}}</div></header>
+{{if eq .Preview "image"}}<img class="preview" src="{{$.FileURL}}" alt="Preview of {{visible .Name}}">
+{{else if eq .Preview "video"}}<video class="preview" src="{{$.FileURL}}" controls preload="metadata"></video>
+{{else if eq .Preview "audio"}}<audio class="preview" src="{{$.FileURL}}" controls preload="metadata"></audio>
+{{else if eq .Preview "text"}}<pre class="preview" tabindex="0" role="region" aria-label="Contents of {{visible .Name}}"><code>{{.Text}}</code></pre>
+{{if .Truncated}}<p class="help">Only the start of the file is shown. Download it to read the rest.</p>
+{{end}}{{else if .SHA256}}<dl><dt>SHA-256</dt><dd><code>{{printf "%x" .SHA256}}</code></dd></dl>
+{{end}}<p class="actions"><a class="button primary" href="{{$.URL}}/download">Download · {{.Weight}}</a>{{if .Preview}}<a href="{{$.FileURL}}">Open original</a>{{end}}</p>
+{{end}}{{end}}</main>
+<footer>Delivered by Parcel · <a href="{{.ReportURL}}">Report this file</a></footer>
+</body>
+</html>

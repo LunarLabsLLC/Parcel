@@ -321,7 +321,7 @@ export interface paths {
         delete: operations["revokeApiKey"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["updateApiKey"];
         trace?: never;
     };
     "/orgs/{org}/api-keys/{api_key_id}/rotate": {
@@ -359,6 +359,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/share-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["getOrganizationShareSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateOrganizationShareSettings"];
         trace?: never;
     };
     "/orgs/{org}/projects": {
@@ -411,6 +429,84 @@ export interface paths {
         get: operations["listRestrictedObjects"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/share-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get: operations["getProjectShareSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateProjectShareSettings"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get: operations["listShares"];
+        put?: never;
+        post: operations["createShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/shares/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getShare"];
+        put?: never;
+        post?: never;
+        delete: operations["revokeShare"];
+        options?: never;
+        head?: never;
+        patch: operations["updateShare"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/shares/{share_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restoreShare"];
         delete?: never;
         options?: never;
         head?: never;
@@ -550,6 +646,66 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["previewObjects"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/shares": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["uploadShare"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/share-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get: operations["getBucketShareSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateBucketShareSettings"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/sharex-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createShareXConfig"];
         delete?: never;
         options?: never;
         head?: never;
@@ -833,8 +989,8 @@ export interface components {
         Metadata: {
             [key: string]: string;
         };
-        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete";
-        Scope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete";
+        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "shares.settings.manage";
+        Scope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all";
         NextCursor: string | null;
         AuthConfig: {
             registration: "open" | "invite_only" | "setup";
@@ -983,8 +1139,14 @@ export interface components {
             name: components["schemas"]["DisplayName"];
             scopes: components["schemas"]["Scope"][];
             project_id?: string | null;
+            bucket_id?: string | null;
             expires_at: string | null;
+            share_expires_in_seconds?: components["schemas"]["ApiKeyShareLifetime"];
         };
+        UpdateApiKeyRequest: {
+            share_expires_in_seconds: components["schemas"]["ApiKeyShareLifetime"];
+        };
+        ApiKeyShareLifetime: number | null;
         RotateApiKeyRequest: {
             grace_period_seconds: number;
         };
@@ -994,6 +1156,7 @@ export interface components {
             prefix: string;
             scopes: components["schemas"]["Scope"][];
             project_id: string | null;
+            bucket_id: string | null;
             created_by: {
                 id: string;
                 name: string;
@@ -1002,6 +1165,7 @@ export interface components {
             expires_at: string | null;
             last_used_at: string | null;
             revoked_at: string | null;
+            share_expires_in_seconds: components["schemas"]["ApiKeyShareLifetime"];
         };
         ApiKeyList: {
             data: components["schemas"]["ApiKey"][];
@@ -1155,6 +1319,155 @@ export interface components {
                 number: number;
                 checksum_sha256: components["schemas"]["Sha256"];
             }[];
+        };
+        ShareVisibility: "public" | "password" | "members";
+        ShareNaming: "random" | "original";
+        ShareFolder: string;
+        ShareDatePattern: "none" | "YYYY-MM" | "YYYY-MM-DD" | "YYYY/MM" | "YYYY/MM/DD";
+        ShareLifetime: number;
+        ShareSettingsValues: {
+            default_bucket_id: string | null;
+            default_expires_in_seconds: components["schemas"]["ShareLifetime"] | null;
+            max_expires_in_seconds: components["schemas"]["ShareLifetime"] | null;
+            visibility: components["schemas"]["ShareVisibility"] | null;
+            require_password: boolean | null;
+            naming: components["schemas"]["ShareNaming"] | null;
+            folder: components["schemas"]["ShareFolder"] | null;
+            date_pattern: components["schemas"]["ShareDatePattern"] | null;
+            projects_may_override: boolean | null;
+            members_may_override: boolean | null;
+            require_revocable_links: boolean | null;
+            share_attached_files: boolean | null;
+        };
+        UpdateShareSettingsRequest: {
+            default_bucket_id?: string | null;
+            default_expires_in_seconds?: components["schemas"]["ShareLifetime"] | null;
+            max_expires_in_seconds?: components["schemas"]["ShareLifetime"] | null;
+            visibility?: components["schemas"]["ShareVisibility"] | null;
+            require_password?: boolean | null;
+            naming?: components["schemas"]["ShareNaming"] | null;
+            folder?: components["schemas"]["ShareFolder"] | null;
+            date_pattern?: components["schemas"]["ShareDatePattern"] | null;
+            projects_may_override?: boolean | null;
+            members_may_override?: boolean | null;
+            require_revocable_links?: boolean | null;
+            share_attached_files?: boolean | null;
+        };
+        EffectiveShareSettings: {
+            default_bucket_id: string | null;
+            default_expires_in_seconds: components["schemas"]["ShareLifetime"];
+            max_expires_in_seconds: components["schemas"]["ShareLifetime"];
+            visibility: components["schemas"]["ShareVisibility"];
+            require_password: boolean;
+            naming: components["schemas"]["ShareNaming"];
+            folder: components["schemas"]["ShareFolder"];
+            date_pattern: components["schemas"]["ShareDatePattern"];
+            projects_may_override: boolean;
+            members_may_override: boolean;
+            require_revocable_links: boolean;
+            share_attached_files: boolean;
+        };
+        ShareSettings: {
+            settings: components["schemas"]["ShareSettingsValues"];
+            effective: components["schemas"]["EffectiveShareSettings"];
+            sources: {
+                [key: string]: "default" | "organization" | "project" | "bucket" | "api_key";
+            };
+            updated_at: string | null;
+        };
+        ShareEmbed: {
+            title?: string | null;
+            description?: string | null;
+            color?: string | null;
+        } | null;
+        SharePassword: string | null;
+        ShareStatus: "active" | "expired" | "limit_reached" | "revoked" | "file_deleted";
+        Share: {
+            id: string;
+            url: string;
+            file_url: string;
+            status: components["schemas"]["ShareStatus"];
+            reach: components["schemas"]["ShareReach"];
+            bucket_id: string;
+            bucket_name: string;
+            key: string;
+            file: {
+                size: number;
+                content_type: string;
+                moderation_state: components["schemas"]["ModerationState"];
+            } | null;
+            password_protected: boolean;
+            expires_at: string | null;
+            max_downloads: number | null;
+            downloads: number;
+            last_downloaded_at: string | null;
+            show_sender: boolean;
+            embed: components["schemas"]["ShareEmbed"];
+            owner: components["schemas"]["SharePerson"] | null;
+            created_by: components["schemas"]["AuditActor"] | null;
+            created_at: string;
+            revoked_at: string | null;
+            revoked_by: components["schemas"]["SharePerson"] | null;
+        };
+        SharePerson: {
+            id: string;
+            name: string;
+        };
+        ShareReach: "open" | "awaiting_scan" | "scan_delayed" | "under_review" | "quarantined" | "sharing_closed" | "ended";
+        ShareList: {
+            data: components["schemas"]["Share"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreateShareRequest: {
+            bucket_id?: string;
+            key: components["schemas"]["ObjectKey"];
+            visibility?: components["schemas"]["ShareVisibility"];
+            password?: components["schemas"]["SharePassword"];
+            expires_at?: string | null;
+            max_downloads?: number | null;
+            show_sender: boolean;
+            embed?: components["schemas"]["ShareEmbed"];
+        };
+        UpdateShareRequest: {
+            password?: components["schemas"]["SharePassword"];
+            expires_at?: string | null;
+            max_downloads?: number | null;
+            show_sender?: boolean;
+            embed?: components["schemas"]["ShareEmbed"];
+        };
+        UploadedShare: {
+            url: string;
+            share: components["schemas"]["Share"] | null;
+            object: components["schemas"]["Object"];
+        };
+        CreateShareXConfigRequest: {
+            name: components["schemas"]["DisplayName"];
+            expires_at: string | null;
+            upload?: {
+                visibility?: components["schemas"]["ShareVisibility"];
+                naming?: components["schemas"]["ShareNaming"];
+                folder?: components["schemas"]["ShareFolder"];
+                date_pattern?: components["schemas"]["ShareDatePattern"];
+                expires_in_seconds?: components["schemas"]["ShareLifetime"];
+                max_downloads?: number;
+            };
+        };
+        ShareXConfig: {
+            Version: string;
+            Name: string;
+            DestinationType: string;
+            RequestMethod: string;
+            RequestURL: string;
+            Parameters: {
+                [key: string]: string;
+            };
+            Headers: {
+                [key: string]: string;
+            };
+            Body: string;
+            FileFormName: string;
+            URL: string;
+            ErrorMessage: string;
         };
         AuditActor: {
             type: "user" | "api_key" | "signed_url" | "system";
@@ -1432,6 +1745,7 @@ export interface components {
         Bucket: string;
         UserId: string;
         ApiKeyId: string;
+        ShareId: string;
         UploadId: string;
         CaseId: string;
         OrganizationId: string;
@@ -2054,6 +2368,33 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    updateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateApiKeyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKey"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     rotateApiKey: {
         parameters: {
             query?: never;
@@ -2110,6 +2451,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOrganizationShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateOrganizationShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShareSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -2261,6 +2650,214 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestrictedObjectList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getProjectShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateProjectShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShareSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listShares: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                search?: string;
+                status?: components["schemas"]["ShareStatus"];
+                reach?: components["schemas"]["ShareReach"][];
+                password_protected?: boolean;
+                created_by?: string;
+                bucket_id?: string;
+                key?: components["schemas"]["ObjectKey"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShareRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                share_id: components["parameters"]["ShareId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -2686,6 +3283,134 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreviewList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadShare: {
+        parameters: {
+            query?: {
+                visibility?: components["schemas"]["ShareVisibility"];
+                naming?: components["schemas"]["ShareNaming"];
+                folder?: components["schemas"]["ShareFolder"];
+                date_pattern?: components["schemas"]["ShareDatePattern"];
+                filename?: string;
+                expires_in_seconds?: components["schemas"]["ShareLifetime"];
+                max_downloads?: number;
+            };
+            header?: {
+                "X-Share-Password"?: string;
+                "X-Checksum-Sha256"?: components["parameters"]["ChecksumSha256"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    file: string;
+                };
+                "*/*": string;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadedShare"];
+                    "text/plain": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBucketShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateBucketShareSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    share_attached_files?: boolean | null;
+                };
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createShareXConfig: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateShareXConfigRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareXConfig"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -98,6 +98,12 @@ func (c Config) SecureCookies() bool {
 	return c.PublicURL.Scheme == "https"
 }
 
+func (c Config) SecureContent() bool {
+	host := c.ContentURL.Hostname()
+	ip, err := netip.ParseAddr(host)
+	return c.ContentURL.Scheme == "https" || host == "localhost" || err == nil && ip.IsLoopback()
+}
+
 const minSecretKeyLength = 32
 
 func Load(lookup func(string) (string, bool)) (Config, error) {

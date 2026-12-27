@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -141,6 +142,23 @@ func (s *Signer) VerifyViewer(token string, now time.Time) (viewer string, expir
 		}
 	}
 	return "", time.Time{}, ErrInvalid
+}
+
+func (s *Signer) UnlockToken(link, linkKey string, expiresAt time.Time) string {
+	expires := strconv.FormatInt(expiresAt.Unix(), 10)
+	return expires + "." + base64.RawURLEncoding.EncodeToString(sum(s.keys[0], "unlock/v1", link, linkKey, expires))
+}
+
+func (s *Signer) Unlocks(token, link, linkKey string, now time.Time) bool {
+	raw, encoded, _ := strings.Cut(token, ".")
+	expires, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !now.Before(time.Unix(expires, 0)) {
+		return false
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(encoded)
+	return err == nil && slices.ContainsFunc(s.keys, func(key []byte) bool {
+		return hmac.Equal(signature, sum(key, "unlock/v1", link, linkKey, raw))
+	})
 }
 
 func sum(key []byte, fields ...string) []byte {

@@ -89,7 +89,7 @@ func findUpload(ctx context.Context, db database.Querier, loc Location, uploadID
 }
 
 func (s *Service) CreateMultipart(ctx context.Context, loc Location, in NewMultipart) (MultipartUpload, error) {
-	if err := checkKey(in.Key); err != nil {
+	if err := refuseKey(CheckKey(in.Key)); err != nil {
 		return MultipartUpload{}, err
 	}
 	contentType, err := resolveContentType(in.ContentType, in.Key)

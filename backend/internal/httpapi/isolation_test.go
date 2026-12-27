@@ -20,6 +20,7 @@ func (in *instance) furnished(name string) tenant {
 	tn.invitationID = tn.want(201, "POST", "/orgs/"+tn.org+"/invitations",
 		object{"email": "guest-of-" + name + "@example.test", "role_id": tn.role("viewer")}).str("invitation.id")
 	tn.upload = tn.want(201, "POST", tn.at("/multipart-uploads"), object{"key": "big.bin"}).str("id")
+	tn.shareID = tn.link("secret.txt", nil).id
 	tn.member = tn.join(name+"-member", "developer").userID
 	return tn
 }
@@ -35,7 +36,7 @@ func tenantRoutes(in *instance) []httpapi.Route {
 func (tn tenant) fill(path string) string {
 	filled := strings.NewReplacer(
 		"{org}", tn.org, "{project}", tn.project, "{bucket}", tn.bucket, "{user_id}", tn.member,
-		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{upload_id}", tn.upload, "{part_number}", "1",
+		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
 	).Replace(path)
 	if strings.Contains(path, "/objects") {
 		filled += "?key=secret.txt"
@@ -44,6 +45,9 @@ func (tn tenant) fill(path string) string {
 }
 
 func attack(tn tenant, r httpapi.Route) any {
+	if strings.HasSuffix(r.Path, "/{bucket}/shares") {
+		return "planted"
+	}
 	switch r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
 	case "PUT content", "PUT {part_number}":
 		return "overwritten"
@@ -55,6 +59,16 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"key": "planted.bin"}
 	case "POST complete":
 		return object{"parts": []object{{"number": 1, "checksum_sha256": strings.Repeat("0", 64)}}}
+	case "POST shares":
+		return object{"bucket_id": tn.bucket, "key": "secret.txt"}
+	case "PATCH share-settings":
+		return object{"max_expires_in_seconds": 0}
+	case "PATCH {api_key_id}":
+		return object{"share_expires_in_seconds": 60}
+	case "PATCH {share_id}":
+		return object{"show_sender": true}
+	case "POST sharex-config":
+		return object{"name": "planted", "expires_at": nil}
 	case "POST api-keys":
 		return object{"name": "planted", "scopes": []string{"object:read"}, "expires_at": nil}
 	case "POST rotate":
@@ -82,7 +96,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 	out := map[string]string{}
 	for table, filter := range map[string]string{
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
-		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "buckets": "organization_id = $1",
+		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
 		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
@@ -146,8 +160,16 @@ func TestOwnOrganizationInThePathDoesNotOpenForeignResources(t *testing.T) {
 	if after := in.fingerprint(alice.org); !maps.Equal(untouched, after) {
 		t.Errorf("an outsider changed the tenant:\nbefore %v\nafter  %v", untouched, after)
 	}
-	mallory.refused(422, "validation_failed", "POST", "/orgs/"+mallory.org+"/api-keys",
-		object{"name": "x", "scopes": []string{"object:read"}, "project_id": alice.project, "expires_at": nil})
+	for _, foreign := range []object{{"project_id": alice.project}, {"bucket_id": alice.bucket}, {"project_id": mallory.project, "bucket_id": alice.bucket}} {
+		body := object{"name": "x", "scopes": []string{"object:read"}, "expires_at": nil}
+		maps.Copy(body, foreign)
+		field := "project_id"
+		if foreign["bucket_id"] != nil {
+			field = "bucket_id"
+		}
+		mallory.refused(422, "validation_failed", "POST", "/orgs/"+mallory.org+"/api-keys", body).mentions(`"` + field + `"`)
+	}
+	mallory.refused(404, "not_found", "POST", mallory.sharing(""), object{"bucket_id": alice.bucket, "key": "secret.txt"})
 	if got := string(mallory.want(200, "GET", mallory.at("/objects/content?key=secret.txt"), nil).body); got != "mallory secret" {
 		t.Errorf("own object = %q", got)
 	}
@@ -163,7 +185,7 @@ func TestListsOnlyShowOwnTenant(t *testing.T) {
 			continue
 		}
 		body := string(bob.want(200, r.Method, bob.fill(r.Path), nil).body)
-		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.upload, alice.member, alice.invitationID} {
+		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.upload, alice.member, alice.invitationID, alice.shareID} {
 			if strings.Contains(body, foreign) {
 				t.Errorf("GET %s shows another tenant's ID %s", r.Path, foreign)
 			}
@@ -185,7 +207,7 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 	owner := in.furnished("olive")
 	viewer, developer, admin := owner.join("vera", "viewer"), owner.join("dave", "developer"), owner.join("ada", "admin")
 	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
-	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete}
+	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage}
 	untouched := in.fingerprint(owner.org)
 	for _, r := range tenantRoutes(in) {
 		target, body := owner.fill(r.Path), attack(owner, r)
@@ -194,6 +216,8 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 			switch {
 			case !allowed:
 				who.refused(403, "permission_denied", r.Method, target, body)
+			case r.Method == "GET" && strings.HasSuffix(r.Path, "/{share_id}") && who == developer:
+				who.refused(404, "not_found", r.Method, target, nil)
 			case r.Method == "GET":
 				who.want(200, r.Method, target, nil)
 			}

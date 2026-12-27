@@ -34,7 +34,7 @@ import (
 
 const (
 	appOrigin     = "http://parcel.test"
-	contentOrigin = "http://content.test"
+	contentOrigin = "https://content.test"
 	setupToken    = "setup-token-for-tests"
 	secret        = "correct horse battery"
 )
@@ -135,13 +135,14 @@ func (in *instance) visitor() *client {
 	if err != nil {
 		in.t.Fatal(err)
 	}
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, in.server.Listener.Addr().String())
+	}
 	number := in.people.Add(1)
 	return &client{in: in, ip: fmt.Sprintf("203.0.%d.%d", number/250, number%250+1), http: &http.Client{
 		Jar:           jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, network, in.server.Listener.Addr().String())
-		}},
+		Transport:     &http.Transport{DialContext: dial, DialTLSContext: dial},
 	}}
 }
 
@@ -344,7 +345,7 @@ func checkContract(t *testing.T, sent *http.Request, body []byte, r response) {
 	if err != nil {
 		return
 	}
-	binary := strings.HasSuffix(route.Path, "/content") || strings.HasSuffix(route.Path, "/parts/{part_number}")
+	binary := strings.HasSuffix(route.Path, "/content") || strings.HasSuffix(route.Path, "/parts/{part_number}") || strings.HasSuffix(route.Path, "/{bucket}/shares")
 	input := &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route, Options: &openapi3filter.Options{
 		AuthenticationFunc: openapi3filter.NoopAuthenticationFunc, IncludeResponseStatus: true, ExcludeRequestBody: binary,
 	}}
@@ -367,6 +368,7 @@ type tenant struct {
 	org, project, bucket                           string
 	orgSlug                                        string
 	apiKeyID, apiKey, invitationID, upload, member string
+	shareID                                        string
 }
 
 func (tn tenant) at(path string) string {
@@ -430,6 +432,15 @@ func (in *instance) count(query string, args ...any) int {
 		in.t.Fatal(err)
 	}
 	return n
+}
+
+func (in *instance) text(query string, args ...any) string {
+	in.t.Helper()
+	var value string
+	if err := in.pool.QueryRow(in.t.Context(), query, args...).Scan(&value); err != nil {
+		in.t.Fatal(err)
+	}
+	return value
 }
 
 func (in *instance) exec(query string, args ...any) {

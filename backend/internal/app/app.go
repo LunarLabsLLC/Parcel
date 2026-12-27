@@ -30,6 +30,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/telemetry"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/filesystem"
@@ -100,19 +102,21 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		return nil, err
 	}
 	a.API, err = httpapi.New(cfg, httpapi.Services{
-		Pool:        pool,
-		Authorizer:  authz.New(pool),
-		Accounts:    a.accounts,
-		Tenancy:     tenancy.New(pool),
-		APIKeys:     apikeys.New(pool),
-		Buckets:     bucketService,
-		Objects:     a.objects,
-		Policy:      policyStore,
-		Cases:       cases.New(pool, policyStore),
-		Scans:       scans,
-		Signer:      signer,
-		Idempotency: a.idempotency,
-		Web:         web,
+		Pool:          pool,
+		Authorizer:    authz.New(pool),
+		Accounts:      a.accounts,
+		Tenancy:       tenancy.New(pool),
+		APIKeys:       apikeys.New(pool),
+		Buckets:       bucketService,
+		Objects:       a.objects,
+		Shares:        shares.New(pool, signer, policyStore, contentURL, cfg.SecureContent()),
+		ShareSettings: settings.NewStore(pool),
+		Policy:        policyStore,
+		Cases:         cases.New(pool, policyStore),
+		Scans:         scans,
+		Signer:        signer,
+		Idempotency:   a.idempotency,
+		Web:           web,
 		Ready: func(ctx context.Context) error {
 			return errors.Join(pool.Ping(ctx), driver.Check(ctx))
 		},

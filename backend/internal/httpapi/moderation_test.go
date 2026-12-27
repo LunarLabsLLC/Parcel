@@ -108,6 +108,9 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 	}
 	signed := owner.presign(object{"key": key}).str("url")
 	preview := owner.preview(key)
+	share, locked := owner.link(key, nil).url, owner.link(key, object{"password": secret}).url
+	unlocked := in.visitor()
+	unlocked.want(303, "POST", locked, "password="+url.QueryEscape(secret), asForm)
 	signedPut := owner.presign(object{"key": key, "method": "PUT"}).str("url")
 	upload := owner.begin(key)
 	part := owner.part(upload, 1, []byte("replacement"))
@@ -140,6 +143,25 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 		"API key": func() response { return key403.refused(403, "object_quarantined", "GET", content, nil) },
 		"presign": func() response {
 			return owner.refused(403, "object_quarantined", "POST", owner.at("/presign"), object{"method": "GET", "key": key, "expires_in_seconds": 60})
+		},
+		"share page":      func() response { return visitor.refused(404, "not_found", "GET", share, nil) },
+		"share HEAD":      func() response { return visitor.want(404, "HEAD", share, nil) },
+		"share browser":   func() response { return visitor.want(404, "GET", share, nil, browser) },
+		"share file":      func() response { return visitor.refused(404, "not_found", "GET", share+"/raw", nil) },
+		"share file HEAD": func() response { return visitor.want(404, "HEAD", share+"/raw", nil) },
+		"share range": func() response {
+			return visitor.refused(404, "not_found", "GET", share+"/raw", nil, "Range: bytes=0-3")
+		},
+		"share cached": func() response {
+			return visitor.refused(404, "not_found", "GET", share+"/raw", nil, "If-None-Match: "+etag)
+		},
+		"share download":   func() response { return visitor.refused(404, "not_found", "GET", share+"/download", nil) },
+		"share oembed":     func() response { return visitor.refused(404, "not_found", "GET", share+"/oembed", nil) },
+		"unlocked page":    func() response { return unlocked.refused(404, "not_found", "GET", locked, nil) },
+		"unlocked file":    func() response { return unlocked.refused(404, "not_found", "GET", locked+"/raw", nil) },
+		"owner on a share": func() response { return owner.refused(404, "not_found", "GET", share+"/raw", nil) },
+		"new share": func() response {
+			return owner.refused(403, "object_quarantined", "POST", owner.sharing(""), object{"bucket_id": owner.bucket, "key": key})
 		},
 		"replace":        func() response { return owner.refused(403, "object_quarantined", "PUT", content, "clean") },
 		"signed replace": func() response { return visitor.refused(403, "object_quarantined", "PUT", signedPut, "clean") },
@@ -611,6 +633,7 @@ func TestSuspension(t *testing.T) {
 	owner.want(200, "PATCH", "/me", object{"name": "Olive"})
 	signed := owner.presign(object{"key": "secret.txt"}).str("url")
 	signedPut := owner.presign(object{"key": "new.txt", "method": "PUT"}).str("url")
+	share := owner.link("secret.txt", nil).url + "/raw"
 	preview := owner.preview("secret.txt")
 	owner.want(200, "GET", preview, nil)
 	visitor := in.visitor()
@@ -624,6 +647,7 @@ func TestSuspension(t *testing.T) {
 
 	visitor.refused(404, "not_found", "GET", owner.publicURL("secret.txt"), nil)
 	visitor.refused(404, "not_found", "GET", signed, nil)
+	visitor.refused(404, "not_found", "GET", share, nil)
 	owner.refused(404, "not_found", "GET", preview, nil)
 	visitor.refused(404, "not_found", "PUT", signedPut, "x")
 	key := in.keyClient(owner.apiKey)
@@ -652,6 +676,7 @@ func TestSuspension(t *testing.T) {
 	admin.want(204, "DELETE", suspension, nil)
 	admin.refused(404, "not_found", "DELETE", suspension, nil)
 	visitor.want(200, "GET", signed, nil)
+	visitor.want(200, "GET", share, nil)
 
 	admin.act(id, object{"action": "suspend_owner", "disable_accounts": true})
 	owner.refused(401, "unauthenticated", "GET", "/me", nil)

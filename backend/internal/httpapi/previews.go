@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/netip"
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
@@ -50,7 +49,7 @@ func (s *Server) previewObjects(rq *transport.Request) error {
 		return problem.InvalidField("keys", "must have 1 to 100 keys")
 	}
 	for _, key := range in.Keys {
-		if reason := objects.CheckKey(key); reason != "" {
+		if reason := objects.CheckStoredKey(key); reason != "" {
 			return problem.InvalidField("keys", "each key "+reason)
 		}
 	}
@@ -91,15 +90,10 @@ func (s *Server) previewCookie() http.Cookie {
 	if encrypted {
 		cookie.Name = "__Host-" + cookie.Name
 	}
-	if encrypted || loopback(s.cfg.ContentURL.Hostname()) {
+	if s.cfg.SecureContent() {
 		cookie.Secure, cookie.Partitioned, cookie.SameSite = true, true, http.SameSiteNoneMode
 	}
 	return cookie
-}
-
-func loopback(host string) bool {
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
 func (s *Server) startPreviewSession(w http.ResponseWriter, r *http.Request) {

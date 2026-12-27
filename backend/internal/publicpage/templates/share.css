@@ -1,0 +1,97 @@
+body:has(.preview) {
+  max-inline-size: calc(var(--pc-layout-content-public) + 2 * var(--pc-gutter));
+}
+.file {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--pc-space-3);
+}
+.file h1 {
+  font: var(--pc-text-title-1);
+  letter-spacing: var(--pc-tracking-title-1);
+}
+.file p {
+  font: var(--pc-text-small);
+  color: var(--pc-text-secondary);
+}
+.tile {
+  display: grid;
+  place-items: center;
+  inline-size: var(--pc-tile-size-lg);
+  block-size: var(--pc-tile-size-lg);
+  border-radius: var(--pc-radius-md);
+}
+.tile svg {
+  inline-size: var(--pc-icon-lg);
+  block-size: var(--pc-icon-lg);
+}
+.rose {
+  background: var(--pc-tile-rose-bg);
+  color: var(--pc-tile-rose-fg);
+}
+.coral {
+  background: var(--pc-tile-coral-bg);
+  color: var(--pc-tile-coral-fg);
+}
+.amber {
+  background: var(--pc-tile-amber-bg);
+  color: var(--pc-tile-amber-fg);
+}
+.blue {
+  background: var(--pc-tile-blue-bg);
+  color: var(--pc-tile-blue-fg);
+}
+.neutral {
+  background: var(--pc-tile-neutral-bg);
+  color: var(--pc-tile-neutral-fg);
+}
+@media (forced-colors: active) {
+  .tile {
+    outline: var(--pc-border-hairline) solid CanvasText;
+  }
+}
+.preview {
+  max-inline-size: 100%;
+  border-radius: var(--pc-radius-md);
+}
+img.preview,
+video.preview {
+  max-block-size: 70dvh;
+  align-self: start;
+}
+img.preview {
+  border: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  border-radius: var(--pc-radius-lg);
+  background: var(--pc-bg-sunken);
+}
+audio.preview {
+  inline-size: 100%;
+}
+pre.preview {
+  margin: 0;
+  padding: var(--pc-space-3);
+  max-block-size: 70dvh;
+  overflow: auto;
+  background: var(--pc-bg-sunken);
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+.button {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--pc-control-lg);
+  padding-inline: var(--pc-space-4);
+  border-radius: var(--pc-radius-md);
+  font-weight: var(--pc-weight-semibold);
+  text-decoration: none;
+}
+footer a {
+  color: inherit;
+}
+@media (pointer: coarse) {
+  main .button {
+    display: inline-flex;
+    margin-block: 0;
+    padding-block: 0;
+  }
+}

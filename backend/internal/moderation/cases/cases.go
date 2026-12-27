@@ -333,6 +333,7 @@ func (s *Service) Get(ctx context.Context, caseID string) (Detail, error) {
 type Opening struct {
 	BucketID string
 	Key      string
+	ObjectID string
 	Category string
 	Source   string
 	Finding  *Finding
@@ -351,14 +352,14 @@ func Open(ctx context.Context, tx pgx.Tx, o Opening) (string, error) {
 		SELECT $1::text, $2::text, $3::uuid, $4::text, $5::jsonb, $6::integer, o.organization_id, org.name,
 			b.project_id, b.name, o.id, o.size, o.content_type, o.checksum_sha256, o.checksum_type, o.storage_key
 		FROM (SELECT 1) one
-		LEFT JOIN objects o ON o.bucket_id = $3::uuid AND o.key = $4::text
+		LEFT JOIN objects o ON o.bucket_id = $3::uuid AND o.key = $4::text AND ($9::text = '' OR o.id::text = $9)
 		LEFT JOIN buckets b ON b.id = o.bucket_id
 		LEFT JOIN organizations org ON org.id = o.organization_id
 		ON CONFLICT (bucket_id, object_key, coalesce(storage_key, '')) WHERE status IN ('open', 'quarantined') DO UPDATE SET
 			category = CASE WHEN EXCLUDED.category = ANY ($7::text[]) OR (EXCLUDED.category = ANY ($8::text[]) AND NOT c.category = ANY ($7 || $8))
 				THEN EXCLUDED.category ELSE c.category END,
 			findings = c.findings || EXCLUDED.findings, report_count = c.report_count + EXCLUDED.report_count
-		RETURNING c.id::text, c.xmax = 0`, o.Category, o.Source, o.BucketID, o.Key, findings, reports, critical, high).Scan(&id, &created)
+		RETURNING c.id::text, c.xmax = 0`, o.Category, o.Source, o.BucketID, o.Key, findings, reports, critical, high, o.ObjectID).Scan(&id, &created)
 	if err != nil {
 		return "", fmt.Errorf("open moderation case: %w", err)
 	}
