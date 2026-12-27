@@ -1,0 +1,107 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func env(overrides map[string]string) func(string) (string, bool) {
+	values := map[string]string{
+		"PARCEL_DATABASE_URL": "postgres://parcel:hunter2@db/parcel",
+		"PARCEL_SECRET_KEY":   strings.Repeat("k", 32),
+		"PARCEL_STORAGE_PATH": "/data",
+	}
+	for name, value := range overrides {
+		values[name] = value
+	}
+	return func(name string) (string, bool) {
+		v, ok := values[name]
+		return v, ok
+	}
+}
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Registration != RegistrationInviteOnly {
+		t.Errorf("registration defaults to %q, want invite_only", c.Registration)
+	}
+	if c.ContentIsolated() {
+		t.Error("content must not count as isolated when it shares the public origin")
+	}
+	if c.SecureCookies() {
+		t.Error("cookies cannot be Secure over plain http")
+	}
+}
+
+func TestLoadReportsEveryProblem(t *testing.T) {
+	_, err := Load(env(map[string]string{
+		"PARCEL_DATABASE_URL":        "",
+		"PARCEL_SECRET_KEY":          "short",
+		"PARCEL_PUBLIC_URL":          "https://parcel.example.com/app",
+		"PARCEL_STORAGE_PATH":        "relative",
+		"PARCEL_REGISTRATION":        "sometimes",
+		"PARCEL_TRUSTED_PROXIES":     "10.0.0.0/8, nonsense",
+		"PARCEL_SECRET_KEY_PREVIOUS": "short",
+		"PARCEL_SESSION_TTL":         "1s",
+		"PARCEL_CLAMAV_ADDR":         "clamav",
+		"PARCEL_HASH_PROVIDER":       "homemade",
+		"PARCEL_PUBLIC_EXPOSURE":     "open",
+
+		"PARCEL_CLOUDFLARE_ATTESTATION": "yes",
+	}))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	for _, name := range []string{
+		"PARCEL_DATABASE_URL", "PARCEL_SECRET_KEY ", "PARCEL_PUBLIC_URL", "PARCEL_STORAGE_PATH",
+		"PARCEL_REGISTRATION", "PARCEL_TRUSTED_PROXIES", "PARCEL_SECRET_KEY_PREVIOUS", "PARCEL_SESSION_TTL",
+		"PARCEL_CLAMAV_ADDR", "PARCEL_HASH_PROVIDER", "PARCEL_PUBLIC_EXPOSURE", "PARCEL_CLOUDFLARE_ATTESTATION",
+	} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not mention %s:\n%v", name, err)
+		}
+	}
+}
+
+func TestSecretsNeverPrint(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"PARCEL_STORAGE_DRIVER":       "s3",
+		"PARCEL_S3_BUCKET":            "b",
+		"PARCEL_S3_ACCESS_KEY_ID":     "id",
+		"PARCEL_S3_SECRET_ACCESS_KEY": "s3cr3t",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{"%v", "%+v", "%s"} {
+		out := fmt.Sprintf(verb, c)
+		for _, leaked := range []string{"hunter2", "s3cr3t", "kkkk"} {
+			if strings.Contains(out, leaked) {
+				t.Errorf("%s leaks %q", verb, leaked)
+			}
+		}
+	}
+}
+
+func TestSecretFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(path, []byte(strings.Repeat("f", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(env(map[string]string{"PARCEL_SECRET_KEY": "", "PARCEL_SECRET_KEY_FILE": path}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SecretKey.Reveal() != strings.Repeat("f", 40) {
+		t.Error("secret file content was not trimmed and used")
+	}
+	if _, err := Load(env(map[string]string{"PARCEL_SECRET_KEY_FILE": path})); err == nil {
+		t.Error("setting both the value and the file must fail")
+	}
+}

@@ -1,0 +1,320 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/publicpage"
+	"github.com/LunarLabsLLC/Parcel/packages/contracts"
+)
+
+const (
+	apiPrefix    = "/api/v1"
+	recentSignIn = time.Hour
+	claimedTime  = time.Minute
+)
+
+type audience int
+
+const (
+	undeclared audience = iota
+	everyone
+	signedIn
+	members
+	administrators
+)
+
+type access struct {
+	audience    audience
+	permissions authz.Set
+	sessionOnly bool
+}
+
+var (
+	public        = access{audience: everyone}
+	anyCaller     = access{audience: signedIn}
+	sessionUser   = access{audience: signedIn, sessionOnly: true}
+	instanceAdmin = access{audience: administrators, sessionOnly: true}
+)
+
+func can(anyOf ...authz.Permission) access {
+	return access{audience: members, permissions: anyOf}
+}
+
+func (a access) withSession() access {
+	a.sessionOnly = true
+	return a
+}
+
+type option func(*route)
+
+func throttled(r *route)         { r.throttled = true }
+func idempotent(r *route)        { r.idempotent = true }
+func returnsSecretOnce(r *route) { r.idempotent, r.withholdsSecret = true, true }
+
+func replayedBy(current transport.Handler) option {
+	return func(r *route) { r.idempotent, r.replay = true, current }
+}
+
+type route struct {
+	method          string
+	path            string
+	access          access
+	throttled       bool
+	idempotent      bool
+	withholdsSecret bool
+	replay          transport.Handler
+}
+
+func (s *Server) handle(pattern string, a access, h transport.Handler, options ...option) {
+	method, path, found := strings.Cut(pattern, " ")
+	if !found || a.audience == undeclared || (a.audience == members && (len(a.permissions) == 0 || !strings.HasPrefix(path, "/orgs/{org}"))) ||
+		(a.audience == administrators) != strings.HasPrefix(path, "/admin/") {
+		panic("route " + pattern + " has no valid access policy")
+	}
+	r := route{method: method, path: path, access: a}
+	for _, apply := range options {
+		apply(&r)
+	}
+	if r.idempotent {
+		h = s.withIdempotency(h, r)
+	}
+	s.routes = append(s.routes, r)
+	s.mux.HandleFunc(method+" "+apiPrefix+path, func(w http.ResponseWriter, req *http.Request) {
+		if err := s.serve(r, h, w, req); err != nil {
+			s.fail(w, req, err)
+		}
+	})
+}
+
+func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req *http.Request) error {
+	if r.throttled {
+		if wait, ok := s.credentials.Allow("ip:"+ratelimit.ClientKey(reqctx.From(req.Context()).ClientIP), time.Now()); !ok {
+			return tooManyRequests(w, wait)
+		}
+	}
+	if len(req.Header.Values("Authorization")) == 0 {
+		if err := s.crossOrigin.Check(req); err != nil {
+			return crossOriginRequest()
+		}
+	}
+	rq := &transport.Request{Request: req, W: w}
+	if r.access.audience == everyone {
+		return h(rq)
+	}
+	principal, err := s.authenticate(req)
+	if err != nil {
+		return err
+	}
+	if r.access.sessionOnly && principal.APIKey != nil {
+		return problem.Forbidden("session_required", "API keys cannot do this. Sign in instead.")
+	}
+	if r.access.audience == administrators && !principal.InstanceAdmin {
+		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
+	}
+	if r.access.audience == administrators && time.Since(principal.SignedInAt) > recentSignIn {
+		return problem.Forbidden("recent_sign_in_required", "Sign in again to administer this instance.")
+	}
+	rq.Principal = principal
+	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
+	if r.access.audience == members {
+		target := authz.Target{Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket")}
+		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
+			return err
+		}
+	}
+	return h(rq)
+}
+
+func crossOriginRequest() error {
+	return problem.Forbidden("cross_origin_request", "The browser sent this request from another site.")
+}
+
+func (s *Server) authenticate(r *http.Request) (authz.Principal, error) {
+	if headers := r.Header.Values("Authorization"); len(headers) > 0 {
+		scheme, credential, _ := strings.Cut(headers[0], " ")
+		if len(headers) == 1 && strings.EqualFold(scheme, "Bearer") {
+			p, err := s.APIKeys.Authenticate(r.Context(), credential)
+			if err == nil || !errors.Is(err, apikeys.ErrInvalid) {
+				return p, err
+			}
+		}
+		return authz.Principal{}, problem.New(http.StatusUnauthorized, "invalid_api_key", "The API key is wrong, expired or revoked.")
+	}
+	return s.sessionPrincipal(r)
+}
+
+func (s *Server) withIdempotency(next transport.Handler, r route) transport.Handler {
+	return func(rq *transport.Request) error {
+		key := rq.Header.Get("Idempotency-Key")
+		if key == "" {
+			return next(rq)
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(rq.W, rq.Body, transport.MaxJSONBytes))
+		if err != nil {
+			return problem.New(http.StatusRequestEntityTooLarge, "body_too_large", "The JSON body is too large.")
+		}
+		rq.Body = io.NopCloser(bytes.NewReader(body))
+		claim, stored, err := s.Idempotency.Begin(rq.Context(), rq.Principal.ID(), key, rq.Method, rq.URL.RequestURI(), body)
+		if err != nil {
+			return err
+		}
+		if stored != nil {
+			rq.W.Header().Set("Idempotency-Replayed", "true")
+			if r.replay != nil {
+				return r.replay(rq)
+			}
+			rq.W.Header().Set("Content-Type", "application/json")
+			rq.W.Header().Set("Cache-Control", "no-store")
+			rq.W.WriteHeader(stored.Status)
+			_, err := rq.W.Write(stored.Body)
+			return err
+		}
+		return s.runClaimed(rq, next, claim, r)
+	}
+}
+
+func (s *Server) register() {
+	s.handle("GET /openapi.yaml", public, func(rq *transport.Request) error {
+		rq.W.Header().Set("Content-Type", "application/yaml")
+		_, err := rq.W.Write(contracts.OpenAPI)
+		return err
+	})
+
+	s.handle("GET /auth/config", public, s.authConfig)
+	s.handle("POST /auth/register", public, s.registerAccount, throttled)
+	s.handle("POST /auth/login", public, s.login, throttled)
+	s.handle("POST /auth/logout", sessionUser, s.logout)
+	s.handle("POST /auth/invitations/preview", public, s.previewInvitation, throttled)
+	s.handle("POST /auth/invitations/accept", sessionUser, s.acceptInvitation, throttled)
+
+	s.handle("GET /me", anyCaller, s.getMe)
+	s.handle("PATCH /me", sessionUser, s.updateMe)
+	s.handle("POST /me/password", sessionUser, s.changePassword, throttled)
+	s.handle("GET /me/sessions", sessionUser, s.listSessions)
+	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
+
+	s.handle("GET /orgs", anyCaller, s.listOrganizations)
+	s.handle("POST /orgs", sessionUser, s.createOrganization, idempotent)
+
+	const org = "/orgs/{org}"
+	s.handle("GET "+org, can(authz.OrgRead), s.getOrganization)
+	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
+	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
+	s.handle("GET "+org+"/roles", can(authz.MemberRead), s.listRoles)
+	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
+	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)
+	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead), s.removeMember)
+	s.handle("GET "+org+"/invitations", can(authz.MemberManage), s.listInvitations)
+	s.handle("POST "+org+"/invitations", can(authz.MemberManage), s.createInvitation, returnsSecretOnce)
+	s.handle("DELETE "+org+"/invitations/{invitation_id}", can(authz.MemberManage), s.revokeInvitation)
+	s.handle("GET "+org+"/api-keys", can(authz.APIKeyRead), s.listAPIKeys)
+	s.handle("POST "+org+"/api-keys", can(authz.APIKeyCreate).withSession(), s.createAPIKey, returnsSecretOnce)
+	s.handle("DELETE "+org+"/api-keys/{api_key_id}", can(authz.APIKeyRead).withSession(), s.revokeAPIKey)
+	s.handle("POST "+org+"/api-keys/{api_key_id}/rotate", can(authz.APIKeyCreate).withSession(), s.rotateAPIKey, returnsSecretOnce)
+	s.handle("GET "+org+"/audit-events", can(authz.AuditRead), s.listAuditEvents)
+	s.handle("GET "+org+"/projects", can(authz.ProjectRead), s.listProjects)
+	s.handle("POST "+org+"/projects", can(authz.ProjectCreate), s.createProject, idempotent)
+
+	const project = org + "/projects/{project}"
+	s.handle("GET "+project, can(authz.ProjectRead), s.getProject)
+	s.handle("PATCH "+project, can(authz.ProjectUpdate), s.updateProject)
+	s.handle("DELETE "+project, can(authz.ProjectDelete), s.deleteProject)
+	s.handle("GET "+project+"/buckets", can(authz.BucketRead), s.listBuckets)
+	s.handle("POST "+project+"/buckets", can(authz.BucketCreate), s.createBucket, idempotent)
+	s.handle("GET "+project+"/restricted-objects", can(authz.ObjectRead), s.listRestrictedObjects)
+
+	const bucket = project + "/buckets/{bucket}"
+	s.handle("GET "+bucket, can(authz.BucketRead), s.getBucket)
+	s.handle("PATCH "+bucket, can(authz.BucketUpdate), s.updateBucket)
+	s.handle("DELETE "+bucket, can(authz.BucketDelete), s.deleteBucket)
+	s.handle("GET "+bucket+"/objects", can(authz.ObjectRead), s.listObjects)
+	s.handle("DELETE "+bucket+"/objects", can(authz.ObjectDelete), s.deleteObject)
+	s.handle("GET "+bucket+"/objects/metadata", can(authz.ObjectRead), s.getObjectMetadata)
+	s.handle("PATCH "+bucket+"/objects/metadata", can(authz.ObjectWrite), s.updateObjectMetadata)
+	s.handle("GET "+bucket+"/objects/content", can(authz.ObjectRead), s.downloadObject)
+	s.handle("PUT "+bucket+"/objects/content", can(authz.ObjectWrite), s.uploadObject)
+	s.handle("POST "+bucket+"/presign", can(authz.ObjectRead, authz.ObjectWrite), s.presignObject)
+	s.handle("POST "+bucket+"/previews", can(authz.ObjectRead).withSession(), s.previewObjects)
+
+	const uploads = bucket + "/multipart-uploads"
+	s.handle("GET "+uploads, can(authz.ObjectWrite), s.listMultipartUploads)
+	s.handle("POST "+uploads, can(authz.ObjectWrite), s.createMultipartUpload, idempotent)
+	s.handle("GET "+uploads+"/{upload_id}", can(authz.ObjectWrite), s.getMultipartUpload)
+	s.handle("DELETE "+uploads+"/{upload_id}", can(authz.ObjectWrite), s.abortMultipartUpload)
+	s.handle("PUT "+uploads+"/{upload_id}/parts/{part_number}", can(authz.ObjectWrite), s.uploadPart)
+	s.handle("POST "+uploads+"/{upload_id}/complete", can(authz.ObjectWrite), s.completeMultipartUpload)
+
+	s.handle("POST /abuse-reports", public, s.reportAbuse)
+
+	const moderation = "/admin/moderation"
+	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)
+	s.handle("GET "+moderation+"/cases", instanceAdmin, s.listModerationCases)
+	s.handle("GET "+moderation+"/cases/{case_id}", instanceAdmin, s.getModerationCase)
+	s.handle("POST "+moderation+"/cases/{case_id}/actions", instanceAdmin, s.actOnModerationCase, replayedBy(s.getModerationCase))
+	s.handle("GET "+moderation+"/policy", instanceAdmin, s.getModerationPolicy)
+	s.handle("PATCH "+moderation+"/policy", instanceAdmin, s.updateModerationPolicy, replayedBy(s.getModerationPolicy))
+	s.handle("POST "+moderation+"/policy/dry-run", instanceAdmin, s.dryRunModerationPolicy)
+	s.handle("GET "+moderation+"/scanners", instanceAdmin, s.listScanners)
+	s.handle("GET "+moderation+"/suspensions", instanceAdmin, s.listSuspensions)
+	s.handle("DELETE "+moderation+"/suspensions/{organization_id}", instanceAdmin, s.liftSuspension, idempotent)
+
+	s.mux.HandleFunc("GET /report", s.reportPage)
+	s.mux.HandleFunc("POST /report", s.reportPage)
+	s.mux.HandleFunc(publicpage.AssetPattern, s.reportAsset)
+	s.mux.HandleFunc("/", s.unmatched)
+}
+
+func (s *Server) unmatched(w http.ResponseWriter, r *http.Request) {
+	if s.Web.Serve(w, r) {
+		return
+	}
+	var allowed []string
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		probe := &http.Request{Method: method, URL: r.URL, Host: r.Host}
+		if _, pattern := s.mux.Handler(probe); pattern != "/" {
+			allowed = append(allowed, method)
+		}
+	}
+	if len(allowed) == 0 {
+		s.fail(w, r, problem.New(http.StatusNotFound, "no_such_route", "This path does not exist."))
+		return
+	}
+	w.Header().Set("Allow", strings.Join(allowed, ", "))
+	s.fail(w, r, problem.New(http.StatusMethodNotAllowed, "method_not_allowed", "This path does not accept "+r.Method+"."))
+}
+
+func (s *Server) runClaimed(rq *transport.Request, next transport.Handler, claim *idempotency.Claim, r route) error {
+	recorder := &transport.Recorder{ResponseWriter: rq.W, Capture: !r.withholdsSecret && r.replay == nil}
+	rq.W = recorder
+	if !r.withholdsSecret {
+		detached, cancel := context.WithTimeout(context.WithoutCancel(rq.Context()), claimedTime)
+		defer cancel()
+		rq.Request = rq.WithContext(detached)
+	}
+	failure := next(rq)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(rq.Context()), 5*time.Second)
+	defer cancel()
+	settle := claim.Release
+	if failure == nil {
+		settle = func(ctx context.Context) error {
+			return claim.Finish(ctx, idempotency.Response{Status: recorder.Status, Body: recorder.Body}, r.withholdsSecret)
+		}
+	}
+	if err := settle(ctx); err != nil {
+		s.log.ErrorContext(ctx, "could not settle idempotency key", "error", err)
+	}
+	return failure
+}

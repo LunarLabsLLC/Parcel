@@ -1,0 +1,378 @@
+package objects
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
+)
+
+const (
+	MaxParts          = 10_000
+	minPartBytes      = 5 << 20
+	multipartLifetime = 7 * 24 * time.Hour
+)
+
+type MultipartUpload struct {
+	ID          string    `json:"id"`
+	Key         string    `json:"key"`
+	ContentType string    `json:"content_type"`
+	CreatedAt   time.Time `json:"created_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+
+	cacheControl    *string
+	metadata        map[string]string
+	storageKey      string
+	storageUploadID string
+}
+
+type UploadedPart struct {
+	Number         int       `json:"number"`
+	Size           int64     `json:"size"`
+	ChecksumSHA256 string    `json:"checksum_sha256"`
+	UploadedAt     time.Time `json:"uploaded_at"`
+
+	storageETag string
+}
+
+type MultipartDetail struct {
+	Upload MultipartUpload `json:"upload"`
+	Parts  []UploadedPart  `json:"parts"`
+}
+
+type NewMultipart struct {
+	Key          string
+	ContentType  string
+	CacheControl *string
+	Metadata     map[string]string
+}
+
+const uploadColumns = `m.id::text, m.key, m.content_type, m.created_at, m.expires_at, m.cache_control, m.metadata, m.storage_key, m.storage_upload_id`
+
+func scanUpload(row pgx.CollectableRow) (MultipartUpload, error) {
+	var m MultipartUpload
+	return m, row.Scan(&m.ID, &m.Key, &m.ContentType, &m.CreatedAt, &m.ExpiresAt, &m.cacheControl, &m.metadata, &m.storageKey, &m.storageUploadID)
+}
+
+func oneUpload(rows pgx.Rows, err error) (MultipartUpload, error) {
+	if err != nil {
+		return MultipartUpload{}, fmt.Errorf("query upload: %w", err)
+	}
+	m, err := pgx.CollectExactlyOneRow(rows, scanUpload)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return MultipartUpload{}, problem.NotFound("upload")
+	}
+	return m, err
+}
+
+func findUpload(ctx context.Context, db database.Querier, loc Location, uploadID, suffix string) (MultipartUpload, error) {
+	if !validate.UUID(uploadID) {
+		return MultipartUpload{}, problem.NotFound("upload")
+	}
+	return oneUpload(db.Query(ctx, `
+		SELECT `+uploadColumns+` FROM multipart_uploads m
+		WHERE m.organization_id = $1 AND m.bucket_id = $2 AND m.id = $3 AND m.expires_at > now() `+suffix, loc.OrgID, loc.BucketID, uploadID))
+}
+
+func (s *Service) CreateMultipart(ctx context.Context, loc Location, in NewMultipart) (MultipartUpload, error) {
+	if err := checkKey(in.Key); err != nil {
+		return MultipartUpload{}, err
+	}
+	contentType, err := resolveContentType(in.ContentType, in.Key)
+	if err != nil {
+		return MultipartUpload{}, err
+	}
+	var fields validate.Fields
+	checkHeaders(&fields, in.CacheControl, in.Metadata)
+	if err := fields.Err(); err != nil {
+		return MultipartUpload{}, err
+	}
+	p, err := s.policy.Current(ctx)
+	if err != nil {
+		return MultipartUpload{}, err
+	}
+	if err := p.CheckDeclaredType(contentType); err != nil {
+		return MultipartUpload{}, err
+	}
+	if in.Metadata == nil {
+		in.Metadata = map[string]string{}
+	}
+	storageKey := newStorageKey(loc)
+	storageUploadID, err := s.driver.CreateMultipart(ctx, storageKey)
+	if err != nil {
+		return MultipartUpload{}, uploadFailure(err)
+	}
+	upload, err := oneUpload(s.pool.Query(ctx, `
+		INSERT INTO multipart_uploads AS m (organization_id, bucket_id, key, content_type, cache_control, metadata, storage_key, storage_upload_id, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+uploadColumns,
+		loc.OrgID, loc.BucketID, in.Key, contentType, in.CacheControl, in.Metadata, storageKey, storageUploadID, time.Now().Add(multipartLifetime)))
+	if err != nil {
+		return MultipartUpload{}, errors.Join(err, s.driver.AbortMultipart(context.WithoutCancel(ctx), storageKey, storageUploadID))
+	}
+	return upload, nil
+}
+
+func (s *Service) ListMultipart(ctx context.Context, loc Location, page paging.Page) (paging.List[MultipartUpload], error) {
+	at, id, err := page.After()
+	if err != nil {
+		return paging.List[MultipartUpload]{}, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+uploadColumns+` FROM multipart_uploads m
+		WHERE m.organization_id = $1 AND m.bucket_id = $2 AND m.expires_at > now()
+			AND ($3::timestamptz IS NULL OR (m.created_at, m.id) < ($3, $4::uuid))
+		ORDER BY m.created_at DESC, m.id DESC
+		LIMIT $5`, loc.OrgID, loc.BucketID, at, id, page.Limit+1)
+	if err != nil {
+		return paging.List[MultipartUpload]{}, fmt.Errorf("list uploads: %w", err)
+	}
+	uploads, err := pgx.CollectRows(rows, scanUpload)
+	if err != nil {
+		return paging.List[MultipartUpload]{}, fmt.Errorf("read uploads: %w", err)
+	}
+	return paging.Cut(uploads, page.Limit, func(m MultipartUpload) paging.TimeCursor {
+		return paging.TimeCursor{At: m.CreatedAt, ID: m.ID}
+	}), nil
+}
+
+func (s *Service) GetMultipart(ctx context.Context, loc Location, uploadID string) (MultipartDetail, error) {
+	var detail MultipartDetail
+	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
+		upload, err := findUpload(ctx, tx, loc, uploadID, "")
+		if err != nil {
+			return err
+		}
+		parts, err := partsOf(ctx, tx, uploadID)
+		detail = MultipartDetail{Upload: upload, Parts: parts}
+		return err
+	})
+	return detail, err
+}
+
+func partsOf(ctx context.Context, db database.Querier, uploadID string) ([]UploadedPart, error) {
+	rows, err := db.Query(ctx, `
+		SELECT number, size, encode(checksum_sha256, 'hex'), uploaded_at, storage_etag
+		FROM multipart_parts WHERE upload_id = $1 ORDER BY number`, uploadID)
+	if err != nil {
+		return nil, fmt.Errorf("list parts: %w", err)
+	}
+	parts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (UploadedPart, error) {
+		var p UploadedPart
+		return p, row.Scan(&p.Number, &p.Size, &p.ChecksumSHA256, &p.UploadedAt, &p.storageETag)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read parts: %w", err)
+	}
+	if parts == nil {
+		parts = []UploadedPart{}
+	}
+	return parts, nil
+}
+
+func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, number int, body io.Reader, length int64, sha []byte) (UploadedPart, error) {
+	if number < 1 || number > MaxParts {
+		return UploadedPart{}, problem.InvalidField("part_number", "must be from 1 to 10000")
+	}
+	if length < 0 {
+		return UploadedPart{}, problem.New(http.StatusLengthRequired, "length_required", "Parts need a Content-Length header.")
+	}
+	upload, err := findUpload(ctx, s.pool, loc, uploadID, "")
+	if err != nil {
+		return UploadedPart{}, err
+	}
+	var replacedSize int64
+	if err := s.pool.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1 AND number = $2`, uploadID, number).Scan(&replacedSize); err != nil {
+		return UploadedPart{}, fmt.Errorf("read part: %w", err)
+	}
+	p, err := s.policy.Current(ctx)
+	if err != nil {
+		return UploadedPart{}, err
+	}
+	limit, err := s.limitFor(ctx, loc, p, replacedSize, 0)
+	if err != nil {
+		return UploadedPart{}, err
+	}
+	if length > limit.bytes {
+		return UploadedPart{}, limit.exceeded
+	}
+	stored, written, err := s.driver.PutPart(ctx, upload.storageKey, upload.storageUploadID, number,
+		storage.VerifySHA256(&limitedReader{source: body, limit: limit}, sha))
+	if errors.Is(err, storage.ErrInvalidUpload) {
+		return UploadedPart{}, problem.NotFound("upload")
+	}
+	if err != nil {
+		return UploadedPart{}, uploadFailure(err)
+	}
+	part := UploadedPart{Number: number, Size: written.Size, ChecksumSHA256: hex.EncodeToString(written.SHA256[:])}
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
+			return err
+		}
+		if _, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE"); err != nil {
+			return err
+		}
+		var previous int64
+		if err := tx.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1 AND number = $2`, uploadID, number).Scan(&previous); err != nil {
+			return fmt.Errorf("read part: %w", err)
+		}
+		if err := buckets.AdjustUsage(ctx, tx, loc.BucketID, buckets.Usage{Reserved: part.Size - previous}); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `
+			INSERT INTO multipart_parts (upload_id, number, size, checksum_sha256, storage_etag) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (upload_id, number) DO UPDATE SET
+				size = EXCLUDED.size, checksum_sha256 = EXCLUDED.checksum_sha256, storage_etag = EXCLUDED.storage_etag, uploaded_at = now()
+			RETURNING uploaded_at`, uploadID, number, part.Size, written.SHA256[:], stored.ETag).Scan(&part.UploadedAt)
+	})
+	if errors.Is(err, problem.NotFound("upload")) {
+		return UploadedPart{}, errors.Join(err, s.driver.AbortMultipart(context.WithoutCancel(ctx), upload.storageKey, upload.storageUploadID))
+	}
+	return part, err
+}
+
+type PartRef struct {
+	Number         int    `json:"number"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
+}
+
+func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID string, refs []PartRef) (Object, error) {
+	detail, err := s.GetMultipart(ctx, loc, uploadID)
+	if err != nil {
+		return Object{}, err
+	}
+	parts, err := selectParts(detail.Parts, refs)
+	if err != nil {
+		return Object{}, err
+	}
+	upload := detail.Upload
+	composite := sha256.New()
+	stored := make([]storage.Part, len(parts))
+	var size int64
+	for i, part := range parts {
+		digest, err := hex.DecodeString(part.ChecksumSHA256)
+		if err != nil {
+			return Object{}, fmt.Errorf("decode part checksum: %w", err)
+		}
+		composite.Write(digest)
+		stored[i] = storage.Part{Number: part.Number, ETag: part.storageETag}
+		size += part.Size
+	}
+	p, err := s.policy.Current(ctx)
+	if err != nil {
+		return Object{}, err
+	}
+	if err := p.CheckSize(size); err != nil {
+		return Object{}, err
+	}
+	if err := s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored); err != nil {
+		if !errors.Is(err, storage.ErrInvalidUpload) {
+			return Object{}, uploadFailure(err)
+		}
+		if assembled, sizeErr := s.driver.Size(ctx, upload.storageKey); sizeErr != nil || assembled != size {
+			return Object{}, problem.Conflict("parts_changed", "A part changed while the upload was completing. Read the parts again and retry.")
+		}
+	}
+	if err := s.checkStoredHead(ctx, p, upload.storageKey, size); err != nil {
+		return Object{}, err
+	}
+	checksum := composite.Sum(nil)
+	object, _, err := s.commit(ctx, loc, commit{
+		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
+		storageKey: upload.storageKey, size: size, checksum: checksum, checksumType: checksumComposite,
+		etag:   fmt.Sprintf(`"%x-%d"`, checksum, len(parts)),
+		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseUpload(ctx, tx, loc, uploadID) },
+	})
+	return object, err
+}
+
+func (s *Service) checkStoredHead(ctx context.Context, p policy.Policy, storageKey string, size int64) error {
+	body, err := s.driver.Open(ctx, storageKey, 0, min(size, policy.SniffBytes))
+	if err != nil {
+		return fmt.Errorf("open assembled upload: %w", err)
+	}
+	defer body.Close()
+	head, err := io.ReadAll(body)
+	if err != nil {
+		return fmt.Errorf("read assembled upload: %w", err)
+	}
+	return p.CheckContent(head)
+}
+
+func selectParts(available []UploadedPart, refs []PartRef) ([]UploadedPart, error) {
+	if len(refs) == 0 || len(refs) > MaxParts {
+		return nil, problem.InvalidField("parts", "must list 1 to 10000 parts")
+	}
+	byNumber := make(map[int]UploadedPart, len(available))
+	for _, part := range available {
+		byNumber[part.Number] = part
+	}
+	selected := make([]UploadedPart, 0, len(refs))
+	for i, ref := range refs {
+		field := fmt.Sprintf("parts[%d]", i)
+		part, ok := byNumber[ref.Number]
+		switch {
+		case i > 0 && ref.Number <= refs[i-1].Number:
+			return nil, problem.InvalidField(field, "must have a higher number than the part before it")
+		case !ok:
+			return nil, problem.InvalidField(field, fmt.Sprintf("part %d was never uploaded", ref.Number))
+		case part.ChecksumSHA256 != ref.ChecksumSHA256:
+			return nil, problem.InvalidField(field, fmt.Sprintf("part %d has a different checksum", ref.Number))
+		case i < len(refs)-1 && part.Size < minPartBytes:
+			return nil, problem.InvalidField(field, fmt.Sprintf("part %d is smaller than 5 MiB and is not the last part", ref.Number))
+		}
+		selected = append(selected, part)
+	}
+	return selected, nil
+}
+
+func releaseUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) error {
+	if _, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE"); err != nil {
+		return err
+	}
+	return dropUpload(ctx, tx, loc.BucketID, uploadID)
+}
+
+func dropUpload(ctx context.Context, tx pgx.Tx, bucketID, uploadID string) error {
+	var reserved int64
+	if err := tx.QueryRow(ctx, `SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1`, uploadID).Scan(&reserved); err != nil {
+		return fmt.Errorf("sum parts: %w", err)
+	}
+	if err := buckets.AdjustUsage(ctx, tx, bucketID, buckets.Usage{Reserved: -reserved}); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, uploadID); err != nil {
+		return fmt.Errorf("delete upload: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) AbortMultipart(ctx context.Context, loc Location, uploadID string) error {
+	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
+			return err
+		}
+		upload, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE")
+		if err != nil {
+			return err
+		}
+		if err := dropUpload(ctx, tx, loc.BucketID, uploadID); err != nil {
+			return err
+		}
+		return enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
+	})
+}

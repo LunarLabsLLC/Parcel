@@ -1,0 +1,288 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"golang.org/x/sync/errgroup"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/enrollment"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/hashlist"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/worker"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/telemetry"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/filesystem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/instrumented"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/webapp"
+)
+
+const drainTimeout = 30 * time.Second
+
+type App struct {
+	API         *httpapi.Server
+	SetupToken  string
+	log         *slog.Logger
+	accounts    *identity.Service
+	objects     *objects.Service
+	policy      *policy.Store
+	scans       *worker.Worker
+	idempotency *idempotency.Store
+}
+
+func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
+	applied, err := database.Migrate(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	if len(applied) > 0 {
+		log.InfoContext(ctx, "applied migrations", "names", applied)
+	}
+	if err := authz.SyncBuiltInRoles(ctx, pool); err != nil {
+		return nil, err
+	}
+	signer, err := signing.New(cfg.SecretKey.Reveal(), cfg.PreviousSecretKey.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	scanners, err := openScanners(ctx, cfg.Moderation)
+	if err != nil {
+		return nil, err
+	}
+	policyStore := policy.NewStore(pool, scanners)
+	if err := policyStore.Start(ctx, cfg.Moderation.PublicExposure, cfg.Moderation.AttestationPermitted); err != nil {
+		return nil, err
+	}
+	scans, err := worker.New(pool, driver, policyStore, scanners, log, reg)
+	if err != nil {
+		return nil, err
+	}
+	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
+	contentURL := cfg.ContentURL.String()
+	bucketService := buckets.New(pool, policyStore, contentURL)
+	a := &App{
+		SetupToken:  setupToken,
+		log:         log,
+		accounts:    identity.New(pool, cfg.Registration, setupToken, cfg.SessionTTL),
+		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
+		policy:      policyStore,
+		scans:       scans,
+		idempotency: idempotency.New(pool),
+	}
+	files, err := webapp.Bundle()
+	if err != nil {
+		return nil, err
+	}
+	web, err := webapp.New(files, cfg.IsolatedContentOrigin())
+	if err != nil {
+		return nil, err
+	}
+	a.API, err = httpapi.New(cfg, httpapi.Services{
+		Pool:        pool,
+		Authorizer:  authz.New(pool),
+		Accounts:    a.accounts,
+		Tenancy:     tenancy.New(pool),
+		APIKeys:     apikeys.New(pool),
+		Buckets:     bucketService,
+		Objects:     a.objects,
+		Policy:      policyStore,
+		Cases:       cases.New(pool, policyStore),
+		Scans:       scans,
+		Signer:      signer,
+		Idempotency: a.idempotency,
+		Web:         web,
+		Ready: func(ctx context.Context) error {
+			return errors.Join(pool.Ping(ctx), driver.Check(ctx))
+		},
+	}, log, reg)
+	return a, err
+}
+
+func openScanners(ctx context.Context, cfg config.Moderation) ([]scan.Scanner, error) {
+	var scanners []scan.Scanner
+	if provider, found := enrollment.Find(cfg.HashProvider); found {
+		if _, err := provider.Check(ctx); err != nil {
+			return nil, fmt.Errorf("PARCEL_HASH_PROVIDER: %w", err)
+		}
+		scanners = append(scanners, provider)
+	}
+	if cfg.HashListFile != "" {
+		list, err := hashlist.Open(cfg.HashListFile)
+		if err != nil {
+			return nil, fmt.Errorf("PARCEL_HASH_LIST_FILE: %w", err)
+		}
+		scanners = append(scanners, list)
+	}
+	if cfg.ClamAVAddr != "" {
+		scanners = append(scanners, clamav.New(cfg.ClamAVAddr, cfg.ClamAVMaxBytes))
+	}
+	return scanners, nil
+}
+
+func (a *App) Scan(ctx context.Context) {
+	a.scans.Drain(ctx)
+}
+
+func (a *App) Maintain(ctx context.Context) {
+	for name, task := range map[string]func(context.Context) error{
+		"expire multipart uploads": a.objects.ExpireMultipart,
+		"expire kept evidence":     a.objects.ExpireEvidence,
+		"clean storage":            a.objects.CleanUp,
+		"delete expired sessions":  a.accounts.DeleteExpired,
+		"delete idempotency keys":  a.idempotency.DeleteExpired,
+	} {
+		if err := task(ctx); err != nil && ctx.Err() == nil {
+			a.log.ErrorContext(ctx, "maintenance task failed", "task", name, "error", err)
+		}
+	}
+}
+
+func OpenStorage(ctx context.Context, cfg config.Storage) (storage.Driver, error) {
+	if cfg.Driver == config.StorageS3 {
+		return s3.New(ctx, s3.Config{
+			Endpoint: cfg.S3.Endpoint, Region: cfg.S3.Region, Bucket: cfg.S3.Bucket, Prefix: cfg.S3.Prefix,
+			AccessKey: cfg.S3.AccessKey, SecretKey: cfg.S3.SecretKey.Reveal(), UsePathStyle: cfg.S3.UsePathStyle, SpoolDir: cfg.SpoolDir,
+		})
+	}
+	return filesystem.New(cfg.Path)
+}
+
+func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version string) error {
+	stopTracing, err := telemetry.StartTracing(ctx, "parcel-server", version)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := stopTracing(flush); err != nil {
+			log.Warn("traces were not flushed", "error", err)
+		}
+	}()
+	pool, err := database.Connect(ctx, cfg.DatabaseURL.Reveal(), cfg.DatabaseMaxConns)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	driver, err := OpenStorage(ctx, cfg.Storage)
+	if err != nil {
+		return err
+	}
+	if err := driver.Check(ctx); err != nil {
+		return fmt.Errorf("storage is not usable: %w", err)
+	}
+	reg := telemetry.NewRegistry(pool, version)
+	a, err := Build(ctx, cfg, pool, instrumented.Wrap(driver, string(cfg.Storage.Driver), reg), log, reg)
+	if err != nil {
+		return err
+	}
+	if err := a.announce(ctx, cfg); err != nil {
+		return err
+	}
+	return a.serve(ctx, cfg, telemetry.MetricsServer(cfg.MetricsAddr, reg), version)
+}
+
+func (a *App) announce(ctx context.Context, cfg config.Config) error {
+	claimed, err := a.accounts.Claimed(ctx)
+	if err != nil {
+		return err
+	}
+	if !claimed && cfg.SetupToken == "" {
+		a.log.WarnContext(ctx, "no account exists yet; create the first one with this setup token", "setup_token", a.SetupToken)
+	}
+	if !cfg.ContentIsolated() {
+		a.log.WarnContext(ctx, "PARCEL_CONTENT_URL is not a separate origin; uploaded files are only served as downloads")
+	}
+	p, err := a.policy.Current(ctx)
+	if err != nil {
+		return err
+	}
+	sharing := []any{"public_exposure", p.PublicExposure, "public_links", p.Exposure.PublicLinks, "signed_links", p.Exposure.SignedLinks, "reasons", p.Exposure.Reasons}
+	if p.Exposure.PublicLinks && p.Exposure.SignedLinks {
+		a.log.InfoContext(ctx, "public sharing is open", sharing...)
+	} else {
+		a.log.WarnContext(ctx, "public sharing is closed or limited; PARCEL_PUBLIC_EXPOSURE decides about it", sharing...)
+	}
+	if p.Attestation != nil && !p.AttestationPermitted {
+		a.log.WarnContext(ctx, "the stored attestation opens nothing, because PARCEL_CLOUDFLARE_ATTESTATION is forbidden")
+	}
+	switch hasScanners := cfg.Moderation.ClamAVAddr != "" || cfg.Moderation.HashListFile != ""; {
+	case !hasScanners && (p.ScanPublic || p.ScanPrivate):
+		a.log.WarnContext(ctx, "the moderation policy asks for scans but no scanner is configured; unscanned files are shared only when public_exposure is allowed and public_without_scan is allow")
+	case !hasScanners && p.Exposure.PublicLinks:
+		a.log.WarnContext(ctx, "no scanner is configured; public files are not checked. Set PARCEL_CLAMAV_ADDR or PARCEL_HASH_LIST_FILE")
+	}
+	return nil
+}
+
+func (a *App) serve(ctx context.Context, cfg config.Config, metrics *http.Server, version string) error {
+	api := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           a.API.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+	}
+	group, ctx := errgroup.WithContext(ctx)
+	for name, server := range map[string]*http.Server{"api": api, "metrics": metrics} {
+		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", server.Addr)
+		if err != nil {
+			return fmt.Errorf("listen for %s: %w", name, err)
+		}
+		a.log.Info("listening", "server", name, "addr", listener.Addr().String(), "version", version)
+		group.Go(func() error {
+			if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("serve %s: %w", name, err)
+			}
+			return nil
+		})
+		group.Go(func() error {
+			<-ctx.Done()
+			drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+			defer cancel()
+			return server.Shutdown(drain)
+		})
+	}
+	group.Go(func() error {
+		a.scans.Run(ctx)
+		return nil
+	})
+	group.Go(func() error {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			a.Maintain(ctx)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ticker.C:
+			}
+		}
+	})
+	return group.Wait()
+}

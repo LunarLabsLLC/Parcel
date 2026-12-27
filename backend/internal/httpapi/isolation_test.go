@@ -1,0 +1,283 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"maps"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
+)
+
+func (in *instance) furnished(name string) tenant {
+	in.t.Helper()
+	tn := in.tenant(name)
+	tn.put("secret.txt", name+" secret")
+	tn.apiKeyID, tn.apiKey = tn.key(authz.Scopes, nil)
+	tn.invitationID = tn.want(201, "POST", "/orgs/"+tn.org+"/invitations",
+		object{"email": "guest-of-" + name + "@example.test", "role_id": tn.role("viewer")}).str("invitation.id")
+	tn.upload = tn.want(201, "POST", tn.at("/multipart-uploads"), object{"key": "big.bin"}).str("id")
+	tn.member = tn.join(name+"-member", "developer").userID
+	return tn
+}
+
+func tenantRoutes(in *instance) []httpapi.Route {
+	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
+	if len(routes) < 35 {
+		in.t.Fatalf("only %d tenant routes found", len(routes))
+	}
+	return routes
+}
+
+func (tn tenant) fill(path string) string {
+	filled := strings.NewReplacer(
+		"{org}", tn.org, "{project}", tn.project, "{bucket}", tn.bucket, "{user_id}", tn.member,
+		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{upload_id}", tn.upload, "{part_number}", "1",
+	).Replace(path)
+	if strings.Contains(path, "/objects") {
+		filled += "?key=secret.txt"
+	}
+	return filled
+}
+
+func attack(tn tenant, r httpapi.Route) any {
+	switch r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
+	case "PUT content", "PUT {part_number}":
+		return "overwritten"
+	case "POST presign":
+		return object{"method": "GET", "key": "secret.txt", "expires_in_seconds": 60}
+	case "POST previews":
+		return object{"keys": []string{"secret.txt"}}
+	case "POST multipart-uploads":
+		return object{"key": "planted.bin"}
+	case "POST complete":
+		return object{"parts": []object{{"number": 1, "checksum_sha256": strings.Repeat("0", 64)}}}
+	case "POST api-keys":
+		return object{"name": "planted", "scopes": []string{"object:read"}, "expires_at": nil}
+	case "POST rotate":
+		return object{"grace_period_seconds": 0}
+	case "POST invitations":
+		return object{"email": "mallory@example.test", "role_id": tn.role("viewer")}
+	case "PATCH {user_id}":
+		return object{"role_id": tn.role("viewer")}
+	case "PATCH metadata":
+		return object{"content_type": "text/html"}
+	case "PATCH {bucket}":
+		return object{"visibility": "public"}
+	case "POST projects":
+		return object{"name": "Planted", "slug": "planted"}
+	case "POST buckets":
+		return object{"name": "planted", "visibility": "public"}
+	case "PATCH {org}", "PATCH {project}":
+		return object{"name": "Defaced"}
+	}
+	return nil
+}
+
+func (in *instance) fingerprint(org string) map[string]string {
+	in.t.Helper()
+	out := map[string]string{}
+	for table, filter := range map[string]string{
+		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
+		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "buckets": "organization_id = $1",
+		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
+		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
+	} {
+		var sum string
+		err := in.pool.QueryRow(in.t.Context(), fmt.Sprintf(
+			`SELECT count(*) || ':' || md5(coalesce(string_agg((to_jsonb(t) - 'last_used_at')::text, '|' ORDER BY t::text), '')) FROM %s t WHERE %s`, table, filter), org).Scan(&sum)
+		if err != nil {
+			in.t.Fatal(err)
+		}
+		out[table] = sum
+	}
+	return out
+}
+
+func TestEveryTenantRouteIsClosedToOutsiders(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	alice, mallory := in.furnished("alice"), in.furnished("mallory")
+	malloryKey := in.keyClient(mallory.apiKey)
+	anonymous := in.visitor()
+	untouched := in.fingerprint(alice.org)
+	for _, r := range tenantRoutes(in) {
+		target, body := alice.fill(r.Path), attack(mallory, r)
+		if r.Method == "GET" {
+			body = nil
+		}
+		anonymous.refused(401, "unauthenticated", r.Method, target, body)
+		mallory.refused(404, "not_found", r.Method, target, body)
+		mallory.refused(404, "not_found", r.Method, strings.Replace(target, alice.org, alice.orgSlug, 1), body)
+		if r.SessionOnly {
+			malloryKey.refused(403, "session_required", r.Method, target, body)
+		} else {
+			malloryKey.refused(404, "not_found", r.Method, target, body)
+		}
+		in.keyClient(alice.apiKey+"x").refused(401, "invalid_api_key", r.Method, target, body)
+	}
+	if after := in.fingerprint(alice.org); !maps.Equal(untouched, after) {
+		t.Errorf("an outsider changed the tenant:\nbefore %v\nafter  %v", untouched, after)
+	}
+}
+
+func TestOwnOrganizationInThePathDoesNotOpenForeignResources(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	alice, mallory := in.furnished("alice"), in.furnished("mallory")
+	untouched := in.fingerprint(alice.org)
+	for _, r := range tenantRoutes(in) {
+		for _, own := range [][]string{{"{org}"}, {"{org}", "{project}"}, {"{org}", "{project}", "{bucket}"}} {
+			path := r.Path
+			for _, placeholder := range own {
+				path = strings.Replace(path, placeholder, mallory.fill(placeholder), 1)
+			}
+			if !strings.Contains(strings.ReplaceAll(path, "{part_number}", ""), "{") {
+				continue
+			}
+			mallory.refused(404, "not_found", r.Method, alice.fill(path), attack(mallory, r))
+		}
+	}
+	if after := in.fingerprint(alice.org); !maps.Equal(untouched, after) {
+		t.Errorf("an outsider changed the tenant:\nbefore %v\nafter  %v", untouched, after)
+	}
+	mallory.refused(422, "validation_failed", "POST", "/orgs/"+mallory.org+"/api-keys",
+		object{"name": "x", "scopes": []string{"object:read"}, "project_id": alice.project, "expires_at": nil})
+	if got := string(mallory.want(200, "GET", mallory.at("/objects/content?key=secret.txt"), nil).body); got != "mallory secret" {
+		t.Errorf("own object = %q", got)
+	}
+}
+
+func TestListsOnlyShowOwnTenant(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	alice, bob := in.furnished("alice"), in.furnished("bob")
+	for _, r := range tenantRoutes(in) {
+		if r.Method != "GET" || strings.HasSuffix(r.Path, "}") {
+			continue
+		}
+		body := string(bob.want(200, r.Method, bob.fill(r.Path), nil).body)
+		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.upload, alice.member, alice.invitationID} {
+			if strings.Contains(body, foreign) {
+				t.Errorf("GET %s shows another tenant's ID %s", r.Path, foreign)
+			}
+		}
+	}
+	for _, who := range []*client{bob.client, in.keyClient(bob.apiKey)} {
+		for _, path := range []string{"/orgs", "/me"} {
+			if body := string(who.want(200, "GET", path, nil).body); strings.Contains(body, alice.org) {
+				t.Errorf("GET %s shows another tenant", path)
+			}
+		}
+	}
+}
+
+func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	viewer, developer, admin := owner.join("vera", "viewer"), owner.join("dave", "developer"), owner.join("ada", "admin")
+	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
+	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete}
+	untouched := in.fingerprint(owner.org)
+	for _, r := range tenantRoutes(in) {
+		target, body := owner.fill(r.Path), attack(owner, r)
+		check := func(who *client, allowed bool) {
+			t.Helper()
+			switch {
+			case !allowed:
+				who.refused(403, "permission_denied", r.Method, target, body)
+			case r.Method == "GET":
+				who.want(200, r.Method, target, nil)
+			}
+		}
+		check(viewer, slices.ContainsFunc(r.Permissions, viewerCan.Has))
+		check(developer, slices.ContainsFunc(r.Permissions, func(p authz.Permission) bool { return !developerCannot.Has(p) }))
+		check(admin, !slices.Equal(r.Permissions, authz.Set{authz.OrgDelete}))
+	}
+	viewer.refused(403, "permission_denied", "DELETE", "/orgs/"+owner.org+"/members/"+owner.member, nil)
+	viewer.refused(403, "permission_denied", "POST", owner.at("/presign"), object{"method": "PUT", "key": "x", "expires_in_seconds": 60})
+	if after := in.fingerprint(owner.org); !maps.Equal(untouched, after) {
+		t.Errorf("a refused request changed the organization:\nbefore %v\nafter  %v", untouched, after)
+	}
+}
+
+func TestAPIKeyScopesAreEnforcedOnEveryRoute(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	single := map[authz.Permission]*client{}
+	for _, scope := range authz.Scopes {
+		_, token := owner.key(authz.Set{scope}, nil)
+		single[scope] = in.keyClient(token)
+	}
+	for _, r := range tenantRoutes(in) {
+		target := owner.fill(r.Path)
+		for scope, key := range single {
+			switch {
+			case r.SessionOnly:
+				key.refused(403, "session_required", r.Method, target, attack(owner, r))
+			case !r.Permissions.Has(scope):
+				key.refused(403, "permission_denied", r.Method, target, attack(owner, r))
+			case r.Method == "GET":
+				key.want(200, r.Method, target, nil)
+			}
+		}
+	}
+}
+
+func TestProjectKeyStaysInItsProject(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	other := owner
+	other.project = owner.want(201, "POST", "/orgs/"+owner.org+"/projects", object{"name": "Other", "slug": "other"}).str("id")
+	other.bucket = owner.want(201, "POST", "/orgs/"+owner.org+"/projects/other/buckets", object{"name": "other-files", "visibility": "private"}).str("id")
+	other.put("secret.txt", "other project")
+	_, token := owner.key(authz.Scopes, owner.project)
+	key := in.keyClient(token)
+	for _, r := range tenantRoutes(in) {
+		if r.SessionOnly {
+			continue
+		}
+		if !strings.Contains(r.Path, "{project}") {
+			key.refused(404, "not_found", r.Method, owner.fill(r.Path), attack(owner, r))
+			continue
+		}
+		key.refused(404, "not_found", r.Method, other.fill(r.Path), attack(owner, r))
+	}
+	key.want(200, "GET", owner.at("/objects/content?key=secret.txt"), nil)
+	key.want(201, "PUT", owner.at("/objects/content?key="+url.QueryEscape("new.txt")), "new")
+}
+
+func TestAPIKeyStaysInItsOrganization(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	second := owner
+	second.org = owner.want(201, "POST", "/orgs", object{"name": "Second", "slug": "second"}).str("id")
+	second.project = owner.want(201, "POST", "/orgs/second/projects", object{"name": "App", "slug": "app"}).str("id")
+	second.bucket = owner.want(201, "POST", "/orgs/second/projects/app/buckets", object{"name": "files", "visibility": "private"}).str("id")
+	second.put("secret.txt", "second organization")
+	key := in.keyClient(owner.apiKey)
+	for _, r := range tenantRoutes(in) {
+		if !r.SessionOnly {
+			key.refused(404, "not_found", r.Method, second.fill(r.Path), attack(owner, r))
+		}
+	}
+	for _, path := range []string{"/orgs", "/me"} {
+		if body := string(key.want(200, "GET", path, nil).body); strings.Contains(body, second.org) || !strings.Contains(body, owner.org) {
+			t.Errorf("GET %s with a key = %s", path, body)
+		}
+	}
+}

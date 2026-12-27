@@ -1,0 +1,12 @@
+@font-face {
+  font-family: "Archivo";
+  src: url("{{asset "Archivo-Latin.woff2"}}") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("{{asset "Inter-Latin.woff2"}}") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}

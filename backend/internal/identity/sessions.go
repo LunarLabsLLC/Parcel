@@ -1,0 +1,122 @@
+package identity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
+)
+
+const idleTimeout = 7 * 24 * time.Hour
+
+type Session struct {
+	ID         string    `json:"id"`
+	Current    bool      `json:"current"`
+	IP         *string   `json:"ip"`
+	UserAgent  string    `json:"user_agent"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+type NewSession struct {
+	Token     string
+	ID        string
+	ExpiresAt time.Time
+}
+
+var ErrNoSession = errors.New("session is missing or expired")
+
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (NewSession, error) {
+	info := reqctx.From(ctx)
+	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
+	err := tx.QueryRow(ctx, `
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id::text`,
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt).Scan(&created.ID)
+	if err != nil {
+		return NewSession{}, fmt.Errorf("start session: %w", err)
+	}
+	return created, nil
+}
+
+func (s *Service) liveSession(ctx context.Context, condition string, value any) (p authz.Principal, lastSeen time.Time, err error) {
+	err = s.pool.QueryRow(ctx, `
+		SELECT s.id::text, s.created_at, u.id::text, u.name, u.instance_admin, s.last_seen_at
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.expires_at > now() AND s.last_seen_at > $2 AND u.disabled_at IS NULL AND `+condition,
+		value, time.Now().Add(-idleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authz.Principal{}, time.Time{}, ErrNoSession
+	}
+	if err != nil {
+		return authz.Principal{}, time.Time{}, fmt.Errorf("read session: %w", err)
+	}
+	return p, lastSeen, nil
+}
+
+func (s *Service) SessionPrincipal(ctx context.Context, sessionID string) (authz.Principal, error) {
+	p, _, err := s.liveSession(ctx, "s.id = $1", sessionID)
+	return p, err
+}
+
+func (s *Service) Authenticate(ctx context.Context, sessionToken string) (authz.Principal, error) {
+	p, lastSeen, err := s.liveSession(ctx, "s.token_hash = $1", token.Hash(sessionToken))
+	if err != nil {
+		return authz.Principal{}, err
+	}
+	if time.Since(lastSeen) > time.Minute {
+		if _, err := s.pool.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1`, p.SessionID); err != nil {
+			return authz.Principal{}, fmt.Errorf("touch session: %w", err)
+		}
+	}
+	return p, nil
+}
+
+func (s *Service) Sessions(ctx context.Context, userID, currentID string) (paging.List[Session], error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, id = $2, ip, user_agent, created_at, last_seen_at, expires_at
+		FROM sessions WHERE user_id = $1 AND expires_at > now() AND last_seen_at > $3
+		ORDER BY created_at DESC, id DESC`, userID, currentID, time.Now().Add(-idleTimeout))
+	if err != nil {
+		return paging.List[Session]{}, fmt.Errorf("list sessions: %w", err)
+	}
+	sessions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) {
+		var session Session
+		var ip *netip.Addr
+		err := row.Scan(&session.ID, &session.Current, &ip, &session.UserAgent, &session.CreatedAt, &session.LastSeenAt, &session.ExpiresAt)
+		if ip != nil {
+			text := ip.String()
+			session.IP = &text
+		}
+		return session, err
+	})
+	return paging.Whole(sessions), err
+}
+
+func (s *Service) EndSession(ctx context.Context, userID, sessionID string) error {
+	ended, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id = $2`, userID, sessionID)
+	if err != nil {
+		return fmt.Errorf("end session: %w", err)
+	}
+	if ended.RowsAffected() == 0 {
+		return problem.NotFound("session")
+	}
+	return nil
+}
+
+func (s *Service) DeleteExpired(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-idleTimeout))
+	if err != nil {
+		return fmt.Errorf("delete expired sessions: %w", err)
+	}
+	return nil
+}

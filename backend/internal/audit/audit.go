@@ -1,0 +1,164 @@
+package audit
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+)
+
+type Actor struct {
+	Type string  `json:"type"`
+	ID   *string `json:"id"`
+	Name string  `json:"name"`
+}
+
+type Resource struct {
+	Type string  `json:"type"`
+	ID   *string `json:"id"`
+	Name string  `json:"name"`
+}
+
+type Entry struct {
+	Action    string
+	OrgID     string
+	ProjectID string
+	Actor     *Actor
+	Resource  Resource
+	Metadata  map[string]any
+}
+
+type Event struct {
+	ID        string         `json:"id"`
+	Action    string         `json:"action"`
+	Actor     Actor          `json:"actor"`
+	Resource  Resource       `json:"resource"`
+	ProjectID *string        `json:"project_id"`
+	Metadata  map[string]any `json:"metadata"`
+	IP        *string        `json:"ip"`
+	UserAgent string         `json:"user_agent"`
+	RequestID string         `json:"request_id"`
+	CreatedAt time.Time      `json:"created_at"`
+}
+
+type signedURLKey struct{}
+
+func WithSignedURL(ctx context.Context) context.Context {
+	return context.WithValue(ctx, signedURLKey{}, true)
+}
+
+func ActorFrom(ctx context.Context) Actor {
+	if signed, _ := ctx.Value(signedURLKey{}).(bool); signed {
+		return Actor{Type: "signed_url", Name: "Signed URL"}
+	}
+	p, ok := authz.PrincipalFrom(ctx)
+	switch {
+	case !ok:
+		return Actor{Type: "system", Name: "Parcel"}
+	case p.APIKey != nil:
+		return Actor{Type: "api_key", ID: &p.APIKey.ID, Name: p.APIKey.Name}
+	default:
+		return Actor{Type: "user", ID: &p.UserID, Name: p.UserName}
+	}
+}
+
+func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
+	actor := ActorFrom(ctx)
+	if e.Actor != nil {
+		actor = *e.Actor
+	}
+	if e.Metadata == nil {
+		e.Metadata = map[string]any{}
+	}
+	info := reqctx.From(ctx)
+	_, err := tx.Exec(ctx, `
+		INSERT INTO audit_events (
+			organization_id, project_id, action, actor_type, actor_id, actor_name,
+			resource_type, resource_id, resource_name, metadata, ip, user_agent, request_id
+		) VALUES (nullif($1, '')::uuid, nullif($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		e.OrgID, e.ProjectID, e.Action, actor.Type, actor.ID, actor.Name,
+		e.Resource.Type, e.Resource.ID, e.Resource.Name, e.Metadata, info.IP(), info.UserAgent, info.RequestID)
+	if err != nil {
+		return fmt.Errorf("record audit event %s: %w", e.Action, err)
+	}
+	return nil
+}
+
+type Filter struct {
+	Action       string
+	ActorID      string
+	ProjectID    string
+	ResourceType string
+	ResourceID   string
+	Since        *time.Time
+	Until        *time.Time
+}
+
+const columns = `id::text, action, actor_type, actor_id::text, actor_name, resource_type, resource_id::text, resource_name,
+	project_id::text, metadata, ip, user_agent, request_id, created_at`
+
+func scanEvent(row pgx.CollectableRow) (Event, error) {
+	var e Event
+	var ip *netip.Addr
+	err := row.Scan(&e.ID, &e.Action, &e.Actor.Type, &e.Actor.ID, &e.Actor.Name, &e.Resource.Type, &e.Resource.ID,
+		&e.Resource.Name, &e.ProjectID, &e.Metadata, &ip, &e.UserAgent, &e.RequestID, &e.CreatedAt)
+	if ip != nil {
+		text := ip.String()
+		e.IP = &text
+	}
+	return e, err
+}
+
+func About(ctx context.Context, db database.Querier, resourceType, resourceID, action string, limit int) ([]Event, error) {
+	rows, err := db.Query(ctx, `
+		SELECT `+columns+` FROM audit_events
+		WHERE resource_id = $1 AND resource_type = $2 AND ($3 = '' OR action = $3)
+		ORDER BY created_at DESC, id DESC LIMIT $4`, resourceID, resourceType, action, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list audit events about %s: %w", resourceType, err)
+	}
+	events, err := pgx.CollectRows(rows, scanEvent)
+	if err != nil {
+		return nil, fmt.Errorf("read audit events about %s: %w", resourceType, err)
+	}
+	return events, nil
+}
+
+func List(ctx context.Context, db database.Querier, orgID string, f Filter, page paging.Page) (paging.List[Event], error) {
+	at, id, err := page.After()
+	if err != nil {
+		return paging.List[Event]{}, err
+	}
+	rows, err := db.Query(ctx, `
+		SELECT `+columns+`
+		FROM audit_events
+		WHERE organization_id = $1
+			AND ($2 = '' OR action = $2)
+			AND ($3 = '' OR actor_id = nullif($3, '')::uuid)
+			AND ($4 = '' OR resource_type = $4)
+			AND ($5::timestamptz IS NULL OR created_at >= $5)
+			AND ($6::timestamptz IS NULL OR created_at < $6)
+			AND ($7::timestamptz IS NULL OR (created_at, id) < ($7, $8::uuid))
+			AND ($10 = '' OR project_id = nullif($10, '')::uuid)
+			AND ($11 = '' OR resource_id = nullif($11, '')::uuid)
+		ORDER BY created_at DESC, id DESC
+		LIMIT $9`,
+		orgID, f.Action, f.ActorID, f.ResourceType, f.Since, f.Until, at, id, page.Limit+1, f.ProjectID, f.ResourceID)
+	if err != nil {
+		return paging.List[Event]{}, fmt.Errorf("list audit events: %w", err)
+	}
+	events, err := pgx.CollectRows(rows, scanEvent)
+	if err != nil {
+		return paging.List[Event]{}, fmt.Errorf("read audit events: %w", err)
+	}
+	return paging.Cut(events, page.Limit, func(e Event) paging.TimeCursor {
+		return paging.TimeCursor{At: e.CreatedAt, ID: e.ID}
+	}), nil
+}

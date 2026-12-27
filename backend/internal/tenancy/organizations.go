@@ -1,0 +1,266 @@
+package tenancy
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+)
+
+const (
+	KindPersonal = "personal"
+	KindTeam     = "team"
+)
+
+type Organization struct {
+	ID        string    `json:"id"`
+	Slug      string    `json:"slug"`
+	Name      string    `json:"name"`
+	Kind      string    `json:"kind"`
+	Suspended bool      `json:"suspended"`
+	Notice    *string   `json:"suspension_notice"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type RoleRef struct {
+	ID   string `json:"id"`
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
+type OrganizationAccess struct {
+	Organization Organization `json:"organization"`
+	Role         RoleRef      `json:"role"`
+	Permissions  authz.Set    `json:"permissions"`
+}
+
+type Service struct {
+	pool *pgxpool.Pool
+}
+
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool}
+}
+
+const orgColumns = `o.id::text, o.slug, o.name, o.kind,
+	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
+	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at`
+
+func scanOrg(row pgx.CollectableRow) (Organization, error) {
+	var o Organization
+	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt)
+}
+
+func (s *Service) ListOrganizations(ctx context.Context, p authz.Principal, page paging.Page) (paging.List[Organization], error) {
+	at, id, err := page.After()
+	if err != nil {
+		return paging.List[Organization]{}, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+orgColumns+`
+		FROM organizations o JOIN memberships m ON m.organization_id = o.id
+		WHERE m.user_id = $1
+			AND ($2 = '' OR o.id = nullif($2, '')::uuid)
+			AND ($3::timestamptz IS NULL OR (o.created_at, o.id) > ($3, $4::uuid))
+		ORDER BY o.created_at, o.id
+		LIMIT $5`, p.UserID, keyOrg(p), at, id, page.Limit+1)
+	if err != nil {
+		return paging.List[Organization]{}, fmt.Errorf("list organizations: %w", err)
+	}
+	orgs, err := pgx.CollectRows(rows, scanOrg)
+	if err != nil {
+		return paging.List[Organization]{}, fmt.Errorf("read organizations: %w", err)
+	}
+	return paging.Cut(orgs, page.Limit, func(o Organization) paging.TimeCursor {
+		return paging.TimeCursor{At: o.CreatedAt, ID: o.ID}
+	}), nil
+}
+
+func keyOrg(p authz.Principal) string {
+	if p.APIKey != nil {
+		return p.APIKey.OrgID
+	}
+	return ""
+}
+
+func (s *Service) AccessOf(ctx context.Context, p authz.Principal) ([]OrganizationAccess, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+orgColumns+`, r.id::text, r.key, r.name, r.permissions
+		FROM memberships m
+		JOIN organizations o ON o.id = m.organization_id
+		JOIN roles r ON r.id = m.role_id
+		WHERE m.user_id = $1 AND ($2 = '' OR o.id = nullif($2, '')::uuid)
+		ORDER BY o.created_at, o.id`, p.UserID, keyOrg(p))
+	if err != nil {
+		return nil, fmt.Errorf("list access: %w", err)
+	}
+	access, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationAccess, error) {
+		var a OrganizationAccess
+		err := row.Scan(&a.Organization.ID, &a.Organization.Slug, &a.Organization.Name, &a.Organization.Kind,
+			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions)
+		if p.APIKey != nil {
+			a.Permissions = a.Permissions.Intersect(p.APIKey.Scopes).Intersect(authz.Scopes)
+		}
+		return a, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read access: %w", err)
+	}
+	return access, nil
+}
+
+func (s *Service) GetOrganization(ctx context.Context, orgID string) (Organization, error) {
+	return getOrg(ctx, s.pool, orgID)
+}
+
+func getOrg(ctx context.Context, db database.Querier, orgID string) (Organization, error) {
+	rows, err := db.Query(ctx, `SELECT `+orgColumns+` FROM organizations o WHERE o.id = $1`, orgID)
+	if err != nil {
+		return Organization{}, fmt.Errorf("get organization: %w", err)
+	}
+	org, err := pgx.CollectExactlyOneRow(rows, scanOrg)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Organization{}, problem.NotFound("organization")
+	}
+	return org, err
+}
+
+func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug string) (Organization, error) {
+	var fields validate.Fields
+	name = fields.Name("name", name)
+	slug = fields.Slug("slug", slug, 2, 48)
+	if reserved(slug) {
+		fields.Add("slug", "is reserved by Parcel")
+	}
+	if err := fields.Err(); err != nil {
+		return Organization{}, err
+	}
+	var org Organization
+	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var err error
+		if org, err = insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
+			return err
+		}
+		return recordOrg(ctx, tx, "organization.create", org)
+	})
+	if _, taken := database.UniqueViolation(err); taken {
+		return Organization{}, slugTaken()
+	}
+	return org, err
+}
+
+func slugTaken() error {
+	return problem.Conflict("slug_taken", "This slug is already in use.")
+}
+
+func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
+	rows, err := tx.Query(ctx, `
+		INSERT INTO organizations AS o (slug, name, kind, personal_user_id)
+		VALUES ($1, $2, $3, CASE WHEN $3 = 'personal' THEN $4::uuid END)
+		RETURNING `+orgColumns, slug, name, kind, ownerID)
+	if err != nil {
+		return Organization{}, fmt.Errorf("create organization: %w", err)
+	}
+	org, err := pgx.CollectExactlyOneRow(rows, scanOrg)
+	if err != nil {
+		return Organization{}, fmt.Errorf("create organization: %w", err)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO memberships (organization_id, user_id, role_id)
+		SELECT $1, $2, id FROM roles WHERE organization_id IS NULL AND key = $3`, org.ID, ownerID, authz.RoleOwner)
+	if err != nil {
+		return Organization{}, fmt.Errorf("add owner: %w", err)
+	}
+	return org, nil
+}
+
+func reserved(slug string) bool {
+	switch slug {
+	case "account", "admin", "api", "app", "assets", "docs", "healthz", "help", "invite", "login", "logout", "metrics", "orgs",
+		"readyz", "register", "report", "repository", "settings", "setup", "static", "support", "v1", "v2", "welcome":
+		return true
+	}
+	return false
+}
+
+var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email string) (Organization, error) {
+	local, _, _ := strings.Cut(email, "@")
+	base := strings.Trim(notSlug.ReplaceAllString(local, "-"), "-")
+	if len(base) > 36 {
+		base = strings.TrimRight(base[:36], "-")
+	}
+	if len(base) < 2 {
+		base = "workspace"
+	}
+	var taken bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organizations WHERE slug = $1)`, base).Scan(&taken); err != nil {
+		return Organization{}, fmt.Errorf("check workspace slug: %w", err)
+	}
+	if taken || reserved(base) {
+		base += "-" + strings.ToLower(rand.Text()[:8])
+	}
+	return insertOrg(ctx, tx, userID, name, base, KindPersonal)
+}
+
+func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (Organization, error) {
+	var fields validate.Fields
+	name = fields.Name("name", name)
+	if err := fields.Err(); err != nil {
+		return Organization{}, err
+	}
+	var org Organization
+	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE organizations SET name = $2, updated_at = now() WHERE id = $1`, orgID, name); err != nil {
+			return fmt.Errorf("rename organization: %w", err)
+		}
+		var err error
+		if org, err = getOrg(ctx, tx, orgID); err != nil {
+			return err
+		}
+		return recordOrg(ctx, tx, "organization.update", org)
+	})
+	return org, err
+}
+
+func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
+	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		org, err := getOrg(ctx, tx, orgID)
+		if err != nil {
+			return err
+		}
+		if org.Kind == KindPersonal {
+			return problem.Conflict("personal_workspace", "A personal workspace cannot be deleted.")
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE id = $1`, orgID); err != nil {
+			return fmt.Errorf("delete organization: %w", err)
+		}
+		return recordOrg(ctx, tx, "organization.delete", org)
+	})
+	if database.ForeignKeyViolation(err) {
+		return problem.Conflict("organization_not_empty", "Delete the projects in this organization first.")
+	}
+	return err
+}
+
+func recordOrg(ctx context.Context, tx pgx.Tx, action string, org Organization) error {
+	return audit.Record(ctx, tx, audit.Entry{
+		Action:   action,
+		OrgID:    org.ID,
+		Resource: audit.Resource{Type: "organization", ID: &org.ID, Name: org.Name},
+	})
+}

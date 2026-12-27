@@ -1,0 +1,75 @@
+{{define "label"}}<label for="{{.Name}}">{{.Label}}{{if .Needed}} (required){{end}}</label>{{end}}
+{{define "hints"}}<p class="error" id="{{.Name}}-error">{{template "icon" "danger"}}<span>{{.Problem}}</span></p>
+{{with .Help}}<p class="help" id="{{$.Name}}-help">{{.}}</p>{{end}}{{with .Warning}}
+<p class="help" id="{{$.Name}}-warning">{{.}}</p>{{end}}{{end}}
+{{define "attributes"}} id="{{.Name}}" name="{{.Name}}" aria-describedby="{{.Name}}-error{{if .Help}} {{.Name}}-help{{end}}{{if .Warning}} {{.Name}}-warning{{end}}"{{if .Problem}} aria-invalid="true"{{end}}{{if .Required}} required{{end}}{{if .ForCopyright}} data-for-copyright{{end}}{{if .Focus}} autofocus{{end}}{{if .Most}} maxlength="{{.Most}}"{{end}} data-fix="{{.Fix}}"{{end}}
+{{define "text"}}<div class="field">{{template "label" .}}<input type="{{.Type}}" value="{{.Value}}"{{template "attributes" .}}{{with .Autocomplete}} autocomplete="{{.}}"{{end}}>{{template "hints" .}}</div>{{end}}
+{{define "tick"}}<div class="field"><label class="tick"><input type="checkbox" value="true"{{if .Value}} checked{{end}}{{template "attributes" .}}>{{template "icon" "tick"}}<span>{{.Label}}{{if .Needed}} (required){{end}}</span></label>{{template "hints" .}}</div>{{end}}
+{{define "alert"}}<div class="callout {{.Tone}}" role="alert" tabindex="-1" autofocus>{{template "icon" .Icon}}<div><p>{{.Text}}{{if .WaitSeconds}} You can send this one again <time data-wait="{{.WaitSeconds}}">{{.Wait}}</time>.{{end}}</p>
+{{with .RequestID}}<p>Request <code>{{.}}</code> <button type="button" class="link" data-copy="{{.}}" hidden>Copy</button></p>{{end}}</div></div>{{end}}
+{{template "head"}}<link rel="icon" href="{{asset "favicon.ico"}}" sizes="32x32">
+<link rel="icon" href="{{asset "favicon.svg"}}" type="image/svg+xml">
+<link rel="preload" href="{{asset "Inter-Latin.woff2"}}" as="font" type="font/woff2" crossorigin>
+{{template "report-style"}}
+<title>{{if .Receipt}}Report received{{else}}Report a file{{end}} · {{.Host}}</title>
+<meta name="description" content="Tell the operator of {{.Host}} about a file that breaks the law or its rules.">
+</head>
+<body>
+{{template "icons"}}
+{{template "top"}}<main id="report">
+{{if .Receipt}}<h1 class="received" tabindex="-1" autofocus>{{template "icon" "tick-circle"}}Report received</h1>
+<dl>
+<dt>Reference</dt><dd><code>{{.Receipt.Reference}}</code></dd>
+<dt>Received</dt><dd>{{.Received}}</dd>
+</dl>
+<p>Keep this reference. It is shown only here, and Parcel sends no email.</p>
+<p>The operator of {{.Host}} reads every report. A report alone does not take a file down.</p>
+<p class="actions"><button type="button" class="secondary" data-copy="{{.Receipt.Reference}}" hidden>Copy reference</button><a href="/report">Report another file</a></p>
+{{else}}<h1>Report a file</h1>
+<p class="tagline">Tell the operator of {{.Host}} about a file that breaks the law or its rules.</p>
+<section>
+<h2>What happens next</h2>
+<ol>
+<li>The operator reads every report. A report alone does not take a file down.</li>
+<li>You get a reference to quote if you write to the operator.</li>
+<li>Parcel sends no email. If you leave an address, the operator may write to you about the decision.</li>
+</ol>
+<p>If someone is in immediate danger, call the police first.</p>
+</section>
+<form method="post" action="/report">
+{{with .Problems}}<div class="callout danger" role="alert" tabindex="-1" autofocus>{{template "icon" "danger"}}<div>
+<h2>The report was not sent</h2>
+<ul>
+{{range .}}<li>{{if .Known}}<a href="#{{.Name}}">{{.Label}}: {{.Text}}</a>{{else}}{{.Name}}: {{.Text}}{{end}}</li>
+{{end}}</ul></div></div>
+{{end}}{{template "text" .Control "url"}}
+{{with .Control "category"}}<div class="field">{{template "label" .}}<select{{template "attributes" .}}><option value="">Choose a reason</option>{{range $.Reasons}}<option value="{{.Value}}"{{if eq .Value ($.Values.Get "category")}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{template "hints" .}}
+<p class="when-child-safety">Do not download, copy or forward the file to show it to anyone. The link is enough.</p></div>{{end}}
+<fieldset class="when-copyright">
+<legend>For copyright reports</legend>
+{{with .Control "copyright_work"}}<div class="field">{{template "label" .}}<textarea rows="3"{{template "attributes" .}}>{{.Value}}</textarea>{{template "hints" .}}</div>{{end}}
+{{template "tick" .Control "copyright_authorized"}}
+{{template "text" .Control "copyright_signature"}}
+</fieldset>
+{{with .Control "description"}}<div class="field">{{template "label" .}}<textarea rows="6" minlength="10"{{template "attributes" .}}>{{.Value}}</textarea>{{template "hints" .}}
+<p class="help" id="description-count" role="status"></p></div>{{end}}
+<fieldset>
+<legend>Your contact details <span class="unless-copyright">(optional)</span><span class="when-copyright">(required for copyright reports)</span></legend>
+<p class="help unless-copyright">Leave both empty to report without giving your name.</p>
+<div class="pair">
+{{template "text" .Control "reporter_name"}}
+{{template "text" .Control "reporter_email"}}
+</div>
+</fieldset>
+{{template "tick" .Control "good_faith"}}
+{{with .Alert}}{{template "alert" .}}
+{{end}}<div class="callout danger" role="alert" id="unsent" hidden>{{template "icon" "danger"}}<p>The report was not sent. Check your connection and send it again.</p></div>
+<div><button type="submit" class="primary">Send report</button></div>
+<p class="help">Parcel stores what you write here, and not your IP address or browser.<br>
+{{if .RetentionDays}}Contact details are deleted {{.RetentionDays}} days after the decision.{{else}}Contact details are deleted some time after the decision. The operator sets how long.{{end}}</p>
+</form>
+{{end}}</main>
+<div role="status" id="spoken" class="unseen"></div>
+{{template "bottom"}}{{template "script"}}
+</body>
+</html>

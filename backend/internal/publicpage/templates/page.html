@@ -1,0 +1,12 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{end}}
+{{define "script"}}<script>{{template "report.js"}}</script>{{end}}
+{{define "top"}}<header class="logo"><div class="in-light">{{template "primary.svg"}}</div><div class="in-dark">{{template "reverse.svg"}}</div><div class="in-forced-colors">{{template "currentColor.svg"}}</div></header>
+{{end}}
+{{define "bottom"}}<footer>Delivered by Parcel</footer>
+{{end}}
+{{define "icon"}}<svg class="icon" aria-hidden="true"><use href="#icon-{{.}}"/></svg>{{end}}

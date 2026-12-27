@@ -1,0 +1,74 @@
+package ratelimit
+
+import (
+	"net/netip"
+	"sync"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+const (
+	idleAfter  = 10 * time.Minute
+	maxTracked = 100_000
+)
+
+type Limiter struct {
+	mu        sync.Mutex
+	perSecond rate.Limit
+	burst     int
+	tracked   map[string]*bucket
+	nextSweep time.Time
+}
+
+type bucket struct {
+	limiter  *rate.Limiter
+	lastSeen time.Time
+}
+
+func New(perSecond float64, burst int) *Limiter {
+	return &Limiter{perSecond: rate.Limit(perSecond), burst: burst, tracked: map[string]*bucket{}}
+}
+
+func (l *Limiter) Allow(key string, now time.Time) (retryAfter time.Duration, ok bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sweep(now)
+	b, found := l.tracked[key]
+	if !found {
+		b = &bucket{limiter: rate.NewLimiter(l.perSecond, l.burst)}
+		l.tracked[key] = b
+	}
+	b.lastSeen = now
+	reservation := b.limiter.ReserveN(now, 1)
+	if delay := reservation.DelayFrom(now); delay > 0 {
+		reservation.CancelAt(now)
+		return delay, false
+	}
+	return 0, true
+}
+
+func (l *Limiter) sweep(now time.Time) {
+	if now.Before(l.nextSweep) && len(l.tracked) < maxTracked {
+		return
+	}
+	l.nextSweep = now.Add(time.Minute)
+	for key, b := range l.tracked {
+		if now.Sub(b.lastSeen) > idleAfter {
+			delete(l.tracked, key)
+		}
+	}
+	if len(l.tracked) >= maxTracked {
+		clear(l.tracked)
+	}
+}
+
+func ClientKey(ip netip.Addr) string {
+	ip = ip.Unmap()
+	if ip.Is6() {
+		if prefix, err := ip.Prefix(64); err == nil {
+			return prefix.String()
+		}
+	}
+	return ip.String()
+}

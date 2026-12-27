@@ -1,0 +1,11 @@
+{{template "head"}}{{template "notice-style"}}
+<title>{{.Title}}</title>
+</head>
+<body>
+{{template "top"}}<main>
+<h1>{{.Title}}</h1>
+<p class="tagline">{{.Sentence}}</p>
+{{if .Retry}}<p><a href="">Try again</a></p>
+{{end}}</main>
+{{template "bottom"}}</body>
+</html>

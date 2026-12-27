@@ -1,0 +1,303 @@
+package buckets
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+)
+
+type Visibility string
+
+const (
+	Private Visibility = "private"
+	Public  Visibility = "public"
+)
+
+type Bucket struct {
+	ID            string     `json:"id"`
+	ProjectID     string     `json:"project_id"`
+	Name          string     `json:"name"`
+	Visibility    Visibility `json:"visibility"`
+	QuotaBytes    *int64     `json:"quota_bytes"`
+	UsedBytes     int64      `json:"used_bytes"`
+	ReservedBytes int64      `json:"reserved_bytes"`
+	ObjectCount   int64      `json:"object_count"`
+	PublicBaseURL *string    `json:"public_base_url"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at`
+
+type Service struct {
+	pool       *pgxpool.Pool
+	policy     *policy.Store
+	contentURL string
+}
+
+func New(pool *pgxpool.Pool, policyStore *policy.Store, contentURL string) *Service {
+	return &Service{pool: pool, policy: policyStore, contentURL: contentURL}
+}
+
+func PublicBaseURL(contentURL, bucketID string) string {
+	return contentURL + "/c/" + bucketID + "/"
+}
+
+func scan(row pgx.CollectableRow) (Bucket, error) {
+	var b Bucket
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.QuotaBytes, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.CreatedAt, &b.UpdatedAt)
+	return b, err
+}
+
+func (s *Service) linked(b Bucket, p policy.Policy) Bucket {
+	if b.Visibility == Public && p.Exposure.PublicLinks {
+		base := PublicBaseURL(s.contentURL, b.ID)
+		b.PublicBaseURL = &base
+	}
+	return b
+}
+
+func one(rows pgx.Rows, err error) (Bucket, error) {
+	if err != nil {
+		return Bucket{}, fmt.Errorf("query bucket: %w", err)
+	}
+	b, err := pgx.CollectExactlyOneRow(rows, scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Bucket{}, problem.NotFound("bucket")
+	}
+	return b, err
+}
+
+func (s *Service) List(ctx context.Context, grant authz.Grant, page paging.Page) (paging.List[Bucket], error) {
+	at, id, err := page.After()
+	if err != nil {
+		return paging.List[Bucket]{}, err
+	}
+	p, err := s.policy.Current(ctx)
+	if err != nil {
+		return paging.List[Bucket]{}, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+columns+` FROM buckets
+		WHERE organization_id = $1 AND project_id = $2 AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
+		ORDER BY created_at DESC, id DESC
+		LIMIT $5`, grant.OrgID, grant.ProjectID, at, id, page.Limit+1)
+	if err != nil {
+		return paging.List[Bucket]{}, fmt.Errorf("list buckets: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return paging.List[Bucket]{}, fmt.Errorf("read buckets: %w", err)
+	}
+	for i := range found {
+		found[i] = s.linked(found[i], p)
+	}
+	return paging.Cut(found, page.Limit, func(b Bucket) paging.TimeCursor {
+		return paging.TimeCursor{At: b.CreatedAt, ID: b.ID}
+	}), nil
+}
+
+func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
+	p, err := s.policy.Current(ctx)
+	if err != nil {
+		return Bucket{}, err
+	}
+	bucket, err := one(s.pool.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, grant.BucketID))
+	return s.linked(bucket, p), err
+}
+
+func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64) (Bucket, error) {
+	if visibility == "" {
+		visibility = Private
+	}
+	var fields validate.Fields
+	name = fields.Slug("name", name, 3, 63)
+	checkVisibility(&fields, visibility)
+	checkQuota(&fields, quota)
+	if err := fields.Err(); err != nil {
+		return Bucket{}, err
+	}
+	var bucket Bucket
+	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		p, err := s.policy.Lock(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if visibility == Public && !p.Exposure.PublicLinks {
+			return policy.ExposureBlocked()
+		}
+		bucket, err = one(tx.Query(ctx, `
+			INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns, grant.OrgID, grant.ProjectID, name, visibility, quota, userID))
+		if err != nil {
+			return err
+		}
+		bucket = s.linked(bucket, p)
+		return record(ctx, tx, "bucket.create", grant, bucket)
+	})
+	if _, taken := database.UniqueViolation(err); taken {
+		return Bucket{}, problem.Conflict("bucket_name_taken", "This organization already has a bucket with this name.")
+	}
+	return bucket, err
+}
+
+type Change struct {
+	Visibility *Visibility
+	SetQuota   bool
+	QuotaBytes *int64
+}
+
+func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) (Bucket, error) {
+	var fields validate.Fields
+	if change.Visibility == nil && !change.SetQuota {
+		fields.Add("body", "must change at least one field")
+	}
+	if change.Visibility != nil {
+		checkVisibility(&fields, *change.Visibility)
+	}
+	checkQuota(&fields, change.QuotaBytes)
+	if err := fields.Err(); err != nil {
+		return Bucket{}, err
+	}
+	var bucket Bucket
+	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		before, err := one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, grant.OrgID, grant.BucketID))
+		if err != nil {
+			return err
+		}
+		p, err := s.policy.Lock(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if change.Visibility != nil && *change.Visibility == Public && before.Visibility != Public && !p.Exposure.PublicLinks {
+			return policy.ExposureBlocked()
+		}
+		bucket, err = one(tx.Query(ctx, `
+			UPDATE buckets SET visibility = coalesce($3, visibility), quota_bytes = CASE WHEN $4 THEN $5 ELSE quota_bytes END, updated_at = now()
+			WHERE organization_id = $1 AND id = $2 RETURNING `+columns,
+			grant.OrgID, grant.BucketID, change.Visibility, change.SetQuota, change.QuotaBytes))
+		if err != nil {
+			return err
+		}
+		bucket = s.linked(bucket, p)
+		if change.Visibility != nil {
+			if err := policy.Queue(ctx, tx, p, bucket.ID); err != nil {
+				return err
+			}
+		}
+		return record(ctx, tx, "bucket.update", grant, bucket)
+	})
+	if err == nil && change.Visibility != nil {
+		s.policy.Wake()
+	}
+	return bucket, err
+}
+
+func (s *Service) Delete(ctx context.Context, grant authz.Grant) error {
+	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		bucket, err := one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, grant.OrgID, grant.BucketID))
+		if err != nil {
+			return err
+		}
+		if bucket.ObjectCount > 0 {
+			return problem.Conflict("bucket_not_empty", "Delete the objects in this bucket first.")
+		}
+		if _, err := tx.Exec(ctx, `
+			WITH aborted AS (DELETE FROM multipart_uploads WHERE bucket_id = $1 RETURNING storage_key, storage_upload_id)
+			INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before)
+			SELECT storage_key, storage_upload_id, now() FROM aborted
+			ON CONFLICT (storage_key) DO UPDATE SET storage_upload_id = EXCLUDED.storage_upload_id, not_before = now()`, grant.BucketID); err != nil {
+			return fmt.Errorf("abort uploads: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM buckets WHERE id = $1`, grant.BucketID); err != nil {
+			return fmt.Errorf("delete bucket: %w", err)
+		}
+		return record(ctx, tx, "bucket.delete", grant, bucket)
+	})
+}
+
+type Usage struct {
+	Used     int64
+	Reserved int64
+	Objects  int64
+}
+
+func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) error {
+	changed, err := tx.Exec(ctx, `
+		UPDATE buckets SET used_bytes = used_bytes + $2, reserved_bytes = reserved_bytes + $3, object_count = object_count + $4
+		WHERE id = $1 AND ($2::bigint + $3::bigint <= 0 OR quota_bytes IS NULL OR used_bytes + reserved_bytes + $2 + $3 <= quota_bytes)`,
+		bucketID, delta.Used, delta.Reserved, delta.Objects)
+	if err != nil {
+		return fmt.Errorf("adjust bucket usage: %w", err)
+	}
+	if changed.RowsAffected() == 0 {
+		return QuotaExceeded()
+	}
+	return nil
+}
+
+func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM buckets WHERE id = $1 FOR UPDATE`, bucketID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return problem.NotFound("bucket")
+	}
+	if err != nil {
+		return fmt.Errorf("lock bucket: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) Remaining(ctx context.Context, bucketID string) (int64, bool, error) {
+	var remaining *int64
+	err := s.pool.QueryRow(ctx, `SELECT quota_bytes - used_bytes - reserved_bytes FROM buckets WHERE id = $1`, bucketID).Scan(&remaining)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, problem.NotFound("bucket")
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("read quota: %w", err)
+	}
+	if remaining == nil {
+		return 0, false, nil
+	}
+	return max(0, *remaining), true, nil
+}
+
+func QuotaExceeded() error {
+	return problem.New(http.StatusInsufficientStorage, "quota_exceeded", "This upload does not fit in the bucket quota.")
+}
+
+func checkVisibility(fields *validate.Fields, v Visibility) {
+	if v != Private && v != Public {
+		fields.Add("visibility", "must be private or public")
+	}
+}
+
+func checkQuota(fields *validate.Fields, quota *int64) {
+	if quota != nil && *quota < 1 {
+		fields.Add("quota_bytes", "must be a positive number or null")
+	}
+}
+
+func record(ctx context.Context, tx pgx.Tx, action string, grant authz.Grant, bucket Bucket) error {
+	return audit.Record(ctx, tx, audit.Entry{
+		Action:    action,
+		OrgID:     grant.OrgID,
+		ProjectID: bucket.ProjectID,
+		Resource:  audit.Resource{Type: "bucket", ID: &bucket.ID, Name: bucket.Name},
+		Metadata:  map[string]any{"visibility": bucket.Visibility, "quota_bytes": bucket.QuotaBytes},
+	})
+}
