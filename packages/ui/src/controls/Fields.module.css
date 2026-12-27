@@ -49,6 +49,14 @@
     padding-inline-end: var(--pc-space-1);
   }
 }
+.field[data-disabled] .input {
+  background: var(--pc-bg-disabled);
+  color: var(--pc-text-disabled);
+  cursor: not-allowed;
+  :is(input, textarea)::placeholder {
+    color: inherit;
+  }
+}
 .field[data-invalid] .input {
   border-color: var(--pc-danger-border);
 }
@@ -101,10 +109,6 @@
     padding-inline: var(--pc-space-2);
     font: var(--pc-text-small);
   }
-  > [data-disabled] {
-    cursor: not-allowed;
-    text-decoration: line-through;
-  }
   > [data-hovered] {
     background: var(--pc-bg-hover);
   }
@@ -112,6 +116,10 @@
     background: var(--pc-accent-subtle);
     color: var(--pc-accent-text);
     font-weight: var(--pc-weight-semibold);
+  }
+  > [data-disabled] {
+    cursor: not-allowed;
+    color: var(--pc-text-disabled);
   }
 }
 

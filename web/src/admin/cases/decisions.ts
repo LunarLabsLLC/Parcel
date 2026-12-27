@@ -66,7 +66,8 @@ export function differences(before: Case, now: Case) {
         ? "The organization was suspended."
         : "The suspension of the organization was lifted.",
     );
-  if (changedAtSource(now) && !changedAtSource(before)) lines.push("The file changed after the finding.");
+  if (changedAtSource(now) && !changedAtSource(before))
+    lines.push("The object changed at its source after the finding.");
   if (now.content !== before.content) {
     if (now.content === "retained") lines.push("The object left its bucket. Parcel keeps a copy.");
     if (now.content === "deleted") lines.push("The object was deleted. Parcel holds no copy.");

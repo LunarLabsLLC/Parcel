@@ -107,9 +107,31 @@ test("dismissal uses the refreshed file state when the source changed after a fi
   const changed = { ...live, updated_at: updated, content_changed: true };
   await decision(live, changed);
   await press("Dismiss case");
-  await shows("The file changed after the finding.");
-  expect(dialog()?.textContent).toContain("awaits a new scan or stays unscanned");
+  await shows("The object changed at its source after the finding.");
+  expect(dialog()?.textContent).toContain("public and signed links answer 503 until that scan finishes.");
   expect(dialog()?.textContent).not.toContain("work as before");
+  await note();
+  answers.push(Response.json({ ...changed, status: "dismissed", file: { state: "pending" } }));
+  await press("Dismiss case");
+  await shows("The object awaits a new scan.");
+});
+
+test("dismissal reports a changed object as unscanned when the policy skips its bucket", async () => {
+  const changed = { ...item, file: { state: "flagged" } as Case["file"], content_changed: true };
+  await decision(changed, changed);
+  await press("Dismiss case");
+  await note();
+  answers.push(Response.json({ ...changed, status: "dismissed", file: { state: "unscanned" } }));
+  await press("Dismiss case");
+  await shows("The object is available again, not scanned.");
+});
+
+test("a changed object that was never blocked stays available", async () => {
+  const changed = { ...item, file: { state: "clean" } as Case["file"], content_changed: true };
+  await decision(changed, changed);
+  await press("Dismiss case");
+  await shows("It was not blocked and stays as it is. The case closes.");
+  expect(dialog()?.textContent).not.toContain("new scan");
 });
 
 test("dismissal still explains release when a flagged file has no change marker", async () => {

@@ -4,7 +4,16 @@ import { actionLabel } from "../../src/api/audit";
 import type { Schema } from "../../src/api/client";
 import type { Workspace } from "../../src/shell/location";
 import { signMethods } from "../../src/sharing/model";
-import { choices, delta, display, groups, locked, review, type View } from "../../src/sharing/settings/model";
+import {
+  choices,
+  delta,
+  display,
+  groups,
+  inheritance,
+  locked,
+  review,
+  type View,
+} from "../../src/sharing/settings/model";
 const base = {
   settings: { folder: "personal", require_password: null },
   effective: {
@@ -18,6 +27,38 @@ const base = {
     share_attached_files: false,
   },
 } as View;
+
+test("a level's limit never becomes the inherited option", () => {
+  const parent: View = {
+    ...base,
+    sources: { default_expires_in_seconds: "default", visibility: "organization" },
+  };
+  const project: View = {
+    ...parent,
+    sources: { default_expires_in_seconds: "project", visibility: "project" },
+    effective: { ...base.effective, default_expires_in_seconds: 604800, visibility: "password" },
+  };
+  expect(inheritance("default_expires_in_seconds", project, "Acme", parent)).toEqual({
+    first: "Parcel's default: 1 day",
+    reason: "Shortened to this project's longest lifetime, 7 days.",
+  });
+  expect(inheritance("visibility", project, "Acme", parent)).toEqual({
+    first: "Acme's value: Anyone with the link",
+    reason: "This project requires a password.",
+  });
+  expect(inheritance("default_expires_in_seconds", project, "Acme").first).toBe("Acme's value");
+  const org = {
+    ...project,
+    sources: { default_expires_in_seconds: "organization", visibility: "organization" } as const,
+  };
+  expect(inheritance("default_expires_in_seconds", org)).toEqual({
+    first: "Parcel's default",
+    reason: "Shortened to the longest lifetime, 7 days.",
+  });
+  expect(inheritance("visibility", org).reason).toBe(
+    "Anyone with the link and the password, because a password is required.",
+  );
+});
 
 test("a settings patch keeps resets, false and zero and omits unchanged rules", () => {
   expect(

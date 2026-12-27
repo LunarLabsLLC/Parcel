@@ -26,6 +26,7 @@ import {
 } from "./decisions";
 import s from "./Case.module.css";
 
+const wasBlocked = (c: Case) => c.file?.state === "flagged" || c.file?.state === "quarantined";
 function questions(c: Case, days?: number) {
   const ref = <code className="mono">{c.id.slice(0, 8)}</code>;
   const key = Array.from(visibleName(c.key.split("/").at(-1) || c.key));
@@ -54,8 +55,10 @@ function questions(c: Case, days?: number) {
           : c.content !== "in_bucket"
             ? "The case closes. There is no object to release."
             : changedAtSource(c)
-              ? "The object changed at its source. Dismissing closes the case. The current file awaits a new scan or stays unscanned if scanning is off. Public and signed links may remain unavailable."
-              : confirmed || c.file?.state === "flagged"
+              ? wasBlocked(c)
+                ? "The object changed at its source after the finding. Dismissing closes the case and does not clear the object as it is now. Where the scan policy covers its bucket, it waits for a new scan, and its public and signed links answer 503 until that scan finishes. Elsewhere it is available again, not scanned."
+                : "The object changed at its source after the finding. It was not blocked and stays as it is. The case closes."
+              : wasBlocked(c)
                 ? "The object becomes available again. Members can download it, and its public and signed links work as before."
                 : "The object was not blocked and stays as it is. The case closes.",
     },
@@ -185,6 +188,12 @@ export function Decisions({
     const notify = danger(a) || a === "quarantine";
     if (job.data) {
       const destination = next ? casePath(next) : moderation;
+      const released =
+        a === "dismiss" &&
+        changedAtSource(item) &&
+        wasBlocked(item) &&
+        item.content === "in_bucket" &&
+        job.data.file?.state;
       return (
         <ScopedPanel key="result" title={results[a]} close={close}>
           <div className="row wrap">
@@ -193,6 +202,8 @@ export function Decisions({
             {job.data.legal_hold && "On legal hold"}
             {job.data.organization?.suspended && "Organization suspended"}
           </div>
+          {released === "pending" && <p>The object awaits a new scan.</p>}
+          {released === "unscanned" && <p>The object is available again, not scanned.</p>}
           <div className="actions">
             <Button onPress={close}>Close</Button>
             {settles && (

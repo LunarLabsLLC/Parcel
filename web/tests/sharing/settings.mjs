@@ -70,7 +70,21 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await choose("share_attached_files", "Members only");
   await api("PATCH", lower, { date_pattern: "YYYY-MM" });
   await save.click();
-  await text(p, "These settings changed while this page was open.").waitFor();
+  const changed = text(p, "These settings changed while this page was open.");
+  await changed.waitFor();
+  await p.waitForFunction(
+    () => document.activeElement?.textContent === "These settings changed while this page was open.",
+  );
+  assert.equal(await text(p, "Sharing settings saved").count(), 0);
+  await text(
+    row("default_expires_in_seconds"),
+    "Shortened to this project's longest lifetime, 7 days.",
+  ).waitFor();
+  assert.ok(
+    (await row("default_expires_in_seconds").getByRole("button").textContent()).includes(
+      "Parcel's default: 30 days",
+    ),
+  );
   await check("settings-changed");
   await review();
   await text(dialog, "Stops links").waitFor();
@@ -93,7 +107,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await p.goto(project);
   await role(p, "table", "Sharing settings").waitFor();
   await p.context().setOffline(true);
-  await p.getByText(/Reconnect to change these settings/).waitFor();
+  await p.getByText(/Your choices are kept. You can save them when Parcel is connected again/).waitFor();
   assert.ok(await row("max_expires_in_seconds").getByRole("button").isDisabled());
   await check("settings-offline");
   await p.context().setOffline(false);

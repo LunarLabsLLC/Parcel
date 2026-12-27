@@ -78,6 +78,34 @@ export function display(key: Rule, value: Value, items?: Bucket[]): string {
   }
 }
 const lifetime = (n: number) => (n === 31536000 ? "1 year" : (period(n) ?? String(n)));
+export function inheritance(key: Rule, view: View, organization?: string, parent?: View) {
+  if (key === "default_bucket_id") return { first: "None" };
+  if (key === "share_attached_files") return { first: "Parcel's default: Members only" };
+  const atLevel = organization ? "project" : "organization";
+  const inherited = parent ?? (view.sources[key] === atLevel ? undefined : view);
+  const source =
+    organization && inherited?.sources[key] !== "default" ? organization + "'s value" : "Parcel's default";
+  const first = inherited ? source + ": " + display(key, inherited.effective[key]) : source;
+  if (view.settings[key] != null || view.sources[key] !== atLevel) return { first };
+  if (key === "default_expires_in_seconds")
+    return {
+      first,
+      reason:
+        (organization
+          ? "Shortened to this project's longest lifetime, "
+          : "Shortened to the longest lifetime, ") +
+        display(key, view.effective[key]) +
+        ".",
+    };
+  if (key === "visibility")
+    return {
+      first,
+      reason: organization
+        ? "This project requires a password."
+        : "Anyone with the link and the password, because a password is required.",
+    };
+  return { first };
+}
 export function locked(key: Rule, parent: View["effective"] | undefined, name: string) {
   if (!parent) return;
   if (

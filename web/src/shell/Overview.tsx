@@ -6,7 +6,7 @@ import { ApiError, buckets, keys, useCollection } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
 import type { Workspace } from "./location";
 import { BucketTable } from "../storage/buckets/Buckets";
-import { Recent } from "../activity/Activity";
+import { Recent } from "../activity/Events";
 import s from "./Overview.module.css";
 
 export function Overview({ w }: { w: Workspace }) {

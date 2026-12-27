@@ -75,9 +75,15 @@ function Method({
   const { download, upload } = signMethods(w);
   const online = useOnline();
   const closed = useSharing()?.signed_links === false;
-  const [choice, set] = useState<"GET" | "PUT">(download ? "GET" : "PUT");
+  const [denied, block] = useState<
+    "object_password_protected" | "unprotected_links_off" | "public_exposure_blocked"
+  >();
+  const protectedObject = protectedFile || denied === "object_password_protected";
+  const password = policy?.required || policy?.off || denied === "unprotected_links_off";
+  const operator = closed || denied === "public_exposure_blocked";
+  const disabled = !!(operator || password || protectedObject);
+  const [choice, set] = useState<"GET" | "PUT">(download && !disabled ? "GET" : "PUT");
   const [expiry, time] = useState<number>();
-  const [denied, block] = useState<"object_password_protected" | "unprotected_links_off">();
   const [type, mime] = useState(item.content_type);
   const [size, limit] = useState(String(Math.max(1, item.size)));
   const longest = Math.min(604800, policy?.limit || 604800);
@@ -98,32 +104,37 @@ function Method({
     onError: (error) => {
       if (!(error instanceof ApiError)) return;
       const code = error.problem.code;
-      if (code === "object_password_protected" || code === "unprotected_links_off") block(code);
+      if (
+        code === "object_password_protected" ||
+        code === "unprotected_links_off" ||
+        code === "public_exposure_blocked"
+      )
+        block(code);
       return refresh(base, w.base + "/shares", "/auth/config");
     },
   });
   const problem = mutation.error instanceof ApiError ? mutation.error.problem : undefined;
   const code = problem?.code;
   const off = policy?.require_revocable_links || code === "presigned_links_off";
-  const protectedObject = protectedFile || denied === "object_password_protected";
-  const password = policy?.required || policy?.off || denied === "unprotected_links_off";
-  const operator = closed || code === "public_exposure_blocked";
-  const disabled = !!(operator || password || protectedObject);
-  const method = mutation.data ? mutation.variables : disabled && upload ? "PUT" : choice;
+  const method = mutation.data ? mutation.variables : choice;
   const result = mutation.data;
+  const closedReason =
+    "The operator of this instance does not allow signed download links at the moment. Members can still download this object in Parcel, and signed upload links still work.";
+  const protection =
+    "This object has a share link with a password, and a signed URL would open the file without it. Use the share link.";
   const message = (
-    <div className="stack tight small" id="download-reason" role="status">
-      {operator && (
-        <p>
-          The operator of this instance does not allow signed download links at the moment. Members can still
-          download this object in Parcel, and signed upload links still work.
-        </p>
-      )}
+    <div className="stack tight small muted" id="download-reason">
+      {operator &&
+        (code === "public_exposure_blocked" ? (
+          <Notice tone="caution">Not created. {closedReason}</Notice>
+        ) : (
+          <p>{closedReason}</p>
+        ))}
       {code === "unprotected_links_off" ? (
-        <p>
+        <Notice tone="caution">
           Not created. {w.project.name} allows no link that opens a file without a password now, and a signed
           URL cannot ask for one.
-        </p>
+        </Notice>
       ) : (
         password && (
           <p>
@@ -132,12 +143,12 @@ function Method({
           </p>
         )
       )}
-      {protectedObject && (
-        <p>
-          {code === "object_password_protected" && "Not created. "}This object has a share link with a
-          password, and a signed URL would open the file without it. Use the share link.
-        </p>
-      )}
+      {protectedObject &&
+        (code === "object_password_protected" ? (
+          <Notice tone="caution">Not created. {protection}</Notice>
+        ) : (
+          <p>{protection}</p>
+        ))}
     </div>
   );
   if (result)
@@ -149,7 +160,6 @@ function Method({
         </Notice>
         <div className="well stack">
           <code>{result.url}</code>
-          <Copy value={result.url} text label="Copy signed URL" />
         </div>
         {Object.entries(result.headers).map(([k, v]) => (
           <code key={k}>
@@ -158,9 +168,10 @@ function Method({
         ))}
 
         <small>It can stop earlier when the sharing settings change.</small>
-        <Button variant="primary" onPress={close}>
-          Done
-        </Button>
+        <div className="actions">
+          <Button onPress={close}>Done</Button>
+          <Copy value={result.url} text primary autoFocus label="Copy signed URL" />
+        </div>
       </>
     );
   if (off || (disabled && !upload) || code === "object_quarantined" || code === "object_under_review")
@@ -197,13 +208,13 @@ function Method({
   const expiryError = rejected
     ? (policyErrors(problem, w, policy)?.expiry ?? problem?.detail ?? "Choose a shorter expiry.")
     : undefined;
-  const below = protectedObject && !operator && !password;
+  const unavailable = !online || invalid || (method === "GET" ? disabled || !download : !upload);
   return (
     <Form
       className="stack"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!invalid) {
+        if (!unavailable && !mutation.isPending) {
           time(selected);
           mutation.mutate(method);
         }
@@ -230,7 +241,7 @@ function Method({
       ) : (
         <b>{download ? "Download" : "Upload"}</b>
       )}
-      {disabled && !below && message}
+      {disabled && message}
       {method === "PUT" && (
         <>
           <Notice tone="caution">This URL allows replacing the current object.</Notice>
@@ -269,7 +280,6 @@ function Method({
           </small>
         )}
       </div>
-      {below && message}
       {!rejected &&
         !["object_password_protected", "unprotected_links_off", "public_exposure_blocked"].includes(
           code ?? "",
@@ -278,7 +288,7 @@ function Method({
         )}
       <div className="actions">
         <Button onPress={close}>Cancel</Button>
-        <Button type="submit" variant="primary" pending={mutation.isPending} isDisabled={!online || invalid}>
+        <Button type="submit" variant="primary" pending={mutation.isPending} isDisabled={unavailable}>
           Create signed URL
         </Button>
       </div>

@@ -13,6 +13,12 @@ export async function signedRefusals(p, url, settings, protect, check) {
   const download = role(dialog, "radio", "Download");
   const upload = role(dialog, "radio", "Upload");
   const expires = dialog.getByRole("button", { name: /Expires/ });
+  const verifyRefusedDownload = async () => {
+    assert.ok(await sign.isDisabled(), "A refused download must not arm an upload");
+    assert.ok(await download.isChecked());
+    assert.ok(await download.isDisabled());
+    assert.equal(await dialog.getByLabel("Maximum size in bytes").count(), 0);
+  };
   const verifyUploadOnly = async () => {
     assert.ok(await download.isDisabled());
     assert.ok(await upload.isChecked());
@@ -43,7 +49,7 @@ export async function signedRefusals(p, url, settings, protect, check) {
   await settings({ require_password: true });
   await sign.click();
   await dialog.getByText(/Not created. Web assets allows no link/).waitFor();
-  await verifyUploadOnly();
+  await verifyRefusedDownload();
   await check("signed-url-password-policy");
   await open();
   await verifyUploadOnly();
@@ -53,11 +59,15 @@ export async function signedRefusals(p, url, settings, protect, check) {
   const remove = await protect();
   await sign.click();
   await dialog.getByText(/Not created. This object has a share link/).waitFor();
-  await verifyUploadOnly();
+  await verifyRefusedDownload();
   await check("signed-url-password-object");
   await expires.click();
   await role(p, "option", "15 minutes").click();
+  await verifyRefusedDownload();
+  await upload.press("Space");
   await verifyUploadOnly();
+  assert.ok(await sign.isEnabled());
+  await dialog.getByLabel("Maximum size in bytes").waitFor();
   await open();
   await verifyUploadOnly();
   await check("signed-url-protected");

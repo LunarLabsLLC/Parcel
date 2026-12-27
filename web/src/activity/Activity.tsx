@@ -7,93 +7,22 @@ import {
   Form,
   Segments,
   Inspector,
-  Name,
   Choose,
   Combo,
   Panel,
-  Tile,
-  Time,
   date,
   iso,
   visibleName,
 } from "@parcel/ui";
 import { useState } from "react";
-import { keys, members, projectList, useCollection, usePages, type Schema } from "../api/client";
+import { keys, members, projectList, useCollection, usePages } from "../api/client";
 import { OperatorMessage, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
 import { actionLabel, actions } from "../api/audit";
 import { sharingChanges } from "./sharing";
-import { actor } from "./Actor";
+import { EventRow } from "./Events";
 import s from "./Activity.module.css";
 
-type Event = Schema["AuditEvent"];
-function EventRow({
-  e,
-  open,
-  recent,
-  current,
-}: {
-  e: Event;
-  open: () => void;
-  recent?: boolean;
-  current?: boolean;
-}) {
-  const owner = e.metadata.administrative === true ? (e.metadata.owner as { name: string } | null) : null;
-  return (
-    <Button className={s.event} aria-current={current || undefined} variant="quiet" onPress={open}>
-      {recent ? (
-        <Time value={e.created_at} />
-      ) : (
-        <time dateTime={e.created_at} title={e.created_at}>
-          {iso(e.created_at).slice(11, 19)} UTC
-        </time>
-      )}
-      <span className={"row truncate " + s.actor}>
-        {actor(e)}
-        <b className="truncate">{visibleName(e.actor.name)}</b>
-      </span>
-      <span>{actionLabel(e.action, e)}</span>
-      <Name
-        code={e.resource.type === "object" || e.resource.type === "share"}
-        value={(e.resource.name || e.resource.type) + (owner ? " · " + owner.name + "’s link" : "")}
-      />
-      {!recent && (
-        <small className="truncate" title={e.ip ?? undefined}>
-          {e.ip}
-        </small>
-      )}
-    </Button>
-  );
-}
-export function Recent({ w }: { w: Workspace }) {
-  const { go } = usePage();
-  const query = usePages(w.org, {
-    project_id: w.project.id,
-    limit: 10,
-  });
-  return (
-    <section className={s.recent}>
-      <h3 className="row">
-        <Tile icon="activity" tone="green" />
-        Recent activity
-        <Link className={s.end} to={w.root + "/activity"}>
-          View audit log
-        </Link>
-      </h3>
-      <Result query={query} permission="audit:read">
-        {(result) =>
-          result.pages[0].data.length ? (
-            result.pages[0].data.map((e) => (
-              <EventRow recent key={e.id} e={e} open={() => go(w.root + "/activity?event=" + e.id)} />
-            ))
-          ) : (
-            <small>No project activity yet.</small>
-          )
-        }
-      </Result>
-    </section>
-  );
-}
 const filters = ["action", "actor_id", "resource_type", "since", "until"];
 export function Activity({ w }: { w: Workspace }) {
   const { search, update } = usePage();

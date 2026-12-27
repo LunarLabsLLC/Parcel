@@ -181,8 +181,10 @@ export function Password({
       {rules?.required && (
         <small className="row">
           <Icon name="lock" />
-          Required by{" "}
-          <Source rules={rules} field={rules.require_password ? "require_password" : "visibility"} />.
+          <span>
+            Required by{" "}
+            <Source rules={rules} field={rules.require_password ? "require_password" : "visibility"} />.
+          </span>
         </small>
       )}
       {optional && (
@@ -225,7 +227,7 @@ function Locked({ label, value, level }: { label: string; value: string; level: 
         {value}
         <small className="row">
           <Icon name="lock" />
-          Set by {level}.
+          <span>Set by {level}.</span>
         </small>
       </div>
     </div>

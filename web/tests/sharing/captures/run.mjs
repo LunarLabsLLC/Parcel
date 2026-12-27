@@ -137,6 +137,11 @@ try {
     await button(p, "Edit").click();
     await wait("Save changes");
     await capture("edit");
+    const password = dialog.locator('input[type="password"]');
+    await password.fill(crypto.randomUUID());
+    await dialog.getByText(/signed URLs that download this object stop working/).waitFor();
+    await capture("edit-first-password");
+    await password.clear();
     await dialog.getByRole("button", { name: /Expires/ }).click();
     await role(p, "option", "On a date").click();
     await p.getByText(/The latest is/).waitFor();
@@ -306,6 +311,38 @@ try {
       const data = Buffer.from("build 241");
       assert.ok((await publicClient.put(upload.url, { headers: upload.headers, data })).ok());
       assert.equal((await publicClient.get(download.url).then((r) => r.body())).equals(data), true);
+      await button(dialog, "Done").click();
+      await p.goto(origin + root + "/storage/" + b.name + "?object=" + object);
+      await button(p, "Signed URL").click();
+      await role(dialog, "radio", "Download").waitFor();
+      await exposure("disabled");
+      await button(dialog, "Create signed URL").click();
+      await dialog.getByText(/Not created. The operator/).waitFor();
+      assert.ok(await role(dialog, "radio", "Download").isChecked());
+      assert.ok(await button(dialog, "Create signed URL").isDisabled());
+      assert.equal(await dialog.getByLabel("Maximum size in bytes").count(), 0);
+      await capture("signed-url-operator");
+      await exposure("allowed");
+      await settings({ require_revocable_links: true });
+      const visitor = await browser.newPage({ reducedMotion: "reduce" });
+      try {
+        const stopped = await visitor.goto(download.url);
+        assert.equal(stopped.status(), 403);
+        await heading(visitor, "This link no longer works");
+        await text(visitor, "Ask whoever sent it for a new one.").waitFor();
+        assert.equal(await visitor.getByRole("link").count(), 0);
+        await capture("closed-link-stopped", visitor);
+      } finally {
+        await visitor.close();
+      }
+      await p.goto(origin + root + "/storage/" + b.name);
+      await button(p, "Actions for " + object).click();
+      const denied = p
+        .getByRole("menuitem")
+        .filter({ hasText: "Signed URLs are not allowed in Web assets." });
+      await denied.waitFor();
+      assert.ok(await denied.isDisabled());
+      await capture("signed-url-menu");
     } finally {
       await publicClient.dispose();
     }

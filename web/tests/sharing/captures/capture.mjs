@@ -59,8 +59,40 @@ async function verify(page, name, width) {
       .evaluate((main) => !main.querySelector(".scroll") || main.scrollHeight <= main.clientHeight + 1),
     name + " main scroll at " + width,
   );
+  if (name === "settings-changed") {
+    const notice = page.getByText("These settings changed while this page was open.", { exact: true });
+    assert.ok(
+      await notice.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return (
+          box.top >= 0 &&
+          box.bottom <= innerHeight &&
+          el.contains(document.elementFromPoint(box.left + 2, box.top + 2))
+        );
+      }),
+      "Changed settings warning visible at " + width,
+    );
+    assert.equal(await page.getByText("Sharing settings saved", { exact: true }).count(), 0);
+  }
+  if (width >= 768) {
+    const wrapped = await page.locator("tr[data-rule] > th").evaluateAll((headings) =>
+      headings
+        .filter((h) => {
+          const range = document.createRange();
+          range.selectNodeContents(h);
+          return range.getClientRects().length > 1;
+        })
+        .map((h) => h.textContent),
+    );
+    assert.deepEqual(wrapped, [], "Wrapped rule at " + width);
+  }
   if (name.startsWith("key-"))
     assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), name);
+  if (name === "signed-url-menu")
+    await page
+      .getByRole("menuitem")
+      .filter({ hasText: "Signed URLs are not allowed in Web assets." })
+      .waitFor();
   if (name === "links-menu") await page.getByRole("menuitem", { name: "Link summary" }).waitFor();
   if (width === 390 && name === "quick-clipboard") await page.getByPlaceholder("Paste here").waitFor();
   if (name === "links") {
@@ -135,8 +167,17 @@ export async function capture(page, name) {
       if (!touch) await page.mouse.move(0, 0);
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
-        await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
-        await frame(page, name);
+        if (name === "closed-link-stopped")
+          await page.waitForFunction(
+            (theme) => matchMedia("(prefers-color-scheme: " + theme + ")").matches,
+            colorScheme,
+          );
+        else
+          await page.waitForFunction(
+            (theme) => document.documentElement.dataset.theme === theme,
+            colorScheme,
+          );
+        if (name !== "closed-link-stopped") await frame(page, name);
         await verify(page, name, width);
         const snap = (label) =>
           page.screenshot({

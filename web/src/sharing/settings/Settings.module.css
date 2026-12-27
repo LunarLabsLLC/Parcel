@@ -4,7 +4,7 @@
   overflow-wrap: anywhere;
   font: var(--pc-text-small);
 }
-.page > div:not([role="status"]) {
+.page > :is(div:not([role="status"]), p) {
   margin-block-end: var(--pc-space-4);
 }
 .rules,
@@ -37,7 +37,7 @@
   font-weight: var(--pc-weight-semibold);
 }
 .rules[data-project] thead th:first-child {
-  width: 19%;
+  width: max(19%, 9.75rem);
 }
 .rules[data-project] thead th:nth-child(2) {
   width: 25%;
@@ -57,7 +57,7 @@
   font-weight: var(--pc-weight-semibold);
 }
 .rules [data-rule] > th,
-.rules[data-project] [data-rule] td:not(:last-child) {
+.rules[data-project] [data-rule] td:nth-child(-n + 3) {
   padding-top: var(--pc-space-5);
 }
 .rules [data-rule="date_pattern"] :is(button, td:nth-child(2):not(:last-child)) {
@@ -107,6 +107,9 @@
   .page {
     padding: var(--pc-space-4) 0;
   }
+  .page > :is(div:not([role="status"]), p) {
+    margin-inline: var(--pc-gutter);
+  }
   .rules,
   .rules tbody,
   .rules tr,
@@ -133,7 +136,7 @@
     padding-inline: var(--pc-gutter);
   }
   .rules tr[data-rule] > :is(th, td):nth-child(n),
-  .rules[data-project] [data-rule] td:not(:last-child) {
+  .rules[data-project] [data-rule] td:nth-child(-n + 3) {
     padding: 0;
     border: 0;
   }

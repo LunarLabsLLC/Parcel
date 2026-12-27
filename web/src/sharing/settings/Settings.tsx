@@ -1,6 +1,6 @@
 import { Link, useBlocker } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Choose, Field, Icon, Notice, Panel, Status, initials } from "@parcel/ui";
 import {
   api,
@@ -23,6 +23,7 @@ import {
   delta,
   display,
   groups,
+  inheritance,
   labels,
   locked,
   review,
@@ -46,10 +47,23 @@ export default function Settings({ member, w }: Scope) {
   if (!read) return <Denied permission={manage} />;
   return (
     <div className={"scroll " + s.page}>
-      <Result query={current} layout="rules" permission={manage}>
+      <Result
+        query={current}
+        inline
+        layout="rules"
+        permission={manage}
+        failure={w ? "The sharing settings could not be loaded." : "The sharing policy could not be loaded."}
+      >
         {(view) => (
           <>
-            {w && edit && <Failure error={above.error} retry={above.refetch} permission={manage} />}
+            {w && edit && (
+              <Failure
+                error={above.error}
+                failure="The sharing policy could not be loaded."
+                retry={above.refetch}
+                permission={manage}
+              />
+            )}
             <Editor
               member={member}
               w={w}
@@ -86,10 +100,16 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
   const [changed, warn] = useState(false);
   const [confirm, show] = useState(false);
   const [saved, toast] = useState(false);
+  const feedback = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLTableElement>(null);
   const online = useOnline();
   const patch = delta(view.settings, draft);
   const dirty = !!Object.keys(patch).length;
   const job = useMutation({
+    onMutate: () => {
+      toast(false);
+      warn(false);
+    },
     mutationFn: async (save: boolean) => {
       const path = { org: org.id };
       if (!save) {
@@ -126,9 +146,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
       show(false);
       toast(true);
     },
-    onError: (error) => {
-      if (error instanceof ApiError && error.problem.status === 422) show(false);
-    },
+    onError: () => show(false),
   });
   useEffect(() => {
     if (saved) {
@@ -143,9 +161,19 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
   });
   const disabled = !online || job.isPending || !!(w && edit && !parent);
   const issue = job.error instanceof ApiError ? job.error.problem : undefined;
+  useEffect(() => {
+    if (job.isPending || (!changed && !job.error)) return;
+    const frame = requestAnimationFrame(() => {
+      const target =
+        feedback.current ?? table.current?.querySelector<HTMLElement>("[data-invalid] :is(input,button)");
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [changed, job.error, job.isPending]);
   const itemsChanged = review(view, patch, parent);
-  const error = <Failure error={job.error} permission={manage} />;
   const setValue = (key: Rule, value: Value) => {
+    toast(false);
     if (!dirty) start(view.updated_at);
     set(delta(view.settings, { ...draft, [key]: value }));
     job.reset();
@@ -157,18 +185,18 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
     const applied = view.effective[key];
     const restrictive = locked(key, parent?.effective, org.name);
     const ignored = savedValue !== null && savedValue !== applied;
-    const first =
-      key === "default_bucket_id"
-        ? "None"
-        : key === "share_attached_files"
-          ? "Parcel's default: Members only"
-          : (!project || (savedValue == null && view.sources[key] === "default")
-              ? "Parcel's default"
-              : org.name + "'s value") + (savedValue === null ? ": " + display(key, applied, items) : "");
+    const { first, reason } = inheritance(key, view, w ? org.name : undefined, parent);
     const problem = issue?.errors?.find((e) => e.field === key)?.detail;
     const list = choices(key, view, parent, draft, items);
     const longest = parent?.effective.max_expires_in_seconds;
     const off = disabled || !!restrictive;
+    const hint = list.some((o) => o.disabled)
+      ? key === "default_expires_in_seconds"
+        ? "Longer than the longest lifetime."
+        : key === "visibility"
+          ? "A password is required."
+          : undefined
+      : undefined;
     return (
       <div className="stack tight">
         {restrictive ? (
@@ -192,7 +220,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
         ) : key === "default_bucket_id" && fetching ? (
           <small role="status">Loading buckets…</small>
         ) : key === "default_bucket_id" && !items.length ? (
-          <div className="row wrap">
+          <div className={"row wrap " + s.lock}>
             This project has no bucket.{" "}
             {w?.can("bucket:create") && (
               <Link to={w.root + "/storage"} search={{ create: "1" }}>
@@ -202,24 +230,17 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
           </div>
         ) : (
           <Choose
-            hint={
-              key === "default_expires_in_seconds" && list.some((o) => o.disabled)
-                ? "Longer than the longest lifetime."
-                : undefined
-            }
+            hint={hint}
             hiddenLabel
             label={label}
             disabled={off}
+            error={problem}
             value={value == null ? "inherit" : String(value)}
             options={[{ id: "inherit", label: first }, ...list]}
             onChange={(id) => setValue(key, list.find((o) => o.id === id)?.value ?? null)}
           />
         )}
-        {problem && key !== "folder" && (
-          <span role="alert" className="error">
-            {problem}
-          </span>
-        )}
+        {reason && <small>{reason}</small>}
         {ignored && w && (
           <small>This project's own value, {display(key, savedValue, items)}, is not used.</small>
         )}
@@ -236,7 +257,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
               </small>
             )
           ))}
-        {key === "visibility" && !restrictive && list.some((o) => o.disabled) && (
+        {key === "visibility" && !reason && !restrictive && hint && (
           <small>
             {parent?.effective.require_password
               ? org.name + " requires a password."
@@ -272,10 +293,21 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
           </Button>
         </Header>
       )}
-      {changed && <Notice tone="caution">These settings changed while this page was open.</Notice>}
-      {!online && <Notice tone="caution">Reconnect to change these settings. Your choices are kept.</Notice>}
-      {!confirm && !issue?.errors?.length && error}
-      <table className={s.rules} data-project={!!w || undefined} aria-label={"Sharing " + kind}>
+      {(changed || (job.error && !issue?.errors?.length)) && (
+        <div ref={feedback} tabIndex={-1}>
+          {changed ? (
+            <Notice tone="caution">These settings changed while this page was open.</Notice>
+          ) : (
+            <Failure error={job.error} permission={manage} />
+          )}
+        </div>
+      )}
+      {!online && edit && (
+        <p className="small muted">
+          Your choices are kept. You can save them when Parcel is connected again.
+        </p>
+      )}
+      <table ref={table} className={s.rules} data-project={!!w || undefined} aria-label={"Sharing " + kind}>
         <thead>
           <tr>
             <th scope="col">Rule</th>
@@ -402,7 +434,6 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
               message.
             </p>
           </div>
-          {error}
           <div className="actions">
             <Button
               isDisabled={job.isPending}
