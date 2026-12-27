@@ -407,6 +407,9 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	if len(answers) != 1 {
 		t.Errorf("the answers tell the endpoints apart: %v", answers)
 	}
+	if refused := strings.Count(in.logs.String(), `"reason":"endpoint_refused"`); refused != 4 {
+		t.Errorf("%d of 4 endpoints were refused because they are not listed", refused)
+	}
 	if reached.Load() != 0 {
 		t.Error("Parcel connected to an internal address")
 	}
@@ -537,6 +540,9 @@ func TestSyncReportsItsProgress(t *testing.T) {
 		case r.URL.Query().Get("max-keys") == "1":
 			answerXML(w, listing{})
 		case !r.URL.Query().Has("continuation-token"):
+			if now := owner.want(200, "GET", owner.at(""), nil); now.value("attachment.found_objects") != 0.0 {
+				t.Errorf("at the start of the sync: %s", now.body)
+			}
 			first := listed1("a.txt", "b.txt")
 			first.IsTruncated, first.NextContinuationToken = true, "next"
 			answerXML(w, first)

@@ -311,6 +311,11 @@ func TestARefusedPartLeavesTheAcceptedOne(t *testing.T) {
 	_, _ = io.WriteString(slow.body, strings.Repeat("x", 59))
 	slow.body.Close()
 	<-slow.answer
+	in.exec(`ALTER TABLE multipart_parts ADD CONSTRAINT outage CHECK (size <> 7) NOT VALID`)
+	owner.refused(500, "internal_error", "PUT", upload+"/parts/2", "7 bytes")
+	if stored := in.storedBytes(); stored != 60 || owner.reserved() != 60 {
+		t.Errorf("after refused parts: %d bytes on disk, %v reserved", stored, owner.reserved())
+	}
 	checksum := owner.want(200, "GET", upload, nil).str("parts.0.checksum_sha256")
 	owner.want(200, "POST", upload+"/complete", object{"parts": []object{{"number": 1, "checksum_sha256": checksum}}})
 }

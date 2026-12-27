@@ -260,12 +260,12 @@ func TestAListingIsBoundedByWhatWasAsked(t *testing.T) {
 	if bytes := sent.Load(); bytes > 16<<20 {
 		t.Errorf("Parcel took %d MiB for one key", bytes>>20)
 	}
-	for name, count := range map[string]int{"one more than asked for": 1001, "elements without end": 40_000} {
+	for name, count := range map[string]int{"one more than asked for": 1001, "far more": 30_000} {
 		files.breakDown(func(w http.ResponseWriter, _ *http.Request) {
 			var body strings.Builder
 			body.WriteString("<ListBucketResult><IsTruncated>false</IsTruncated>")
 			for i := range count {
-				fmt.Fprintf(&body, "<Contents><Key>k%07d</Key></Contents>", i)
+				fmt.Fprintf(&body, "<Contents><Key>k%07d</Key><LastModified>2026-01-01T00:00:00Z</LastModified><ETag>e</ETag><Size>1</Size></Contents>", i)
 			}
 			body.WriteString("</ListBucketResult>")
 			_, _ = io.WriteString(w, body.String())
@@ -354,7 +354,7 @@ func TestSeveralRangesGetTheWholeFile(t *testing.T) {
 		w.Header().Set("ETag", `"first-a.txt"`)
 		http.ServeContent(w, r, "", modified, strings.NewReader("0123456789"))
 	})
-	many := "Range: bytes=0-0" + strings.Repeat(",2-3", 99)
+	const many = "Range: bytes=0-0,2-3,5-5,7-7"
 	for _, tn := range []tenant{home, owner} {
 		if r := tn.want(200, "GET", tn.at("/objects/content?key=a.txt"), nil, many); string(r.body) != "0123456789" {
 			t.Errorf("body = %q", r.body)
