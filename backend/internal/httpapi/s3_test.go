@@ -561,3 +561,35 @@ func TestS3UploadsRespectQuotaAndPolicy(t *testing.T) {
 		t.Errorf("after too many requests = %d %s", last.StatusCode, last.body)
 	}
 }
+
+func TestConditionalCompleteAssemblesNothingItRefuses(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	alice := in.tenant("alice")
+	alice.put("big", "in the way")
+	key := alice.s3(authz.S3Scopes, nil, nil)
+	at := strings.Replace(key.multipart("big"), "partNumber=1&", "", 1)
+	parts, tags := map[int]string{1: strings.Repeat("1", 100), 2: strings.Repeat("2", 100), 3: strings.Repeat("3", 100)}, map[int]string{}
+	upload := func(number int) {
+		t.Helper()
+		tags[number] = key.okS3("PUT", fmt.Sprintf("%s&partNumber=%d", at, number), parts[number]).Header.Get("ETag")
+	}
+	list := func(number int) string {
+		return fmt.Sprintf("<CompleteMultipartUpload><Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part></CompleteMultipartUpload>", number, tags[number])
+	}
+	upload(1)
+	upload(2)
+	key.refusedS3(412, "PreconditionFailed", signing{}, "POST", at, list(1), "If-None-Match: *")
+	key.refusedS3(412, "PreconditionFailed", signing{}, "POST", at, list(1), `If-Match: "another"`)
+	upload(3)
+
+	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size <> 100) NOT VALID`)
+	key.refusedS3(500, "InternalError", signing{}, "POST", at, list(1))
+	in.exec(`ALTER TABLE objects DROP CONSTRAINT outage`)
+	key.refusedS3(409, "OperationAborted", signing{}, "POST", at, list(2))
+	key.okS3("POST", at, list(1))
+	if got := key.okS3("GET", "/files/big", ""); string(got.body) != parts[1] {
+		t.Errorf("the object has the bytes %.3q", got.body)
+	}
+}

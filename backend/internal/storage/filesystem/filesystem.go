@@ -146,7 +146,15 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 	if err := storage.ValidateKey(key); err != nil {
 		return err
 	}
-	_, err := d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
+	release, err := d.claim(uploadID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
+		return errors.Join(err, storage.ErrInvalidUpload)
+	}
+	_, err = d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
 		for _, part := range parts {
 			if err := d.appendPart(ctx, w, uploadID, part); err != nil {
 				return storage.Written{}, err
@@ -161,10 +169,30 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 }
 
 func (d *Driver) AbortMultipart(_ context.Context, _, uploadID string) error {
-	if !uploadIDPattern.MatchString(uploadID) {
-		return storage.ErrInvalidUpload
+	release, err := d.claim(uploadID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
+	if err != nil {
+		return err
+	}
+	defer release()
 	return d.root.RemoveAll(path.Join(multipartDir, uploadID))
+}
+
+func (d *Driver) claim(uploadID string) (release func(), err error) {
+	if !uploadIDPattern.MatchString(uploadID) {
+		return nil, storage.ErrInvalidUpload
+	}
+	f, err := d.root.OpenFile(path.Join(multipartDir, uploadID, "lock"), os.O_CREATE|os.O_RDWR, 0o640)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", storage.ErrInvalidUpload, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%w: another request is completing it: %w", storage.ErrInvalidUpload, err)
+	}
+	return func() { f.Close() }, nil
 }
 
 func (d *Driver) Check(ctx context.Context) error {

@@ -396,13 +396,22 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if err := p.CheckSize(size); err != nil {
 		return Object{}, err
 	}
-	if err := s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored); err != nil {
-		if !errors.Is(err, storage.ErrInvalidUpload) {
-			return Object{}, uploadFailure(err)
-		}
-		if assembled, sizeErr := s.driver.Size(ctx, upload.storageKey); sizeErr != nil || assembled != size {
-			return Object{}, problem.Conflict("parts_changed", "A part changed while the upload was completing. Read the parts again and retry.")
-		}
+	current, err := s.find(ctx, s.pool, loc, upload.Key, "")
+	if err != nil && !errors.Is(err, problem.NotFound("object")) {
+		return Object{}, err
+	}
+	if err := condition.check(current, err == nil); err != nil {
+		return Object{}, err
+	}
+	if current.Moderation == policy.Quarantined {
+		return Object{}, policy.Blocked()
+	}
+	err = s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored)
+	if errors.Is(err, storage.ErrInvalidUpload) {
+		err = s.checkAssembled(ctx, upload.storageKey, parts, size)
+	}
+	if err != nil {
+		return Object{}, uploadFailure(err)
 	}
 	if err := s.checkStoredHead(ctx, p, upload.storageKey, size); err != nil {
 		return Object{}, err
@@ -414,6 +423,32 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseUpload(ctx, tx, loc, uploadID) },
 	})
 	return object, err
+}
+
+func (s *Service) checkAssembled(ctx context.Context, storageKey string, parts []UploadedPart, size int64) error {
+	different := problem.Conflict("parts_changed", "This upload is completing with another list of parts, or a part changed. Read the parts again and retry.")
+	assembled, err := s.driver.Size(ctx, storageKey)
+	if errors.Is(err, storage.ErrNotFound) || err == nil && assembled != size {
+		return different
+	}
+	if err != nil {
+		return fmt.Errorf("find assembled upload: %w", err)
+	}
+	body, err := s.driver.Open(ctx, storageKey, 0, storage.ToEnd)
+	if err != nil {
+		return fmt.Errorf("open assembled upload: %w", err)
+	}
+	defer body.Close()
+	for _, part := range parts {
+		digest := sha256.New()
+		if _, err := io.CopyN(digest, body, part.Size); err != nil {
+			return fmt.Errorf("read assembled upload: %w", err)
+		}
+		if hex.EncodeToString(digest.Sum(nil)) != part.ChecksumSHA256 {
+			return different
+		}
+	}
+	return nil
 }
 
 func (s *Service) checkStoredHead(ctx context.Context, p policy.Policy, storageKey string, size int64) error {

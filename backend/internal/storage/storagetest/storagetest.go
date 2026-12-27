@@ -124,6 +124,9 @@ func Run(t *testing.T, d storage.Driver) {
 		}
 		must(t, d.CompleteMultipart(ctx, key, id, parts))
 		expect(t, d, key, 0, storage.ToEnd, bytes.Join([][]byte{first, second, last}, nil))
+		if err := d.CompleteMultipart(ctx, key, id, parts[2:]); !errors.Is(err, storage.ErrInvalidUpload) {
+			t.Fatalf("second completion: %v, want ErrInvalidUpload", err)
+		}
 		must(t, d.AbortMultipart(ctx, key, id))
 		expect(t, d, key, 2*partSize, storage.ToEnd, last)
 	})
