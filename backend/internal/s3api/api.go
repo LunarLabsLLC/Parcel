@@ -14,6 +14,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
@@ -34,6 +35,7 @@ type API struct {
 	Buckets    *buckets.Service
 	Objects    *objects.Service
 	Shares     *shares.Service
+	Policy     *policy.Store
 	Hosts      []string
 	Log        *slog.Logger
 }
@@ -127,6 +129,11 @@ func (c *call) serve(known bool) error {
 }
 
 func (c *call) checkPresigned(loc objects.Location, grant authz.Grant, reads bool) error {
+	if reads || c.op.lists {
+		if err := c.api.Policy.LinksOpen(c.Context()); err != nil {
+			return err
+		}
+	}
 	if reads {
 		if err := grant.RequireOfRole(authz.SharesCreate); err != nil {
 			return err

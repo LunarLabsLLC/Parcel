@@ -143,7 +143,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Signer:        signer,
 		Idempotency:   a.idempotency,
 		S3: &s3api.API{
-			Keys: keys, Authorizer: authorizer, Buckets: bucketService, Objects: a.objects, Shares: shareService, Hosts: cfg.S3Hosts(), Log: log,
+			Keys: keys, Authorizer: authorizer, Buckets: bucketService, Objects: a.objects, Shares: shareService, Policy: policyStore, Hosts: cfg.S3Hosts(), Log: log,
 		},
 		Web: web,
 		Ready: func(ctx context.Context) error {

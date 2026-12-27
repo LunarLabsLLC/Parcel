@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"errors"
 	"io"
 	"mime"
@@ -81,19 +80,8 @@ func (s *Server) openShareRoute(w http.ResponseWriter, r *http.Request, h shareH
 	}
 }
 
-func (s *Server) linksOpen(ctx context.Context) error {
-	current, err := s.Policy.Current(ctx)
-	if err != nil {
-		return err
-	}
-	if !current.Exposure.Serves(policy.SignedLink) {
-		return policy.ExposureBlocked()
-	}
-	return nil
-}
-
 func (s *Server) visitedShare(r *http.Request) (visit, error) {
-	if err := s.linksOpen(r.Context()); err != nil {
+	if err := s.Policy.LinksOpen(r.Context()); err != nil {
 		return visit{}, err
 	}
 	share, err := s.Shares.Find(r.Context(), r.PathValue("link"))

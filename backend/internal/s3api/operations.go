@@ -32,6 +32,7 @@ type operation struct {
 	method     string
 	level      level
 	copies     bool
+	lists      bool
 	selectors  []string
 	queries    []string
 	headers    []string
@@ -64,7 +65,7 @@ func operations() []operation {
 	readObject, writeObject := authz.Set{authz.ObjectRead}, authz.Set{authz.ObjectWrite}
 	anyAccess := authz.Set{authz.BucketRead, authz.ObjectRead, authz.ObjectWrite, authz.ObjectDelete}
 	return []operation{
-		{name: "ListBuckets", method: http.MethodGet, level: onService, needs: authz.Set{authz.BucketRead}, handle: listBuckets},
+		{name: "ListBuckets", method: http.MethodGet, level: onService, lists: true, needs: authz.Set{authz.BucketRead}, handle: listBuckets},
 
 		{name: "HeadBucket", method: http.MethodHead, level: onBucket, needs: anyAccess, handle: headBucket},
 		{name: "CreateBucket", method: http.MethodPut, level: onBucket, needs: anyAccess,
@@ -75,7 +76,7 @@ func operations() []operation {
 			queries: []string{"prefix", "delimiter", "marker", "max-keys", "encoding-type"}},
 		{name: "ListObjectsV2", method: http.MethodGet, level: onBucket, selectors: []string{"list-type"}, needs: readObject, handle: listObjectsV2,
 			queries: []string{"prefix", "delimiter", "start-after", "continuation-token", "max-keys", "encoding-type", "fetch-owner"}},
-		{name: "ListMultipartUploads", method: http.MethodGet, level: onBucket, selectors: []string{"uploads"}, needs: writeObject, handle: listMultipartUploads,
+		{name: "ListMultipartUploads", method: http.MethodGet, level: onBucket, lists: true, selectors: []string{"uploads"}, needs: writeObject, handle: listMultipartUploads,
 			queries: []string{"prefix", "key-marker", "upload-id-marker", "max-uploads", "encoding-type"}},
 		{name: "DeleteObjects", method: http.MethodPost, level: onBucket, selectors: []string{"delete"}, needs: authz.Set{authz.ObjectDelete},
 			headers: bodyHeaders, handle: deleteObjects},

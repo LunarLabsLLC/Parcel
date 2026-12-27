@@ -290,7 +290,7 @@ func (s *Service) find(ctx context.Context, db database.Querier, loc Location, k
 }
 
 func (s *Service) Content(ctx context.Context, o Object, audience policy.Audience, readEnd int64) (*storage.SeekableObject, error) {
-	if err := s.permit(ctx, o, audience); err != nil {
+	if err := s.Permit(ctx, o, audience); err != nil {
 		return nil, err
 	}
 	if o.Attached {
@@ -301,7 +301,7 @@ func (s *Service) Content(ctx context.Context, o Object, audience policy.Audienc
 	return storage.NewSeekableObject(ctx, s.driver, o.storageKey, o.Size, readEnd), nil
 }
 
-func (s *Service) permit(ctx context.Context, o Object, audience policy.Audience) error {
+func (s *Service) Permit(ctx context.Context, o Object, audience policy.Audience) error {
 	var p policy.Policy
 	if audience == policy.PublicLink || audience == policy.SignedLink {
 		if o.private != nil {

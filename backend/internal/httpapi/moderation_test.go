@@ -122,6 +122,7 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 	direct := owner.s3(authz.S3Scopes, nil, nil)
 	pendingPart := direct.multipart("copy.bin")
 	direct.refusedS3(503, "ServiceUnavailable", presigned, "GET", "/files/"+key, "")
+	direct.refusedS3(503, "ServiceUnavailable", presigned, "GET", "/files/"+key+"?tagging", "")
 	if got := direct.okS3("GET", "/files/"+key, ""); string(got.body) != listed {
 		t.Errorf("a member reads %q before the scan", got.body)
 	}
@@ -145,6 +146,7 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"If-Match: \"other\""}},
 		{404, "NoSuchKey", presigned, "GET", "/files/" + key, "", nil},
 		{404, "NoSuchKey", presigned, "HEAD", "/files/" + key, "", nil},
+		{404, "NoSuchKey", presigned, "GET", "/files/" + key + "?tagging", "", nil},
 		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "clean", nil},
 		{403, "AccessDenied", presigned, "PUT", "/files/" + key, "clean", nil},
 		{403, "AccessDenied", signing{}, "DELETE", "/files/" + key, "", nil},
@@ -410,6 +412,11 @@ func TestFlaggedFilesWaitForReview(t *testing.T) {
 	visitor.refused(404, "not_found", "GET", public, nil)
 	owner.refused(409, "object_under_review", "POST", owner.at("/presign"), object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60})
 	owner.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	for _, query := range []string{"", "?tagging"} {
+		direct.refusedS3(404, "NoSuchKey", presigned, "GET", "/files/a.txt"+query, "")
+		direct.okS3("GET", "/files/a.txt"+query, "")
+	}
 
 	id := admin.onlyCase("?status=open&category=malware")
 	if r := admin.want(200, "GET", moderated+"/cases/"+id, nil); r.str("findings.0.scanner") != "clamav" || r.str("findings.0.label") != "Parcel.Synthetic" {

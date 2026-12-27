@@ -58,6 +58,14 @@ func (e Exposure) Serves(audience Audience) bool {
 	return e.SignedLinks
 }
 
+func (s *Store) LinksOpen(ctx context.Context) error {
+	current, err := s.Current(ctx)
+	if err == nil && !current.Exposure.Serves(SignedLink) {
+		err = ExposureBlocked()
+	}
+	return err
+}
+
 func ExposureBlocked() *problem.Error {
 	return problem.Forbidden("public_exposure_blocked", "The operator of this instance does not allow public sharing at the moment.")
 }

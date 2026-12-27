@@ -306,7 +306,7 @@ func (s *Server) uploadShare(rq *transport.Request) error {
 	}
 	linked := plan.Visibility != settings.Members
 	if linked {
-		if err := s.linksOpen(rq.Context()); err != nil {
+		if err := s.Policy.LinksOpen(rq.Context()); err != nil {
 			return err
 		}
 	}

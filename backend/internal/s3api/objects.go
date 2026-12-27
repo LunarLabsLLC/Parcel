@@ -63,10 +63,14 @@ func getObject(c *call) error {
 }
 
 func getObjectTagging(c *call) error {
-	if _, err := c.api.Objects.Get(c.Context(), c.loc, c.key); err != nil {
-		return err
+	object, err := c.api.Objects.Get(c.Context(), c.loc, c.key)
+	if err == nil && c.claim.Presigned {
+		err = c.api.Objects.Permit(c.Context(), object, policy.SignedLink)
 	}
-	if err := c.checkUnprotected(c.loc, c.key); err != nil {
+	if err == nil {
+		err = c.checkUnprotected(c.loc, c.key)
+	}
+	if err != nil {
 		return err
 	}
 	return c.reply(struct {
