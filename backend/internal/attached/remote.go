@@ -197,6 +197,24 @@ func (r *remote) list(ctx context.Context, q query) (*s3.ListObjectsV2Output, er
 	return out, nil
 }
 
+func (r *remote) lookUp(ctx context.Context, key string) (*file, error) {
+	out, err := r.list(ctx, query{prefix: key, limit: 1})
+	if err != nil {
+		return nil, err
+	}
+	if len(out.Contents) == 0 {
+		if *out.IsTruncated {
+			return nil, failure{unexpected}
+		}
+		return nil, nil
+	}
+	first, err := r.decode(out, out.Contents[0])
+	if err != nil || first.key != key {
+		return nil, err
+	}
+	return &first, nil
+}
+
 type file struct {
 	key      string
 	size     int64

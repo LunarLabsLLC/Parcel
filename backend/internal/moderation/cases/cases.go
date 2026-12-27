@@ -403,6 +403,26 @@ func Lose(ctx context.Context, tx pgx.Tx, storageKeys []string) error {
 	return nil
 }
 
+type Replacement struct {
+	Before string
+	After  string
+	Size   int64
+}
+
+func Follow(ctx context.Context, tx pgx.Tx, replaced []Replacement) error {
+	before, after, sizes := make([]string, len(replaced)), make([]string, len(replaced)), make([]int64, len(replaced))
+	for i, r := range replaced {
+		before[i], after[i], sizes[i] = r.Before, r.After, r.Size
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE moderation_cases c SET storage_key = r.after, size = r.size
+		FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (before, after, size)
+		WHERE c.storage_key = r.before AND c.detached_at IS NULL AND c.status IN ('open', 'quarantined')`, before, after, sizes); err != nil {
+		return fmt.Errorf("move cases to the new version: %w", err)
+	}
+	return Lose(ctx, tx, before)
+}
+
 func Expire(ctx context.Context, tx pgx.Tx) ([]string, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE abuse_reports r SET reporter_name = NULL, reporter_email = NULL, copyright_signature = NULL

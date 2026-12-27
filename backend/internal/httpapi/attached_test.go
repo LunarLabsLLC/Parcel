@@ -236,7 +236,7 @@ func TestAttachedFileThatChangedIsNotServedAsTheOldOne(t *testing.T) {
 	owner := in.tenant("olive").attachTo(away.source)
 	owner.synced("ready", 4)
 	read := func(key string) string { return owner.at("/objects/content?key=" + key) }
-	first := owner.want(200, "GET", owner.at("/objects/metadata?key=same.txt"), nil).str("id")
+	first := owner.idOf("same.txt")
 	time.Sleep(1100 * time.Millisecond)
 
 	away.put("edited.txt", "other version")
@@ -252,8 +252,8 @@ func TestAttachedFileThatChangedIsNotServedAsTheOldOne(t *testing.T) {
 		t.Errorf("edited file = %q", now.body)
 	}
 	owner.refused(503, "object_changed", "GET", read("same.txt"), nil, "If-None-Match: "+md5Tag("first version"))
-	if again := owner.want(200, "GET", owner.at("/objects/metadata?key=same.txt"), nil).str("id"); again == first {
-		t.Error("a file that was written again kept its verdict")
+	if now := owner.idOf("same.txt"); now != first {
+		t.Errorf("a file that was written again went from %s to %s", first, now)
 	}
 	owner.refused(503, "object_changed", "GET", read("gone.txt"), nil)
 	owner.refused(404, "not_found", "GET", read("gone.txt"), nil)

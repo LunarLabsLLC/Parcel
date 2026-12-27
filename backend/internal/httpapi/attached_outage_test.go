@@ -90,6 +90,151 @@ func (s *shelf) answer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (tn tenant) idOf(key string) string {
+	tn.in.t.Helper()
+	return tn.want(200, "GET", tn.at("/objects/metadata?key="+key), nil).str("id")
+}
+
+func TestAnOutageOfTheStorageLosesNothing(t *testing.T) {
+	t.Parallel()
+	const page = "<html>Back soon</html>"
+	says := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	static := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"static"`)
+		w.Header().Set("Content-Type", "text/html")
+		r.Header.Del("If-Match")
+		http.ServeContent(w, r, "", modified, strings.NewReader(page))
+	}
+	for name, outage := range map[string]func(*shelf) http.HandlerFunc{
+		"404 of a proxy":       func(*shelf) http.HandlerFunc { return says(404, "no such app") },
+		"404 of the storage":   func(*shelf) http.HandlerFunc { return says(404, "<Error><Code>NoSuchBucket</Code></Error>") },
+		"page without a date":  func(*shelf) http.HandlerFunc { return says(200, page) },
+		"static page":          func(*shelf) http.HandlerFunc { return static },
+		"server error":         func(*shelf) http.HandlerFunc { return says(503, page) },
+		"empty answer":         func(*shelf) http.HandlerFunc { return says(200, "") },
+		"half of the requests": func(s *shelf) http.HandlerFunc { return halfBroken(s) },
+		"answer to another question": func(*shelf) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Has("list-type") {
+					answerXML(w, listing{Name: "files", Prefix: "elsewhere/"})
+					return
+				}
+				w.WriteHeader(404)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			keys := []string{"a.txt", "b.txt", "c.txt"}
+			files, source := newShelf(t, "content", keys...)
+			in := start(t, trusting(source["endpoint"]))
+			admin := in.firstAccount()
+			owner := in.tenant("olive").attachTo(source)
+			owner.synced("ready", 3)
+			ids := map[string]string{}
+			for _, key := range keys {
+				ids[key] = owner.idOf(key)
+			}
+			in.report(owner.publicURL("a.txt"), "copyright")
+			caseID := admin.onlyCase("")
+
+			files.breakDown(outage(files))
+			for range 2 {
+				for _, key := range keys {
+					owner.refused(502, "attachment_unavailable", "GET", owner.at("/objects/content?key="+key), nil)
+				}
+			}
+			in.sync()
+			files.breakDown(nil)
+
+			for _, key := range keys {
+				if r := owner.send("GET", owner.at("/objects/metadata?key="+key), nil); r.StatusCode != 200 || r.str("id") != ids[key] {
+					t.Errorf("%s after the outage: %d %s", key, r.StatusCode, r.body)
+				}
+				if r := owner.send("GET", owner.at("/objects/content?key="+key), nil); r.StatusCode != 200 || string(r.body) != "content" {
+					t.Errorf("%s after the outage: %d %q", key, r.StatusCode, r.body)
+				}
+			}
+			owner.synced("ready", 3)
+			if r := admin.want(200, "GET", moderated+"/cases/"+caseID, nil); r.str("content") != "in_bucket" || r.str("file.id") != ids["a.txt"] {
+				t.Errorf("case after the outage: %s", r.body)
+			}
+		})
+	}
+}
+
+func halfBroken(s *shelf) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("list-type") {
+			answerXML(w, s.page(r.URL.Query()))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func TestAChangeAtTheSourceKeepsTheFile(t *testing.T) {
+	t.Parallel()
+	files, source := newShelf(t, "first", "deleted.txt", "flagged.txt", "read.txt", "synced.txt")
+	in := start(t, withHashList(t, listed), trusting(source["endpoint"]))
+	admin := in.firstAccount()
+	admin.setPolicy(object{"scan_private": true})
+	owner := in.tenant("olive").attachTo(source)
+	owner.synced("ready", 4)
+	in.scan()
+	ids, cases := map[string]string{}, map[string]string{}
+	for _, key := range []string{"deleted.txt", "flagged.txt", "read.txt", "synced.txt"} {
+		if owner.state(key) != "clean" {
+			t.Fatalf("%s is %s", key, owner.state(key))
+		}
+		ids[key] = owner.idOf(key)
+		in.report(owner.publicURL(key), "copyright")
+		cases[key] = in.text(`SELECT id::text FROM moderation_cases WHERE object_key = $1`, key)
+	}
+	in.exec(`UPDATE objects SET moderation_state = 'flagged' WHERE key = 'flagged.txt'`)
+
+	second := version{content: "second version", etag: `"second"`, at: modified.Add(time.Hour)}
+	files.store("read.txt", second)
+	owner.refused(503, "object_changed", "GET", owner.at("/objects/content?key=read.txt"), nil)
+	if r := owner.want(200, "GET", owner.at("/objects/content?key=read.txt"), nil); string(r.body) != second.content || r.Header.Get("ETag") != second.etag {
+		t.Errorf("after the change: %q %v", r.body, r.Header)
+	}
+	files.store("synced.txt", second)
+	files.store("flagged.txt", second)
+	files.change(func() { delete(files.files, "deleted.txt") })
+	owner.synced("ready", 3)
+
+	for key, state := range map[string]string{"read.txt": "pending", "synced.txt": "pending", "flagged.txt": "flagged"} {
+		if owner.idOf(key) != ids[key] || owner.state(key) != state {
+			t.Errorf("%s = %s %s, want %s %s", key, owner.idOf(key), owner.state(key), ids[key], state)
+		}
+		r := admin.want(200, "GET", moderated+"/cases/"+cases[key], nil)
+		if r.str("content") != "in_bucket" || r.str("status") != "open" || r.str("file.id") != ids[key] || r.value("file.size") != float64(len(second.content)) {
+			t.Errorf("case of %s = %s", key, r.body)
+		}
+	}
+	if r := admin.want(200, "GET", moderated+"/cases/"+cases["deleted.txt"], nil); r.str("content") != "deleted" {
+		t.Errorf("case of the deleted file = %s", r.body)
+	}
+	files.change(func() { delete(files.files, "read.txt") })
+	owner.refused(503, "object_changed", "GET", owner.at("/objects/content?key=read.txt"), nil)
+	owner.refused(404, "not_found", "GET", owner.at("/objects/content?key=read.txt"), nil)
+}
+
+func (in *instance) text(query string, args ...any) string {
+	in.t.Helper()
+	var out string
+	if err := in.pool.QueryRow(in.t.Context(), query, args...).Scan(&out); err != nil {
+		in.t.Fatal(err)
+	}
+	return out
+}
+
 func TestAListingIsBoundedByWhatWasAsked(t *testing.T) {
 	t.Parallel()
 	var sent atomic.Int64

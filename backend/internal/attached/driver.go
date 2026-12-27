@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"path"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -100,21 +99,25 @@ func (s *Service) size(ctx context.Context, storageKey string) (int64, error) {
 	if err != nil && !changedAtSource(err) {
 		return 0, s.unavailable(ctx, f.bucketID, err)
 	}
-	var now *file
-	if err == nil && head.LastModified != nil {
-		now = &file{key: f.key, size: aws.ToInt64(head.ContentLength), etag: normalized(head.ETag), modified: head.LastModified.Truncate(time.Second)}
-		if now.same(f.file) {
-			return f.size, nil
-		}
+	if err == nil && head.LastModified != nil && f.same(file{size: aws.ToInt64(head.ContentLength), etag: normalized(head.ETag), modified: *head.LastModified}) {
+		return f.size, nil
 	}
-	if err := s.refresh(ctx, f.bucketID, f.key, now); err != nil {
-		return 0, err
-	}
-	return 0, changed()
+	return 0, s.recheck(ctx, f)
 }
 
-func (s *Service) recheck(ctx context.Context, storageKey string) error {
-	if _, err := s.size(ctx, storageKey); err != nil {
+func (s *Service) recheck(ctx context.Context, f indexed) error {
+	now, err := f.lookUp(ctx, f.key)
+	if err == nil && now != nil && now.same(f.file) {
+		err = failure{unexpected}
+	}
+	if err != nil {
+		return s.unavailable(ctx, f.bucketID, err)
+	}
+	var files []file
+	if now != nil && now.indexable() {
+		files = []file{*now}
+	}
+	if _, err := s.apply(ctx, f.bucketID, span{to: f.key, only: true}, files); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 		return err
 	}
 	return changed()
@@ -129,7 +132,7 @@ func (s *Service) open(ctx context.Context, storageKey string, offset, length in
 		length = f.size - offset
 	}
 	if offset < 0 || length < 0 || offset+length > f.size {
-		return nil, s.recheck(ctx, storageKey)
+		return nil, s.recheck(ctx, f)
 	}
 	if length == 0 {
 		return http.NoBody, nil
@@ -142,7 +145,7 @@ func (s *Service) open(ctx context.Context, storageKey string, offset, length in
 	}
 	out, err := f.GetObject(ctx, in)
 	if err != nil && changedAtSource(err) {
-		return nil, s.recheck(ctx, storageKey)
+		return nil, s.recheck(ctx, f)
 	}
 	if err != nil {
 		return nil, s.unavailable(ctx, f.bucketID, err)
@@ -153,7 +156,7 @@ func (s *Service) open(ctx context.Context, storageKey string, offset, length in
 	}
 	if !served.same(f.file) || aws.ToInt64(out.ContentLength) != length || aws.ToString(out.ContentRange) != contentRange {
 		out.Body.Close()
-		return nil, s.recheck(ctx, storageKey)
+		return nil, s.recheck(ctx, f)
 	}
 	return struct {
 		io.Reader

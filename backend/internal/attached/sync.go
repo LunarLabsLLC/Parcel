@@ -188,14 +188,7 @@ func (s *Service) walk(ctx context.Context, j job) (skipped int64, err error) {
 		if !last && aws.ToString(token) == "" {
 			return 0, failure{unexpected}
 		}
-		to := ""
-		if !last {
-			if len(files) == 0 {
-				continue
-			}
-			to = files[len(files)-1].key
-		}
-		refused, err := s.apply(ctx, j.BucketID, span{after: after, to: to, run: j.Run}, files)
+		refused, err := s.apply(ctx, j.BucketID, span{after: after, to: previous, last: last, run: j.Run}, files)
 		if err != nil {
 			return 0, err
 		}
@@ -203,15 +196,15 @@ func (s *Service) walk(ctx context.Context, j job) (skipped int64, err error) {
 		if last {
 			return skipped, nil
 		}
-		after = to
+		after = previous
 	}
 	return 0, failure{unexpected}
 }
 
 type span struct {
-	after, to string
-	only      bool
-	run       string
+	after, to  string
+	last, only bool
+	run        string
 }
 
 func (s *Service) apply(ctx context.Context, bucketID string, within span, files []file) (refused int64, err error) {
@@ -248,20 +241,37 @@ func (s *Service) apply(ctx context.Context, bucketID string, within span, files
 			keys, sizes, etags, times = append(keys, f.key), append(sizes, f.size), append(etags, f.etag), append(times, f.modified)
 			types, storageKeys = append(types, contentType), append(storageKeys, newStorageKey(bucketID))
 		}
+		scanned := p.ScanPrivate || p.ScanPublic
 		rows, err := tx.Query(ctx, `
-			DELETE FROM objects o
-			WHERE o.bucket_id = $1 AND o.moderation_state <> 'quarantined'
-				AND CASE WHEN $4 THEN o.key = $3 ELSE o.key > $2 AND ($3 = '' OR o.key <= $3) END
-				AND NOT EXISTS (
-					SELECT 1 FROM unnest($5::text[], $6::bigint[], $7::text[], $8::timestamptz[]) AS f (key, size, etag, modified)
-					WHERE f.key = o.key AND f.size = o.size AND f.etag = o.etag AND f.modified = o.updated_at)
-			RETURNING o.storage_key`, bucketID, within.after, within.to, within.only, keys, sizes, etags, times)
+			UPDATE objects o SET size = f.size, etag = f.etag, updated_at = f.modified, storage_key = f.storage_key,
+				hash_checked = false, scan_attempts = 0, scan_not_before = now(),
+				moderation_state = CASE WHEN o.moderation_state = 'flagged' THEN 'flagged'
+					WHEN $7 OR ($8 AND b.visibility = 'public') THEN 'pending' ELSE 'unscanned' END
+			FROM objects was, buckets b, unnest($2::text[], $3::bigint[], $4::text[], $5::timestamptz[], $6::text[]) AS f (key, size, etag, modified, storage_key)
+			WHERE o.bucket_id = $1 AND b.id = $1 AND was.id = o.id AND o.key = f.key AND o.moderation_state <> 'quarantined'
+				AND (o.size, o.etag, o.updated_at) <> (f.size, f.etag, f.modified)
+			RETURNING was.storage_key AS before, o.storage_key AS after, o.size`, bucketID, keys, sizes, etags, times, storageKeys, p.ScanPrivate, p.ScanPublic)
 		if err != nil {
-			return fmt.Errorf("forget changed files: %w", err)
+			return fmt.Errorf("update changed files: %w", err)
+		}
+		changed, err := pgx.CollectRows(rows, pgx.RowToStructByPos[cases.Replacement])
+		if err != nil {
+			return fmt.Errorf("update changed files: %w", err)
+		}
+		if err := cases.Follow(ctx, tx, changed); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `
+			DELETE FROM objects
+			WHERE bucket_id = $1 AND moderation_state <> 'quarantined' AND key <> ALL ($6)
+				AND CASE WHEN $5 THEN key = $3 ELSE key > $2 AND ($4 OR key <= $3) END
+			RETURNING storage_key`, bucketID, within.after, within.to, within.last, within.only, keys)
+		if err != nil {
+			return fmt.Errorf("forget deleted files: %w", err)
 		}
 		forgotten, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		if err != nil {
-			return fmt.Errorf("forget changed files: %w", err)
+			return fmt.Errorf("forget deleted files: %w", err)
 		}
 		if err := cases.Lose(ctx, tx, forgotten); err != nil {
 			return err
@@ -276,23 +286,11 @@ func (s *Service) apply(ctx context.Context, bucketID string, within span, files
 		if err != nil {
 			return fmt.Errorf("index attached files: %w", err)
 		}
-		queued = added.RowsAffected() > 0 && (p.ScanPrivate || p.ScanPublic)
+		queued = scanned && (added.RowsAffected() > 0 || len(changed) > 0)
 		return nil
 	})
 	if err == nil && queued {
 		s.policy.Wake()
 	}
 	return refused, err
-}
-
-func (s *Service) refresh(ctx context.Context, bucketID, key string, now *file) error {
-	var files []file
-	if now != nil && now.indexable() {
-		files = []file{*now}
-	}
-	_, err := s.apply(ctx, bucketID, span{to: key, only: true}, files)
-	if errors.Is(err, problem.NotFound("bucket")) {
-		return nil
-	}
-	return err
 }
