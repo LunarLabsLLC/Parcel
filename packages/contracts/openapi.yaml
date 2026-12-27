@@ -1,0 +1,2812 @@
+openapi: 3.1.0
+info:
+  title: Parcel API
+  version: 1.0.0-alpha.1
+  summary: Control plane API for Parcel.
+  description: |
+    Every resource belongs to an organization, and every tenant path starts with `/orgs/{org}`.
+
+    **Authentication.** Browsers use the session cookie set by `POST /auth/login`. Everything else sends
+    `Authorization: Bearer pcl_...` with an API key. When both are present the `Authorization` header wins.
+
+    **Cross-site requests.** Unsafe requests authenticated by cookie are rejected with `cross_origin_request`
+    when the browser reports another origin. No CSRF token is needed.
+
+    **References.** `{org}`, `{project}` and `{bucket}` accept the UUID or the slug (the name, for buckets).
+
+    **Hidden resources.** A resource the caller has no membership for answers `404`, the same as one that does
+    not exist. `403` means the caller belongs to the organization but lacks the permission named in
+    `x-parcel-permission`. A list there means one of them is enough to call the operation.
+
+    **Pagination.** Lists return `data` and `next_cursor`. Pass `next_cursor` back as `cursor` until it is null.
+    Cursors are opaque.
+
+    **Idempotency.** Creating POST operations accept `Idempotency-Key`. A repeat within 24 hours returns the
+    stored response with `Idempotency-Replayed: true`. Reusing a key with a different body answers `422`
+    `idempotency_key_reused`. API key secrets are never stored, so repeating a request that returned one answers
+    `409` `idempotency_secret_not_replayable`. A repeat that arrives while the first request is still running waits up
+    to 5 seconds for its answer, then gets `409` `idempotency_in_progress`: send it again with the same key. A refused
+    request does not use up its key.
+
+    Moderation decisions, changes of the moderation policy and lifting a suspension accept the key too. A repeated
+    decision or policy change is not applied again. It answers `200` with the case or the policy as it is now, because
+    Parcel stores no copy of the first answer.
+
+    **Conditional changes.** Deciding a case, changing the moderation policy, trying a policy change and lifting a
+    suspension need the time of the version you read: `expected_updated_at` or `expected_created_at`. Send the string
+    exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
+    is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
+    `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again.
+
+    **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
+    quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
+    `403` `object_quarantined`. Public and signed URLs answer `404` for quarantined and flagged objects, and `503`
+    `awaiting_scan` with `Retry-After` while a file waits for its scan. A suspended organization answers `403`
+    `organization_suspended`.
+
+    **Public sharing.** The operator decides whether files leave the instance without a sign-in. While that is not
+    allowed, making a bucket public, creating a `GET` URL, and every public or signed URL answer `403`
+    `public_exposure_blocked`, whether or not the file exists. Public buckets stay public and are served again when
+    the operator allows it. Members keep reading files through this API and seeing previews, and signed `PUT` URLs keep
+    accepting uploads.
+
+    **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
+    administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
+    call `POST /auth/login` again. Other operations keep working with it.
+
+    **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
+    this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
+    `awaiting_scan` or `public_exposure_blocked` sends a short page when the request accepts `text/html`, and a problem document to every other client.
+
+    **Errors.** Every error is `application/problem+json` (RFC 9457) with a stable `code`.
+servers:
+  - url: /api/v1
+tags:
+  - name: auth
+  - name: me
+  - name: organizations
+  - name: members
+  - name: projects
+  - name: api-keys
+  - name: buckets
+  - name: objects
+  - name: multipart
+  - name: audit
+  - name: moderation
+security:
+  - session: []
+  - apiKey: []
+paths:
+  /auth/config:
+    get:
+      operationId: getAuthConfig
+      tags: [auth]
+      summary: Read sign-in and registration options
+      security: []
+      responses:
+        "200":
+          description: Options for the sign-in screens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthConfig" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/register:
+    post:
+      operationId: register
+      tags: [auth]
+      summary: Create an account and a personal workspace
+      description: |
+        Allowed when registration is open, when no account exists yet and `setup_token` is correct, or when
+        `invitation_token` is valid for this email address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterRequest" }
+      responses:
+        "201":
+          description: Account created and signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in with email and password
+      description: |
+        A wrong password and an unknown email address both answer `401` `invalid_credentials`. An account that the
+        operator disabled answers `403` `account_disabled` after the right password only, with the operator's `notice`
+        when there is one, and gets no session. Signing in ends the session whose cookie the request carries.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: End the current session
+      security:
+        - session: []
+      responses:
+        "204": { description: Signed out. }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/invitations/preview:
+    post:
+      operationId: previewInvitation
+      tags: [auth]
+      summary: Show what an invitation grants
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvitationTokenRequest" }
+      responses:
+        "200":
+          description: The invitation is valid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvitationPreview" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/invitations/accept:
+    post:
+      operationId: acceptInvitation
+      tags: [auth]
+      summary: Join the inviting organization with the signed-in account
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InvitationTokenRequest" }
+      responses:
+        "200":
+          description: Joined.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me:
+    get:
+      operationId: getMe
+      tags: [me]
+      summary: Read the caller, their organizations and effective permissions
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateMe
+      tags: [me]
+      summary: Update the profile
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMeRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/password:
+    post:
+      operationId: changePassword
+      tags: [me]
+      summary: Change the password and end every other session
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
+      responses:
+        "204": { description: Changed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/sessions:
+    get:
+      operationId: listSessions
+      tags: [me]
+      summary: List active sessions
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Active sessions, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/sessions/{session_id}:
+    parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: revokeSession
+      tags: [me]
+      summary: End one session
+      security:
+        - session: []
+      responses:
+        "204": { description: Ended. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs:
+    get:
+      operationId: listOrganizations
+      tags: [organizations]
+      summary: List organizations the caller belongs to
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Organizations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createOrganization
+      tags: [organizations]
+      summary: Create an organization owned by the caller
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrganizationRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getOrganization
+      tags: [organizations]
+      summary: Read an organization
+      x-parcel-permission: org:read
+      responses:
+        "200":
+          description: The organization.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateOrganization
+      tags: [organizations]
+      summary: Rename an organization
+      x-parcel-permission: org:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateOrganizationRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteOrganization
+      tags: [organizations]
+      summary: Delete an organization that has no projects
+      x-parcel-permission: org:delete
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/roles:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listRoles
+      tags: [members]
+      summary: List roles that can be granted
+      x-parcel-permission: member:read
+      responses:
+        "200":
+          description: Roles and their permissions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RoleList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/members:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listMembers
+      tags: [members]
+      summary: List members
+      x-parcel-permission: member:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Members, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/members/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/UserId"
+    patch:
+      operationId: updateMember
+      tags: [members]
+      summary: Change a member's role
+      description: |
+        The caller must hold every permission of both the member's current role and the new role. The last owner
+        cannot be demoted.
+      x-parcel-permission: member:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMemberRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removeMember
+      tags: [members]
+      summary: Remove a member, or leave
+      description: |
+        Members can always remove themselves. Removing someone else needs `member:manage`. The last owner cannot be
+        removed. API keys created by the member stop working.
+      x-parcel-permission: org:read
+      responses:
+        "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listInvitations
+      tags: [members]
+      summary: List pending invitations
+      x-parcel-permission: member:manage
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Pending invitations, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InvitationList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createInvitation
+      tags: [members]
+      summary: Invite an email address
+      description: |
+        Returns the invitation link once. Parcel does not send email yet, so the caller delivers the link. A new
+        invitation replaces a pending one for the same address.
+      x-parcel-permission: member:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInvitationRequest" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedInvitation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/invitations/{invitation_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - name: invitation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: revokeInvitation
+      tags: [members]
+      summary: Revoke a pending invitation
+      x-parcel-permission: member:manage
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/api-keys:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listApiKeys
+      tags: [api-keys]
+      summary: List API keys
+      x-parcel-permission: api_key:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createApiKey
+      tags: [api-keys]
+      summary: Create an API key
+      description: |
+        The key acts with the overlap of its scopes and its creator's current permissions. Only a signed-in session can
+        create keys.
+      x-parcel-permission: api_key:create
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateApiKeyRequest" }
+      responses:
+        "201":
+          description: Created. The token is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/api-keys/{api_key_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ApiKeyId"
+    delete:
+      operationId: revokeApiKey
+      tags: [api-keys]
+      summary: Revoke an API key
+      description: Creators can revoke their own keys. Revoking someone else's key needs `api_key:revoke`.
+      x-parcel-permission: api_key:read
+      security:
+        - session: []
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/api-keys/{api_key_id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ApiKeyId"
+    post:
+      operationId: rotateApiKey
+      tags: [api-keys]
+      summary: Replace the secret of an API key
+      description: |
+        Only the creator can rotate, because the key acts as them. The previous secret keeps working for
+        `grace_period_seconds`.
+      x-parcel-permission: api_key:create
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateApiKeyRequest" }
+      responses:
+        "200":
+          description: Rotated. The new token is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/audit-events:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listAuditEvents
+      tags: [audit]
+      summary: Search the audit log
+      x-parcel-permission: audit:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 64 }
+          description: Exact action, for example `object.upload`.
+        - name: actor_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: project_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: resource_type
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: resource_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: since
+          in: query
+          schema: { type: string, format: date-time }
+        - name: until
+          in: query
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: Events, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditEventList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listProjects
+      tags: [projects]
+      summary: List projects
+      x-parcel-permission: project:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Projects, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createProject
+      tags: [projects]
+      summary: Create a project
+      x-parcel-permission: project:create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProjectRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: getProject
+      tags: [projects]
+      summary: Read a project
+      x-parcel-permission: project:read
+      responses:
+        "200":
+          description: The project.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateProject
+      tags: [projects]
+      summary: Update a project
+      x-parcel-permission: project:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProjectRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteProject
+      tags: [projects]
+      summary: Delete a project that has no buckets
+      x-parcel-permission: project:delete
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/restricted-objects:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: listRestrictedObjects
+      tags: [objects]
+      summary: List the objects of a project that the operator restricts
+      description: Objects in every bucket of the project whose `moderation_state` is `flagged` or `quarantined`.
+      x-parcel-permission: object:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Restricted objects, the most recently changed first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RestrictedObjectList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: listBuckets
+      tags: [buckets]
+      summary: List buckets
+      x-parcel-permission: bucket:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Buckets, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BucketList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createBucket
+      tags: [buckets]
+      summary: Create a bucket
+      x-parcel-permission: bucket:create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBucketRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: getBucket
+      tags: [buckets]
+      summary: Read a bucket
+      x-parcel-permission: bucket:read
+      responses:
+        "200":
+          description: The bucket.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateBucket
+      tags: [buckets]
+      summary: Change visibility or quota
+      x-parcel-permission: bucket:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateBucketRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteBucket
+      tags: [buckets]
+      summary: Delete an empty bucket
+      description: Unfinished multipart uploads are aborted. A bucket with objects answers `409` `bucket_not_empty`.
+      x-parcel-permission: bucket:delete
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/objects:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: listObjects
+      tags: [objects]
+      summary: List objects
+      description: |
+        Keys come in byte order. With `delimiter`, keys that share a prefix up to the delimiter collapse into
+        `prefixes`, which is how a folder view is built. `limit` counts objects and prefixes together.
+      x-parcel-permission: object:read
+      parameters:
+        - name: prefix
+          in: query
+          schema: { type: string, maxLength: 1024 }
+        - name: delimiter
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 16 }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/ObjectLimit"
+      responses:
+        "200":
+          description: Objects and common prefixes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ObjectList" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteObject
+      tags: [objects]
+      summary: Delete an object
+      x-parcel-permission: object:delete
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/objects/metadata:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: getObjectMetadata
+      tags: [objects]
+      summary: Read object metadata
+      x-parcel-permission: object:read
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+      responses:
+        "200":
+          description: The object.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Object" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateObjectMetadata
+      tags: [objects]
+      summary: Update content type, cache control or custom metadata
+      x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateObjectRequest" }
+      responses:
+        "200":
+          description: Updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Object" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/objects/content:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: downloadObject
+      tags: [objects]
+      summary: Download an object
+      description: |
+        Always served as an attachment, because the API shares an origin with the app. Use a presigned or public URL to
+        display content inline. Supports `Range`, `If-Range`, `If-None-Match` and `If-Modified-Since`.
+      x-parcel-permission: object:read
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+        - $ref: "#/components/parameters/Range"
+      responses:
+        "200":
+          description: The whole object.
+          headers:
+            ETag: { schema: { type: string } }
+            Accept-Ranges: { schema: { type: string } }
+            Repr-Digest:
+              schema: { type: string }
+              description: SHA-256 of the whole object (RFC 9530). Absent for multipart objects.
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "206":
+          description: The requested range.
+          headers:
+            Content-Range: { schema: { type: string } }
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "304": { description: Not modified. }
+        "416":
+          description: The range is outside the object.
+          content:
+            "*/*":
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Problem" }
+    head:
+      operationId: headObject
+      tags: [objects]
+      summary: Read download headers
+      x-parcel-permission: object:read
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+      responses:
+        "200": { description: Headers only. }
+        "304": { description: Not modified. }
+        default: { description: Error status without a body. }
+    put:
+      operationId: uploadObject
+      tags: [objects]
+      summary: Upload an object in one request
+      description: |
+        The body is the raw file. An existing object with the same key is replaced atomically unless `If-None-Match: *`
+        is sent. Files larger than the instance limit need a multipart upload.
+      x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/ObjectKey"
+        - name: If-None-Match
+          in: header
+          schema: { type: string, enum: ["*"] }
+          description: Fail with `412` `object_exists` when the key is taken.
+        - $ref: "#/components/parameters/ChecksumSha256"
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Replaced.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Object" }
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Object" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/presign:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: presignObject
+      tags: [objects]
+      summary: Create a time-limited URL
+      description: |
+        `GET` needs `object:read` and `PUT` needs `object:write`. The URL works for anyone who has it until it expires,
+        so keep lifetimes short. A `GET` URL for a quarantined object answers `403` `object_quarantined`, and for a
+        flagged object `409` `object_under_review`. While the instance does not allow signed links, `GET` answers `403`
+        `public_exposure_blocked`, and URLs created earlier stop working. `PUT` is not affected.
+      x-parcel-permission: [object:read, object:write]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PresignRequest" }
+      responses:
+        "200":
+          description: The signed URL.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PresignedUrl" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/previews:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: previewObjects
+      tags: [objects]
+      summary: Create preview URLs for up to 100 objects
+      description: |
+        Returns URLs on the content origin that work for 15 minutes, for showing images, audio, video, PDF and plain text
+        in the web app. They work only in the browser that asked, while the session that asked is signed in and may read
+        the bucket. A copied URL answers `403` `preview_session_required` for everyone else. Previews are not public
+        sharing, so they work whatever the operator chose for `public_exposure`, also before a file is scanned.
+
+        **Before you use the URLs of a response**, send `session.token` to `session.url`. This sets an `HttpOnly` cookie
+        on the content origin until `expires_at`:
+
+            await fetch(session.url, { method: "POST", credentials: "include", body: session.token });
+
+        It answers `204`. Wait for it, then use the URLs in `<img>`, `<audio>`, `<video>` or `<iframe>` without a
+        `crossorigin` attribute. Send the token as plain text without extra headers. The request must come from the origin
+        of the web app. Treat the token like a password: never put it into a URL, a log or the page.
+
+        The URLs serve the original file. Check `size` before you show many large images. `url` is null for flagged and
+        quarantined objects. A URL from an earlier response answers `403` `object_quarantined` or `404` after that.
+        Unlike `presign`, this writes no audit event. Answers `409` `content_origin_required` when the instance has no
+        separate content origin. API keys cannot use it; they read files with `downloadObject`.
+      security:
+        - session: []
+      x-parcel-permission: object:read
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreviewRequest" }
+      responses:
+        "200":
+          description: One entry for each requested key, in the same order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreviewList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/multipart-uploads:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: listMultipartUploads
+      tags: [multipart]
+      summary: List unfinished multipart uploads
+      x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Unfinished uploads, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MultipartUploadList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createMultipartUpload
+      tags: [multipart]
+      summary: Start a multipart upload
+      description: |
+        Give every part except the last the same size. Some S3-compatible backends, such as Cloudflare R2, refuse
+        anything else when the upload completes.
+      x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateMultipartUploadRequest" }
+      responses:
+        "201":
+          description: Started.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MultipartUpload" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/multipart-uploads/{upload_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+      - $ref: "#/components/parameters/UploadId"
+    get:
+      operationId: getMultipartUpload
+      tags: [multipart]
+      summary: Read an upload and its finished parts
+      description: Use this to resume after an interruption.
+      x-parcel-permission: object:write
+      responses:
+        "200":
+          description: The upload.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MultipartUploadDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: abortMultipartUpload
+      tags: [multipart]
+      summary: Abort an upload and discard its parts
+      x-parcel-permission: object:write
+      responses:
+        "204": { description: Aborted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/multipart-uploads/{upload_id}/parts/{part_number}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+      - $ref: "#/components/parameters/UploadId"
+      - name: part_number
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1, maximum: 10000 }
+    put:
+      operationId: uploadPart
+      tags: [multipart]
+      summary: Upload or replace one part
+      description: |
+        Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
+        least 5 MiB.
+      x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/ChecksumSha256"
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadedPart" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/multipart-uploads/{upload_id}/complete:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+      - $ref: "#/components/parameters/UploadId"
+    post:
+      operationId: completeMultipartUpload
+      tags: [multipart]
+      summary: Assemble the parts into an object
+      x-parcel-permission: object:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CompleteMultipartUploadRequest" }
+      responses:
+        "200":
+          description: The finished object.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Object" }
+        default: { $ref: "#/components/responses/Problem" }
+  /abuse-reports:
+    post:
+      operationId: reportAbuse
+      tags: [moderation]
+      summary: Report a file to the operator of this instance
+      description: |
+        Open to everyone. One client address can send 5 reports at once and then one every 2 minutes. A report that is
+        refused with `422` does not count. The answer is the same whether or not the file exists. Parcel stores what the
+        reporter writes, and no IP address or browser details. Contact details are optional, except for copyright
+        reports. In `errors`, the fields of `contact` are `reporter_name` and `reporter_email`, and those of `copyright`
+        are `copyright_work`, `copyright_authorized` and `copyright_signature`. The page `/report` offers the same to
+        people without an API client.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AbuseReportRequest" }
+      responses:
+        "202":
+          description: The operator will review the report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AbuseReportReceipt" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/summary:
+    get:
+      operationId: getModerationSummary
+      tags: [moderation]
+      summary: Count what needs attention
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Current counts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationSummary" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/cases:
+    get:
+      operationId: listModerationCases
+      tags: [moderation]
+      summary: List moderation cases
+      description: |
+        The most severe cases come first unless `sort` says otherwise, and the longest waiting ones first inside each
+        severity. Filters combine. A cursor belongs to the `sort` that produced it.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/CaseStatus" }
+        - name: category
+          in: query
+          description: Repeat it to ask for several categories, as in `category=child_safety&category=known_hash`.
+          schema: { type: array, items: { $ref: "#/components/schemas/CaseCategory" } }
+        - name: organization_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: legal_hold
+          in: query
+          description: Only cases with (`true`) or without (`false`) a legal hold.
+          schema: { type: boolean }
+        - name: reference
+          in: query
+          description: The id of a case, or the reference that a reporter got for a report.
+          schema: { type: string, format: uuid }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [severity, oldest, newest], default: severity }
+      responses:
+        "200":
+          description: One page of cases.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationCaseList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/cases/{case_id}:
+    parameters:
+      - $ref: "#/components/parameters/CaseId"
+    get:
+      operationId: getModerationCase
+      tags: [moderation]
+      summary: Read a case with its reports, findings and history
+      description: |
+        Returns metadata only. No operation of this API returns the bytes of a reported file to an administrator. Never
+        show a reported file in the app. `storage_key` names the file on the storage backend, for lawful requests.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The case.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationCaseDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/cases/{case_id}/actions:
+    parameters:
+      - $ref: "#/components/parameters/CaseId"
+    post:
+      operationId: actOnModerationCase
+      tags: [moderation]
+      summary: Decide a case
+      description: |
+        - `dismiss` closes the case and releases a flagged or quarantined file.
+        - `quarantine` blocks the file and closes the review. It also confirms a quarantine made by a scanner.
+        - `remove` takes the file out of the bucket. Parcel keeps the bytes for the retention time of the policy.
+        - `suspend_owner` blocks the whole organization. `disable_accounts` also disables the accounts of its owners,
+          except instance administrators.
+        - `place_hold` keeps the bytes until `release_hold`, whatever the retention time says.
+
+        Every action is written to the audit log with its note. The owner sees `owner_notice` and never the note.
+
+        `expected_updated_at` is the `updated_at` of the case the administrator saw. It changes with a decision, a
+        report, a finding, a legal hold, a suspension from this case, the file leaving the bucket, and, for an active case,
+        when the suspension of its organization is lifted. An older value answers `409` `case_changed` with `current_case`,
+        and nothing is done.
+
+        Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `no_owner` or
+        `already_suspended`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ModerationActionRequest" }
+      responses:
+        "200":
+          description: The case after the action. For a repeated request, the case as it is now.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationCaseDetail" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/policy:
+    get:
+      operationId: getModerationPolicy
+      tags: [moderation]
+      summary: Read the moderation policy
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The policy of this instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateModerationPolicy
+      tags: [moderation]
+      summary: Change the moderation policy
+      description: |
+        Turning a scan on queues the files it covers. Turning it on without a scanner answers `409`
+        `no_scanner_configured`. Type and size limits apply to new uploads only.
+
+        A stricter `public_exposure` closes existing public buckets and links with the next request. A value looser than
+        `public_exposure_limit` answers `409` `public_exposure_locked`. Every change is in the audit log, and giving or
+        withdrawing an attestation has an event of its own.
+
+        Giving an attestation while `attestation_permitted` is false answers `409` `attestation_forbidden`, and nothing in
+        the request is changed. Withdrawing one always works.
+
+        `expected_updated_at` is the `updated_at` of the policy the administrator saw. If the policy changed since, or the
+        server started with other scanners, the answer is `409` `policy_changed` with `current_policy`, and nothing is
+        saved. This also holds for a stricter value: to close sharing at once, send the change again with the
+        `updated_at` of `current_policy`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateModerationPolicyRequest" }
+      responses:
+        "200":
+          description: The changed policy. For a repeated request, the policy as it is now.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationPolicy" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/policy/dry-run:
+    post:
+      operationId: dryRunModerationPolicy
+      tags: [moderation]
+      summary: See what a policy change would open and close
+      description: |
+        Takes the same body as `PATCH /admin/moderation/policy` and answers with the same errors, `policy_changed`
+        included, but changes nothing: no setting is saved, no file is queued for a scan and nothing is written to the
+        audit log.
+
+        The answer compares the saved policy with the policy after the change, for a file that is opened right after it.
+        It describes this moment. A bucket or a scan result that changes before you save changes the numbers. If the policy
+        changes, the save is refused.
+
+        Each account can ask 10 times in a row and then once every two seconds. After that the answer is `429`
+        `rate_limited`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateModerationPolicyRequest" }
+      responses:
+        "200":
+          description: What the change would do.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ModerationPolicyDryRun" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/scanners:
+    get:
+      operationId: listScanners
+      tags: [moderation]
+      summary: Check which scanners work
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Every scanner Parcel knows, with its state right now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScannerList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/suspensions:
+    get:
+      operationId: listSuspensions
+      tags: [moderation]
+      summary: List suspended organizations
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: One page of suspensions, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuspensionList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/moderation/suspensions/{organization_id}:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    delete:
+      operationId: liftSuspension
+      tags: [moderation]
+      summary: Lift a suspension
+      description: |
+        Also enables the accounts this suspension disabled, unless another suspension keeps them disabled.
+
+        If the organization was suspended again after you read the list, the answer is `409` `suspension_changed` with
+        `current_suspension`, and nothing is done. If it is not suspended any more, the answer is `404`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: expected_created_at
+          in: query
+          required: true
+          description: "`created_at` of the suspension you want to lift."
+          schema: { type: string, format: date-time }
+      responses:
+        "204":
+          description: The organization works again.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-parcel_session
+      description: Named `parcel_session` when the instance is served over plain HTTP.
+    apiKey:
+      type: http
+      scheme: bearer
+      bearerFormat: pcl_<prefix>_<secret>
+  headers:
+    IdempotencyReplayed:
+      schema: { type: string, enum: ["true"] }
+      description: Present when the response was replayed.
+  parameters:
+    Org:
+      name: org
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+      description: Organization ID or slug.
+    Project:
+      name: project
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+      description: Project ID or slug.
+    Bucket:
+      name: bucket
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 64 }
+      description: Bucket ID or name.
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ApiKeyId:
+      name: api_key_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UploadId:
+      name: upload_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CaseId:
+      name: case_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OrganizationId:
+      name: organization_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ObjectKey:
+      name: key
+      in: query
+      required: true
+      schema: { $ref: "#/components/schemas/ObjectKey" }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string, maxLength: 4096 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    ObjectLimit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    Range:
+      name: Range
+      in: header
+      schema: { type: string }
+      description: Byte ranges as in RFC 9110.
+    ChecksumSha256:
+      name: X-Checksum-Sha256
+      in: header
+      schema: { $ref: "#/components/schemas/Sha256" }
+      description: Expected SHA-256 of the body. A mismatch answers `422` `checksum_mismatch` and stores nothing.
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      schema: { type: string, minLength: 8, maxLength: 128, pattern: "^[A-Za-z0-9_.:-]+$" }
+  responses:
+    Problem:
+      description: Any failure.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [title, status, code, request_id]
+      properties:
+        title: { type: string }
+        status: { type: integer }
+        code:
+          type: string
+          description: Stable machine-readable reason, for example `bucket_not_empty`.
+        detail: { type: string }
+        request_id: { type: string }
+        errors:
+          type: array
+          description: Problems with specific request fields.
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, detail]
+            properties:
+              field: { type: string }
+              detail: { type: string }
+        notice:
+          type: string
+          description: What the operator wrote to the owner of a disabled account. Only with `account_disabled`.
+        current_case:
+          description: The case as it is now. Only with `case_changed`.
+          allOf:
+            - $ref: "#/components/schemas/ModerationCaseDetail"
+        current_policy:
+          description: The policy as it is now. Only with `policy_changed`.
+          allOf:
+            - $ref: "#/components/schemas/ModerationPolicy"
+        current_suspension:
+          description: The suspension as it is now. Only with `suspension_changed`.
+          allOf:
+            - $ref: "#/components/schemas/Suspension"
+    Sha256:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    Slug:
+      type: string
+      minLength: 2
+      maxLength: 48
+      pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])$"
+      description: Lowercase letters, digits and inner hyphens. Some organization slugs, such as `login` and `api`, are reserved.
+    BucketName:
+      type: string
+      minLength: 3
+      maxLength: 63
+      pattern: "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])$"
+      description: Lowercase letters, digits and hyphens. Unique in the organization. UUIDs are not allowed.
+    ObjectKey:
+      type: string
+      minLength: 1
+      maxLength: 1024
+      description: |
+        UTF-8, at most 1024 bytes. Must not start with `/`, contain control characters, or have `.` or `..` as a path
+        segment.
+    DisplayName:
+      type: string
+      minLength: 1
+      maxLength: 100
+    Metadata:
+      type: object
+      maxProperties: 32
+      additionalProperties: { type: string, maxLength: 1024 }
+      description: Custom key/value pairs. Keys are 1 to 64 characters of `a-z`, `0-9`, `-` and `_`.
+    Permission:
+      type: string
+      enum:
+        - org:read
+        - org:update
+        - org:delete
+        - member:read
+        - member:manage
+        - api_key:read
+        - api_key:create
+        - api_key:revoke
+        - audit:read
+        - project:create
+        - project:read
+        - project:update
+        - project:delete
+        - bucket:create
+        - bucket:read
+        - bucket:update
+        - bucket:delete
+        - object:read
+        - object:write
+        - object:delete
+    Scope:
+      type: string
+      description: Permissions an API key can carry.
+      enum:
+        - org:read
+        - org:update
+        - member:read
+        - api_key:read
+        - audit:read
+        - project:create
+        - project:read
+        - project:update
+        - project:delete
+        - bucket:create
+        - bucket:read
+        - bucket:update
+        - bucket:delete
+        - object:read
+        - object:write
+        - object:delete
+    NextCursor:
+      type: [string, "null"]
+    AuthConfig:
+      type: object
+      additionalProperties: false
+      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing]
+      properties:
+        registration:
+          type: string
+          enum: [open, invite_only, setup]
+          description: "`setup` means no account exists yet and the first registration needs the setup token."
+        password_min_length: { type: integer }
+        content_origin:
+          type: [string, "null"]
+          format: uri
+          description: |
+            Origin that serves uploaded files, separate from the app. Null when the instance has none: files can then
+            only be downloaded, not shown.
+        max_upload_bytes:
+          type: integer
+          format: int64
+          description: Largest body of one upload request. Larger files need a multipart upload.
+        public_sharing:
+          type: object
+          additionalProperties: false
+          required: [public_links, signed_links]
+          description: |
+            What this instance serves without a sign-in right now. While a value is false, the matching requests answer
+            `403` `public_exposure_blocked`. The operator can change it at any time. Previews, downloads for members and
+            signed `PUT` URLs work either way.
+          properties:
+            public_links:
+              type: boolean
+              description: Whether files in public buckets are served and buckets can be made public.
+            signed_links:
+              type: boolean
+              description: Whether signed `GET` URLs are served and can be created.
+        oidc_providers:
+          type: array
+          description: Empty until single sign-on ships.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, start_url]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              start_url: { type: string }
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 12, maxLength: 256 }
+        name: { $ref: "#/components/schemas/DisplayName" }
+        setup_token: { type: string }
+        invitation_token: { type: string }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 256 }
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string, maxLength: 256 }
+        new_password: { type: string, minLength: 12, maxLength: 256 }
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, instance_admin, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        instance_admin: { type: boolean }
+        created_at: { type: string, format: date-time }
+    Me:
+      type: object
+      additionalProperties: false
+      required: [authenticated_with, user, organizations]
+      properties:
+        authenticated_with: { type: string, enum: [session, api_key] }
+        user: { $ref: "#/components/schemas/User" }
+        organizations:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [organization, role, permissions]
+            properties:
+              organization: { $ref: "#/components/schemas/Organization" }
+              role: { $ref: "#/components/schemas/RoleRef" }
+              permissions:
+                type: array
+                description: Effective permissions. For an API key this is the overlap with its scopes.
+                items: { $ref: "#/components/schemas/Permission" }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [id, current, ip, user_agent, created_at, last_seen_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        current: { type: boolean }
+        ip: { type: [string, "null"] }
+        user_agent: { type: string }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    SessionList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Session" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        slug: { $ref: "#/components/schemas/Slug" }
+    UpdateOrganizationRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    Organization:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, kind, suspended, suspension_notice, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [personal, team]
+          description: A personal workspace belongs to one user and cannot be shared or deleted.
+        suspended:
+          type: boolean
+          description: The operator of the instance has blocked access to this organization and its files.
+        suspension_notice: { type: [string, "null"], description: What the operator tells the members about a suspension. }
+        created_at: { type: string, format: date-time }
+    OrganizationList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Organization" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    RoleRef:
+      type: object
+      additionalProperties: false
+      required: [id, key, name]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string, description: "`owner`, `admin`, `developer`, `viewer`, or a custom key." }
+        name: { type: string }
+    Role:
+      type: object
+      additionalProperties: false
+      required: [id, key, name, built_in, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        built_in: { type: boolean }
+        permissions:
+          type: array
+          items: { $ref: "#/components/schemas/Permission" }
+    RoleList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Role" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    Member:
+      type: object
+      additionalProperties: false
+      required: [user_id, email, name, role, joined_at]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/RoleRef" }
+        joined_at: { type: string, format: date-time }
+    MemberList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Member" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    UpdateMemberRequest:
+      type: object
+      additionalProperties: false
+      required: [role_id]
+      properties:
+        role_id: { type: string, format: uuid }
+    CreateInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [email, role_id]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        role_id: { type: string, format: uuid }
+    Invitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, invited_by, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/RoleRef" }
+        invited_by: { type: string, description: Display name of the inviter. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    InvitationList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Invitation" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedInvitation:
+      type: object
+      additionalProperties: false
+      required: [invitation, token, url]
+      properties:
+        invitation: { $ref: "#/components/schemas/Invitation" }
+        token: { type: string }
+        url: { type: string, format: uri, description: "App link, `/invite#<token>`. The token is in the fragment so servers never log it." }
+    InvitationTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 256 }
+    InvitationPreview:
+      type: object
+      additionalProperties: false
+      required: [organization_name, email, role_name, account_exists, expires_at]
+      properties:
+        organization_name: { type: string }
+        email: { type: string }
+        role_name: { type: string }
+        account_exists: { type: boolean, description: Whether to offer sign-in instead of registration. }
+        expires_at: { type: string, format: date-time }
+    CreateApiKeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, expires_at]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/Scope" }
+        project_id:
+          type: [string, "null"]
+          format: uuid
+          description: Limit the key to one project.
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Required so that a key without an expiry is an explicit choice (`null`).
+    RotateApiKeyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        grace_period_seconds: { type: integer, minimum: 0, maximum: 604800, default: 0 }
+    ApiKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, prefix, scopes, project_id, created_by, created_at, expires_at, last_used_at, revoked_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: "Start of the token, safe to display." }
+        scopes: { type: array, items: { $ref: "#/components/schemas/Scope" } }
+        project_id: { type: [string, "null"], format: uuid }
+        created_by:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    ApiKeyList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ApiKey" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedApiKey:
+      type: object
+      additionalProperties: false
+      required: [api_key, token]
+      properties:
+        api_key: { $ref: "#/components/schemas/ApiKey" }
+        token: { type: string }
+    CreateProjectRequest:
+      type: object
+      additionalProperties: false
+      required: [name, slug]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        slug: { $ref: "#/components/schemas/Slug" }
+        description: { type: string, maxLength: 500, default: "" }
+    UpdateProjectRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500 }
+    Project:
+      type: object
+      additionalProperties: false
+      required: [id, organization_id, slug, name, description, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ProjectList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Project" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    Visibility:
+      type: string
+      enum: [private, public]
+      description: |
+        Objects in a public bucket can be read by anyone at `public_base_url`. Listing is never public. Choosing `public`
+        answers `403` `public_exposure_blocked` while the instance does not allow public links.
+    CreateBucketRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/BucketName" }
+        visibility: { $ref: "#/components/schemas/Visibility", default: private }
+        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null means no limit. }
+    UpdateBucketRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        visibility: { $ref: "#/components/schemas/Visibility" }
+        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+    Bucket:
+      type: object
+      additionalProperties: false
+      required:
+        [id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, public_base_url, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        name: { type: string }
+        visibility: { $ref: "#/components/schemas/Visibility" }
+        quota_bytes: { type: [integer, "null"], format: int64 }
+        used_bytes: { type: integer, format: int64, description: Size of finished objects. }
+        reserved_bytes: { type: integer, format: int64, description: Parts of unfinished multipart uploads. Counts toward the quota. }
+        object_count: { type: integer, format: int64 }
+        public_base_url:
+          type: [string, "null"]
+          description: Append the percent-encoded key. Null for private buckets, and while the instance does not allow public links.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    BucketList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Bucket" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    Object:
+      type: object
+      additionalProperties: false
+      required:
+        [id, key, size, content_type, etag, checksum_sha256, checksum_type, cache_control, metadata, public_url,
+         moderation_state, moderation_notice, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        size: { type: integer, format: int64 }
+        content_type: { type: string }
+        etag: { type: string, description: Opaque and quoted. Changes whenever the content changes. }
+        checksum_sha256: { type: string, description: Lowercase hex. }
+        checksum_type:
+          type: string
+          enum: [full, composite]
+          description: "`composite` is the SHA-256 of the concatenated part digests, used for multipart uploads."
+        cache_control: { type: [string, "null"] }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+        public_url:
+          type: [string, "null"]
+          description: |
+            Null in a private bucket, for flagged and quarantined objects, and while the instance does not allow public links.
+        moderation_state: { $ref: "#/components/schemas/ModerationState" }
+        moderation_notice:
+          type: [string, "null"]
+          description: What the operator of the instance tells the owner about a quarantine.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    RestrictedObjectList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [bucket_id, bucket_name, object]
+            properties:
+              bucket_id: { type: string, format: uuid }
+              bucket_name: { type: string }
+              object: { $ref: "#/components/schemas/Object" }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    ObjectList:
+      type: object
+      additionalProperties: false
+      required: [data, prefixes, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Object" } }
+        prefixes: { type: array, items: { type: string } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    UpdateObjectRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        content_type: { type: string, minLength: 3, maxLength: 255 }
+        cache_control: { type: [string, "null"], maxLength: 255 }
+        metadata:
+          $ref: "#/components/schemas/Metadata"
+          description: Replaces all custom metadata.
+    PresignRequest:
+      type: object
+      additionalProperties: false
+      required: [method, key, expires_in_seconds]
+      properties:
+        method: { type: string, enum: [GET, PUT] }
+        key: { $ref: "#/components/schemas/ObjectKey" }
+        expires_in_seconds: { type: integer, minimum: 1, maximum: 604800 }
+        content_type:
+          type: string
+          maxLength: 255
+          description: PUT only. The upload must send exactly this `Content-Type`.
+        max_size_bytes:
+          type: integer
+          format: int64
+          minimum: 1
+          description: PUT only. Upper bound for the upload.
+    PresignedUrl:
+      type: object
+      additionalProperties: false
+      required: [url, method, headers, expires_at]
+      properties:
+        url: { type: string, format: uri }
+        method: { type: string, enum: [GET, PUT] }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: Headers the request must send.
+        expires_at: { type: string, format: date-time }
+    PreviewRequest:
+      type: object
+      additionalProperties: false
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/ObjectKey" }
+    PreviewList:
+      type: object
+      additionalProperties: false
+      required: [expires_at, session, data]
+      properties:
+        expires_at: { type: string, format: date-time }
+        session:
+          type: object
+          additionalProperties: false
+          required: [url, token]
+          description: Send `token` to `url` before you use the URLs in `data`.
+          properties:
+            url: { type: string, format: uri }
+            token: { type: string }
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, url]
+            properties:
+              key: { type: string }
+              url:
+                type: [string, "null"]
+                format: uri
+                description: Null when the object does not exist, is flagged or quarantined, or browsers do not show its type.
+    CreateMultipartUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        key: { $ref: "#/components/schemas/ObjectKey" }
+        content_type: { type: string, minLength: 3, maxLength: 255 }
+        cache_control: { type: [string, "null"], maxLength: 255 }
+        metadata: { $ref: "#/components/schemas/Metadata" }
+    MultipartUpload:
+      type: object
+      additionalProperties: false
+      required: [id, key, content_type, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        content_type: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: The upload is aborted after this time. }
+    MultipartUploadList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/MultipartUpload" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    UploadedPart:
+      type: object
+      additionalProperties: false
+      required: [number, size, checksum_sha256, uploaded_at]
+      properties:
+        number: { type: integer }
+        size: { type: integer, format: int64 }
+        checksum_sha256: { $ref: "#/components/schemas/Sha256" }
+        uploaded_at: { type: string, format: date-time }
+    MultipartUploadDetail:
+      type: object
+      additionalProperties: false
+      required: [upload, parts]
+      properties:
+        upload: { $ref: "#/components/schemas/MultipartUpload" }
+        parts: { type: array, items: { $ref: "#/components/schemas/UploadedPart" } }
+    CompleteMultipartUploadRequest:
+      type: object
+      additionalProperties: false
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          minItems: 1
+          maxItems: 10000
+          description: Ascending part numbers with the checksum returned for each.
+          items:
+            type: object
+            additionalProperties: false
+            required: [number, checksum_sha256]
+            properties:
+              number: { type: integer, minimum: 1, maximum: 10000 }
+              checksum_sha256: { $ref: "#/components/schemas/Sha256" }
+    AuditActor:
+      type: object
+      additionalProperties: false
+      required: [type, id, name]
+      properties:
+        type: { type: string, enum: [user, api_key, signed_url, system] }
+        id: { type: [string, "null"], format: uuid }
+        name: { type: string }
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, action, actor, resource, project_id, metadata, ip, user_agent, request_id, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string }
+        actor: { $ref: "#/components/schemas/AuditActor" }
+        resource:
+          type: object
+          additionalProperties: false
+          required: [type, id, name]
+          properties:
+            type: { type: string }
+            id: { type: [string, "null"], format: uuid }
+            name: { type: string }
+        project_id: { type: [string, "null"], format: uuid }
+        metadata: { type: object, additionalProperties: true }
+        ip: { type: [string, "null"] }
+        user_agent: { type: string }
+        request_id: { type: string }
+        created_at: { type: string, format: date-time }
+    AuditEventList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    ModerationState:
+      type: string
+      enum: [unscanned, pending, clean, flagged, quarantined, error]
+      description: |
+        `unscanned` files are outside the scan policy. `error` means the scan failed and Parcel will retry it. `flagged`
+        files wait for the operator and have no public or signed URL. `quarantined` files are blocked everywhere.
+    ContentTypePattern:
+      type: string
+      maxLength: 255
+      pattern: "^[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*)$"
+      description: A lowercase media type such as `image/png` or `image/*`.
+    AbuseReportRequest:
+      type: object
+      additionalProperties: false
+      required: [url, category, description, good_faith]
+      properties:
+        url: { type: string, maxLength: 8192, description: The full link of the file on this instance. }
+        category:
+          type: string
+          enum: [child_safety, malware, phishing, copyright, personal_data, illegal, other]
+        description:
+          type: string
+          minLength: 10
+          maxLength: 5000
+          description: Why this file breaks the law or the rules. Do not attach or link copies of illegal material.
+        good_faith:
+          type: boolean
+          const: true
+          description: The reporter believes in good faith that the report is accurate and complete.
+        contact:
+          type: object
+          additionalProperties: false
+          properties:
+            name: { type: string, minLength: 1, maxLength: 100 }
+            email: { type: string, maxLength: 254 }
+        copyright:
+          type: object
+          additionalProperties: false
+          required: [work, signature, authorized]
+          description: Required for `copyright` reports, together with a contact name and email.
+          properties:
+            work: { type: string, minLength: 1, maxLength: 2000, description: The work that was copied. }
+            signature: { type: string, minLength: 1, maxLength: 100, description: Full name of the person who signs. }
+            authorized:
+              type: boolean
+              const: true
+              description: The signer states, under penalty of perjury, that they may act for the owner of the right.
+    AbuseReportReceipt:
+      type: object
+      additionalProperties: false
+      required: [reference, received_at]
+      properties:
+        reference: { type: string, format: uuid }
+        received_at: { type: string, format: date-time }
+    CaseStatus:
+      type: string
+      enum: [open, quarantined, dismissed, removed]
+      description: "`open` cases wait for a decision, even when a scanner has already quarantined the file."
+    CaseCategory:
+      type: string
+      enum: [child_safety, known_hash, malware, unscannable, phishing, copyright, personal_data, illegal, other]
+    CaseSeverity:
+      type: string
+      enum: [critical, high, routine]
+      description: |
+        The order of work, which follows from the category. `child_safety` and `known_hash` are `critical`; `malware`,
+        `phishing` and `illegal` are `high`; the others are `routine`.
+    CaseReach:
+      type: object
+      additionalProperties: false
+      required: [members, public_link, signed_links]
+      description: Who can get the file right now, by the rules that serve it.
+      properties:
+        members: { $ref: "#/components/schemas/CaseAccess" }
+        public_link: { $ref: "#/components/schemas/CaseAccess" }
+        signed_links: { $ref: "#/components/schemas/CaseAccess" }
+    CaseAccess:
+      type: string
+      enum: [open, unchecked, awaiting_scan, blocked, none]
+      description: |
+        `open` serves the file. `unchecked` serves it although no scan has finished. `awaiting_scan` answers `503` until
+        a scan finishes. `blocked` refuses it. `none` means that a private bucket has no public link.
+    CaseFile:
+      type: object
+      additionalProperties: false
+      required: [id, size, content_type, checksum_sha256, checksum_type, bucket_name, project_id, visibility, state]
+      properties:
+        id: { type: string, format: uuid }
+        size: { type: integer, format: int64 }
+        content_type: { type: string }
+        checksum_sha256: { $ref: "#/components/schemas/Sha256" }
+        checksum_type: { type: string, enum: [full, composite] }
+        bucket_name: { type: string }
+        project_id: { type: string, format: uuid }
+        visibility:
+          description: Visibility of the bucket now. Null when the bucket is gone.
+          oneOf:
+            - $ref: "#/components/schemas/Visibility"
+            - type: "null"
+        state:
+          description: State of the file now. Null when it is no longer in the bucket.
+          oneOf:
+            - $ref: "#/components/schemas/ModerationState"
+            - type: "null"
+    CaseOrganization:
+      type: object
+      additionalProperties: false
+      required: [id, name, slug, suspended]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: [string, "null"], description: Null when the organization was deleted. }
+        suspended: { type: boolean }
+    ModerationCase:
+      type: object
+      additionalProperties: false
+      required:
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+         retain_until, opened_at, updated_at, resolved_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/CaseStatus" }
+        category: { $ref: "#/components/schemas/CaseCategory" }
+        severity: { $ref: "#/components/schemas/CaseSeverity" }
+        source: { type: string, enum: [scanner, report], description: What opened the case. }
+        bucket_id: { type: string, format: uuid }
+        key: { type: string }
+        file:
+          description: The file when the case was opened. Null when a report names a file that did not exist.
+          oneOf:
+            - $ref: "#/components/schemas/CaseFile"
+            - type: "null"
+        organization:
+          oneOf:
+            - $ref: "#/components/schemas/CaseOrganization"
+            - type: "null"
+        content:
+          type: string
+          enum: [in_bucket, retained, deleted, not_found]
+          description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        reach:
+          description: Null when the file is not in the bucket.
+          oneOf:
+            - $ref: "#/components/schemas/CaseReach"
+            - type: "null"
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [scanner, label, found_at]
+            properties:
+              scanner: { type: string }
+              label: { type: string }
+              found_at: { type: string, format: date-time }
+        report_count: { type: integer }
+        legal_hold: { type: boolean }
+        retain_until: { type: [string, "null"], format: date-time }
+        opened_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+    ModerationCaseList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ModerationCase" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    ModerationCaseDetail:
+      type: object
+      additionalProperties: false
+      required:
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+         retain_until, opened_at, updated_at, resolved_at,
+         storage_key, uploaded_by, reports, events]
+      properties:
+        id: { type: string, format: uuid }
+        status: { $ref: "#/components/schemas/CaseStatus" }
+        category: { $ref: "#/components/schemas/CaseCategory" }
+        severity: { $ref: "#/components/schemas/CaseSeverity" }
+        source: { type: string, enum: [scanner, report], description: What opened the case. }
+        bucket_id: { type: string, format: uuid }
+        key: { type: string }
+        file:
+          description: The file when the case was opened. Null when a report names a file that did not exist.
+          oneOf:
+            - $ref: "#/components/schemas/CaseFile"
+            - type: "null"
+        organization:
+          oneOf:
+            - $ref: "#/components/schemas/CaseOrganization"
+            - type: "null"
+        content:
+          type: string
+          enum: [in_bucket, retained, deleted, not_found]
+          description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        reach:
+          description: Null when the file is not in the bucket.
+          oneOf:
+            - $ref: "#/components/schemas/CaseReach"
+            - type: "null"
+        findings:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [scanner, label, found_at]
+            properties:
+              scanner: { type: string }
+              label: { type: string }
+              found_at: { type: string, format: date-time }
+        report_count: { type: integer }
+        legal_hold: { type: boolean }
+        retain_until: { type: [string, "null"], format: date-time }
+        opened_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        storage_key: { type: [string, "null"] }
+        uploaded_by:
+          description: The audit event of the upload, with the IP address and browser of the uploader when they are known.
+          oneOf:
+            - $ref: "#/components/schemas/AuditEvent"
+            - type: "null"
+        reports:
+          type: array
+          description: The newest 100 reports.
+          items: { $ref: "#/components/schemas/AbuseReport" }
+        events:
+          type: array
+          description: The newest 200 audit events of this case.
+          items: { $ref: "#/components/schemas/AuditEvent" }
+    AbuseReport:
+      type: object
+      additionalProperties: false
+      required:
+        [id, category, description, reporter_name, reporter_email, copyright_work, copyright_signature, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        category: { $ref: "#/components/schemas/CaseCategory" }
+        description: { type: string }
+        reporter_name: { type: [string, "null"] }
+        reporter_email: { type: [string, "null"] }
+        copyright_work: { type: [string, "null"] }
+        copyright_signature: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+    ModerationActionRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_updated_at, action, note]
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+          description: "`updated_at` of the case the administrator saw."
+        action: { type: string, enum: [dismiss, quarantine, remove, suspend_owner, place_hold, release_hold] }
+        note:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: Why. Only instance administrators see it.
+        owner_notice:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 2000
+          description: |
+            A statement for the owner, for `quarantine`, `remove` and `suspend_owner`. Leave it out when telling the owner
+            could harm an investigation.
+        disable_accounts: { type: boolean, default: false, description: Only for `suspend_owner`. }
+    ModerationSummary:
+      type: object
+      additionalProperties: false
+      required:
+        [open_cases, held_cases, quarantined_objects, waiting_for_scan, failing_scans, suspended_organizations,
+         public_buckets, public_bucket_organizations]
+      properties:
+        open_cases: { type: integer }
+        held_cases: { type: integer }
+        quarantined_objects: { type: integer }
+        waiting_for_scan: { type: integer }
+        failing_scans: { type: integer }
+        suspended_organizations: { type: integer }
+        public_buckets:
+          type: integer
+          description: |
+            Buckets set to public, whether or not public sharing is open. Without those of suspended organizations,
+            which are closed anyway.
+        public_bucket_organizations: { type: integer, description: Organizations that own these buckets. }
+    ModerationPolicy:
+      type: object
+      additionalProperties: false
+      required:
+        [public_exposure, public_exposure_limit, hash_scan_attestation, attestation_permitted, attestation_reason,
+         exposure, scan_public, scan_private, public_without_scan, malware_action, oversize_action,
+         allowed_content_types, blocked_content_types, max_object_bytes, retention_days, updated_at]
+      properties:
+        public_exposure: { $ref: "#/components/schemas/PublicExposure" }
+        public_exposure_limit:
+          description: |
+            Value of `PARCEL_PUBLIC_EXPOSURE`, null when it is not set. `public_exposure` is never looser than this.
+          oneOf:
+            - $ref: "#/components/schemas/PublicExposure"
+            - type: "null"
+        hash_scan_attestation:
+          description: Null when nobody attested that an outside service checks public files.
+          oneOf:
+            - $ref: "#/components/schemas/HashScanAttestation"
+            - type: "null"
+        attestation_permitted:
+          type: boolean
+          description: |
+            Whether `PARCEL_CLOUDFLARE_ATTESTATION` lets an administrator attest. While it is false, an attestation
+            from before stays readable, opens nothing and can be withdrawn.
+        attestation_reason:
+          type: object
+          additionalProperties: false
+          required: [code, detail]
+          description: Why an attestation is permitted or not.
+          properties:
+            code: { type: string, enum: [permitted_by_configuration, forbidden_by_configuration] }
+            detail: { type: string }
+        exposure: { $ref: "#/components/schemas/ExposureState" }
+        scan_public: { type: boolean, description: "Scan files in public buckets and files shared by signed URL." }
+        scan_private: { type: boolean, description: Scan every file. }
+        public_without_scan:
+          type: string
+          enum: [block, allow]
+          description: |
+            What a public or signed URL does while a file has no scan result, for example in a scanner outage. `allow`
+            counts only while `public_exposure` is `allowed`. Otherwise such a file stays closed, also on an attestation.
+        malware_action:
+          type: string
+          enum: [quarantine, flag]
+          description: "`flag` hides the file from public and signed URLs until review; members can still download it."
+        oversize_action:
+          type: string
+          enum: [flag, allow]
+          description: What happens to a file that is too large or too deeply nested for the scanner.
+        allowed_content_types:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/ContentTypePattern" }
+          description: When not empty, uploads must declare one of these types.
+        blocked_content_types:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/ContentTypePattern" }
+          description: Refused when the declared type matches, or when the first 512 bytes look like this type.
+        max_object_bytes: { type: [integer, "null"], format: int64, minimum: 1 }
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: How long Parcel keeps removed files of a case, and the contact details of reporters after a decision.
+        updated_at: { type: string, format: date-time }
+    ModerationPolicyDryRun:
+      type: object
+      additionalProperties: false
+      required: [policy, public_buckets, signed_links, previews, attestation]
+      properties:
+        policy:
+          description: |
+            The policy as the change would leave it. `updated_at` is still the time of the saved policy: send it as
+            `expected_updated_at` when you save.
+          allOf:
+            - $ref: "#/components/schemas/ModerationPolicy"
+        public_buckets:
+          type: object
+          additionalProperties: false
+          required: [before, after, buckets, organizations, files_opening, files_closing]
+          description: |
+            Files in public buckets. Those of suspended organizations are not counted, because they are closed anyway.
+          properties:
+            before: { $ref: "#/components/schemas/SharingState" }
+            after: { $ref: "#/components/schemas/SharingState" }
+            buckets: { type: integer, description: Buckets set to public. }
+            organizations: { type: integer, description: Organizations that own these buckets. }
+            files_opening: { type: integer, description: Files that are not served now and would be. }
+            files_closing:
+              type: integer
+              description: |
+                Files that are served now and would not be. When `after` is `after_check`, they open again after they
+                passed a check.
+        signed_links:
+          type: object
+          additionalProperties: false
+          required: [before, after]
+          description: Signed `GET` URLs. Parcel keeps no list of them, so there is no number.
+          properties:
+            before: { $ref: "#/components/schemas/SharingState" }
+            after: { $ref: "#/components/schemas/SharingState" }
+        previews:
+          type: object
+          additionalProperties: false
+          required: [before, after]
+          description: Previews for signed-in members. No policy closes them.
+          properties:
+            before: { $ref: "#/components/schemas/SharingState" }
+            after: { $ref: "#/components/schemas/SharingState" }
+        attestation:
+          type: object
+          additionalProperties: false
+          required: [before, after]
+          properties:
+            before: { $ref: "#/components/schemas/AttestationEffect" }
+            after: { $ref: "#/components/schemas/AttestationEffect" }
+    SharingState:
+      type: string
+      enum: [open, after_check, closed]
+      description: |
+        `open` serves files without waiting for a check. `after_check` serves a file only after it passed one. `closed`
+        serves nothing. Flagged and quarantined files are never shared.
+    AttestationEffect:
+      type: string
+      enum: [none, no_effect, in_effect]
+      description: |
+        `none`: nobody attested. `in_effect`: public buckets are open because of the attestation. `no_effect`: there is one,
+        but it does not decide anything.
+    PublicExposure:
+      type: string
+      enum: [allowed, requires_hash_scanner, disabled]
+      description: |
+        `allowed` shares files as the other settings say. `requires_hash_scanner` shares a file only after a scanner
+        compared it with known hashes, or on an attestation. `disabled` shares nothing. `public_without_scan` counts only
+        with `allowed`.
+    ExposureState:
+      type: object
+      additionalProperties: false
+      required: [public_links, signed_links, reasons]
+      description: What this instance serves without a sign-in right now, and why.
+      properties:
+        public_links: { type: boolean, description: Files in public buckets. }
+        signed_links: { type: boolean, description: Signed `GET` URLs. }
+        reasons:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [code, detail]
+            properties:
+              code:
+                type: string
+                enum: [allowed_by_policy, disabled_by_policy, hash_scanner_ready, hash_scanner_missing,
+                  hash_scanner_unavailable, public_scans_off, attested]
+              detail: { type: string }
+    HashScanAttestation:
+      type: object
+      additionalProperties: false
+      required: [service, statement, attested_by, attested_at]
+      description: |
+        An administrator's word that an outside service checks public files. Parcel cannot verify it. It opens public
+        buckets only, because the service never sees signed links.
+        It is not a hash check: the service looks at images only, and only after they are public.
+      properties:
+        service: { $ref: "#/components/schemas/HashScanService" }
+        statement: { type: string }
+        attested_by: { $ref: "#/components/schemas/AuditActor" }
+        attested_at: { type: string, format: date-time }
+    HashScanService:
+      type: string
+      enum: [cloudflare_csam]
+    UpdateModerationPolicyRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_updated_at]
+      minProperties: 2
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+          description: "`updated_at` of the policy the administrator saw."
+        public_exposure: { $ref: "#/components/schemas/PublicExposure" }
+        hash_scan_attestation:
+          description: |
+            Null withdraws the attestation. It has an effect only while `public_exposure` is `requires_hash_scanner` and
+            `attestation_permitted` is true.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [service, statement]
+              properties:
+                service: { $ref: "#/components/schemas/HashScanService" }
+                statement:
+                  type: string
+                  minLength: 10
+                  maxLength: 2000
+                  description: What you checked, for example the zone and the address that receives the notifications.
+            - type: "null"
+        scan_public: { type: boolean, description: "Scan files in public buckets and files shared by signed URL." }
+        scan_private: { type: boolean, description: Scan every file. }
+        public_without_scan:
+          type: string
+          enum: [block, allow]
+          description: |
+            What a public or signed URL does while a file has no scan result, for example in a scanner outage. `allow`
+            counts only while `public_exposure` is `allowed`. Otherwise such a file stays closed, also on an attestation.
+        malware_action:
+          type: string
+          enum: [quarantine, flag]
+          description: "`flag` hides the file from public and signed URLs until review; members can still download it."
+        oversize_action:
+          type: string
+          enum: [flag, allow]
+          description: What happens to a file that is too large or too deeply nested for the scanner.
+        allowed_content_types:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/ContentTypePattern" }
+          description: When not empty, uploads must declare one of these types.
+        blocked_content_types:
+          type: array
+          maxItems: 200
+          items: { $ref: "#/components/schemas/ContentTypePattern" }
+          description: Refused when the declared type matches, or when the first 512 bytes look like this type.
+        max_object_bytes: { type: [integer, "null"], format: int64, minimum: 1 }
+        retention_days:
+          type: integer
+          minimum: 1
+          maximum: 3650
+          description: How long Parcel keeps removed files of a case, and the contact details of reporters after a decision.
+    ScannerList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, status, detail, url]
+            properties:
+              name: { type: string, enum: [clamav, hash_list, photodna, cloudflare_csam] }
+              status:
+                type: string
+                enum: [ready, unavailable, not_configured, enrollment_required]
+                description: |
+                  `enrollment_required` means the provider must approve the operator first and Parcel has no client for it.
+              detail: { type: string }
+              url: { type: [string, "null"] }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    Suspension:
+      type: object
+      additionalProperties: false
+      required: [organization_id, organization_name, organization_slug, case_id, reason, notice, disabled_accounts, created_at]
+      properties:
+        organization_id: { type: string, format: uuid }
+        organization_name: { type: string }
+        organization_slug: { type: string }
+        case_id: { type: string, format: uuid }
+        reason: { type: string, description: The note of the action. Members do not see it. }
+        notice: { type: [string, "null"], description: What members see. }
+        disabled_accounts: { type: array, items: { type: string, format: uuid } }
+        created_at: { type: string, format: date-time }
+    SuspensionList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Suspension" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
