@@ -395,7 +395,7 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	if r := owner.want(200, "POST", target+"/test", source); r.str("checks.0.reason") != "endpoint_unavailable" || r.str("checks.1.result") != "not_run" {
 		t.Errorf("connection test = %s", r.body)
 	}
-	owner.refused(429, "rate_limited", "POST", target+"/test", source)
+	owner.limited("POST", target+"/test", source)
 
 	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting("https://storage.internal"))
 	answers := map[string]bool{}
@@ -415,12 +415,10 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	}
 	in.boot(trusting(internal.URL))
 	source["endpoint"] = internal.URL
-	for range 10 {
-		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "endpoint_unavailable" {
-			t.Errorf("an endpoint without a valid certificate = %s", r.body)
-		}
+	if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "endpoint_unavailable" {
+		t.Errorf("an endpoint without a valid certificate = %s", r.body)
 	}
-	owner.refused(429, "rate_limited", "POST", target, source)
+	owner.limited("POST", target, source)
 	if reached.Load() == 0 {
 		t.Error("the operator allowed this address, but Parcel did not connect")
 	}
