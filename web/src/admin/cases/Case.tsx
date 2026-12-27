@@ -31,6 +31,7 @@ type Detail = Schema["ModerationCaseDetail"];
 const names: Record<string, string> = {
   "moderation.case_open": "Opened case",
   "moderation.report": "Received report",
+  "moderation.file_changed": "Object changed at its source",
   "moderation.dismiss": "Dismissed case",
   "moderation.quarantine": "Quarantined object",
   "moderation.remove": "Removed object",

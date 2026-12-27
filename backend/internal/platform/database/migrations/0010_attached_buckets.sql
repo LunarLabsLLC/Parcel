@@ -46,6 +46,7 @@ ALTER TABLE objects
     ADD CONSTRAINT objects_checksum_known CHECK ((checksum_type = 'unknown') = (checksum_sha256 IS NULL));
 
 ALTER TABLE moderation_cases
+    ADD COLUMN content_changed boolean NOT NULL DEFAULT false,
     DROP CONSTRAINT moderation_cases_subject_complete,
     ADD CONSTRAINT moderation_cases_subject_complete CHECK (num_nulls(
         organization_id, organization_name, project_id, bucket_name, object_id, size, content_type, checksum_type, storage_key

@@ -22,6 +22,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3/s3test"
 )
 
@@ -683,6 +684,87 @@ func TestAttachedFilesAreModerated(t *testing.T) {
 	admin.refused(409, "object_gone", "POST", moderated+"/cases/"+second+"/actions", admin.decision(second, object{"action": "quarantine"}))
 	if _, stays := away.contents()[*away.key("worse.txt")]; !stays {
 		t.Error("moderation deleted a file in the attached storage")
+	}
+}
+
+func TestADismissalDoesNotReleaseContentNobodyScanned(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		policy object
+		want   string
+	}{
+		"scans private files": {object{"malware_action": "flag", "scan_private": true}, "pending"},
+		"scans public files":  {object{"malware_action": "flag"}, "pending"},
+		"no longer scans":     {object{"scan_public": false}, "unscanned"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clamd := clamavtest.Start(t)
+			files, source := newShelf(t, clamavtest.Marker, "a.txt", "same.txt")
+			in := start(t, "PARCEL_CLAMAV_ADDR="+clamd.Addr, trusting(source["endpoint"]))
+			admin := in.firstAccount()
+			admin.setPolicy(object{"malware_action": "flag"})
+			in.rule(buckets.LinkRules{AttachedFiles: true})
+			owner := in.tenant("olive").attachTo(source)
+			owner.publish()
+			owner.synced("ready", 2)
+			in.scan()
+			caseOf := func(key string) string {
+				t.Helper()
+				list := admin.want(200, "GET", moderated+"/cases?status=open", nil)
+				return list.str(fmt.Sprintf("data.%d.id", slices.Index(list.items("data", "key"), key)))
+			}
+			first, same := caseOf("a.txt"), caseOf("same.txt")
+			outdated := admin.decision(first, object{"action": "dismiss"})
+
+			files.store("a.txt", version{content: clamavtest.Marker + " again", etag: `"second"`, at: modified.Add(time.Hour)})
+			owner.synced("ready", 2)
+			admin.refused(409, "case_changed", "POST", moderated+"/cases/"+first+"/actions", outdated)
+			told := admin.want(200, "GET", moderated+"/cases/"+first, nil)
+			if told.str("events.0.action") != "moderation.file_changed" || told.str("events.0.actor.type") != "system" || told.value("events.0.ip") != nil ||
+				told.value("events.0.metadata.size") != told.value("file.size") {
+				t.Errorf("the case does not say that its file changed: %s", told.body)
+			}
+			admin.setPolicy(tc.policy)
+			if r := admin.act(first, object{"action": "dismiss"}); r.str("file.state") != tc.want {
+				t.Errorf("a new version is %s after the dismissal, want %s", r.str("file.state"), tc.want)
+			}
+			if r := admin.act(same, object{"action": "dismiss"}); r.str("file.state") != "clean" {
+				t.Errorf("the version that was scanned is %s after the dismissal, want clean", r.str("file.state"))
+			}
+			if tc.want == "unscanned" {
+				return
+			}
+			in.scan()
+			in.visitor().refused(404, "not_found", "GET", owner.publicURL("a.txt"), nil)
+			if state := owner.state("a.txt"); state != "flagged" {
+				t.Fatalf("the new version is %s after its scan, want flagged", state)
+			}
+			if r := admin.act(caseOf("a.txt"), object{"action": "dismiss"}); r.str("file.state") != "clean" {
+				t.Errorf("the scanned new version is %s after the dismissal, want clean", r.str("file.state"))
+			}
+		})
+	}
+}
+
+func TestAFindingOnTheNewVersionCanBeDismissed(t *testing.T) {
+	t.Parallel()
+	clamd := clamavtest.Start(t)
+	files, source := newShelf(t, harmless, "a.txt")
+	in := start(t, "PARCEL_CLAMAV_ADDR="+clamd.Addr, trusting(source["endpoint"]))
+	admin := in.firstAccount()
+	admin.setPolicy(object{"malware_action": "flag"})
+	in.rule(buckets.LinkRules{AttachedFiles: true})
+	owner := in.tenant("olive").attachTo(source)
+	owner.publish()
+	owner.synced("ready", 1)
+	in.scan()
+	in.report(owner.publicURL("a.txt"), "other")
+	files.store("a.txt", version{content: clamavtest.Marker, etag: `"second"`, at: modified.Add(time.Hour)})
+	owner.synced("ready", 1)
+	in.scan()
+	if r := admin.act(admin.onlyCase(""), object{"action": "dismiss"}); r.str("file.state") != "clean" {
+		t.Errorf("the file is %s, want clean: its content did not change after the finding", r.str("file.state"))
 	}
 }
 

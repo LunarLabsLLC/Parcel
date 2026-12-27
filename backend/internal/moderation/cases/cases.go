@@ -391,7 +391,8 @@ func Open(ctx context.Context, tx pgx.Tx, o Opening) (string, error) {
 		ON CONFLICT (bucket_id, object_key, coalesce(storage_key, '')) WHERE status IN ('open', 'quarantined') DO UPDATE SET
 			category = CASE WHEN EXCLUDED.category = ANY ($7::text[]) OR (EXCLUDED.category = ANY ($8::text[]) AND NOT c.category = ANY ($7 || $8))
 				THEN EXCLUDED.category ELSE c.category END,
-			findings = c.findings || EXCLUDED.findings, report_count = c.report_count + EXCLUDED.report_count
+			findings = c.findings || EXCLUDED.findings, report_count = c.report_count + EXCLUDED.report_count,
+			content_changed = c.content_changed AND EXCLUDED.findings = '[]'
 		RETURNING c.id::text, c.xmax = 0`, o.Category, o.Source, o.BucketID, o.Key, findings, reports, critical, high).Scan(&id, &created)
 	if err != nil {
 		return "", fmt.Errorf("open moderation case: %w", err)
@@ -439,11 +440,28 @@ func Follow(ctx context.Context, tx pgx.Tx, replaced []Replacement) error {
 	for i, r := range replaced {
 		before[i], after[i], sizes[i] = r.Before, r.After, r.Size
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE moderation_cases c SET storage_key = r.after, size = r.size
+	rows, err := tx.Query(ctx, `
+		UPDATE moderation_cases c SET storage_key = r.after, size = r.size, content_changed = true
 		FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (before, after, size)
-		WHERE c.storage_key = r.before AND c.detached_at IS NULL AND c.status IN ('open', 'quarantined')`, before, after, sizes); err != nil {
+		WHERE c.storage_key = r.before AND c.detached_at IS NULL AND c.status IN ('open', 'quarantined')
+		RETURNING c.id::text, c.object_key, c.size`, before, after, sizes)
+	if err != nil {
 		return fmt.Errorf("move cases to the new version: %w", err)
+	}
+	moved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID, Key string
+		Size    int64
+	}])
+	if err != nil {
+		return fmt.Errorf("move cases to the new version: %w", err)
+	}
+	for _, c := range moved {
+		if err := audit.Record(reqctx.With(ctx, reqctx.Info{}), tx, audit.Entry{
+			Action: "moderation.file_changed", Actor: &audit.Actor{Type: "system", Name: "Parcel"},
+			Resource: audit.Resource{Type: "moderation_case", ID: &c.ID, Name: c.Key}, Metadata: map[string]any{"size": c.Size},
+		}); err != nil {
+			return err
+		}
 	}
 	return Lose(ctx, tx, before)
 }

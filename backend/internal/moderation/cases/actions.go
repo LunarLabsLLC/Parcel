@@ -87,7 +87,7 @@ func (s *Service) Act(ctx context.Context, caseID string, a Action) (Detail, err
 			return caseChanged()
 		}
 		if err := map[string]func(context.Context, pgx.Tx, Case, Action) error{
-			Dismiss: dismiss, Quarantine: quarantine, Remove: remove, SuspendOwner: suspendOwner, PlaceHold: placeHold, ReleaseHold: releaseHold,
+			Dismiss: s.dismiss, Quarantine: quarantine, Remove: remove, SuspendOwner: suspendOwner, PlaceHold: placeHold, ReleaseHold: releaseHold,
 		}[a.Kind](ctx, tx, c, a); err != nil {
 			return err
 		}
@@ -136,7 +136,7 @@ func tellAboutFile(ctx context.Context, tx pgx.Tx, action string, c Case, notice
 		map[string]any{"bucket": c.File.BucketName, "bucket_id": c.BucketID, "notice": notice})
 }
 
-func dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
+func (s *Service) dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 	if !c.active() {
 		return alreadySettled()
 	}
@@ -152,9 +152,17 @@ func dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 	if _, err := tx.Exec(ctx, `UPDATE moderation_cases SET retain_until = now() WHERE id = $1 AND detached_at IS NOT NULL`, c.ID); err != nil {
 		return fmt.Errorf("end retention: %w", err)
 	}
+	p, err := s.policy.Lock(ctx, tx)
+	if err != nil {
+		return err
+	}
 	released, err := tx.Exec(ctx, `
-		UPDATE objects SET moderation_state = 'clean', moderation_notice = NULL
-		WHERE storage_key = $1 AND moderation_state IN ('flagged', 'quarantined')`, c.File.storageKey)
+		UPDATE objects o SET moderation_notice = NULL,
+			moderation_state = CASE WHEN NOT c.content_changed THEN 'clean'
+				WHEN $3 OR ($4 AND b.visibility = 'public') THEN 'pending' ELSE 'unscanned' END
+		FROM moderation_cases c, buckets b
+		WHERE o.storage_key = $1 AND c.id = $2 AND b.id = o.bucket_id AND o.moderation_state IN ('flagged', 'quarantined')`,
+		c.File.storageKey, c.ID, p.ScanPrivate, p.ScanPublic)
 	if err != nil {
 		return fmt.Errorf("release object: %w", err)
 	}
