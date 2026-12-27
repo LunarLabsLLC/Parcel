@@ -89,10 +89,14 @@ export function Copy({
   value,
   label = "Copy",
   text = false,
+  primary,
+  autoFocus,
 }: {
   value: string | null;
   label?: string;
   text?: boolean;
+  primary?: boolean;
+  autoFocus?: boolean;
 }) {
   const [state, set] = useState("");
   useEffect(() => {
@@ -103,9 +107,10 @@ export function Copy({
   return (
     <>
       <Button
-        size="sm"
-        variant="quiet"
+        size={primary ? "md" : "sm"}
+        variant={primary ? "primary" : "quiet"}
         tip={label}
+        autoFocus={autoFocus}
         isDisabled={value === null}
         icon={state === "Copied" ? "copy-success" : "copy"}
         onPress={async () => {

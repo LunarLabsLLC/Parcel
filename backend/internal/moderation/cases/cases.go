@@ -77,14 +77,17 @@ type File struct {
 	ID             string        `json:"id"`
 	Size           int64         `json:"size"`
 	ContentType    string        `json:"content_type"`
-	ChecksumSHA256 string        `json:"checksum_sha256"`
+	ChecksumSHA256 *string       `json:"checksum_sha256"`
 	ChecksumType   string        `json:"checksum_type"`
 	BucketName     string        `json:"bucket_name"`
 	ProjectID      string        `json:"project_id"`
 	Visibility     *string       `json:"visibility"`
 	State          *policy.State `json:"state"`
+	Attached       bool          `json:"attached"`
 	storageKey     string
 	hashChecked    bool
+	trusted        *bool
+	membersOnly    bool
 }
 
 type Owner struct {
@@ -101,24 +104,25 @@ type Reach struct {
 }
 
 type Case struct {
-	ID           string     `json:"id"`
-	Status       string     `json:"status"`
-	Category     string     `json:"category"`
-	Severity     string     `json:"severity"`
-	Source       string     `json:"source"`
-	BucketID     string     `json:"bucket_id"`
-	Key          string     `json:"key"`
-	File         *File      `json:"file"`
-	Organization *Owner     `json:"organization"`
-	Content      string     `json:"content"`
-	Reach        *Reach     `json:"reach"`
-	Findings     []Finding  `json:"findings"`
-	ReportCount  int        `json:"report_count"`
-	LegalHold    bool       `json:"legal_hold"`
-	RetainUntil  *time.Time `json:"retain_until"`
-	OpenedAt     time.Time  `json:"opened_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	ResolvedAt   *time.Time `json:"resolved_at"`
+	ID             string     `json:"id"`
+	Status         string     `json:"status"`
+	Category       string     `json:"category"`
+	Severity       string     `json:"severity"`
+	Source         string     `json:"source"`
+	BucketID       string     `json:"bucket_id"`
+	Key            string     `json:"key"`
+	File           *File      `json:"file"`
+	Organization   *Owner     `json:"organization"`
+	Content        string     `json:"content"`
+	ContentChanged bool       `json:"content_changed"`
+	Reach          *Reach     `json:"reach"`
+	Findings       []Finding  `json:"findings"`
+	ReportCount    int        `json:"report_count"`
+	LegalHold      bool       `json:"legal_hold"`
+	RetainUntil    *time.Time `json:"retain_until"`
+	OpenedAt       time.Time  `json:"opened_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
 }
 
 type Detail struct {
@@ -140,6 +144,9 @@ func (c Case) reach(p policy.Policy) *Reach {
 	reach := &Reach{Members: policy.Closed, PublicLink: policy.Closed, SignedLinks: policy.Closed}
 	if !c.Organization.Suspended {
 		access := func(audience policy.Audience) policy.Access {
+			if c.File.membersOnly && audience != policy.Members {
+				return policy.Closed
+			}
 			return p.Access(*c.File.State, c.File.hashChecked, audience)
 		}
 		reach = &Reach{Members: access(policy.Members), PublicLink: access(policy.PublicLink), SignedLinks: access(policy.SignedLink)}
@@ -153,22 +160,45 @@ func (c Case) reach(p policy.Policy) *Reach {
 type Service struct {
 	pool   *pgxpool.Pool
 	policy *policy.Store
+	links  buckets.LinkPolicy
 }
 
-func New(pool *pgxpool.Pool, policyStore *policy.Store) *Service {
-	return &Service{pool: pool, policy: policyStore}
+func New(pool *pgxpool.Pool, policyStore *policy.Store, links buckets.LinkPolicy) *Service {
+	return &Service{pool: pool, policy: policyStore, links: links}
+}
+
+func (s *Service) addReach(ctx context.Context, p policy.Policy, found []Case) error {
+	rules := map[string]buckets.LinkRules{}
+	for i := range found {
+		c := &found[i]
+		if c.File != nil && c.File.trusted != nil {
+			current, known := rules[c.BucketID]
+			if !known {
+				var err error
+				if current, err = s.links.LinkRules(ctx, c.Organization.ID, c.File.ProjectID, c.BucketID); err != nil {
+					return err
+				}
+				rules[c.BucketID] = current
+			}
+			c.File.membersOnly = current.CheckAttached(*c.File.trusted) != nil
+		}
+		c.Reach = c.reach(p)
+	}
+	return nil
 }
 
 const selectCases = `
 	SELECT c.id::text, c.status, c.category, c.source, c.bucket_id::text, c.object_key, c.findings, c.report_count, c.legal_hold,
 		c.retain_until, c.opened_at, c.updated_at, c.resolved_at, c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL,
 		coalesce(c.organization_id::text, ''), coalesce(org.name, c.organization_name, ''), org.slug, s.organization_id IS NOT NULL,
-		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), coalesce(encode(c.checksum_sha256, 'hex'), ''),
+		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), encode(c.checksum_sha256, 'hex'),
 		coalesce(c.checksum_type, ''), coalesce(c.bucket_name, ''), coalesce(c.project_id::text, ''), b.visibility, o.moderation_state,
-		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false)
+		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false),
+		c.storage_key LIKE 'attached/%', a.trusted, c.content_changed
 	FROM moderation_cases c
 	LEFT JOIN objects o ON o.storage_key = c.storage_key
 	LEFT JOIN buckets b ON b.id = c.bucket_id
+	LEFT JOIN bucket_attachments a ON a.bucket_id = c.bucket_id
 	LEFT JOIN organizations org ON org.id = c.organization_id
 	LEFT JOIN organization_suspensions s ON s.organization_id = c.organization_id `
 
@@ -177,15 +207,17 @@ func scanCase(row pgx.CollectableRow) (Case, error) {
 	var file File
 	var owner Owner
 	var retained bool
+	var attached *bool
 	err := row.Scan(&c.ID, &c.Status, &c.Category, &c.Source, &c.BucketID, &c.Key, &c.Findings, &c.ReportCount, &c.LegalHold,
 		&c.RetainUntil, &c.OpenedAt, &c.UpdatedAt, &c.ResolvedAt, &retained, &owner.ID, &owner.Name, &owner.Slug, &owner.Suspended,
 		&file.ID, &file.Size, &file.ContentType, &file.ChecksumSHA256, &file.ChecksumType, &file.BucketName, &file.ProjectID,
-		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked)
+		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.trusted, &c.ContentChanged)
 	c.Severity = severities[rank(c.Category)]
 	if file.storageKey == "" {
 		c.Content = contentNotFound
 		return c, err
 	}
+	file.Attached = attached != nil && *attached
 	c.File, c.Organization = &file, &owner
 	switch {
 	case file.State != nil:
@@ -275,8 +307,8 @@ func (s *Service) List(ctx context.Context, f Filter, page paging.Page) (paging.
 	if err != nil {
 		return paging.List[Case]{}, fmt.Errorf("read moderation cases: %w", err)
 	}
-	for i := range found {
-		found[i].Reach = found[i].reach(current)
+	if err := s.addReach(ctx, current, found); err != nil {
+		return paging.List[Case]{}, err
 	}
 	return paging.Cut(found, page.Limit, f.position), nil
 }
@@ -305,8 +337,11 @@ func (s *Service) Get(ctx context.Context, caseID string) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
-	c.Reach = c.reach(current)
-	detail := Detail{Case: c}
+	reached := []Case{c}
+	if err := s.addReach(ctx, current, reached); err != nil {
+		return Detail{}, err
+	}
+	detail := Detail{Case: reached[0]}
 	if detail.Reports, err = s.reports(ctx, c.ID); err != nil {
 		return Detail{}, err
 	}
@@ -333,6 +368,7 @@ func (s *Service) Get(ctx context.Context, caseID string) (Detail, error) {
 type Opening struct {
 	BucketID string
 	Key      string
+	ObjectID string
 	Category string
 	Source   string
 	Finding  *Finding
@@ -351,14 +387,15 @@ func Open(ctx context.Context, tx pgx.Tx, o Opening) (string, error) {
 		SELECT $1::text, $2::text, $3::uuid, $4::text, $5::jsonb, $6::integer, o.organization_id, org.name,
 			b.project_id, b.name, o.id, o.size, o.content_type, o.checksum_sha256, o.checksum_type, o.storage_key
 		FROM (SELECT 1) one
-		LEFT JOIN objects o ON o.bucket_id = $3::uuid AND o.key = $4::text
+		LEFT JOIN objects o ON o.bucket_id = $3::uuid AND o.key = $4::text AND ($9::text = '' OR o.id::text = $9)
 		LEFT JOIN buckets b ON b.id = o.bucket_id
 		LEFT JOIN organizations org ON org.id = o.organization_id
 		ON CONFLICT (bucket_id, object_key, coalesce(storage_key, '')) WHERE status IN ('open', 'quarantined') DO UPDATE SET
 			category = CASE WHEN EXCLUDED.category = ANY ($7::text[]) OR (EXCLUDED.category = ANY ($8::text[]) AND NOT c.category = ANY ($7 || $8))
 				THEN EXCLUDED.category ELSE c.category END,
-			findings = c.findings || EXCLUDED.findings, report_count = c.report_count + EXCLUDED.report_count
-		RETURNING c.id::text, c.xmax = 0`, o.Category, o.Source, o.BucketID, o.Key, findings, reports, critical, high).Scan(&id, &created)
+			findings = c.findings || EXCLUDED.findings, report_count = c.report_count + EXCLUDED.report_count,
+			content_changed = c.content_changed AND EXCLUDED.findings = '[]'
+		RETURNING c.id::text, c.xmax = 0`, o.Category, o.Source, o.BucketID, o.Key, findings, reports, critical, high, o.ObjectID).Scan(&id, &created)
 	if err != nil {
 		return "", fmt.Errorf("open moderation case: %w", err)
 	}
@@ -381,6 +418,54 @@ func Detach(ctx context.Context, tx pgx.Tx, storageKey string) (held bool, err e
 		return false, fmt.Errorf("keep file for moderation: %w", err)
 	}
 	return kept.RowsAffected() > 0, nil
+}
+
+func Lose(ctx context.Context, tx pgx.Tx, storageKeys []string) error {
+	if len(storageKeys) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE moderation_cases SET detached_at = now(), content_deleted_at = now() WHERE storage_key = ANY ($1) AND detached_at IS NULL`, storageKeys); err != nil {
+		return fmt.Errorf("mark files of cases as gone: %w", err)
+	}
+	return nil
+}
+
+type Replacement struct {
+	Before string
+	After  string
+	Size   int64
+}
+
+func Follow(ctx context.Context, tx pgx.Tx, replaced []Replacement) error {
+	before, after, sizes := make([]string, len(replaced)), make([]string, len(replaced)), make([]int64, len(replaced))
+	for i, r := range replaced {
+		before[i], after[i], sizes[i] = r.Before, r.After, r.Size
+	}
+	rows, err := tx.Query(ctx, `
+		UPDATE moderation_cases c SET storage_key = r.after, size = r.size, content_changed = true
+		FROM unnest($1::text[], $2::text[], $3::bigint[]) AS r (before, after, size)
+		WHERE c.storage_key = r.before AND c.detached_at IS NULL AND c.status IN ('open', 'quarantined')
+		RETURNING c.id::text, c.object_key, c.size`, before, after, sizes)
+	if err != nil {
+		return fmt.Errorf("move cases to the new version: %w", err)
+	}
+	moved, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		ID, Key string
+		Size    int64
+	}])
+	if err != nil {
+		return fmt.Errorf("move cases to the new version: %w", err)
+	}
+	for _, c := range moved {
+		if err := audit.Record(reqctx.With(ctx, reqctx.Info{}), tx, audit.Entry{
+			Action: "moderation.file_changed", Actor: &audit.Actor{Type: "system", Name: "Parcel"},
+			Resource: audit.Resource{Type: "moderation_case", ID: &c.ID, Name: c.Key}, Metadata: map[string]any{"size": c.Size},
+		}); err != nil {
+			return err
+		}
+	}
+	return Lose(ctx, tx, before)
 }
 
 func Expire(ctx context.Context, tx pgx.Tx) ([]string, error) {
@@ -423,6 +508,10 @@ type Summary struct {
 }
 
 func (s *Service) Summary(ctx context.Context) (Summary, error) {
+	closed, err := buckets.ClosedAttachments(ctx, s.pool, s.links)
+	if err != nil {
+		return Summary{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		WITH shared AS (`+policy.SharedBuckets+`)
 		SELECT (SELECT count(*) FROM moderation_cases WHERE status = 'open'),
@@ -433,7 +522,7 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 			(SELECT count(*) FROM organization_suspensions),
 			(SELECT count(*) FROM shared),
 			(SELECT count(DISTINCT organization_id) FROM shared)
-		FROM objects WHERE moderation_state IN ('pending', 'error')`)
+		FROM objects WHERE moderation_state IN ('pending', 'error')`, closed)
 	if err != nil {
 		return Summary{}, fmt.Errorf("summarize moderation: %w", err)
 	}

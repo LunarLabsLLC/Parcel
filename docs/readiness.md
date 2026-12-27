@@ -1,9 +1,11 @@
 # Feature readiness
 
-This page is the source of truth for what works. A mark needs evidence: code for "implemented", a passing automated test for "tested", a written review for "security-reviewed", and a production installation for "production-ready".
+This page is the source of truth for what works. A mark needs evidence: code for "implemented", a passing automated test for "tested", a written security review by someone who did not write the code for "security-reviewed", and a production installation for "production-ready".
 
 - Last updated: 2026-12-27
-- **Nothing is production-ready.** No independent security review and no load test has happened.
+- **Nothing is production-ready.** Nobody outside the project has reviewed the security, and no load test has happened.
+- **Security reviews so far**, all inside the project: moderation ([review](design/reviews/opus-code-review-moderation.md)), sharing ([review 1](design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](design/reviews/opus-s3-review-1.md), [review 2](design/reviews/opus-s3-review-2.md)), and sharing and S3 together ([final review](design/reviews/opus-phase2-final-review.md): go, no must-fix).
+- **Changed after the final review, not reviewed again:** what presigned S3 URLs answer while sharing is closed, tags of blocked files, removing an upload whose link cannot be created, and the password of a cancelled quick share. Each has a test that failed before.
 - License: LunarLabs Open Source License (LOSL) 1.0. See `LICENSE`.
 
 ✅ yes, ◐ in part, – no
@@ -29,6 +31,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Organizations, projects, invitations | ✅ | ✅ | – | – | Invitation links are passed on by hand |
 | Built-in roles, tenant isolation | ✅ | ✅ | – | – | |
 | API keys: scopes, project limit, expiry, rotation | ✅ | ✅ | – | – | |
+| API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
 | Audit log | ✅ | ✅ | – | – | |
 | Custom roles, teams, service accounts | – | – | – | – | Phase 2 |
 | Single sign-on (OIDC) | – | – | – | – | Phase 2. Only the table for linked identities exists |
@@ -42,14 +45,23 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | --- | --- | --- | --- | --- | --- |
 | Buckets, visibility, quotas | ✅ | ✅ | – | – | |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
-| Multipart upload | ✅ | ✅ | – | – | |
-| Signed URLs, separate content origin | ✅ | ✅ | – | – | |
-| Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server and API. The web app does not send the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) yet, so it shows none. Checked in Chromium and Firefox, not in Safari |
+| Multipart upload | ✅ | ✅ | ◐ | – | Reviewed: the quota, parts left behind and completing twice. An attack with 900 uploads and late parts left no parts behind. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
+| Signed URLs, separate content origin | ✅ | ✅ | ◐ | – | The rules for signed URLs were reviewed, the content origin only for share pages |
+| Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server, API and web app. The web app sends the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) before it loads a file. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
 | S3 driver | ✅ | ✅ | – | – | Four servers tested, see [S3 compatibility](storage/s3-compatibility.md) |
-| S3-compatible endpoint | – | – | – | – | Phase 2 |
-| Attached buckets | – | – | – | – | Phase 2 |
-| ShareX uploads, short links | – | – | – | – | Phase 2 |
+| S3-compatible endpoint, S3 access keys | ✅ | ✅ | ✅ | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL`. The final review confirmed the fixes of the first two |
+| Attached buckets, read-only | ✅ | ✅ | ✅ | – | Tested with Versity S3 Gateway only. API only. Only endpoints from the list of the operator. The final review confirmed the fixes of the first two. The four connection tests that can run at once are shared by all organizations |
+| Sharing files of attached buckets | ✅ | ✅ | ✅ | – | Off until a project or a bucket allows it, and only for endpoints the operator trusts |
+| Lifetime limit for signed and presigned URLs | ✅ | ✅ | ✅ | – | Holds for new URLs and at every use |
+| Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection. A part that arrives after its upload ended is not counted until it stops |
+| Reading the audit log of the instance | – | – | – | – | Entries exist, without an API or page |
+| [Share links](adr/0008-sharing.md): expiry, password, download limit, revoke, audit | ✅ | ✅ | ✅ | – | API, web app and the public page. Closed on a new instance, like all public sharing. New links end after 30 days. The final review confirmed the fixes of the first |
+| Own links and links of others: eight permissions, for roles and API keys | ✅ | ✅ | ✅ | – | API and web app |
+| [Sharing settings](adr/0008-sharing.md) of organizations and projects, with limits, also for signed URLs | ✅ | ✅ | ✅ | – | API and web app |
+| Signed and presigned URLs refused for files that need a password | ✅ | ✅ | ✅ | – | API and S3 endpoint. By the settings, and while a file has an active link with a password |
+| Public page of a share link, text snippets, chat previews | ✅ | ✅ | ✅ | – | Looked at in Chromium at four widths, light and dark. Video played in Chromium and Firefox. **No design review yet.** Not tried in a real chat app or Safari |
+| Uploads from [ShareX, Flameshot and the command line](self-hosting/sharex.md) | ✅ | ◐ | ◐ | – | The curl commands of the guide were run. ShareX and Flameshot themselves were not |
 
 ## Moderation
 
@@ -67,23 +79,23 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Working beside Cloudflare's CSAM Scanning Tool | ✅ | ◐ | – | – | The headers are tested, a real Cloudflare zone is not. Images only. [Guide](self-hosting/cloudflare-csam.md) |
 | Quarantine, retention, legal hold | ✅ | ✅ | – | – | |
 | Media type and size policy | ✅ | ✅ | – | – | |
-| Abuse reports, moderation queue, suspension | ✅ | ✅ | – | – | API only. No email is sent |
-| Severity, reach, sorting and filters of the queue | ✅ | ✅ | – | – | API only |
+| Abuse reports, moderation queue, suspension | ✅ | ✅ | – | – | API and web app. Reports accept share links. No email is sent |
+| Severity, reach, sorting and filters of the queue | ✅ | ✅ | – | – | API and web app |
 | Report page at `/report`, pages for closed links | ✅ | ✅ | – | – | Checked by hand in Chromium and Firefox. The [visual review](design/reviews/fable-public-pages-review.md) did not approve them. Its findings are fixed; the second look and the review by Astra are open |
-| Public sharing closed until files are matched against known hashes | ✅ | ✅ | – | – | The default. API and variable; the web app has no page for it. Downloads and previews for members keep working |
+| Public sharing closed until files are matched against known hashes | ✅ | ✅ | – | – | The default. Variable, API and the policy page of the web app. Downloads and previews for members keep working |
 | Attestation that Cloudflare checks public files | ✅ | ✅ | – | – | Refused unless the operator sets `PARCEL_CLOUDFLARE_ATTESTATION=permitted`. Forbidden on the managed instance. Not a hash check: opens public buckets, images only, after they are public. Parcel cannot verify it |
-| Telling members in advance whether sharing is open | ✅ | ✅ | – | – | Two yes or no values in `/auth/config`, without a reason. API only |
-| Count of public buckets and their organizations for instance administrators | ✅ | ✅ | – | – | API only |
-| Dry run of a policy change: what opens and closes | ✅ | ✅ | – | – | Saves nothing and is not in the audit log. No number for signed links. API only |
-| Outdated decisions, policy changes and liftings are refused, repeated ones are applied once | ✅ | ✅ | – | – | Server and API. Requests without the version are refused. The part of the web app is in progress |
-| Moderation pages in the web app | – | – | – | – | Phase 2 |
+| Telling members in advance whether sharing is open | ✅ | ✅ | – | – | Two yes or no values in `/auth/config`, without a reason. The web app uses them for buckets and signed URLs |
+| Count of public buckets and their organizations for instance administrators | ✅ | ✅ | – | – | API and web app |
+| Dry run of a policy change: what opens and closes | ✅ | ✅ | – | – | Saves nothing and is not in the audit log. No number for signed links. The web app shows it before a policy is saved |
+| Outdated decisions, policy changes and liftings are refused, repeated ones are applied once | ✅ | ✅ | ✅ | – | Server, API and web app. Requests without the version are refused |
+| Moderation pages in the web app: queue, cases, suspensions, scanners, policy | ✅ | ✅ | ✅ | – | Fable [approved](design/reviews/fable-visual-review-7.md#11-verdict) them from screenshots. One layout finding is open at 1440 px (N63). A [code and security review](design/reviews/opus-code-review-moderation.md#7-verification) inside the project approved the code |
 | Appeals, transparency reports | – | – | – | – | By hand, from the audit log |
 
 ## Web app and command line
 
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Web app | ◐ | – | – | – | In progress |
+| Web app | ◐ | ◐ | – | – | In progress. Accounts, organizations, buckets, files, share links, upload keys, API keys, the audit log and moderation have pages. S3 access keys and attached buckets have none. Automated tests cover moderation, transfers and the rules of sharing |
 | `parcel` command line | – | – | – | – | Phase 3 |
 
 ## Registries, releases and edge
@@ -102,10 +114,23 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Check on 2026-12-27 | Result |
 | --- | --- |
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
-| The same tests on Postgres 16, without the race detector | Pass |
-| Storage suite on MinIO, RustFS and Garage | Pass |
+| The same tests on Postgres 16.16, also with the race detector | Pass |
+| Storage suite on MinIO, RustFS and Garage | Pass. Before the sharing settings were added; the storage code did not change |
+| Six S3 clients against the S3 endpoint over HTTP and HTTPS, and the AWS SDK for Go in process | Pass |
+| 105 checks in the S3 endpoint, attached buckets, multipart uploads and link rules removed one at a time | A test failed for each. Before the sharing settings were added |
 | golangci-lint, `go vet`, formatting, `go mod tidy -diff` | Clean |
-| Trivy on the repository, configuration and image | No high or critical findings |
+| Trivy on the repository and configuration | No high or critical findings |
+| Trivy on the image | No high or critical findings |
 | Gitleaks | No findings |
+| Web app: types, lint, 67 tests, build and size limits | Pass |
+| 32 security checks of share links and bucket keys removed one at a time | A test failed each time. Before the sharing settings were added |
+| The same for 12 rules of the list, the count, the uploads and the page of share links | A test failed each time. Before the sharing settings were added |
+| The same for 67 rules of the sharing settings, the permissions, the password cookie and the review fixes | A test failed each time |
+| The same for 6 rules of the fixes after the final review | A test failed each time |
+| Each fix of the sharing review undone, 18 checks | The test for it failed each time |
+| The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
+| Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |
+| A video with three jumps on a share page | Counted as one download. MP4 and WebM in Chromium, WebM in Firefox |
+| Shell commands of the [ShareX guide](self-hosting/sharex.md) against a running server | Pass, with a stand-in for Flameshot |
 
-The phases are explained in the [roadmap](../ROADMAP.md).
+Phases and their order are tracked in the team's project tracker.

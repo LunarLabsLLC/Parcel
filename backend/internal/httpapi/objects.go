@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"strconv"
@@ -125,14 +126,22 @@ func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, key 
 	if err != nil {
 		return objects.Object{}, false, err
 	}
-	condition := rq.Header.Get("If-None-Match")
-	if condition != "" && condition != "*" {
-		return objects.Object{}, false, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	condition, err := createCondition(rq)
+	if err != nil {
+		return objects.Object{}, false, err
 	}
 	return s.Objects.Put(rq.Context(), loc, objects.Upload{
 		Key: key, Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"),
-		CreateOnly: condition == "*", SHA256: sha, MaxSize: maxSize,
+		Condition: condition, SHA256: sha, MaxSize: maxSize,
 	})
+}
+
+func createCondition(rq *transport.Request) (objects.Condition, error) {
+	match := rq.Header.Get("If-None-Match")
+	if match != "" && match != "*" {
+		return objects.Condition{}, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	}
+	return objects.Condition{CreateOnly: match == "*"}, nil
 }
 
 func expectedChecksum(rq *transport.Request) ([]byte, error) {
@@ -165,9 +174,9 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	needed := map[string]authz.Permission{http.MethodGet: authz.ObjectRead, http.MethodPut: authz.ObjectWrite}[in.Method]
+	needed := map[string]authz.Set{http.MethodGet: {authz.ObjectRead, authz.SharesCreate}, http.MethodPut: {authz.ObjectWrite}}[in.Method]
 	switch {
-	case needed == "":
+	case needed == nil:
 		return problem.InvalidField("method", "must be GET or PUT")
 	case in.ExpiresInSeconds < 1 || in.ExpiresInSeconds > int64(signing.MaxLifetime/time.Second):
 		return problem.InvalidField("expires_in_seconds", "must be from 1 to 604800")
@@ -176,24 +185,39 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	case in.MaxSizeBytes < 0 || len(in.ContentType) > 255:
 		return problem.InvalidField("max_size_bytes", "or content_type is out of range")
 	}
-	if reason := objects.CheckKey(in.Key); reason != "" {
+	check := objects.CheckKey
+	if in.Method == http.MethodGet {
+		check = objects.CheckStoredKey
+	}
+	if reason := check(in.Key); reason != "" {
 		return problem.InvalidField("key", reason)
 	}
-	if err := rq.Grant.Require(needed); err != nil {
-		return err
+	for _, permission := range needed {
+		if err := rq.Grant.Require(permission); err != nil {
+			return err
+		}
 	}
 	loc, err := s.locate(rq)
 	if err != nil {
 		return err
 	}
+	lifetime := time.Duration(in.ExpiresInSeconds) * time.Second
+	if err := s.checkPresigned(rq.Context(), loc, in.Method, lifetime); err != nil {
+		return err
+	}
 	if in.Method == http.MethodGet {
-		if err := s.Objects.PrepareLink(rq.Context(), loc, in.Key); err != nil {
-			return err
+		if err = s.Objects.PrepareLink(rq.Context(), loc, in.Key); err == nil {
+			err = s.Shares.CheckUnprotected(rq.Context(), loc.BucketID, in.Key)
 		}
+	} else {
+		err = loc.CheckWritable()
+	}
+	if err != nil {
+		return err
 	}
 	claims := signing.Claims{
 		Method: in.Method, BucketID: loc.BucketID, Key: in.Key, ContentType: in.ContentType, MaxSize: in.MaxSizeBytes,
-		ExpiresAt: time.Now().Add(time.Duration(in.ExpiresInSeconds) * time.Second).Truncate(time.Second),
+		ExpiresAt: time.Now().Add(lifetime).Truncate(time.Second),
 	}
 	if err := s.Objects.RecordPresign(rq.Context(), loc, in.Method, in.Key, claims.ExpiresAt); err != nil {
 		return err
@@ -206,6 +230,14 @@ func (s *Server) presignObject(rq *transport.Request) error {
 		out.Headers["Content-Type"] = in.ContentType
 	}
 	return rq.JSON(http.StatusOK, out)
+}
+
+func (s *Server) checkPresigned(ctx context.Context, loc objects.Location, method string, lifetime time.Duration) error {
+	rules, err := s.Buckets.LinkRules(ctx, loc.OrgID, loc.ProjectID, loc.BucketID)
+	if err != nil {
+		return err
+	}
+	return rules.CheckPresigned(lifetime, method == http.MethodGet)
 }
 
 func (s *Server) signedURL(c signing.Claims) string {
@@ -242,7 +274,9 @@ func (s *Server) createMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart(in))
+	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart{
+		Key: in.Key, ContentType: in.ContentType, CacheControl: in.CacheControl, Metadata: in.Metadata,
+	})
 	if err != nil {
 		return err
 	}
@@ -274,7 +308,9 @@ func (s *Server) uploadPart(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), number, rq.Stream(), rq.ContentLength, sha)
+	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), objects.Part{
+		Number: number, Body: rq.Stream(), Length: rq.ContentLength, SHA256: sha,
+	})
 	if err != nil {
 		return err
 	}
@@ -288,12 +324,16 @@ func (s *Server) completeMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	condition, err := createCondition(rq)
+	if err != nil {
+		return err
+	}
 	loc, err := s.locate(rq)
 	if err != nil {
 		return err
 	}
 	rq.AllowLongResponse()
-	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts)
+	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, condition, nil)
 	if err != nil {
 		return err
 	}

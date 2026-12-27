@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   Button,
-  Choose,
   Copy,
   Field,
   Form,
@@ -12,7 +11,6 @@ import {
   Notice,
   Panel,
   Actions,
-  Segments,
   Tab,
   Tabs,
   TabList,
@@ -24,14 +22,12 @@ import {
   bytes,
 } from "@parcel/ui";
 import {
-  ApiError,
   idempotencyKey,
   api,
   refresh,
   response,
   useOnline,
   useSharing,
-  type Schema,
   type Stored,
   type Bucket,
 } from "../../api/client";
@@ -40,6 +36,7 @@ import type { Workspace } from "../../shell/location";
 import { content } from "../../transfers/upload";
 import type { Destination } from "../../transfers/upload";
 import { Media } from "../preview/media";
+import { signMethods } from "../../sharing/model";
 import { LinksClosed, Visibility } from "../buckets/Buckets";
 import { states, fileTile, ObjectState } from "./State";
 import s from "./Details.module.css";
@@ -71,14 +68,16 @@ export function Details({
   close,
   edit,
   sign,
+  createShare,
   remove,
-}: Target & { edit: () => void; sign: () => void; remove: () => void }) {
+}: Target & { edit: () => void; sign: () => void; createShare: () => void; remove: () => void }) {
   const online = useOnline();
-
+  const { download: canSign, upload: canUpload } = signMethods(w);
   const state = states[item.moderation_state];
   const quarantined = item.moderation_state === "quarantined";
   const reason = restriction(item);
   const share = !reason;
+  const closed = useSharing()?.signed_links === false;
   const unavailable = b.visibility === "public" && !item.public_url;
   const facts = {
     Key: item.key,
@@ -87,7 +86,7 @@ export function Details({
     Modified: item.updated_at,
     Created: item.created_at,
     ETag: item.etag,
-    [item.checksum_type === "full" ? "SHA-256" : "SHA-256, composite of parts"]: item.checksum_sha256,
+    [item.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"]: item.checksum_sha256 ?? "–",
     "Cache control": item.cache_control ?? "–",
   };
   return (
@@ -134,9 +133,16 @@ export function Details({
         >
           Download
         </Button>
-        <Button icon="link-2" isDisabled={!online || !share} onPress={sign}>
-          Signed URL
-        </Button>
+        {canSign && (
+          <Button icon="link-2" isDisabled={!online || !share || closed} onPress={createShare}>
+            Create share link
+          </Button>
+        )}
+        {(canSign || canUpload) && (
+          <Button icon="link-2" isDisabled={!online || !share} onPress={sign}>
+            Signed URL
+          </Button>
+        )}
       </div>
       {reason && <small>{reason}</small>}
       <Tabs className={s.tabs}>
@@ -310,153 +316,6 @@ function Content({ item, base, path }: PreviewProps) {
       {fileTile(item)}
       <small>Preview unavailable for this file type.</small>
     </div>
-  );
-}
-export function Sign({ w, b, item, close, base }: Target) {
-  const downloadsClosed = useSharing()?.signed_links === false;
-  const canUpload = w.can("object:write");
-  const [method, set] = useState<"GET" | "PUT">(downloadsClosed && canUpload ? "PUT" : "GET");
-  const [expiry, time] = useState("3600");
-  const [type, mime] = useState(item.content_type);
-  const [size, limit] = useState(String(Math.max(1, item.size)));
-  const [result, save] = useState<Schema["PresignedUrl"]>();
-  useEffect(() => {
-    if (downloadsClosed && canUpload && !result) set("PUT");
-  }, [downloadsClosed, canUpload, result]);
-  const online = useOnline();
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const { data } = await api.POST(`${endpoint}/presign`, {
-        params: { path: { org: w.org, project: w.project.id, bucket: b.id } },
-        body: {
-          key: item.key,
-          method,
-          expires_in_seconds: Number(expiry),
-          ...(method === "PUT" ? { content_type: type, max_size_bytes: Number(size) } : {}),
-        },
-      });
-      save(data);
-    },
-    onError: (error) => {
-      if (
-        error instanceof ApiError &&
-        ["object_quarantined", "object_under_review"].includes(error.problem.code)
-      )
-        void refresh(base);
-    },
-  });
-  const code = mutation.error instanceof ApiError ? mutation.error.problem.code : undefined;
-  const quarantined = code === "object_quarantined" || item.moderation_state === "quarantined";
-  const closed = quarantined || code === "object_under_review" || item.moderation_state === "flagged";
-  return (
-    <Panel title="Create signed URL" close={close}>
-      <code>{visibleName(item.key)}</code>
-      {closed ? (
-        <p>
-          {quarantined
-            ? "This object cannot be shared while it is quarantined."
-            : "This object cannot be shared while it is under review."}
-        </p>
-      ) : result ? (
-        <>
-          <Notice tone="caution">
-            Anyone with this link can {method === "GET" ? "download" : "replace"} this object until{" "}
-            <Time absolute value={result.expires_at} />.
-          </Notice>
-          <div className="well stack">
-            <code>{result.url}</code>
-            <Copy value={result.url} text label="Copy signed URL" />
-          </div>
-          {Object.entries(result.headers).map(([k, v]) => (
-            <code key={k}>
-              {k}: {v}
-            </code>
-          ))}
-        </>
-      ) : (
-        <Form
-          className="stack"
-          onSubmit={(e) => {
-            e.preventDefault();
-            mutation.mutate();
-          }}
-        >
-          {canUpload && (
-            <Segments
-              label="Method"
-              value={method}
-              onChange={(v) => {
-                mutation.reset();
-                set(v as "GET" | "PUT");
-              }}
-              options={[
-                {
-                  id: "GET",
-                  label: "Download",
-                  disabled: downloadsClosed,
-                  descriptionId: downloadsClosed ? "download-reason" : undefined,
-                },
-                { id: "PUT", label: "Upload" },
-              ]}
-            />
-          )}
-          {(downloadsClosed || code === "public_exposure_blocked") && (
-            <p role="status" id="download-reason">
-              The operator of this instance does not allow signed download links at the moment. Members can
-              still download this object in Parcel, and signed upload links still work.
-            </p>
-          )}
-          {method === "PUT" && (
-            <>
-              <Notice tone="caution">This URL allows replacing the current object.</Notice>
-              <Field label="Required content type" isRequired value={type} onChange={mime} />
-              <Field
-                label="Maximum size in bytes"
-                inputMode="numeric"
-                pattern="[1-9][0-9]*"
-                isRequired
-                value={size}
-                onChange={limit}
-              />
-            </>
-          )}
-          <Choose
-            label="Expires in"
-            value={expiry}
-            onChange={time}
-            options={[
-              { id: "900", label: "15 minutes" },
-              { id: "3600", label: "1 hour" },
-              { id: "86400", label: "24 hours" },
-              { id: "604800", label: "7 days" },
-            ]}
-          />
-          {code !== "public_exposure_blocked" && <Failure error={mutation.error} />}
-          <div className="actions">
-            <Button onPress={close}>Cancel</Button>
-            <Button
-              type="submit"
-              variant="primary"
-              pending={mutation.isPending}
-              isDisabled={!online || (downloadsClosed && method === "GET")}
-            >
-              Create signed URL
-            </Button>
-          </div>
-        </Form>
-      )}
-      {closed ? (
-        <div className="actions">
-          <Button onPress={close}>Close</Button>
-        </div>
-      ) : (
-        result && (
-          <Button variant="primary" onPress={close}>
-            Done
-          </Button>
-        )
-      )}
-    </Panel>
   );
 }
 export function Edit({ w, b, item, close }: Target) {

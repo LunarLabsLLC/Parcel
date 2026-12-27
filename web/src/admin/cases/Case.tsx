@@ -25,6 +25,7 @@ import { useQueue } from "../queue/useQueue";
 import { categories, casePath, caseKeys, neighbours, nextOpen, statuses } from "../queue/model";
 import { Severity, Source, State } from "../queue/Labels";
 import { Decisions } from "./Decision";
+import { isAttached } from "./decisions";
 import s from "./Case.module.css";
 
 type Detail = Schema["ModerationCaseDetail"];
@@ -38,6 +39,7 @@ const names: Record<string, string> = {
   "moderation.place_hold": "Placed legal hold",
   "moderation.release_hold": "Released legal hold",
   "moderation.lift_suspension": "Lifted suspension",
+  "moderation.file_changed": "Object changed at its source",
 };
 function breakable(value: string, parts: RegExp) {
   return Array.from(visibleName(value).matchAll(parts), (part) => (
@@ -63,7 +65,7 @@ function Facts({ c }: { c: Detail }) {
   const kept =
     c.content === "in_bucket"
       ? "In the bucket." +
-        (c.legal_hold || c.status === "open" || c.status === "quarantined"
+        (!isAttached(c) && (c.legal_hold || c.status === "open" || c.status === "quarantined")
           ? " If the owner deletes or replaces it, Parcel keeps this version."
           : "")
       : c.content === "retained"
@@ -116,7 +118,7 @@ function Facts({ c }: { c: Detail }) {
               <Fact name="Declared type" value={f.content_type} />
               <Fact
                 name={f.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"}
-                value={f.checksum_sha256}
+                value={f.checksum_sha256 ?? "–"}
               />
             </>
           )}
@@ -430,6 +432,7 @@ export default function Case({ id, policy }: { id: string; policy?: Schema["Mode
   return (
     <Result query={query} layout="case" failure="This case could not be read.">
       {(c) => {
+        const attached = isAttached(c);
         const hold = c.events.find((e) => e.action === "moderation.place_hold");
         const decision = c.events.find((e) =>
           ["moderation.dismiss", "moderation.quarantine", "moderation.remove"].includes(e.action),
@@ -491,6 +494,12 @@ export default function Case({ id, policy }: { id: string; policy?: Schema["Mode
                   <p className="muted">
                     Metadata only. Parcel never shows or downloads a reported object on this page.
                   </p>
+                  {attached && (
+                    <p>
+                      This object is in attached storage. Parcel can quarantine it, but cannot delete it or
+                      keep its bytes.
+                    </p>
+                  )}
                 </div>
                 <div className={"row wrap " + s.badges}>
                   <Severity item={c} category />
@@ -505,8 +514,9 @@ export default function Case({ id, policy }: { id: string; policy?: Schema["Mode
               </section>
               {(c.category === "child_safety" || c.category === "known_hash") && (
                 <Notice tone="caution">
-                  Do not try to open, copy or share this object. Follow your reporting procedure, and place a
-                  legal hold when you submit a report. Parcel reports to no authority.{" "}
+                  Do not try to open, copy or share this object. Follow your reporting procedure
+                  {!attached && ", and place a legal hold when you submit a report"}. Parcel reports to no
+                  authority.{" "}
                   <a
                     href="https://github.com/LunarLabsLLC/Parcel/blob/main/docs/adr/0007-content-moderation.md#legal-duties-of-the-operator"
                     rel="noreferrer"

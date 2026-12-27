@@ -119,6 +119,12 @@ func (o *Optional[T]) UnmarshalJSON(raw []byte) error {
 	return json.Unmarshal(raw, &o.Value)
 }
 
+func (o Optional[T]) Into(target **T) {
+	if o.Set {
+		*target = o.Value
+	}
+}
+
 func WriteJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

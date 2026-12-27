@@ -19,9 +19,10 @@ var reportPolicy = "default-src 'none'; script-src " + allowed("script") + "; st
 	"; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 func parsePages() *template.Template {
-	set := template.Must(template.New("").Funcs(template.FuncMap{"asset": assetPath}).ParseFS(files, "templates/*.html", "templates/report.js", "brand/*.svg"))
+	set := template.Must(template.New("").Funcs(template.FuncMap{"asset": assetPath, "visible": Visible}).ParseFS(files, "templates/*.html", "templates/report.js", "brand/*.svg"))
 	template.Must(set.New("notice-style").Parse(styleElement("page.css")))
 	template.Must(set.New("report-style").Parse(styleElement("page.css", "report.css", "fonts.css")))
+	template.Must(set.New("share-style").Parse(styleElement("page.css", "report.css", "share.css", "fonts.css")))
 	return set
 }
 

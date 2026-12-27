@@ -3,7 +3,8 @@
 This page lists what can go wrong in Parcel, what stops it, and which test proves it. It follows STRIDE: spoofing (S), tampering (T), repudiation (R), information disclosure (I), denial of service (D) and elevation of privilege (E).
 
 - Last updated: 2026-12-27
-- No independent security review has happened yet. See [readiness](../readiness.md).
+- **Reviewed inside the project, by someone who did not write the code:** sharing ([review 1](../design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](../design/reviews/opus-s3-review-1.md), [review 2](../design/reviews/opus-s3-review-2.md)), and all of it together at `6b15adf` ([final review](../design/reviews/opus-phase2-final-review.md): go, no must-fix). Its two should-fix findings are fixed, each with a test that failed before. Those fixes have had no review of their own.
+- Nobody outside the project has reviewed the security yet. See [readiness](../readiness.md) for each feature.
 
 **How to read the status**
 
@@ -32,7 +33,7 @@ Test names are Go tests under `backend/internal/`.
 | Member with a small role | Has valid access and wants more |
 | Holder of a leaked key or link | Uses it from anywhere until it ends |
 | Uploader | Controls file names, types and content |
-| Upstream server | Controls the answers a proxy, pull zone or attached bucket receives |
+| Upstream server | Controls the answers an attached bucket receives today, and a proxy or pull zone later |
 | Someone who reports files | Sends reports without an account, true or false |
 | Someone on an edge machine | Reads that machine's memory and disk |
 
@@ -41,7 +42,8 @@ Test names are Go tests under `backend/internal/`.
 ```text
 browser / client ──▶ app origin ──────▶ parcel-server ──▶ PostgreSQL
                                              │      └──▶ ClamAV (optional)
-browser ──────────▶ content origin ─────────┘──────────▶ storage backend
+browser ──────────▶ content origin ─────────┤──────────▶ storage backend
+S3 client ────────▶ S3 origin ──────────────┘──────────▶ attached buckets, chosen by tenants
 
 visitor ──▶ parcel-edge (planned) ──▶ parcel-server or an external origin
 ```
@@ -58,7 +60,7 @@ The operator, PostgreSQL and the storage backend are trusted. An operator with a
 | 4 | [Cache poisoning](#4-cache-poisoning) | T | Gate |
 | 5 | [Private content leakage](#5-private-content-leakage) | I | Covered for the server, gate for the edge |
 | 6 | [Host header injection](#6-host-header-injection) | S, T | Covered |
-| 7 | [Server-side request forgery](#7-server-side-request-forgery) | I, E | Gate |
+| 7 | [Server-side request forgery](#7-server-side-request-forgery) | I, E | Covered for attached buckets, gate for the rest |
 | 8 | [Path traversal](#8-path-traversal) | I, T | Covered |
 | 9 | [Malicious uploads](#9-malicious-uploads) | T, E | Covered for browsers; malware scan is optional |
 | 10 | [Registry compromise](#10-registry-compromise) | T, S | Gate |
@@ -71,7 +73,7 @@ The operator, PostgreSQL and the storage backend are trusted. An operator with a
 | 17 | [Compromised edge node](#17-compromised-edge-node) | I, T | Gate |
 | 18 | [Domain takeover](#18-domain-takeover) | S | Gate |
 | 19 | [Unauthorized invalidation](#19-unauthorized-invalidation) | T, D | Gate |
-| 20 | [Illegal and harmful content](#20-illegal-and-harmful-content) | T, D, R | Partly covered; gate for sharing, registries and the edge |
+| 20 | [Illegal and harmful content](#20-illegal-and-harmful-content) | T, D, R | Partly covered; gate for registries and the edge |
 
 Actions nobody can deny later (R) are handled by the [audit log](#audit-log).
 
@@ -87,8 +89,9 @@ A member of organization B reads or changes something that belongs to organizati
 - Each part of a path is resolved inside the part before it. Handlers use the verified IDs, not the text in the URL.
 - Compound foreign keys stop a row from pointing into another organization.
 - Resources of other organizations answer `404`, the same as missing ones.
+- The S3 endpoint looks up a bucket name only inside the organization of the key, and then asks the same authorizer.
 
-**Proof:** `httpapi`: `TestEveryTenantRouteIsClosedToOutsiders`, `TestOwnOrganizationInThePathDoesNotOpenForeignResources`, `TestListsOnlyShowOwnTenant`, `TestAPIKeyStaysInItsOrganization`. They read the server's route table, so a new route is tested without anyone adding it. After the attacks they compare the victim's rows with a copy made before.
+**Proof:** `httpapi`: `TestEveryTenantRouteIsClosedToOutsiders`, `TestOwnOrganizationInThePathDoesNotOpenForeignResources`, `TestListsOnlyShowOwnTenant`, `TestAPIKeyStaysInItsOrganization`. They read the server's route table, so a new route is tested without anyone adding it. After the attacks they compare the victim's rows with a copy made before. `TestS3AccessIsDeniedByDefault` does the same for every S3 operation with a valid key of another organization, project or bucket.
 
 ### 2. Unauthorized object access
 
@@ -97,13 +100,24 @@ Someone inside the organization goes beyond their role, or a key goes beyond its
 **Controls**
 
 - A key's rights are its scopes, cut down to the current rights of its creator, on every request.
-- A key can be limited to one project and never manages members or other keys.
-- A signed URL allows one method on one key until it expires, for at most seven days. Changing any part breaks the signature.
+- A key can be limited to one project or one bucket, and never manages members or other keys. A key for uploads (one bucket and `shares.create` alone) adds new files to its bucket and cannot read, list, replace or delete anything.
+- Creating a signed URL that reads needs `shares.create` as well as `object:read`, because everyone with the URL can read the file. S3 access keys cannot have `shares.create`, so for a presigned URL that reads, the role of the person who made the key needs it.
+- A signed URL allows one method on one key until it expires, for at most seven days, and never longer than a share link may live. Changing any part breaks the signature. It cannot be revoked alone. An organization that needs this turns signed URLs off with `require_revocable_links`, also those that exist.
+- **A signed or presigned URL never gets around the password of a share link.** One that reads a file is refused where the sharing settings do not allow a link without a password, and while the file has an active share link with one. The check runs when a REST URL is made and on every use of any URL: `GET`, `HEAD`, presigned S3 reads and lists, and the source of a presigned copy. The [exact rule](../adr/0008-sharing.md#settings-for-new-links) is in the ADR.
+- A trusted storage endpoint does not make its files shareable. The bucket or its project has to allow it with `share_attached_files`, which is off until a signed-in administrator turns it on. The change is in the audit log.
+- A [share link](../adr/0008-sharing.md) has 80 random bits. It can have an end, a password and a download limit, and it can be revoked. Everything is checked on every request, and nothing is cached.
+- The download limit is checked and counted in one SQL statement. Links with a limit ignore range requests, so nobody gets the file in pieces for free.
+- Creating a link for an existing file needs `object:read` as well as `shares.create`, and uploading one needs a role with `object:write`. Changing or restoring a link needs `object:read` too, because it can open the file.
+- **People reach only the share links they made**, themselves or with an API key. Only administrators and owners see, change and revoke those of others. A hidden link answers like a missing one, and lists leave it out.
+- An owner cannot undo what an administrator revoked.
+- **New links end after 30 days**, and nobody can make one that lives longer until an administrator allows it. The server applies the limits of the organization and the project to every way to make or change a link, administrators included. Only a signed-in administrator can change them, never a key.
 - Nobody can hand out a role stronger than their own.
+- S3 access keys follow the same formula, and can be limited to one bucket. Each S3 request needs a valid Signature Version 4: at most 15 minutes old in a header, at most seven days valid in a URL. The signature covers the method, path, query, host and every `X-Amz-` header; an unsigned one is refused. The body is compared with its signed hash, or each chunk with its signature.
+- S3 parameters and headers that Parcel does not know are refused, not ignored.
 
-**Proof:** `httpapi`: `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`.
+**Proof:** `s3api/sigv4`: the published AWS examples, `TestRefusesAnyChangeToASignedRequest`, `TestRefusesMalformedAuthentication`, `TestRefusesTamperedChunks`, `TestSignedBodyMustMatchItsHash`. `httpapi`: `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`, `TestSignedURLsFollowTheSharingSettings`, `TestSignedURLsCannotAvoidAPassword`, `TestPresignedReadsNeedThePermissionToShare`, `TestPresignedRequestsCannotAvoidAPassword`, `TestShareLinksFollowTheRulesOfTheirBucket`, `TestAttachedFilesNeedAnExplicitPermission`, `TestShareXKeyOnlyAddsFilesToItsBucket`, `TestShareNeedsReadAccess`, `TestShareIsRevokedAtOnce`, `TestShareExpires`, `TestShareDownloadLimitHoldsUnderConcurrency`, `TestShareFollowsItsObject`, `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`, `TestShareSettings`, `TestSharePolicyHoldsForEveryone`, `TestFilesForMembersNeedAPrivateBucket`, `TestUploadLifetimeComesFromTheClosestLevel`, `TestS3AccessIsDeniedByDefault`, `TestS3KeyLifecycle`, `TestS3RefusesWhatItCannotDo`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`. `authz`: `TestOnlyAdministratorsReachLinksOfOthers`. `shares/settings`: `TestResolve`, `TestForKey`, `TestApply`, `TestLinksAgainstTheLimits`.
 
-**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object or replace the signing secret to stop it early.
+**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object, turn on `require_revocable_links` or replace the signing secret to stop it early. A presigned S3 URL is not a share link: nobody can revoke it alone. It ends when it expires, when its access key expires or is revoked, or when the creator loses the right. The sharing policy limits how long it may live, and can refuse all URLs that cannot be revoked one by one. A signed S3 request can be repeated for 15 minutes by whoever reads it, so the endpoint needs HTTPS. With `UNSIGNED-PAYLOAD`, which many clients choose over HTTPS, the signature does not cover the body. A password protects one file at one key: a second share link without a password still opens it where the settings allow one, a member can copy the file under another key, and a presigned list shows the name, size and ETag of a file with a password link. A share link also outlives the access of its creator, and then only an administrator can revoke it. `shares.read.all` shows the addresses of all links of the project, so a key with only this scope can open the shared files without `object:read`. Give it only to keys that may read those files. In a public bucket, a share link protects nothing: everyone can open the file at its public address. The sharing settings do not close public buckets of files that Parcel stores, also not where links need a password: someone with `bucket:update` can still open one.
 
 ### 3. Credential compromise
 
@@ -120,10 +134,16 @@ Passwords are guessed, or a session, key or secret leaks.
 - Everything under `/admin/` needs a sign-in from the last hour, for reading too. Signing in again ends the session it replaces, so a copied cookie never gains the new hour.
 - A disabled account is told so, with the operator's notice, only after the right password. A wrong password and an unknown address still get the same answer after the same work. **A second factor must be checked before this answer.**
 - Secrets in the configuration print as `[redacted]`.
+- Passwords of share links use the same Argon2id. Attempts are limited for each client address and link, and for each link in total. Above the limit even the right password is refused without being checked, so the answer does not help a guesser. The page tells nothing about the file before.
+- The cookie of a share link with a password is `Secure`, `HttpOnly`, `SameSite=Strict`, for the content host and the path of this link only. The server checks its end and its signature on every request. It lasts one hour and contains neither the password nor its hash. A new password or a revocation ends it. Without HTTPS on the content origin, Parcel refuses passwords for links, except on a loopback address.
+- A ShareX file holds a key in readable form. That key can only add files to one bucket. Parcel shows it once and stores a hash.
+- S3 secrets and the credentials of attached buckets have to be readable for Parcel. They are encrypted with AES-256-GCM and a key derived from `PARCEL_SECRET_KEY`, bound to their row, and never returned or logged. The secret of an S3 key is shown once, and is deleted when the key is revoked.
+- S3 keys are not accepted by the REST API, and API keys not by the S3 endpoint. Only a signed-in session creates S3 keys.
+- Parcel uses only the credentials that the tenant entered for an attached bucket, never those of the server or its cloud role.
 
-**Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`.
+**Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`, `TestSharePassword`, `TestSharePasswordCannotBeGuessed`, `TestSharePasswordNeedsHTTPS`, `TestPasswordChangeStopsADownloadThatIsStarting`, `TestShareXUploads`, `TestS3KeyLifecycle`, `TestAttachedCredentialsStaySecret`. `platform/sealing`: the tests of the package. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`. `signing`: `TestUnlockToken`.
 
-**Gaps:** no second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
+**Gaps:** someone with both the database and `PARCEL_SECRET_KEY` can read S3 secrets and the credentials of attached buckets. No second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Someone who floods a share link with wrong passwords from many addresses can lock out people who know the password, until the flood ends. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
 
 ### 4. Cache poisoning
 
@@ -143,17 +163,20 @@ A private file ends up in a shared cache, a referrer header, a log or on another
 
 **Controls**
 
-- Signed responses carry `Cache-Control: private, no-store`. Downloads through the API are `private, no-cache`.
+- Signed responses and share links carry `Cache-Control: private, no-store`. Downloads through the API are `private, no-cache`.
 - Private files without a signature answer `404`.
+- Every answer of the S3 endpoint tells CDNs not to store it. Presigned `GET` answers are `private, no-store` and always a download, with a sandbox policy.
 - `Referrer-Policy: no-referrer` is sent with every page, file and API answer. The report page alone uses `same-origin`, because browsers otherwise hide the origin of its form.
-- Request logs and traces contain the route pattern, not the path or query, so file names and link signatures stay out.
-- The content host never sees the session cookie. Its own cookie works only for previews and only together with a preview URL.
+- Request logs and traces contain the route pattern, not the path or query, so file names, link signatures and the addresses of share links stay out.
+- A share link with a password gives chat services nothing, and a link with a download limit gives them no picture. All share pages ask search engines not to list them.
+- The content host never sees the session cookie. Its own cookies work only for previews, together with a preview URL, and for share links whose password was given.
 - A browser gets the same page, byte for byte, for a file that is missing, private, under review, quarantined or owned by a suspended organization.
+- A browser gets one other page, also the same byte for byte, for a signed URL whose signature is expired or wrong, or that the sharing settings or a link with a password stopped. The reason is only in the problem document for programs. Which rule stopped a link is told only for a valid signature.
 - Cloudflare is told to store public files and to ask again for each request. Signed links and previews never carry that header.
 - A preview URL works for 15 minutes, and only with the cookie of the session that asked. Every request checks that the session exists and that the user may still read the bucket. A copied URL answers `403` without looking up the file.
 - The token for that cookie travels in request and response bodies, never in a URL. Only the app origin can hand it in.
 
-**Proof:** `httpapi`: `TestSignedDownloads`, `TestPublicContentIsIsolatedFromTheApp`, `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`, `TestErrorsDoNotLeakInternals`, `TestBrowsersGetAPageInPlaceOfAProblem`, `TestCloudflareKeepsPublicFilesUnderReview`. `app`: `TestRunServesObservesAndStops` sends a signed link and searches the exported traces for its signature and file name.
+**Proof:** `httpapi`: `TestSignedDownloads`, `TestPublicContentIsIsolatedFromTheApp`, `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`, `TestErrorsDoNotLeakInternals`, `TestBrowsersGetAPageInPlaceOfAProblem`, `TestAStoppedSignedURLGivesNoReason`, `TestCloudflareKeepsPublicFilesUnderReview`. `app`: `TestRunServesObservesAndStops` sends a signed link and searches the exported traces for its signature and file name.
 
 **Tests that must exist for the edge:** a private zone never answers from cache without a valid signature; two organizations with the same path never share an entry; a revoked zone key stops working within the configured time.
 
@@ -166,22 +189,31 @@ A forged `Host` or `X-Forwarded-*` header produces links to an attacker's site o
 **Controls**
 
 - Only hosts from the configuration are answered, everything else gets `421`. Health checks are the exception and return a fixed text.
-- Links are built from `PARCEL_PUBLIC_URL` and `PARCEL_CONTENT_URL`, never from the request.
+- Links are built from `PARCEL_PUBLIC_URL` and `PARCEL_CONTENT_URL`, never from the request. This includes share links and the address in a ShareX file.
 - `X-Forwarded-For` counts only when the connection comes from a proxy in `PARCEL_TRUSTED_PROXIES`. `X-Forwarded-Host` is ignored.
 
 **Proof:** `httpapi`: `TestUnknownHostsAreRefused`, `TestForwardedAddressIsOnlyTrustedFromProxies`, `TestWebAppIsServedOnTheAppOriginOnly`.
 
 ### 7. Server-side request forgery
 
-A tenant makes Parcel call an internal address, such as a cloud metadata service. Nothing in Parcel calls an address chosen by a tenant today. Pull zones, attached buckets, registry proxies and webhooks will.
+A tenant makes Parcel call an internal address, such as a cloud metadata service. Attached buckets are the first feature where a tenant chooses the address. Pull zones, registry proxies and webhooks will follow.
 
-**Required before any of them ships**
+**Controls**
 
-- One shared dialer checks the address after DNS resolution, on every connection and redirect. It refuses private, loopback, link-local, multicast and unspecified addresses, including IPv4 addresses inside IPv6.
-- Only `http` and `https`, no credentials in the URL, limits on redirects, response size and time.
-- Only an instance administrator can allow a private address, and the audit log records it.
+- One client, `platform/egress`, opens connections to addresses from tenants. It checks the address at the moment of each connection, after DNS, so a name that changes its address in between gains nothing. It refuses private, loopback, link-local, multicast, documentation and other special ranges, IPv4 inside IPv6, and the metadata addresses of the large clouds.
+- Redirects are never followed. Proxies from the environment are ignored.
+- Endpoints must be `https` origins without path, query or credentials. The certificate is checked.
+- Only endpoints that the operator lists in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` can be used. This is the default. `PARCEL_ATTACH_ENDPOINTS=public` also opens public addresses with HTTPS. A private address or plain HTTP always needs an entry in the list, and no API can add one. This applies to every request, also to buckets attached earlier.
+- The list is part of the server configuration. At each start, Parcel compares it with the last one it recorded and writes a change to the instance audit log: time, revision, old and new endpoints. The actor is the system, because Parcel cannot know who edited the configuration. An endpoint with a user name or password in it is refused at start and not printed.
+- One attached bucket cannot send Parcel elsewhere: a request to another host than the endpoint, or its own bucket name below it, is refused before it is sent.
+- Limits: connection and answer time, one minute without data, 64 KiB of headers, 20 minutes for a comparison, 10 attempts per minute and organization, four connection tests at a time on the instance. An answer may be as large as the request needs: 64 KiB, plus 4 KiB for each key asked for. A page with more files than asked for is refused.
+- The tenant gets the same answer, `endpoint_unavailable`, for every endpoint that Parcel does not use or that does not answer like S3. The cause, such as `private_address`, is only in the log of the server. Connection tests and refused attempts are in the audit log of the organization, with the general reason.
 
-**Tests that must exist:** a table of blocked addresses in every notation; a name that resolves to a public address first and a private one at connect time; a redirect from a public to a private address; a check that no other HTTP client is used for tenant addresses.
+**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestANameThatMovesToAnInternalAddressIsRefused` (IPv4 and IPv6), `TestNoOtherCodeOpensConnections`. `attached`: `TestRequestsStayAtTheEndpoint`, `TestAListingIsNoLargerThanItsRequest`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestRedirectsOfAttachedStorageAreNotFollowed`, `TestAListingIsBoundedByWhatWasAsked`, `TestOnlyAFewConnectionTestsRunAtOnce`, `TestChangesOfTheTrustedEndpointsAreRecorded`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
+
+**Remaining risk:** with `PARCEL_ATTACH_ENDPOINTS=public`, the time until an answer can tell a member who may create buckets whether a name exists in the DNS of the server, or whether a public address responds, with 10 attempts per minute and organization. By default, Parcel refuses before it looks up a name. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
+
+**Required before pull zones, registry proxies and webhooks ship:** they use the same client, and their own hostile answers are tested.
 
 ### 8. Path traversal
 
@@ -190,7 +222,7 @@ A crafted name reads or writes outside the storage area.
 **Controls**
 
 - An object key is a value in PostgreSQL. The file name on disk is random and made by Parcel.
-- Keys with `.` or `..` segments, a leading slash or control characters are refused.
+- Keys with `.` or `..` segments, a leading slash or control characters are refused. New keys with invisible formatting characters are refused too.
 - The filesystem driver opens files through `os.Root`, which refuses paths and symbolic links that leave the directory.
 - The web app is served from files inside the binary.
 
@@ -204,12 +236,13 @@ Someone uploads HTML or SVG with a script, or a file that pretends to be another
 
 **Controls** ([ADR 0005](../adr/0005-untrusted-content-origin.md))
 
-- Uploaded files are served from their own origin, with a `sandbox` content security policy and `nosniff`.
+- Uploaded files are served from their own origin, with a `sandbox` content security policy and `nosniff`. Share links use the same function and the same headers.
+- The page of a share link allows no script. Text is escaped, up to 256 KiB, and HTML is never rendered. Titles and descriptions from the sender are escaped too. New file names with invisible formatting characters are refused. Where Parcel shows an older name, a title or a description, it replaces the characters that reverse the direction of text, so a name cannot hide its real ending.
 - Only images, audio, video, plain text and PDF are displayed. The rest downloads.
 - Without a separate origin everything downloads and previews are refused.
 - The web app has a content security policy with a new nonce for each page load and allows no inline scripts without it.
 
-**Proof:** `httpapi`: `TestPublicContentIsIsolatedFromTheApp`, `TestSharedOriginNeverRendersUploads`, `TestPreviews`. `webapp`: `TestPageGetsAFreshNonce`, `TestContentOriginInPolicy`, `TestMissingBuildAndMissingNonce`. Checked by hand in Chromium and Firefox on 2026-12-27: a script inside an SVG did not run.
+**Proof:** `httpapi`: `TestPublicContentIsIsolatedFromTheApp`, `TestSharedOriginNeverRendersUploads`, `TestPreviews`, `TestSharedFilesAreInert`, `TestSharesOnOneOriginAreDownloads`, `TestNamesCannotHideTheirEnding`, `TestNewNamesHaveNoInvisibleCharacters`. `webapp`: `TestPageGetsAFreshNonce`, `TestContentOriginInPolicy`, `TestMissingBuildAndMissingNonce`. Checked by hand in Chromium and Firefox on 2026-12-27: a script inside an SVG did not run. The same in Chromium for an SVG file behind a share link; an HTML file became a download.
 
 **Gap:** without a configured scanner, Parcel does not look for malware, and a scanner misses things. A public bucket can host a harmful file, so use a content domain you can afford to have blocked. [Section 20](#20-illegal-and-harmful-content) has the details.
 
@@ -278,10 +311,14 @@ Someone fills the disk or produces a large bill.
 - A bucket can have a quota. It is checked under a lock, and parts of unfinished uploads count.
 - Unfinished multipart uploads end after seven days. Files of failed uploads and replaced objects are deleted by a worker.
 - A full disk gives a clear error, and the existing object stays intact.
+- Uploads through the S3 endpoint and server-side copies take the same path, with the same quota.
+- The space of a part is reserved with its announced length before a byte is stored, and given back when the upload fails. A replaced part is deleted only after the new one is accepted.
+- When an upload ends, its parts go too, also when the server stops in between or a part arrives late. The removal is queued in the transaction that ends the upload.
+- An attached bucket stores rows only, at most 1,000,000. One bucket of an organization is compared at a time, also with several servers and after new credentials, and each comparison gives way after a minute. Four comparisons run at once and none waits for another. The organization that was served least recently comes first.
 
-**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`.
+**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`, `TestPartsAreReservedBeforeTheyAreStored`, `TestParallelPartsStayWithinTheQuota`, `TestLatePartsDoNotOutliveTheirUpload`, `TestACrashWhileCompletingLeavesNoParts`, `TestAReplacementDuringTheCleanupIsCleanedUpToo`. `attached`: `TestClaimsOfOneOrganizationDoNotOverlap`, `TestLongSyncsTakeTurns`, `TestASlowBucketDoesNotStopTheOthers`, `TestOrganizationsTakeTurns`, `TestAReplacedSyncKeepsItsTurn`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`, `TestALatePartIsRefused`, `TestARepeatedCompletionRemovesTheParts`, `TestAnInterruptedRemovalIsFinishedLater`.
 
-**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
+**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The number of attached buckets, unfinished uploads and parts for an organization is not limited either, and an upload that sends a byte now and then can hold a connection. A part that is still arriving when its upload ends uses disk space that no quota counts, until the part ends. Someone with many organizations can keep the four comparisons busy with slow storage, each for four minutes at most; the others then wait for their turn. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
 
 ### 15. Image transform abuse
 
@@ -365,26 +402,31 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - A suspension blocks an organization, its keys and all its links at once. An account stays disabled until its last suspension is lifted.
 - The queue starts with child safety and known hash matches. A more severe report raises a case that waits as something else.
 - The operator can refuse media types and sizes for the whole instance.
+- The S3 endpoint has no way around these rules: uploads are scanned, a quarantined file is refused, and a presigned URL that reads, lists or copies counts as a signed link. While signed links are closed, it answers `AccessDenied`, also for a list of buckets or of unfinished uploads. Presigned uploads and deletions keep working. A presigned `GET`, `HEAD` or request for tags answers for a flagged or quarantined file as if it did not exist. A presigned copy needs a source in a bucket that may be shared, and a quarantined source is refused. A flagged source can be copied, and the copy is checked like a new upload.
+- Slow attached storage cannot stop the scans. Two of the four scans that run at once take only files that Parcel stores, and an organization has one attached file scanned at a time. A source that sends less than 512 KiB per second or pauses for more than 30 seconds is given up, and files above 5 GiB count as too large to scan.
+- Files in attached buckets leave the organization only when the operator trusts the endpoint and the sharing policy allows it. Neither is enough alone, and both are off at first. The trust is needed because whoever runs the storage could show the scanner another file. A result belongs to one version, and each read checks that the version is still there. An outage or a wrong answer of the storage never removes a file, its cases or its state from Parcel. Only a valid listing without the file does. When the content changed after a finding, dismissing the case does not release it: the new version is scanned first, and the case shows the change. See [Attached buckets](../adr/0007-content-moderation.md#attached-buckets).
 
 **Controls against abuse of the tools**
 
 - The queue, the policy and suspensions need the session of an instance administrator who signed in within the last hour. API keys never work there, and every action is in the audit log with a note.
 - Administrators get metadata only. No operation gives them file contents.
 - A decision, a policy change and the lifting of a suspension name the version they were made on. An outdated one is refused with the current state, so an old page cannot release a file that was blocked meanwhile or undo a stop of public sharing. A repeated request is applied once. See [Decisions on outdated facts](../adr/0007-content-moderation.md#decisions-on-outdated-facts).
-- A report never blocks a file. The answer does not reveal whether the file exists. Reports are limited per client address, and Parcel stores no address or browser of the reporter.
+- A report never blocks a file. The answer does not reveal whether the file or the share link exists. Reports are limited per client address, and Parcel stores no address or browser of the reporter.
 - The report form never reads the session, and refuses requests that another site sends through its visitors. Text from reporters is escaped, and the page runs only its own script, allowed by hash.
 - Owners see that a file was blocked. They do not see the scanner, the label, the reporter or the administrator.
 - Owners cannot destroy evidence: a version with an open case outlives its deletion until the retention time ends, and longer under a legal hold.
 - A broken or empty hash list stops the server at startup. If it breaks later, scans fail instead of passing. Errors name the line number and never the hash.
 
-**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
+**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestReportsFollowTheFileNotItsName`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`, `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`, `TestShareLinksCanBeReported`, `TestAttachedFilesAreModerated`, `TestAttachedFileThatChangedIsNotServedAsTheOldOne`, `TestOnlyTheIndexedVersionIsServed`, `TestUntrustedAttachmentIsForMembersOnly`, `TestAttachedFilesStayPrivateWithoutASharingPolicy`, `TestPresignedURLsFollowTheSharingPolicy`, `TestAnOutageOfTheStorageLosesNothing`, `TestAChangeAtTheSourceKeepsTheFile`, `TestADismissalDoesNotReleaseContentNobodyScanned`, `TestAFindingOnTheNewVersionCanBeDismissed`, `TestPresignedCopiesRespectTheirSource`, `TestOnlyBucketsThatCanBeSharedCountAsPublic`. `moderation/worker`: `TestSlowAttachedFilesDoNotStopTheOthers`, `TestAnOrganizationScansOneAttachedFileAtATime`, `TestSlowSourcesAreGivenUp`, `TestHugeAttachedFilesAreNotRead`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
 
-**Required before sharing, registries and the edge ship**
+**Share links** passed this gate on 2026-12-27: all four addresses are in both tests below, and the report form accepts them.
+
+**Required before registries and the edge ship**
 
 - Every new way to read a file goes through the same guard and is added to `TestQuarantineBlocksEveryServingPath`. If it needs no sign-in, also to `TestClosedExposureRefusesEveryPublicPath`.
 - An edge stops serving when the policy closes public exposure.
 - The edge drops its copies when a file is quarantined or removed, or an organization is suspended.
-- The report form accepts the address of a short link, a package and a release.
+- The report form accepts the address of a package and a release.
 
 **Gaps**
 
@@ -393,6 +435,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - With `public_exposure: allowed` and no scanner, public files are not checked at all. The server says so at startup.
 - An attestation about Cloudflare rests on a person's word. Where the operator set `PARCEL_CLOUDFLARE_ATTESTATION=permitted`, a stolen administrator session could give one. It opens public buckets only. The managed instance of LunarLabs forbids attestations.
 - Any hash list with one entry satisfies the policy. Parcel cannot judge the quality of a list.
+- A blocked file closes its share links, but nobody tells the people who already have a copy.
 - Signed upload links work while sharing is closed. A stranger with one can put files into a private bucket, but nobody can read them without a sign-in.
 - [Cloudflare's CSAM tool](../self-hosting/cloudflare-csam.md) checks images only, after they are public, and reports by email once a day. Its behaviour with Parcel's headers was not tried.
 - With `public_exposure: allowed`, a public file whose owner set a cache time stays in the CDN for that time after it is blocked or sharing is closed. The operator has to purge it.
@@ -401,14 +444,17 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - The connection to ClamAV is not encrypted. Someone on that network could read files or fake results.
 - Reports from many addresses can fill the queue. There is no limit for all reporters together.
 - Kept evidence is stored next to other files, without encryption of its own.
+- Parcel cannot delete or preserve a file in an attached bucket. The owner can also detach the bucket. The case stays, without the file.
+- Detaching and attaching a bucket again drops the scan results and quarantines of its files. They are scanned again before they are shared, but a decision that an administrator made by hand is lost. Suspend the organization to stop a repeat.
+- With `scan_private: true`, files of untrusted attached storage are scanned as well. Slow storage of many organizations can delay the scans of other attached files, but not those of stored files. This needs `PARCEL_ATTACH_ENDPOINTS=public`, so do not set that when strangers can create buckets.
 
 ## Audit log
 
-Every change writes its audit event in the same transaction, so a change without a record cannot exist. Events name the actor, the address, the user agent and the request ID. The database refuses updates to events.
+Every change writes its audit event in the same transaction, so a change without a record cannot exist. For share links this includes the last allowed download and too many wrong passwords, without the address of the visitor. A change to a share link, to the sharing settings or to the link lifetime of a key has the values before and after. If the link belongs to someone else, the event says so and names that person. Events name the actor, the address, the user agent and the request ID. The database refuses updates to events.
 
 **Proof:** `httpapi`: `TestAuditTrail`.
 
-**Gaps:** reads are not recorded. Someone with full database access can still delete events. Export to an external system is planned.
+**Gaps:** reads are not recorded. Entries of the instance itself, such as changes of the moderation policy and of the trusted endpoints, have no page and no API yet: read them in the table `audit_events`, where `organization_id` is null. Someone with full database access can still delete events. Export to an external system is planned.
 
 ## Operator checklist
 
@@ -417,7 +463,9 @@ Every change writes its audit event in the same transaction, so a change without
 3. List only your proxy in `PARCEL_TRUSTED_PROXIES`.
 4. Keep `PARCEL_REGISTRATION=invite_only` and set bucket quotas.
 5. Back up the database and the storage together, and keep `PARCEL_SECRET_KEY` somewhere safe.
-6. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
+6. If you turn on the S3 endpoint, use HTTPS and let no cache or CDN store its answers.
+7. List only storage in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` whose operator you trust. If strangers can create buckets, keep `PARCEL_ATTACH_ENDPOINTS=trusted`, the default.
+8. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
 
 ## Keeping this page honest
 

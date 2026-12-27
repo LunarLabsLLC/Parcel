@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 )
@@ -101,6 +102,14 @@ func (s *Server) getBucket(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, bucket)
 }
 
+func (s *Server) getBucketDependents(rq *transport.Request) error {
+	dependents, err := s.Buckets.Dependents(rq.Context(), rq.Grant)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, dependents)
+}
+
 func (s *Server) updateBucket(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
 		Visibility *buckets.Visibility       `json:"visibility"`
@@ -118,7 +127,7 @@ func (s *Server) updateBucket(rq *transport.Request) error {
 }
 
 func (s *Server) deleteBucket(rq *transport.Request) error {
-	if err := s.Buckets.Delete(rq.Context(), rq.Grant); err != nil {
+	if err := s.Buckets.Delete(rq.Context(), rq.Grant, attached.Clear); err != nil {
 		return err
 	}
 	return rq.NoContent()

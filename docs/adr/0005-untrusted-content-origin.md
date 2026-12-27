@@ -1,7 +1,7 @@
 # ADR 0005: A separate origin for uploaded content
 
 - Status: accepted and implemented
-- Date: 2026-12-27. Previews changed the same day, see [Previews in the web app](#previews-in-the-web-app)
+- Date: 2026-12-27. Previews changed the same day, see [Previews in the web app](#previews-in-the-web-app). [Share links](0008-sharing.md) were added later the same day
 
 ## Context
 
@@ -13,9 +13,9 @@ Uploaded content has its own origin, `PARCEL_CONTENT_URL`. The app and the API u
 
 | | App origin | Content origin |
 | --- | --- | --- |
-| Serves | API, web app, `/report` | `/c/{bucket ID}/{key}` and `POST /preview-session` |
-| Cookies | Session cookie | Preview cookie, for previews only. Never the session cookie |
-| Access | Session or API key | Public bucket, signed URL, or preview URL with its cookie |
+| Serves | API, web app, `/report` | `/c/{bucket ID}/{key}`, `/s/{link}` and `POST /preview-session` |
+| Cookies | Session cookie | Preview cookie, for previews only. A cookie for each share link with a password. Never the session cookie |
+| Access | Session or API key | Public bucket, signed URL, share link, or preview URL with its cookie |
 | Cross-origin reads | Refused | Allowed (`Access-Control-Allow-Origin: *`), without credentials |
 
 When both are different hosts, each path works only on its own host. A request for any other host gets `421`.
@@ -30,11 +30,21 @@ When both are different hosts, each path works only on its own host. A request f
 
 ### When a file cannot be shown
 
-A browser gets a small page of Parcel's own: "This file is not available" with `404`, "This file is being checked" with `503`, or "Public sharing is turned off on this server." with `403`. It has no script and no cookie, and the same policy as above. Programs get a problem document. The page never says whether the file is missing, private or blocked.
+A browser gets a small page of Parcel's own: "This file is not available" with `404`, "This file is being checked" with `503`, "Public sharing is turned off on this server." with `403`, or "This link no longer works" with `403` for a signed URL whose signature is expired or wrong, or that the sharing settings or a link with a password stopped. It has no script and no cookie, and the same policy as above. Programs get a problem document. The page never says whether the file is missing, private or blocked, or why a signed URL was stopped.
 
 The `503` page links to its own address, so a signed link keeps its signature. The sandbox lets this link work; checked in Chromium and Firefox. The page and `Retry-After` name the same time. It starts at 5 seconds and grows to 10 minutes while no scanner answers.
 
-These pages use the system font, because the content origin serves files and nothing else.
+These pages use the system font and load nothing.
+
+### The page of a share link
+
+`/s/{link}` is a page of Parcel's own on the content origin, so it is the one page there without the sandbox: it needs a form for the password. Its policy allows no script at all, its own style by hash, and fonts, images, media and forms from the content origin only. Nobody can put it in a frame.
+
+For this page the content origin also serves the fonts and the icon of Parcel, at the same `/report/{version}/…` addresses as the app origin. They are public files that never change under their address. Every other path of the app stays `404` there.
+
+For a link with a password, the page sets a cookie that opens this one link for an hour. It is `Secure`, `HttpOnly` and `SameSite=Strict`, belongs to the content host alone and has the path of the link. [ADR 0008](0008-sharing.md#password) says what is in it and what ends it.
+
+The page never contains a file as HTML. Text is escaped, SVG files are images, and the file itself comes from `/s/{link}/raw` with the full protection above. [ADR 0008](0008-sharing.md) has the rest.
 
 ### When there is only one host
 
@@ -107,7 +117,7 @@ The app's own policy lists the content origin for images, media and frames, and 
 
 ## Evidence
 
-`backend/internal/httpapi/content_test.go` and `server_test.go` cover the host separation, headers, forced downloads, signatures and the single-host fallback. `previews_test.go` covers previews: `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
+`backend/internal/httpapi/content_test.go` and `server_test.go` cover the host separation, headers, forced downloads, signatures and the single-host fallback. `shares_test.go` covers the same for share links: `TestSharedFilesAreInert`, `TestSharesOnOneOriginAreDownloads`. `previews_test.go` covers previews: `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
 
 Checked by hand on 2026-12-27 with these headers: PNG, SVG, PDF, WebM and MP4 display in Chromium and Firefox, Ogg audio and plain text in Chromium. A script inside the SVG did not run. Safari has not been checked.
 

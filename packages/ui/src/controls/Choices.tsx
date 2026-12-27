@@ -1,6 +1,7 @@
 import {
   Checkbox,
   ComboBox,
+  FieldError,
   Input,
   Label,
   ListBox,
@@ -37,15 +38,30 @@ type Options = {
   options: Choice[];
   onChange: (value: string) => void;
   hiddenLabel?: boolean;
+  hint?: string;
   name?: string;
   disabled?: boolean;
   icon?: Glyph;
 };
-export function Choose({ label, value, options, onChange, hiddenLabel, name, icon, disabled }: Options) {
+export function Choose({
+  label,
+  value,
+  options,
+  onChange,
+  hiddenLabel,
+  name,
+  icon,
+  disabled,
+  hint,
+  error,
+  placeholder,
+}: Options & { error?: string; placeholder?: string }) {
   return (
     <Select
       name={name}
       isDisabled={disabled}
+      isInvalid={error ? true : undefined}
+      placeholder={placeholder}
       aria-label={label}
       className={s.field}
       value={value || null}
@@ -60,7 +76,13 @@ export function Choose({ label, value, options, onChange, hiddenLabel, name, ico
       <Popover className="popup">
         <ListBox items={options}>
           {(item) => (
-            <ListBoxItem className="option" id={item.id} textValue={item.label}>
+            <ListBoxItem
+              className="option"
+              id={item.id}
+              textValue={item.label}
+              isDisabled={item.disabled}
+              aria-describedby={item.descriptionId}
+            >
               {({ isSelected }) => (
                 <>
                   {item.label}
@@ -70,7 +92,14 @@ export function Choose({ label, value, options, onChange, hiddenLabel, name, ico
             </ListBoxItem>
           )}
         </ListBox>
+        {hint && <small className="option">{hint}</small>}
       </Popover>
+      {error && (
+        <FieldError className="error">
+          <Icon name="danger" variant="bold" />
+          <span role="alert">{error}</span>
+        </FieldError>
+      )}
     </Select>
   );
 }
@@ -105,23 +134,43 @@ export function Combo({
   label,
   value,
   options,
+  onInputChange,
+  onChange,
+  placeholder = "Any actor…",
+  empty = "No matches.",
 }: {
   name: string;
   label: string;
   value?: string;
   options: Choice[];
+  onInputChange?: (text: string) => void;
+  onChange?: (value: string) => void;
+  placeholder?: string;
+  empty?: string;
 }) {
   return (
-    <ComboBox className={s.field} name={name} defaultValue={value} defaultItems={options} menuTrigger="focus">
+    <ComboBox
+      className={s.field}
+      name={name}
+      defaultValue={value}
+      {...(onInputChange
+        ? {
+            items: options,
+            onInputChange,
+            onChange: (key: string | number | null) => onChange?.(String(key ?? "")),
+          }
+        : { defaultItems: options })}
+      menuTrigger="focus"
+    >
       <Label>{label}</Label>
       <div className={s.input}>
-        <Input placeholder="Any actor…" />
-        <Trigger aria-label="Show actors">
+        <Input placeholder={placeholder} />
+        <Trigger aria-label={onInputChange ? "Show options" : "Show actors"}>
           <Icon name="arrow-down4" />
         </Trigger>
       </div>
       <Popover className="popup">
-        <ListBox<Choice> renderEmptyState={() => "No matches."}>
+        <ListBox<Choice> renderEmptyState={() => empty}>
           {(item) => (
             <ListBoxItem className="option" id={item.id} textValue={item.label}>
               {item.label}

@@ -70,11 +70,17 @@ func TestReportPageRunsOnlyItsOwnCode(t *testing.T) {
 		if strings.Contains(path, "favicon") {
 			kind = "image/"
 		}
-		if got := in.visitor().want(200, "GET", appOrigin+path, nil); !strings.HasPrefix(got.Header.Get("Content-Type"), kind) || got.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
-			t.Errorf("%s has headers %v", path, got.Header)
+		for _, origin := range []string{appOrigin, contentOrigin} {
+			got := in.visitor().want(200, "GET", origin+path, nil)
+			if !strings.HasPrefix(got.Header.Get("Content-Type"), kind) || got.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" || got.Header.Get("X-Content-Type-Options") != "nosniff" {
+				t.Errorf("%s%s has headers %v", origin, path, got.Header)
+			}
 		}
+	}
+	for _, path := range []string{"/", "/index.html", "/login", "/healthy", "/api/v1/auth/config", "/report/", assets[0] + "x"} {
 		in.visitor().refused(404, "not_found", "GET", contentOrigin+path, nil)
 	}
+	in.visitor().refused(404, "not_found", "POST", contentOrigin+assets[0], nil)
 	for _, path := range []string{"/report/0000000000000000/favicon.svg", assets[0] + "x", regexp.MustCompile(`[^/]+$`).ReplaceAllString(assets[0], "..%2Fpublicpage.go")} {
 		if got := in.visitor().refused(404, "not_found", "GET", appOrigin+path, nil); got.Header.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s has headers %v", path, got.Header)
@@ -206,7 +212,6 @@ func TestBrowsersGetAPageInPlaceOfAProblem(t *testing.T) {
 	in.report(suspended.publicURL("a.txt"), "other")
 	admin.act(admin.onlyCase(""), object{"action": "suspend_owner"})
 	visitor := in.visitor()
-	const browser = "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"
 
 	waiting := visitor.want(503, "GET", owner.publicURL("a.txt"), nil, browser)
 	waiting.mentions("<h1>This file is being checked</h1>", "Try again in "+waiting.Header.Get("Retry-After")+" seconds.", `<a href="">Try again</a>`)

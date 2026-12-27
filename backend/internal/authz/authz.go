@@ -31,7 +31,15 @@ type APIKeyPrincipal struct {
 	Name      string
 	OrgID     string
 	ProjectID string
+	BucketID  string
 	Scopes    Set
+	S3        bool
+
+	ShareLifetime *int64
+}
+
+func (k APIKeyPrincipal) allows(grant Grant) bool {
+	return k.OrgID == grant.OrgID && (k.ProjectID == "" || k.ProjectID == grant.ProjectID) && (k.BucketID == "" || k.BucketID == grant.BucketID)
 }
 
 func (p Principal) ID() string {
@@ -59,14 +67,24 @@ type Target struct {
 }
 
 type Grant struct {
-	OrgID       string
-	ProjectID   string
-	BucketID    string
-	Permissions Set
+	OrgID           string
+	ProjectID       string
+	BucketID        string
+	UserID          string
+	Permissions     Set
+	RolePermissions Set
 }
 
 func (g Grant) Require(anyOf ...Permission) error {
-	if slices.ContainsFunc(anyOf, g.Permissions.Has) {
+	return require(g.Permissions, anyOf)
+}
+
+func (g Grant) RequireOfRole(anyOf ...Permission) error {
+	return require(g.RolePermissions, anyOf)
+}
+
+func require(held Set, anyOf []Permission) error {
+	if slices.ContainsFunc(anyOf, held.Has) {
 		return nil
 	}
 	return problem.Forbidden("permission_denied", fmt.Sprintf("This needs the %s permission.", join(anyOf)))
@@ -96,8 +114,9 @@ func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, 
 	if err != nil {
 		return Grant{}, err
 	}
+	grant.UserID, grant.RolePermissions = p.UserID, grant.Permissions
 	if p.APIKey != nil {
-		if p.APIKey.OrgID != grant.OrgID || (p.APIKey.ProjectID != "" && p.APIKey.ProjectID != grant.ProjectID) {
+		if !p.APIKey.allows(grant) {
 			return Grant{}, notFound(target)
 		}
 		grant.Permissions = grant.Permissions.Intersect(p.APIKey.Scopes).Intersect(Scopes)

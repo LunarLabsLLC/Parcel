@@ -1,0 +1,45 @@
+import { date } from "@parcel/ui/core";
+import type { Schema } from "../api/client";
+import { display, labels, type Rule, type Value } from "../sharing/settings/model";
+
+type Event = Schema["AuditEvent"];
+export function sharingChanges({ action, metadata, resource }: Event) {
+  const fields: Record<string, string> = {};
+  const before = (metadata.before ?? {}) as Event["metadata"];
+  const after = (metadata.after ?? {}) as Event["metadata"];
+  const change = (key: string, label: string, format: (v: unknown) => string) => {
+    if (before[key] === after[key]) return;
+    fields[label] = (key in before ? format(before[key]) + " → " : "") + format(after[key]);
+  };
+  if (action === "share_settings.update") {
+    for (const key of Object.keys(labels) as Rule[])
+      change(key, labels[key], (v) => display(key, v as Value));
+  } else if (action === "api_key.update") {
+    change("share_expires_in_seconds", "Link expiry", (v) =>
+      v == null ? "Follow the project" : display("default_expires_in_seconds", Number(v)),
+    );
+  } else if (resource.type === "share") {
+    const owner = metadata.owner as { name: string } | null;
+    fields.Owner = owner?.name ?? "No owner";
+    if (typeof metadata.bucket === "string") fields.Bucket = metadata.bucket;
+    change("status", "Status", (v) =>
+      String(v)
+        .replaceAll("_", " ")
+        .replace(/^./, (c) => c.toUpperCase()),
+    );
+    change("expires_at", "Expires", (v) => (v ? date(String(v), true) : "Never"));
+    change("max_downloads", "Download limit", (v) => (v == null ? "No limit" : String(v)));
+    change("show_sender", "Show sender", (v) => (v ? "Yes" : "No"));
+    if (JSON.stringify(before.embed) !== JSON.stringify(after.embed))
+      change("embed", "Preview", (v) => {
+        if (!v) return "Off";
+        const { title, description, color } = v as NonNullable<Schema["Share"]["embed"]>;
+        return [title || "File name", description, color].filter(Boolean).join(" · ");
+      });
+    if (after.password_protected !== before.password_protected) {
+      if (after.password_protected || before.password_protected)
+        fields.Password = after.password_protected ? "Set" : "Removed";
+    } else if (metadata.password_changed) fields.Password = "Changed";
+  } else return;
+  return fields;
+}

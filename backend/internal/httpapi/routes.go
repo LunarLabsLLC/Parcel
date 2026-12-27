@@ -121,6 +121,9 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.sessionOnly && principal.APIKey != nil {
 		return problem.Forbidden("session_required", "API keys cannot do this. Sign in instead.")
 	}
+	if r.access.audience == signedIn && principal.APIKey != nil && principal.APIKey.BucketID != "" {
+		return problem.Forbidden("bucket_key", "This API key only works on one bucket.")
+	}
 	if r.access.audience == administrators && !principal.InstanceAdmin {
 		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
 	}
@@ -222,11 +225,18 @@ func (s *Server) register() {
 	s.handle("DELETE "+org+"/invitations/{invitation_id}", can(authz.MemberManage), s.revokeInvitation)
 	s.handle("GET "+org+"/api-keys", can(authz.APIKeyRead), s.listAPIKeys)
 	s.handle("POST "+org+"/api-keys", can(authz.APIKeyCreate).withSession(), s.createAPIKey, returnsSecretOnce)
+	s.handle("PATCH "+org+"/api-keys/{api_key_id}", can(authz.APIKeyRead).withSession(), s.updateAPIKey)
 	s.handle("DELETE "+org+"/api-keys/{api_key_id}", can(authz.APIKeyRead).withSession(), s.revokeAPIKey)
 	s.handle("POST "+org+"/api-keys/{api_key_id}/rotate", can(authz.APIKeyCreate).withSession(), s.rotateAPIKey, returnsSecretOnce)
+	s.handle("GET "+org+"/s3-keys", can(authz.APIKeyRead), s.listS3Keys)
+	s.handle("POST "+org+"/s3-keys", can(authz.APIKeyCreate).withSession(), s.createS3Key, returnsSecretOnce)
+	s.handle("DELETE "+org+"/s3-keys/{s3_key_id}", can(authz.APIKeyRead).withSession(), s.revokeS3Key)
 	s.handle("GET "+org+"/audit-events", can(authz.AuditRead), s.listAuditEvents)
 	s.handle("GET "+org+"/projects", can(authz.ProjectRead), s.listProjects)
 	s.handle("POST "+org+"/projects", can(authz.ProjectCreate), s.createProject, idempotent)
+
+	s.handle("GET "+org+"/share-settings", can(authz.SharesSettingsManage).withSession(), s.getShareSettings)
+	s.handle("PATCH "+org+"/share-settings", can(authz.SharesSettingsManage).withSession(), s.updateShareSettings)
 
 	const project = org + "/projects/{project}"
 	s.handle("GET "+project, can(authz.ProjectRead), s.getProject)
@@ -234,12 +244,27 @@ func (s *Server) register() {
 	s.handle("DELETE "+project, can(authz.ProjectDelete), s.deleteProject)
 	s.handle("GET "+project+"/buckets", can(authz.BucketRead), s.listBuckets)
 	s.handle("POST "+project+"/buckets", can(authz.BucketCreate), s.createBucket, idempotent)
+	s.handle("POST "+project+"/attached-buckets", can(authz.BucketCreate), s.attachBucket, idempotent)
+	s.handle("POST "+project+"/attached-buckets/test", can(authz.BucketCreate), s.testAttachment)
 	s.handle("GET "+project+"/restricted-objects", can(authz.ObjectRead), s.listRestrictedObjects)
+	s.handle("GET "+project+"/share-settings", can(authz.SharesCreate, authz.SharesSettingsManage), s.getShareSettings)
+	s.handle("PATCH "+project+"/share-settings", can(authz.SharesSettingsManage).withSession(), s.updateShareSettings)
+	s.handle("GET "+project+"/shares", can(authz.SharesReadOwn, authz.SharesReadAll), s.listShares)
+	s.handle("POST "+project+"/shares", can(authz.SharesCreate), s.createShare)
+	s.handle("GET "+project+"/shares/{share_id}", can(authz.SharesReadOwn, authz.SharesReadAll), s.getShare)
+	s.handle("PATCH "+project+"/shares/{share_id}", can(authz.SharesUpdateOwn, authz.SharesUpdateAll), s.updateShare)
+	s.handle("DELETE "+project+"/shares/{share_id}", can(authz.SharesRevokeOwn, authz.SharesRevokeAll), s.revokeShare)
+	s.handle("POST "+project+"/shares/{share_id}/restore", can(authz.SharesUpdateOwn, authz.SharesUpdateAll), s.restoreShare)
 
 	const bucket = project + "/buckets/{bucket}"
 	s.handle("GET "+bucket, can(authz.BucketRead), s.getBucket)
+	s.handle("GET "+bucket+"/dependents", can(authz.BucketDelete), s.getBucketDependents)
 	s.handle("PATCH "+bucket, can(authz.BucketUpdate), s.updateBucket)
 	s.handle("DELETE "+bucket, can(authz.BucketDelete), s.deleteBucket)
+	s.handle("PATCH "+bucket+"/attachment", can(authz.BucketUpdate), s.reconnectBucket)
+	s.handle("POST "+bucket+"/attachment/sync", can(authz.BucketUpdate), s.syncBucket)
+	s.handle("GET "+bucket+"/share-settings", can(authz.SharesCreate, authz.SharesSettingsManage), s.getShareSettings)
+	s.handle("PATCH "+bucket+"/share-settings", can(authz.SharesSettingsManage).withSession(), s.updateShareSettings)
 	s.handle("GET "+bucket+"/objects", can(authz.ObjectRead), s.listObjects)
 	s.handle("DELETE "+bucket+"/objects", can(authz.ObjectDelete), s.deleteObject)
 	s.handle("GET "+bucket+"/objects/metadata", can(authz.ObjectRead), s.getObjectMetadata)
@@ -248,6 +273,9 @@ func (s *Server) register() {
 	s.handle("PUT "+bucket+"/objects/content", can(authz.ObjectWrite), s.uploadObject)
 	s.handle("POST "+bucket+"/presign", can(authz.ObjectRead, authz.ObjectWrite), s.presignObject)
 	s.handle("POST "+bucket+"/previews", can(authz.ObjectRead).withSession(), s.previewObjects)
+
+	s.handle("POST "+bucket+"/shares", can(authz.SharesCreate), s.uploadShare)
+	s.handle("POST "+bucket+"/sharex-config", can(authz.APIKeyCreate).withSession(), s.createShareXConfig, returnsSecretOnce)
 
 	const uploads = bucket + "/multipart-uploads"
 	s.handle("GET "+uploads, can(authz.ObjectWrite), s.listMultipartUploads)

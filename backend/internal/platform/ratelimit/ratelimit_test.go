@@ -30,6 +30,20 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
+func TestSlowLimitsAreRemembered(t *testing.T) {
+	l := New(1.0/3600, 1)
+	now := time.Unix(1_800_000_000, 0)
+	l.Allow("a", now)
+	for minutes := 12; minutes < 60; minutes += 12 {
+		if _, ok := l.Allow("a", now.Add(time.Duration(minutes)*time.Minute)); ok {
+			t.Errorf("a second event after %d minutes", minutes)
+		}
+	}
+	if _, ok := l.Allow("a", now.Add(time.Hour+time.Second)); !ok {
+		t.Error("no event after an hour")
+	}
+}
+
 func TestClientKeyGroupsIPv6Networks(t *testing.T) {
 	key := func(s string) string { return ClientKey(netip.MustParseAddr(s)) }
 	if key("2001:db8:1:2::1") != key("2001:db8:1:2:ffff::9") {

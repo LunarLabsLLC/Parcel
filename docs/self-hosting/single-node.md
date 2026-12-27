@@ -62,10 +62,11 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_DATABASE_URL` | required | PostgreSQL 16 or newer |
-| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links |
-| `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, so existing links keep working after a change |
+| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets and the credentials of attached buckets |
+| `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, see [Change the secret key](#change-the-secret-key) |
 | `PARCEL_PUBLIC_URL` | `http://localhost:8080` | Address of the app and API |
 | `PARCEL_CONTENT_URL` | same as the app | Address of uploaded files |
+| `PARCEL_S3_API_URL` | | Turns on the [S3 endpoint](#s3-endpoint) at this address |
 | `PARCEL_ALLOWED_HOSTS` | | More host names to answer, separated by commas |
 | `PARCEL_TRUSTED_PROXIES` | | Addresses or ranges of your proxy |
 | `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account |
@@ -98,6 +99,10 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | `PARCEL_S3_PREFIX` | | Folder inside the bucket |
 | `PARCEL_S3_ACCESS_KEY_ID`, `PARCEL_S3_SECRET_ACCESS_KEY` | | Set both, or neither to use the AWS default sources |
 | `PARCEL_S3_PATH_STYLE` | `false` | `true` for most self-hosted services |
+| `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | | Storage that members can attach, also on your own network. See [Attach existing buckets](#attach-existing-buckets) |
+| `PARCEL_ATTACH_ENDPOINTS` | `trusted` | Only the endpoints in the list above. `public` allows every public address with HTTPS as well |
+
+The `PARCEL_S3_…` settings in this table say where Parcel keeps its files. They have nothing to do with `PARCEL_S3_API_URL`.
 
 ### Moderation
 
@@ -112,9 +117,75 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 
 The Compose file passes on the settings listed in `.env.example`. Add others under `environment`.
 
+## S3 endpoint
+
+With this, tools such as `aws`, `rclone` and `restic` work with Parcel buckets. [S3 compatibility](../storage/s3-compatibility.md#parcel-as-a-server) lists what they can do.
+
+1. Choose a host name of its own, for example `s3.example.com`. It must differ from the app and the content address.
+2. Set `PARCEL_S3_API_URL=https://s3.example.com` and restart.
+3. Point the name at the same port 8080 through your proxy.
+4. Create an access key while signed in: [`POST /api/v1/orgs/{org}/s3-keys`](../storage/s3-compatibility.md#connect). The web app has no page for it yet.
+
+The proxy must follow the [rules above](#go-online), and for this name also:
+
+- pass the path and the query on unchanged. A proxy that decodes `%2F` or joins `//` breaks signatures
+- not store anything. Parcel sends `CDN-Cache-Control: no-store`, but an authenticated answer in a cache would be open to everyone
+- keep the address simple: `https://s3.example.com`, without a path
+
+Clients use path style, `https://s3.example.com/bucket/key`. For virtual-hosted style, `https://bucket.s3.example.com/key`, add a wildcard DNS name and a wildcard certificate for `*.s3.example.com`. Parcel answers both without a setting.
+
+The clock of the server and the clients may differ by 15 minutes at most.
+
+## Attach existing buckets
+
+A member who may create buckets can [attach a bucket](../storage/s3-compatibility.md#attached-buckets) at another S3-compatible service. Parcel shows its files and never changes them.
+
+| Endpoint | Can be attached | Files can be shared |
+| --- | --- | --- |
+| Listed in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | Yes | When the sharing policy allows sharing attached files. Then by the same rules as other files |
+| Another public address with HTTPS | Only with `PARCEL_ATTACH_ENDPOINTS=public` | No, members only |
+| Another private address, or plain HTTP | No | No |
+
+```sh
+PARCEL_ATTACH_TRUSTED_ENDPOINTS=http://minio.internal:9000,https://s3.eu-central-1.amazonaws.com
+```
+
+This is also how you allow storage on your own network. Parcel refuses every private address that is not in the list, whatever name points to it.
+
+List an endpoint only when you trust its operator not to help a member of your instance to cheat the scanner. [ADR 0007](../adr/0007-content-moderation.md#attached-buckets) explains why. Each entry has to match what members enter: scheme, host and port, without a path.
+
+An entry includes the names below it: Parcel also connects to `<bucket>.<host>`, and the member chooses the bucket name. For an entry on your own network, use a host name that serves only storage, such as `minio.internal`, and never a parent domain such as `internal` or `example.com`.
+
+If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading only with `PARCEL_ATTACH_ENDPOINTS=public`, and not when the address is private or plain HTTP.
+
+**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. There is no page for this log yet:
+
+```sql
+SELECT created_at, metadata FROM audit_events WHERE action = 'attachments.endpoints_update' ORDER BY created_at;
+```
+
+**When a member cannot attach a bucket,** the answer says only `endpoint_unavailable`. Look for `attached storage was refused` in the log. It has the endpoint and the cause:
+
+| Cause in the log | What to do |
+| --- | --- |
+| `endpoint_refused` | Add the endpoint to `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
+| `private_address` | The same, if you want Parcel to use this address of your network |
+| `unreachable` | Check the address, the certificate and your firewall |
+| `unexpected_answer` | Something answers, but not like an S3 service |
+
+Behind a firewall that blocks outgoing connections, allow the services you want to attach.
+
+## Change the secret key
+
+1. Put the old value in `PARCEL_SECRET_KEY_PREVIOUS` and the new one in `PARCEL_SECRET_KEY`.
+2. Restart. Parcel encrypts the stored secrets with the new key and logs `resealed stored credentials`.
+3. Keep the old key as long as existing links should work, at most seven days, then remove it.
+
+If you change the key without step 1, links, S3 access keys and attached buckets stop working. Create new keys, and enter the credentials of attached buckets again.
+
 ## Share files publicly
 
-**A new instance shares nothing.** Public buckets and signed download links answer `403 public_exposure_blocked`. Uploads and downloads in the app and with API keys work, and members see previews of their own files. Choose one:
+**A new instance shares nothing.** Public buckets, signed download links and [share links](sharex.md) answer `403 public_exposure_blocked`. Uploads and downloads in the app and with API keys work, and members see previews of their own files. Choose one:
 
 | Your instance | Set |
 | --- | --- |
@@ -136,6 +207,8 @@ The Compose file passes on the settings listed in `.env.example`. Add others und
   Existing links stop with the next request. The API cannot go below the variable: with `requires_hash_scanner` set, it refuses `allowed`.
 - If you used `allowed` behind a CDN, purge the CDN after you close sharing.
 
+To send screenshots and files from your computer, see [Share from ShareX, Flameshot and the command line](sharex.md).
+
 ## Check public files
 
 Do this before strangers can upload or see files. [ADR 0007](../adr/0007-content-moderation.md) has the reasons, the limits and the legal questions to clarify.
@@ -155,7 +228,7 @@ From then on:
 - A new public file answers `503 awaiting_scan` until it is checked. That usually takes less than a second for a small file.
 - Existing public files are closed too, until the scanner has seen them. To keep them online meanwhile, first set `public_without_scan` to `allow` in the moderation policy. This works only with `PARCEL_PUBLIC_EXPOSURE=allowed`.
 - Public files above 100 MiB wait for your decision. Set `oversize_action` to `allow` if you accept the risk, or raise the limits here and in `clamav/clamd.conf`.
-- Someone has to read the queue at `/api/v1/admin/moderation/cases`. The most severe cases come first. The web app has no page for it yet.
+- Someone has to read the queue. It is in the web app under **Moderation** for instance administrators, and in the API at `/api/v1/admin/moderation/cases`. The most severe cases come first.
 - Anyone can report a file at `/report` on your app address, without an account. Publish that address, for example in your terms.
 - Administration asks you to sign in again when your last sign-in is older than one hour.
 
@@ -198,5 +271,16 @@ The database is changed automatically at startup. An older version refuses to st
 | `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
+| S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
+| A presigned S3 URL gets `AccessDenied` | The message says why: the instance does not allow signed links, see [Share files publicly](#share-files-publicly), the person who made the key may not share files, or the sharing policy does not allow [this URL](../storage/s3-compatibility.md#presigned-urls) |
+| `422 attachment_refused` with `endpoint_unavailable` | The endpoint is not allowed, not reachable or not an S3 service. The log has the cause. See [Attach existing buckets](#attach-existing-buckets) |
+| `403 attachment_not_trusted` | Files of this attached bucket are for members only, because its endpoint is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
+| `403 attachment_sharing_off` | The sharing policy does not allow sharing files of attached storage |
+| `403 presigned_links_off` | The sharing policy allows only links that can be revoked one by one. Use a share link |
+| `422 share_policy_violation`, `403 share_policy_violation` | The link would live, or still lives, longer than the sharing policy allows. Create a new one |
 | `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
+| `403 bucket_key` | The API key is limited to one bucket. It cannot read the account or other places |
+| `409 share_password_needs_https` | `PARCEL_CONTENT_URL` has no HTTPS. Share links with a password need it, except on `localhost` |
+| `410` on a share link | It has expired, was used up or was revoked. The answer says which |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |

@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	urlsigning "github.com/LunarLabsLLC/Parcel/backend/internal/signing"
 )
 
 const (
 	previewSessions = contentOrigin + "/preview-session"
-	previewCookie   = "parcel_preview"
+	previewCookie   = "__Host-parcel_preview"
 )
 
 func (c *client) startPreviews(list response) *http.Cookie {
@@ -47,7 +49,8 @@ func TestPreviews(t *testing.T) {
 	}
 	link := r.str("data.0.url")
 	owner.refused(403, "preview_session_required", "GET", link, nil)
-	if cookie := owner.startPreviews(r); cookie.Name != previewCookie || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || !cookie.Expires.Equal(expires) {
+	cookie := owner.startPreviews(r)
+	if cookie.Name != previewCookie || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || !cookie.Expires.Equal(expires) {
 		t.Errorf("cookie = %+v", cookie)
 	}
 	shown := owner.want(200, "GET", link, nil)
@@ -59,6 +62,12 @@ func TestPreviews(t *testing.T) {
 	if part := owner.want(206, "GET", link, nil, "Range: bytes=1-1"); string(part.body) != "n" {
 		t.Errorf("range = %q", part.body)
 	}
+	viewer, _, err := in.app.API.Signer.VerifyViewer(cookie.Value, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := in.app.API.Signer.Query(urlsigning.Claims{Method: "GET", BucketID: owner.bucket, Key: "photo.png", ExpiresAt: time.Now().Add(-time.Second), Viewer: viewer})
+	owner.refused(403, "signature_expired", "GET", contentOrigin+"/c/"+owner.bucket+"/photo.png?"+ended.Encode(), nil, browser)
 	owner.refused(404, "not_found", "GET", strings.Replace(link, contentOrigin, appOrigin, 1), nil)
 	owner.refused(403, "preview_session_required", "GET", strings.Replace(link, "photo.png", "page.html", 1), nil)
 	owner.put("photo.png", "<script>alert(1)</script>", "Content-Type: text/html")
@@ -164,9 +173,9 @@ func TestPreviewSessionStartsOnlyFromTheApp(t *testing.T) {
 		t.Errorf("headers = %v", h)
 	}
 	for origin, want := range map[string]string{
-		"https://content.test":  "__Host-" + previewCookie,
-		"http://127.0.0.1:8080": previewCookie,
-		"http://localhost:8080": previewCookie,
+		contentOrigin:           previewCookie,
+		"http://127.0.0.1:8080": "parcel_preview",
+		"http://localhost:8080": "parcel_preview",
 	} {
 		in.boot("PARCEL_CONTENT_URL=" + origin)
 		list := owner.want(200, "POST", owner.at("/previews"), object{"keys": []string{"a.txt"}})

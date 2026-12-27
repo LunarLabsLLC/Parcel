@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -45,6 +46,10 @@ func (in *instance) sweep() {
 	in.app.Maintain(in.t.Context())
 }
 
+func md5Tag(content string) string {
+	return fmt.Sprintf(`"%x"`, md5.Sum([]byte(content)))
+}
+
 func TestObjectRoundTrip(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -54,7 +59,7 @@ func TestObjectRoundTrip(t *testing.T) {
 	at := func(route string) string { return owner.at(route + "?key=" + url.QueryEscape(key)) }
 
 	stored := owner.want(201, "PUT", at("/objects/content"), body, "X-Checksum-Sha256: "+sum(body))
-	if stored.str("checksum_sha256") != sum(body) || stored.str("etag") != `"`+sum(body)+`"` || !strings.HasPrefix(stored.str("content_type"), "text/plain") || stored.value("size") != float64(len(body)) {
+	if stored.str("checksum_sha256") != sum(body) || stored.str("etag") != md5Tag(body) || !strings.HasPrefix(stored.str("content_type"), "text/plain") || stored.value("size") != float64(len(body)) {
 		t.Errorf("stored = %s", stored.body)
 	}
 	got := owner.want(200, "GET", at("/objects/content"), nil)
@@ -130,6 +135,35 @@ func TestObjectKeysCannotLeaveTheBucket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestNewNamesHaveNoInvisibleCharacters(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	for _, hidden := range []string{"\u202e", "\u202d", "\u2066", "\u2069", "\u200b", "\u200d", "\u200e", "\u00ad", "\ufeff", "\U000E0041"} {
+		name := "a" + hidden + "b.txt"
+		for path, body := range map[string]any{
+			"/multipart-uploads": object{"key": name},
+			"/presign":           object{"key": name, "method": "PUT", "expires_in_seconds": 60},
+			"/shares?filename=" + url.QueryEscape(name): "x",
+			"/shares?folder=" + url.QueryEscape(name):   "x",
+		} {
+			owner.refused(422, "validation_failed", "POST", owner.at(path), body)
+		}
+		owner.refused(422, "validation_failed", "PUT", owner.at("/objects/content?key="+url.QueryEscape(name)), "x")
+	}
+
+	const old = "a\u202eb.txt"
+	owner.put("a.txt", harmless)
+	in.exec(`UPDATE objects SET key = $1 WHERE bucket_id = $2`, old, owner.bucket)
+	query := "?key=" + url.QueryEscape(old)
+	owner.want(200, "GET", owner.at("/objects/content"+query), nil)
+	signed := owner.want(200, "POST", owner.at("/presign"), object{"key": old, "method": "GET", "expires_in_seconds": 60})
+	in.visitor().want(200, "GET", signed.str("url"), nil)
+	owner.want(200, "PATCH", owner.at("/objects/metadata"+query), object{"cache_control": "no-store"})
+	owner.want(204, "DELETE", owner.at("/objects"+query), nil)
 }
 
 func TestObjectMetadata(t *testing.T) {

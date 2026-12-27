@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -26,15 +27,19 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/app"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database/databasetest"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/packages/contracts"
 )
 
 const (
 	appOrigin     = "http://parcel.test"
-	contentOrigin = "http://content.test"
+	contentOrigin = "https://content.test"
+	s3Origin      = "http://s3.test"
 	setupToken    = "setup-token-for-tests"
 	secret        = "correct horse battery"
 )
@@ -47,6 +52,8 @@ type instance struct {
 	server *httptest.Server
 	files  string
 	logs   *syncBuffer
+	links  linkPolicy
+	wrap   func(storage.Driver) storage.Driver
 	people atomic.Int64
 }
 
@@ -73,6 +80,7 @@ func start(t *testing.T, overrides ...string) *instance {
 	in.env = map[string]string{
 		"PARCEL_PUBLIC_URL":            appOrigin,
 		"PARCEL_CONTENT_URL":           contentOrigin,
+		"PARCEL_S3_API_URL":            s3Origin,
 		"PARCEL_TRUSTED_PROXIES":       "127.0.0.0/8",
 		"PARCEL_DATABASE_URL":          "postgres://unused",
 		"PARCEL_SECRET_KEY":            strings.Repeat("k", 32),
@@ -95,6 +103,20 @@ func start(t *testing.T, overrides ...string) *instance {
 	return in
 }
 
+type linkPolicy struct {
+	settings *settings.Store
+	rules    atomic.Pointer[buckets.LinkRules]
+}
+
+func (l *linkPolicy) LinkRules(ctx context.Context, orgID, projectID, bucketID string) (buckets.LinkRules, error) {
+	if rules := l.rules.Load(); rules != nil {
+		return *rules, nil
+	}
+	return l.settings.LinkRules(ctx, orgID, projectID, bucketID)
+}
+
+func (in *instance) rule(rules buckets.LinkRules) { in.links.rules.Store(&rules) }
+
 func (in *instance) boot(overrides ...string) {
 	t := in.t
 	t.Helper()
@@ -113,8 +135,12 @@ func (in *instance) boot(overrides ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if in.wrap != nil {
+		driver = in.wrap(driver)
+	}
 	log := slog.New(slog.NewJSONHandler(in.logs, nil))
-	if in.app, err = app.Build(t.Context(), cfg, in.pool, driver, log, prometheus.NewRegistry()); err != nil {
+	in.links.settings = settings.NewStore(in.pool)
+	if in.app, err = app.Build(t.Context(), cfg, in.pool, driver, &in.links, log, prometheus.NewRegistry()); err != nil {
 		t.Fatal(err)
 	}
 	in.server = httptest.NewServer(in.app.API.Handler())
@@ -135,13 +161,14 @@ func (in *instance) visitor() *client {
 	if err != nil {
 		in.t.Fatal(err)
 	}
+	dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, in.server.Listener.Addr().String())
+	}
 	number := in.people.Add(1)
 	return &client{in: in, ip: fmt.Sprintf("203.0.%d.%d", number/250, number%250+1), http: &http.Client{
 		Jar:           jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, network, in.server.Listener.Addr().String())
-		}},
+		Transport:     &http.Transport{DialContext: dial, DialTLSContext: dial, ExpectContinueTimeout: time.Minute},
 	}}
 }
 
@@ -310,6 +337,16 @@ func (c *client) refused(status int, code, method, target string, body any, head
 	return r
 }
 
+func (c *client) limited(method, target string, body any) {
+	c.in.t.Helper()
+	for range 30 {
+		if c.send(method, target, body).StatusCode == http.StatusTooManyRequests {
+			return
+		}
+	}
+	c.in.t.Errorf("%s %s is not limited", method, target)
+}
+
 type contract struct {
 	doc    *openapi3.T
 	router routers.Router
@@ -344,7 +381,7 @@ func checkContract(t *testing.T, sent *http.Request, body []byte, r response) {
 	if err != nil {
 		return
 	}
-	binary := strings.HasSuffix(route.Path, "/content") || strings.HasSuffix(route.Path, "/parts/{part_number}")
+	binary := strings.HasSuffix(route.Path, "/content") || strings.HasSuffix(route.Path, "/parts/{part_number}") || strings.HasSuffix(route.Path, "/{bucket}/shares")
 	input := &openapi3filter.RequestValidationInput{Request: req, PathParams: params, Route: route, Options: &openapi3filter.Options{
 		AuthenticationFunc: openapi3filter.NoopAuthenticationFunc, IncludeResponseStatus: true, ExcludeRequestBody: binary,
 	}}
@@ -367,6 +404,8 @@ type tenant struct {
 	org, project, bucket                           string
 	orgSlug                                        string
 	apiKeyID, apiKey, invitationID, upload, member string
+	shareID                                        string
+	s3KeyID                                        string
 }
 
 func (tn tenant) at(path string) string {
@@ -430,6 +469,15 @@ func (in *instance) count(query string, args ...any) int {
 		in.t.Fatal(err)
 	}
 	return n
+}
+
+func (in *instance) text(query string, args ...any) string {
+	in.t.Helper()
+	var value string
+	if err := in.pool.QueryRow(in.t.Context(), query, args...).Scan(&value); err != nil {
+		in.t.Fatal(err)
+	}
+	return value
 }
 
 func (in *instance) exec(query string, args ...any) {

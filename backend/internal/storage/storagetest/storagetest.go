@@ -102,6 +102,7 @@ func Run(t *testing.T, d storage.Driver) {
 		id, err := d.CreateMultipart(ctx, key)
 		must(t, err)
 		parts := make([]storage.Part, 3)
+		var replaced storage.Part
 		for _, upload := range []struct {
 			number int
 			body   []byte
@@ -111,13 +112,21 @@ func Run(t *testing.T, d storage.Driver) {
 			if written.SHA256 != sha256.Sum256(upload.body) {
 				t.Fatalf("part %d digest is wrong", upload.number)
 			}
+			if upload.number == 1 {
+				replaced = parts[0]
+			}
 			parts[upload.number-1] = part
 		}
+		must(t, d.DeletePart(ctx, key, id, replaced))
+		must(t, d.DeletePart(ctx, key, id, replaced))
 		if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("object is visible before completion: %v", err)
 		}
 		must(t, d.CompleteMultipart(ctx, key, id, parts))
 		expect(t, d, key, 0, storage.ToEnd, bytes.Join([][]byte{first, second, last}, nil))
+		if err := d.CompleteMultipart(ctx, key, id, parts[2:]); !errors.Is(err, storage.ErrInvalidUpload) {
+			t.Fatalf("second completion: %v, want ErrInvalidUpload", err)
+		}
 		must(t, d.AbortMultipart(ctx, key, id))
 		expect(t, d, key, 2*partSize, storage.ToEnd, last)
 	})

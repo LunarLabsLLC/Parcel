@@ -72,7 +72,8 @@
     gap: var(--pc-space-2);
   }
   .tabs {
-    justify-content: space-between;
+    gap: var(--pc-space-6);
+    padding-inline: var(--pc-gutter);
   }
   .tabs a,
   .bar {

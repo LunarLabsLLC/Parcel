@@ -1,26 +1,19 @@
 import { useRef, useEffect, useState, lazy, Suspense, useSyncExternalStore } from "react";
 import { CatchBoundary, Link } from "@tanstack/react-router";
-import { useIsFetching, useMutation, useQueries } from "@tanstack/react-query";
+import { useIsFetching, useMutation } from "@tanstack/react-query";
 import {
   Button,
   Icon,
   Panel,
-  Field,
-  ListBox,
-  ListBoxSection,
-  Header,
-  Tile,
   Status,
-  Popover,
   useMedia,
   initials,
-  ListBoxItem,
   Actions,
   type Glyph,
   Loading,
   Notice,
 } from "@parcel/ui";
-import { ApiError, api, client, projectList, useConfig, useOnline, type Schema } from "../api/client";
+import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
 import { AdminDenied, Denied, Failure, Offline, OperatorMessage, PageFailure } from "../api/Feedback";
 import { Logo, ProjectForm } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
@@ -28,6 +21,9 @@ import { usePreferences } from "../account/preferences";
 import { useTransfers } from "../transfers/Transfers";
 import s from "./Shell.module.css";
 
+const Switcher = lazy(() => import("./Switcher"));
+const Policy = lazy(() => import("../sharing/settings/Settings"));
+const Sharing = lazy(() => import("../sharing/Sharing"));
 const Settings = lazy(() => import("../account/Settings").then((m) => ({ default: m.Settings })));
 const Access = lazy(() => import("../access/Access").then((m) => ({ default: m.Access })));
 const Browser = lazy(() => import("../storage/browser/Browser").then((m) => ({ default: m.Browser })));
@@ -35,10 +31,11 @@ const Restricted = lazy(() => import("../storage/restricted/Restricted"));
 const Buckets = lazy(() => import("../storage/buckets/Buckets").then((m) => ({ default: m.Buckets })));
 const Activity = lazy(() => import("../activity/Activity").then((m) => ({ default: m.Activity })));
 const Overview = lazy(() => import("./Overview").then((m) => ({ default: m.Overview })));
-type Area = { id: string; label: string; icon: Glyph; permission?: Schema["Permission"] };
+export type Area = { id: string; label: string; icon: Glyph; permission?: Schema["Permission"] };
 const navigation: Area[] = [
   { id: "", label: "Overview", icon: "home-2" },
   { id: "storage", label: "Object storage", icon: "folder-2", permission: "bucket:read" },
+  { id: "sharing", label: "Sharing", icon: "link-2", permission: "shares.read.own" },
   { id: "activity", label: "Activity", icon: "activity", permission: "audit:read" },
   { id: "access", label: "Access", icon: "key", permission: "api_key:read" },
 ];
@@ -54,13 +51,19 @@ function TransferCount() {
 }
 
 type Dialog = "logout" | "nav" | "switch" | "search" | "shortcuts" | null;
-type Suspended = Pick<Workspace, "member" | "me"> & { project?: never; root?: never; can?: never };
+export type OrganizationScope = Pick<Workspace, "member" | "me"> & {
+  project?: never;
+  root?: never;
+  can?: never;
+};
 
-export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
+export function Shell({ workspace: w }: { workspace: Workspace | OrganizationScope }) {
   const { path, go, bucket } = usePage();
-  const { member, project, root = "/orgs", me, can } = w;
-  const suspended = !project;
-  const switchLabel = suspended ? "Switch organization" : "Switch project";
+  const { member, project, me, can } = w;
+  const suspended = member.organization.suspended;
+  const organization = !project && !suspended;
+  const root = w.root ?? (organization ? "/" + orgPath(member.organization) + "/-" : "/orgs");
+  const switchLabel = !project ? "Switch organization" : "Switch project";
   const appearance = path === "/account/appearance";
   const adminDenied = path === "/admin" || path.startsWith("/admin/");
   const area = appearance ? "appearance" : path.slice(root.length + 1).split("/")[0];
@@ -68,7 +71,16 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
   const creating = path.endsWith("/access/create");
   const anchor = useRef<HTMLButtonElement | null>(null);
   const page = navigation.find((n) => n.id === area);
-  const links = suspended ? [] : navigation.filter((n) => !n.permission || can(n.permission));
+  const allowed = (item: Area) =>
+    !item.permission ||
+    !!can?.(item.permission) ||
+    (item.id === "sharing" &&
+      !!(can?.("shares.read.all") || can?.("shares.create") || can?.("shares.settings.manage")));
+  const links = suspended
+    ? []
+    : organization
+      ? navigation.filter((n) => n.id === "sharing" && member.permissions.includes("shares.settings.manage"))
+      : navigation.filter(allowed);
   const [dialog, show] = useState<Dialog>(null);
   const [add, setAdd] = useState<typeof member>();
   const desktop = useMedia("(min-width: 80rem)");
@@ -105,11 +117,15 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
           : restricted
             ? "Restricted objects"
             : (bucket ?? page?.label ?? "Page unavailable");
-  useTitle(title + " · " + (appearance ? "Account" : (project?.name ?? "Suspended")));
+  useTitle(title + " · " + (appearance ? "Account" : (project?.name ?? member.organization.name)));
   useEffect(() => {
-    if (!suspended) localStorage.setItem("parcel.last." + me.user.id, root.slice(1));
-    document.documentElement.dataset.scope = appearance ? "account" : "project";
-  }, [root, me, appearance, suspended]);
+    if (project) localStorage.setItem("parcel.last." + me.user.id, root.slice(1));
+    document.documentElement.dataset.scope = appearance
+      ? "account"
+      : organization
+        ? "organization"
+        : "project";
+  }, [root, me, appearance, organization, project]);
   const [previousPath, setPath] = useState(path);
   if (previousPath !== path) {
     setPath(path);
@@ -124,17 +140,34 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
     },
     !prefs.shortcuts,
   );
+  const prefix = useRef(0);
+  useKeys(
+    {
+      g: () => {
+        prefix.current = Date.now();
+      },
+      h: () => {
+        if (
+          Date.now() - prefix.current < 1200 &&
+          (can?.("shares.read.own") || can?.("shares.read.all") || can?.("shares.create"))
+        )
+          void go(root + "/sharing");
+        prefix.current = 0;
+      },
+    },
+    !prefs.shortcuts,
+  );
   const close = () => show(null);
   const sidebar = (mini: boolean, drawer = false) => (
     <nav
-      aria-label="Project navigation"
+      aria-label={organization ? "Organization navigation" : "Project navigation"}
       className={s.nav}
       data-rail={mini || undefined}
       data-drawer={drawer || undefined}
     >
       {!drawer && (
         <div className="row between">
-          <Link to={root} aria-label="Parcel">
+          <Link to={project ? root : "/orgs"} aria-label="Parcel">
             <Logo word={!mini} />
           </Link>
           {!mini && (
@@ -167,7 +200,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
               {suspended ? (
                 <Status tone="danger">Suspended</Status>
               ) : (
-                <b className="truncate">{project.name}</b>
+                <b className="truncate">{project?.name ?? "Organization"}</b>
               )}
             </span>
             <Icon name="arrow-down4" />
@@ -256,13 +289,13 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
       </Actions>
     </nav>
   );
-  const denied = suspended
+  const denied = !project
     ? null
     : restricted
       ? can("object:read")
         ? null
         : "object:read"
-      : page?.permission && !can(page.permission)
+      : page?.permission && !allowed(page)
         ? page.permission
         : bucket && !can("object:read")
           ? "object:read"
@@ -294,10 +327,14 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
                   {member.organization.name}
                 </Link>
                 <span className="wide">/</span>
-                <Link className="wide" to={root}>
-                  {project.name}
-                </Link>
-                <span className="wide">/</span>
+                {project && (
+                  <>
+                    <Link className="wide" to={root}>
+                      {project.name}
+                    </Link>
+                    <span className="wide">/</span>
+                  </>
+                )}
                 {bucket && (
                   <>
                     <Link className="wide" to={root + "/storage"}>
@@ -345,6 +382,8 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
                   <Button onPress={() => go("/orgs")}>Switch organization</Button>
                 )}
               </div>
+            ) : !project ? (
+              <Policy member={member} />
             ) : adminDenied ? (
               <AdminDenied to={() => go(root)} />
             ) : denied ? (
@@ -357,6 +396,8 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
               ) : (
                 <Buckets w={w} />
               )
+            ) : area === "sharing" ? (
+              <Sharing w={w} />
             ) : area === "access" ? (
               <Access w={w} />
             ) : area === "activity" ? (
@@ -401,17 +442,20 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
         </Panel>
       )}
       {!suspended && (dialog === "switch" || dialog === "search") && (
-        <Switcher
-          w={w}
-          anchor={anchor}
-          close={close}
-          links={dialog === "search" ? links : []}
-          area={area}
-          add={(m) => {
-            close();
-            setAdd(m);
-          }}
-        />
+        <Suspense fallback={null}>
+          <Switcher
+            modifier={modifier}
+            w={w}
+            anchor={anchor}
+            close={close}
+            links={dialog === "search" ? links : []}
+            area={area}
+            add={(m) => {
+              close();
+              setAdd(m);
+            }}
+          />
+        </Suspense>
       )}
       {add && (
         <Panel title={"Create project in " + add.organization.name} close={() => setAdd(undefined)}>
@@ -423,6 +467,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
           {[
             [modifier + " K", "Search"],
             ["[", "Toggle sidebar"],
+            ["G H", "Go to Sharing"],
             ["/", "Focus filter"],
             ["Space", "Select object"],
             [modifier + " Space", "Toggle selection"],
@@ -438,248 +483,5 @@ export function Shell({ workspace: w }: { workspace: Workspace | Suspended }) {
         </Panel>
       )}
     </div>
-  );
-}
-
-function Switcher({
-  w,
-  anchor,
-  close,
-  links,
-  area,
-  add,
-}: {
-  w: Workspace;
-  anchor: React.RefObject<HTMLButtonElement | null>;
-  close: () => void;
-  links: Area[];
-  area: string;
-  add: (m: Workspace["member"]) => void;
-}) {
-  const { go } = usePage();
-  const [filter, set] = useState("");
-  const members = [...w.me.organizations].sort((a, b) =>
-    a.organization.kind.localeCompare(b.organization.kind),
-  );
-  const results = useQueries({
-    queries: members.map((m) => ({ ...projectList(m.organization.id), enabled: !m.organization.suspended })),
-  });
-  const palette = !!links.length;
-  const { bucket, update } = usePage();
-  type Option = {
-    label: string;
-    detail: string;
-    icon: Glyph;
-    id: string;
-    href?: string;
-    run?: () => void;
-    current?: boolean;
-    suspended?: boolean;
-  };
-  const sections: { title: string; options: Option[] }[] = [];
-  if (palette) {
-    if (bucket && bucket !== "-") {
-      const actions: Option[] = [
-        {
-          label: "Edit path",
-          detail: bucket,
-          id: "path",
-          icon: "edit-2",
-          run: () => document.querySelector<HTMLButtonElement>("[data-edit-path]")?.click(),
-        },
-      ];
-      if (filter)
-        actions.push({
-          label: "Find objects starting with " + filter,
-          detail: bucket,
-          id: "find",
-          icon: "search-normal",
-          run: () => update({ q: filter, cursor: undefined, object: undefined }),
-        });
-      sections.push({ title: "Actions", options: actions });
-    }
-    if (w.me.user.instance_admin)
-      sections.push({
-        title: "Instance",
-        options: [
-          {
-            label: "Instance administration",
-            icon: "shield-security",
-            id: "admin",
-            detail: location.host,
-            href: "/admin/moderation",
-          },
-        ],
-      });
-    if (w.can("object:read"))
-      links = [...links, { label: "Restricted objects", id: "storage/-/restricted", icon: "shield-cross" }];
-    sections.push({
-      title: "Jump to",
-      options: links.map((l) => ({
-        label: l.label,
-        detail: w.project.name,
-        icon: l.icon,
-        id: "page:" + l.id,
-        href: w.root + (l.id ? "/" + l.id : ""),
-      })),
-    });
-  }
-  for (const [i, m] of members.entries()) {
-    const o = m.organization;
-    if (o.suspended) {
-      sections.push({
-        title: o.name,
-        options: [
-          {
-            id: o.id,
-            label: o.name,
-            detail: o.slug,
-            icon: "danger",
-            suspended: true,
-            href: "/?org=" + orgPath(o),
-          },
-        ],
-      });
-      continue;
-    }
-    const options: Option[] = (results[i].data ?? []).map((p) => {
-      const id = "/" + orgPath(o) + "/" + p.slug;
-      return {
-        label: p.name,
-        detail: o.name,
-        icon: "folder-2",
-        current: p.id === w.project.id,
-        id,
-        href: id + (area && area !== "appearance" ? "/" + area : ""),
-      };
-    });
-    if (m.permissions.includes("project:create"))
-      options.push({ id: o.id, label: "Create project", detail: o.name, icon: "add", run: () => add(m) });
-    sections.push({ title: o.name, options });
-  }
-  if (palette)
-    sections.push({
-      title: "Account",
-      options: [
-        {
-          label: "Appearance",
-          icon: "setting-2",
-          detail: "This browser",
-          id: "appearance",
-          href: "/account/appearance",
-        },
-      ],
-    });
-  const groups = sections
-    .map((group) => ({
-      ...group,
-      options: group.options.filter((o) =>
-        (o.label + " " + o.detail).toLowerCase().includes(filter.toLowerCase()),
-      ),
-    }))
-    .filter((group) => group.options.length);
-  const rows = groups.flatMap((group) => group.options);
-  function run(option: Option, tab = false) {
-    close();
-    if (option.href) {
-      if (tab) window.open(option.href, "_blank", "noopener");
-      else void go(option.href);
-    } else option.run?.();
-  }
-  const body = (
-    <search
-      className="stack"
-      onKeyDownCapture={(event) => {
-        if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
-        const id = (event.target as HTMLElement).closest<HTMLElement>('[role="option"]')?.dataset.key;
-        const option = rows.find((row) => row.id === id);
-        if (option?.href) {
-          event.preventDefault();
-          event.stopPropagation();
-          run(option, true);
-        }
-      }}
-    >
-      <Field
-        label="Find an organization or project"
-        hiddenLabel
-        placeholder={palette ? "Search pages and projects…" : "Find an organization or project…"}
-        autoFocus
-        value={filter}
-        onChange={set}
-        icon="search-normal"
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault();
-            (event.target as HTMLElement)
-              .closest("search")
-              ?.querySelector<HTMLElement>('[role="option"]')
-              ?.focus();
-          }
-          if (event.key === "Enter" && rows.length) {
-            event.preventDefault();
-            run(rows[0], event.ctrlKey || event.metaKey);
-          }
-        }}
-      />
-      {results.some((r) => r.isLoading) && <Loading />}
-      {results.map((r, i) => (
-        <Failure key={members[i].organization.id} error={r.error} retry={r.refetch} />
-      ))}
-      <ListBox
-        aria-label="Results"
-        className={s.results}
-        renderEmptyState={() => "No results."}
-        onAction={(id) => {
-          const option = rows.find((row) => row.id === id);
-          if (option) run(option);
-        }}
-      >
-        {groups.map((group) => (
-          <ListBoxSection key={group.options[0].id}>
-            <Header className={s.group}>{group.title}</Header>
-            {group.options.map((r) => (
-              <ListBoxItem key={r.id} id={r.id} className="option" textValue={r.label}>
-                {palette || r.icon === "add" ? (
-                  <Tile size="sm" icon={r.icon} tone={r.icon === "key" ? "amber" : "blue"} />
-                ) : (
-                  <span className="tile">{initials(r.label)}</span>
-                )}
-                <b className="grow truncate">{r.label}</b>
-                {palette && <small className="truncate">{r.detail}</small>}
-                {r.suspended && <Status tone="danger">Suspended</Status>}
-                {r.current && <Icon name="tick" />}
-              </ListBoxItem>
-            ))}
-          </ListBoxSection>
-        ))}
-      </ListBox>
-      {palette ? (
-        <div className="row wrap small muted">
-          <kbd>↵</kbd> Open <kbd>{modifier} ↵</kbd> New tab <kbd>Esc</kbd> Close
-        </div>
-      ) : (
-        <Button variant="quiet" onPress={() => go("/orgs")}>
-          All organizations
-        </Button>
-      )}
-    </search>
-  );
-  return palette || !anchor.current?.isConnected ? (
-    <Panel title={palette ? "Search" : "Switch project"} palette={palette} close={close}>
-      {body}
-    </Panel>
-  ) : (
-    <Popover
-      isOpen
-      triggerRef={anchor}
-      placement="bottom start"
-      className={s.popover}
-      onOpenChange={(value) => {
-        if (!value) close();
-      }}
-    >
-      {body}
-    </Popover>
   );
 }

@@ -41,6 +41,7 @@ type Receipt struct {
 type NewReport struct {
 	BucketID         string
 	Key              string
+	ObjectID         string
 	Report           Report
 	GoodFaith        bool
 	CopyrightAllowed bool
@@ -96,7 +97,7 @@ func (s *Service) Report(ctx context.Context, n NewReport) (Receipt, error) {
 		if err := buckets.Lock(ctx, tx, n.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 			return err
 		}
-		caseID, err := Open(ctx, tx, Opening{BucketID: n.BucketID, Key: n.Key, Category: n.Report.Category, Source: SourceReport})
+		caseID, err := Open(ctx, tx, Opening{BucketID: n.BucketID, Key: n.Key, ObjectID: n.ObjectID, Category: n.Report.Category, Source: SourceReport})
 		if err != nil {
 			return err
 		}

@@ -13,7 +13,9 @@ import {
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
 import { client } from "../../src/api/client";
+import CasePage from "../../src/admin/cases/Case";
 import { Decisions } from "../../src/admin/cases/Decision";
+import { available } from "../../src/admin/cases/decisions";
 import { casePath, type Case } from "../../src/admin/queue/model";
 import { moderation } from "../../src/admin/access";
 
@@ -102,6 +104,96 @@ function decision(live = item, answer = item) {
     casePath(item.id),
   );
 }
+test("attached cases explain the storage limit and offer only supported decisions", async () => {
+  const file = {
+    id: "a6bd1",
+    bucket_name: "media",
+    project_id: "project",
+    content_type: "text/plain",
+    size: 37,
+    visibility: "private",
+    state: "clean",
+    attached: true,
+  } as const;
+  const c = {
+    ...item,
+    file: file as Case["file"],
+    opened_at: version,
+    events: [],
+    reports: [],
+    category: "known_hash",
+  } as const;
+  expect(available(c)).toEqual(["dismiss", "quarantine"]);
+  const path = casePath(c.id);
+  client.setQueryData([path], c);
+  answers.push(Response.json({ data: [c], next_cursor: null }));
+  await mount(<CasePage id={c.id} />, path);
+  await shows(
+    "This object is in attached storage. Parcel can quarantine it, but cannot delete it or keep its bytes.",
+  );
+  expect(document.body.textContent).not.toContain("Parcel keeps this version");
+  expect(document.body.textContent).not.toContain("place a legal hold");
+});
+
+test("quarantine of an attached file makes no retention promise", async () => {
+  const file = { ...item.file, attached: true, state: "clean" } as const;
+  const attached = { ...item, file: file as Case["file"] };
+  await decision(attached, attached);
+  await press("Quarantine object");
+  await shows("answer 404");
+  expect(dialog()?.textContent).not.toContain("keeps the bytes");
+});
+
+test("managed cases keep retention actions with or without the new flag", () => {
+  for (const file of [{ state: "clean" }, { state: "clean", attached: false }] as const)
+    expect(available({ ...item, file: file as Case["file"] })).toEqual([
+      "place_hold",
+      "dismiss",
+      "quarantine",
+      "remove",
+    ]);
+  expect(available({ ...item, file: null, content: "not_found" })).toEqual(["dismiss"]);
+});
+
+test("dismissal uses the refreshed file state when the source changed after a finding", async () => {
+  const live = { ...item, file: { state: "quarantined" } as Case["file"] };
+  const changed = { ...live, updated_at: updated, content_changed: true };
+  await decision(live, changed);
+  await press("Dismiss case");
+  await shows("The object changed at its source after the finding.");
+  expect(dialog()?.textContent).toContain("public and signed links answer 503 until that scan finishes.");
+  expect(dialog()?.textContent).not.toContain("work as before");
+  await note();
+  answers.push(Response.json({ ...changed, status: "dismissed", file: { state: "pending" } }));
+  await press("Dismiss case");
+  await shows("The object awaits a new scan.");
+});
+
+test("dismissal reports a changed object as unscanned when the policy skips its bucket", async () => {
+  const changed = { ...item, file: { state: "flagged" } as Case["file"], content_changed: true };
+  await decision(changed, changed);
+  await press("Dismiss case");
+  await note();
+  answers.push(Response.json({ ...changed, status: "dismissed", file: { state: "unscanned" } }));
+  await press("Dismiss case");
+  await shows("The object is available again, not scanned.");
+});
+
+test("a changed object that was never blocked stays available", async () => {
+  const changed = { ...item, file: { state: "clean" } as Case["file"], content_changed: true };
+  await decision(changed, changed);
+  await press("Dismiss case");
+  await shows("It was not blocked and stays as it is. The case closes.");
+  expect(dialog()?.textContent).not.toContain("new scan");
+});
+
+test("dismissal still explains release when a flagged file has no change marker", async () => {
+  const flagged = { ...item, file: { state: "flagged" } as Case["file"] };
+  await decision(flagged, flagged);
+  await press("Dismiss case");
+  await shows("its public and signed links work as before.");
+});
+
 test("a decision refreshes on open and sends the reviewed version even if the case changes again", async () => {
   await decision(item, { ...item, report_count: 2, updated_at: updated });
   await press("Dismiss case");

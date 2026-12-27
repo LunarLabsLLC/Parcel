@@ -10,6 +10,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
@@ -196,20 +197,27 @@ func (s *Server) createAPIKey(rq *transport.Request) error {
 		Name      string                        `json:"name"`
 		Scopes    authz.Set                     `json:"scopes"`
 		ProjectID *string                       `json:"project_id"`
+		BucketID  *string                       `json:"bucket_id"`
 		ExpiresAt transport.Optional[time.Time] `json:"expires_at"`
+
+		ShareLifetime *settings.Lifetime `json:"share_expires_in_seconds"`
 	}](rq)
 	if err != nil {
 		return err
 	}
 	if !in.ExpiresAt.Set {
-		return problem.InvalidField("expires_at", "is required; send null for a key that never expires")
+		return expiryRequired()
 	}
 	key, token, err := s.APIKeys.Create(rq.Context(), rq.Grant, rq.Principal.UserID,
-		apikeys.NewKey{Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, ExpiresAt: in.ExpiresAt.Value})
+		apikeys.NewKey{Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, BucketID: in.BucketID, ExpiresAt: in.ExpiresAt.Value, ShareLifetime: in.ShareLifetime})
 	if err != nil {
 		return err
 	}
 	return rq.JSON(http.StatusCreated, createdAPIKey{APIKey: key, Token: token})
+}
+
+func expiryRequired() error {
+	return problem.InvalidField("expires_at", "is required; send null for a key that never expires")
 }
 
 func (s *Server) rotateAPIKey(rq *transport.Request) error {
@@ -229,6 +237,27 @@ func (s *Server) rotateAPIKey(rq *transport.Request) error {
 		return err
 	}
 	return rq.JSON(http.StatusOK, createdAPIKey{APIKey: key, Token: token})
+}
+
+func (s *Server) updateAPIKey(rq *transport.Request) error {
+	id, err := pathID(rq, "api_key_id", "API key")
+	if err != nil {
+		return err
+	}
+	in, err := transport.Decode[struct {
+		ShareLifetime transport.Optional[settings.Lifetime] `json:"share_expires_in_seconds"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	if !in.ShareLifetime.Set {
+		return problem.InvalidField("share_expires_in_seconds", "is required; send null to follow the project")
+	}
+	key, err := s.APIKeys.SetShareLifetime(rq.Context(), rq.Grant, id, in.ShareLifetime.Value)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, key)
 }
 
 func (s *Server) revokeAPIKey(rq *transport.Request) error {

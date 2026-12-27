@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
@@ -35,26 +36,33 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/webapp"
 )
 
 type Services struct {
-	Pool        *pgxpool.Pool
-	Authorizer  *authz.Authorizer
-	Accounts    *identity.Service
-	Tenancy     *tenancy.Service
-	APIKeys     *apikeys.Service
-	Buckets     *buckets.Service
-	Objects     *objects.Service
-	Policy      *policy.Store
-	Cases       *cases.Service
-	Scans       *worker.Worker
-	Signer      *signing.Signer
-	Idempotency *idempotency.Store
-	Web         *webapp.App
-	Ready       func(context.Context) error
+	Pool          *pgxpool.Pool
+	Authorizer    *authz.Authorizer
+	Accounts      *identity.Service
+	Tenancy       *tenancy.Service
+	APIKeys       *apikeys.Service
+	Buckets       *buckets.Service
+	Objects       *objects.Service
+	Shares        *shares.Service
+	ShareSettings *settings.Store
+	Attached      *attached.Service
+	Policy        *policy.Store
+	Cases         *cases.Service
+	Scans         *worker.Worker
+	Signer        *signing.Signer
+	Idempotency   *idempotency.Store
+	S3            *s3api.API
+	Web           *webapp.App
+	Ready         func(context.Context) error
 }
 
 type Server struct {
@@ -63,11 +71,16 @@ type Server struct {
 	log          *slog.Logger
 	mux          *http.ServeMux
 	routes       []route
+	sharePages   *http.ServeMux
 	crossOrigin  *http.CrossOriginProtection
 	general      *ratelimit.Limiter
 	credentials  *ratelimit.Limiter
 	reports      *ratelimit.Limiter
 	dryRuns      *ratelimit.Limiter
+	unlocks      *ratelimit.Limiter
+	linkUnlocks  *ratelimit.Limiter
+	guessAlerts  *ratelimit.Limiter
+	attachments  *ratelimit.Limiter
 	hosts        []string
 	requests     *prometheus.HistogramVec
 	loginResults *prometheus.CounterVec
@@ -84,6 +97,10 @@ func New(cfg config.Config, services Services, log *slog.Logger, reg prometheus.
 		credentials: ratelimit.New(10.0/60, 10),
 		reports:     ratelimit.New(1.0/120, 5),
 		dryRuns:     ratelimit.New(0.5, 10),
+		unlocks:     ratelimit.New(1.0/60, 5),
+		linkUnlocks: ratelimit.New(1.0/30, 30),
+		guessAlerts: ratelimit.New(1.0/3600, 1),
+		attachments: ratelimit.New(10.0/60, 10),
 		hosts:       cfg.Hosts(),
 		requests: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "parcel_http_request_duration_seconds",
@@ -102,6 +119,7 @@ func New(cfg config.Config, services Services, log *slog.Logger, reg prometheus.
 		return nil, fmt.Errorf("register metrics: %w", err)
 	}
 	s.register()
+	s.registerSharePages()
 	return s, nil
 }
 
@@ -110,6 +128,15 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	host := strings.ToLower(r.Host)
+	if !slices.Contains(s.hosts, host) && s.S3.Owns(host) {
+		if _, ok := s.general.Allow(ratelimit.ClientKey(reqctx.From(r.Context()).ClientIP), time.Now()); !ok {
+			s.S3.SlowDown(w, r)
+			return
+		}
+		s.S3.ServeHTTP(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/healthz":
 		transport.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -118,7 +145,6 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		s.ready(w, r)
 		return
 	}
-	host := strings.ToLower(r.Host)
 	if !slices.Contains(s.hosts, host) {
 		s.fail(w, r, problem.New(http.StatusMisdirectedRequest, "unknown_host",
 			"This server does not answer for this host name. Check PARCEL_PUBLIC_URL, PARCEL_CONTENT_URL and PARCEL_ALLOWED_HOSTS."))
@@ -130,14 +156,20 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	onContentHost := s.cfg.ContentIsolated() && host == s.cfg.ContentURL.Host
-	isContent := strings.HasPrefix(r.URL.Path, contentPrefix)
+	isShare := strings.HasPrefix(r.URL.Path, shares.PathPrefix)
+	isContent := isShare || strings.HasPrefix(r.URL.Path, contentPrefix)
 	switch {
 	case onContentHost && r.URL.Path == webapp.PreviewSessionPath:
 		s.startPreviewSession(w, r)
+	case isShare && (onContentHost || !s.cfg.ContentIsolated()):
+		s.sharePages.ServeHTTP(w, r)
 	case isContent && (onContentHost || !s.cfg.ContentIsolated()):
 		s.serveContentRoute(w, r)
-	case isContent || onContentHost:
+	case isContent:
 		s.fail(w, r, problem.NotFound("page"))
+	case onContentHost:
+		secureAPIResponse(w.Header())
+		s.sharePages.ServeHTTP(w, r)
 	default:
 		secureAPIResponse(w.Header())
 		s.mux.ServeHTTP(w, r)
@@ -190,6 +222,7 @@ func (s *Server) observe(next http.HandlerFunc) http.Handler {
 func (s *Server) finish(r *http.Request, recorder *transport.Recorder, info reqctx.Info, start time.Time) {
 	pattern := r.Pattern
 	switch {
+	case strings.HasPrefix(pattern, s3api.PatternPrefix):
 	case strings.HasPrefix(r.URL.Path, contentPrefix):
 		pattern = r.Method + " " + contentPrefix + "{bucket}/{key}"
 	case pattern == "" && slices.Contains([]string{"/healthz", "/readyz", webapp.PreviewSessionPath}, r.URL.Path):

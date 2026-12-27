@@ -58,6 +58,7 @@ type authConfig struct {
 	ContentOrigin     *string       `json:"content_origin"`
 	MaxUploadBytes    int64         `json:"max_upload_bytes"`
 	PublicSharing     publicSharing `json:"public_sharing"`
+	S3                *s3Access     `json:"s3"`
 }
 
 type publicSharing struct {
@@ -74,7 +75,7 @@ func (s *Server) authConfig(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: []string{}, MaxUploadBytes: s.cfg.MaxUploadBytes,
+	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: []string{}, MaxUploadBytes: s.cfg.MaxUploadBytes, S3: s.s3Access(),
 		PublicSharing: publicSharing{PublicLinks: current.Exposure.PublicLinks, SignedLinks: current.Exposure.SignedLinks}}
 	if origin := s.cfg.IsolatedContentOrigin(); origin != "" {
 		out.ContentOrigin = &origin

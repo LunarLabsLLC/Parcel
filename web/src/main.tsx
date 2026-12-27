@@ -31,6 +31,11 @@ const routes = [
   "/$org/$project/access",
   "/$org/$project/access/create",
   "/$org/$project/activity",
+  "/$org/-/sharing",
+  "/$org/$project/sharing",
+  "/$org/$project/sharing/tools",
+  "/$org/$project/sharing/settings",
+  "/$org/$project/sharing/links/$link",
 ].map((path) => createRoute({ getParentRoute: () => root, path }));
 const router = createRouter({
   routeTree: root.addChildren(routes),

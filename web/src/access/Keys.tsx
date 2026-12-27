@@ -1,0 +1,137 @@
+import { Button, Check, Copy, Notice, Panel, Status, date, useMedia, visibleName } from "@parcel/ui";
+import { useBlocker } from "@tanstack/react-router";
+import { useState } from "react";
+import { api, refresh, type Schema } from "../api/client";
+import type { Workspace } from "../shell/location";
+import { Confirm } from "../shell/List";
+import s from "./Access.module.css";
+type Key = Schema["ApiKey"];
+const day = 86400000;
+export function KeyStatus({ item: k }: { item: Key }) {
+  const remaining = k.expires_at ? (Date.parse(k.expires_at) - Date.now()) / day : Infinity;
+  if (k.revoked_at) return <Status>Revoked</Status>;
+  if (remaining <= 0) return <Status>Expired</Status>;
+  if (remaining <= 14) return <Status tone="caution">Expiring</Status>;
+  if (Date.now() - Date.parse(k.last_used_at ?? k.created_at) > 90 * day)
+    return <Status tone="caution">Unused</Status>;
+  return <Status tone="success">Active</Status>;
+}
+export const expiry = [
+  { id: "30", label: "30 days" },
+  { id: "90", label: "90 days" },
+  { id: "365", label: "One year" },
+  { id: "none", label: "No expiry" },
+];
+
+export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key; close: () => void }) {
+  const endpoint = "/orgs/" + w.org + "/api-keys";
+  return (
+    <Confirm
+      close={close}
+      title={`Revoke API key "${visibleName(selected.name)}"?`}
+      action="Revoke key"
+      run={async () => {
+        await api.DELETE("/orgs/{org}/api-keys/{api_key_id}", {
+          params: { path: { org: w.org, api_key_id: selected.id } },
+        });
+        await refresh(endpoint);
+      }}
+    >
+      <p>
+        Services using this key will lose access immediately.{" "}
+        {selected.last_used_at
+          ? "Last used " + date(selected.last_used_at, true) + "."
+          : "This key has never been used."}
+      </p>
+    </Confirm>
+  );
+}
+function download(name: string, content: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+export function Reveal({
+  token,
+  done,
+  file,
+  command,
+  rotated,
+  passwordStep,
+}: {
+  passwordStep?: string;
+  token?: string;
+  done: () => void;
+  file?: { name: string; content: string };
+  command?: string;
+  rotated?: boolean;
+}) {
+  const [visible, show] = useState(false);
+  const [saved, set] = useState(false);
+  const phone = useMedia("(max-width: 39.9375rem)");
+  const device = file || command || rotated;
+  const noun = device ? "key" : "token";
+  useBlocker({
+    disabled: saved,
+    shouldBlockFn: () =>
+      !window.confirm("Leave without storing this " + noun + "? You won’t be able to see it again."),
+    enableBeforeUnload: !saved,
+  });
+  return (
+    <Panel
+      silent
+      locked
+      title={device ? "Save this now. It cannot be shown again." : "Copy this token now"}
+      close={done}
+    >
+      {!device && <Notice tone="caution">You won’t be able to see it again.</Notice>}
+      {rotated && <p>Put it into the tool’s set-up, or set the device up again.</p>}
+      {file && (
+        <div className="stack">
+          <Button icon="import-arrow" onPress={() => download(file.name, file.content)}>
+            Download {file.name}
+          </Button>
+          <Notice tone="caution">This file contains the key. Keep it like a password.</Notice>
+        </div>
+      )}
+      {token && file && <small>Key, for your own script</small>}
+      {token && (
+        <div className="row well wrap">
+          <code className="grow">{visible ? token : "••••••••••••••••"}</code>
+          <Button variant="quiet" onPress={() => show(!visible)}>
+            {visible ? "Hide" : "Show"}
+          </Button>
+          <Copy label={"Copy " + noun} value={token} />
+        </div>
+      )}
+      {command && (
+        <div className={"row well " + s.command}>
+          <pre>
+            <code>{command}</code>
+          </pre>
+          <Copy text={!phone} label="Copy command" value={command} />
+        </div>
+      )}
+      {passwordStep && (
+        <Notice tone="caution">
+          {passwordStep} Every link from this device opens with the same password.
+        </Notice>
+      )}
+      {!file && !command && (
+        <Button icon="import-arrow" onPress={() => download("parcel.env", "PARCEL_API_KEY=" + token + "\n")}>
+          Download as .env
+        </Button>
+      )}
+      <Check isSelected={saved} onChange={set}>
+        I have stored the {file ? "file" : noun}.
+      </Check>
+      <div className="actions">
+        <Button isDisabled={!saved} variant="primary" onPress={done}>
+          Done
+        </Button>
+      </div>
+    </Panel>
+  );
+}

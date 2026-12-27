@@ -103,6 +103,10 @@ func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, 
 	return part, written, err
 }
 
+func (d *Driver) DeletePart(ctx context.Context, key, uploadID string, part storage.Part) error {
+	return d.observe(ctx, "delete_part", func(ctx context.Context) error { return d.next.DeletePart(ctx, key, uploadID, part) })
+}
+
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
 	return d.observe(ctx, "complete_multipart", func(ctx context.Context) error {
 		return d.next.CompleteMultipart(ctx, key, uploadID, parts)

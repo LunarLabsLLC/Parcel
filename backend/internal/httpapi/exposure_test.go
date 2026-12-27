@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 )
 
@@ -42,7 +43,7 @@ func (c *client) exposed(publicLinks, signedLinks bool, reasons ...string) {
 	}
 }
 
-type links struct{ public, signed, signedPut string }
+type links struct{ public, signed, signedPut, share string }
 
 func (tn tenant) share(key string) links {
 	tn.in.t.Helper()
@@ -50,7 +51,13 @@ func (tn tenant) share(key string) links {
 		public:    tn.publicURL(key),
 		signed:    tn.presign(object{"key": key, "expires_in_seconds": 3600}).str("url"),
 		signedPut: tn.presign(object{"key": "inbox.txt", "method": "PUT", "expires_in_seconds": 3600}).str("url"),
+		share:     tn.link(key, nil).url,
 	}
+}
+
+var s3Reads = []string{
+	"ListBuckets", "HeadBucket", "GetBucketLocation", "GetBucketVersioning", "ListObjects", "ListObjectsV2", "ListMultipartUploads",
+	"GetObject", "HeadObject", "GetObjectTagging", "CopyObject", "UploadPartCopy",
 }
 
 func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
@@ -66,6 +73,7 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 	closed.put("a.txt", harmless)
 	in.scan()
 	link, preview := owner.share("a.txt"), owner.preview("a.txt")
+	direct, overS3 := owner.s3(authz.S3Scopes, nil, nil), s3Requests("files", owner.upload)
 	visitor, key := in.visitor(), in.keyClient(owner.apiKey)
 	previewed := func(situation string) {
 		t.Helper()
@@ -82,9 +90,21 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 	served := func(situation string) {
 		t.Helper()
 		in.scan()
-		for name, url := range map[string]string{"public": link.public, "signed": link.signed} {
+		for name, url := range map[string]string{"public": link.public, "signed": link.signed, "share": link.share + "/raw", "share download": link.share + "/download"} {
 			if r := visitor.send("GET", url, nil); r.StatusCode != 200 || string(r.body) != harmless {
 				t.Errorf("%s: %s link = %d %s", situation, name, r.StatusCode, r.body)
+			}
+		}
+		if page := visitor.want(200, "GET", link.share, nil, browser); !strings.Contains(string(page.body), harmless) {
+			t.Errorf("%s: share page = %s", situation, page.body)
+		}
+		visitor.want(200, "GET", link.share+"/oembed", nil)
+		if r := direct.sign(presigned, "GET", "/files/a.txt", ""); string(r.body) != harmless || r.Header.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s: presigned S3 GET = %d %s", situation, r.StatusCode, r.body)
+		}
+		for _, name := range s3Reads {
+			if r := direct.sign(presigned, overS3[name].method, overS3[name].path, "", overS3[name].headers...); r.StatusCode != 200 {
+				t.Errorf("%s: presigned %s = %d %s", situation, name, r.StatusCode, r.body)
 			}
 		}
 		previewed(situation)
@@ -93,7 +113,7 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 		t.Helper()
 		t.Log(situation)
 		const code = "public_exposure_blocked"
-		etag := "If-None-Match: \"" + sum(harmless) + "\""
+		etag := "If-None-Match: " + md5Tag(harmless)
 		answers := map[string]bool{}
 		for _, r := range []response{
 			visitor.refused(403, code, "GET", link.public, nil),
@@ -106,6 +126,14 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 			visitor.refused(403, code, "GET", link.signed, nil),
 			visitor.refused(403, code, "GET", link.signed+"0", nil),
 			owner.refused(403, code, "GET", link.signed, nil),
+			visitor.refused(403, code, "GET", link.share, nil),
+			visitor.refused(403, code, "GET", link.share+"/raw", nil),
+			visitor.refused(403, code, "GET", link.share+"/raw", nil, "Range: bytes=0-3"),
+			visitor.refused(403, code, "GET", link.share+"/download", nil),
+			visitor.refused(403, code, "GET", link.share+"/oembed", nil),
+			visitor.refused(403, code, "POST", link.share, nil),
+			visitor.refused(403, code, "GET", contentOrigin+"/s/aaaaaaaaaaaaaaaa", nil),
+			owner.refused(403, code, "GET", link.share, nil),
 		} {
 			if r.Header.Get("ETag") != "" || r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("Cloudflare-CDN-Cache-Control") != "" {
 				t.Errorf("%s: headers = %v", situation, r.Header)
@@ -115,11 +143,30 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 		if len(answers) != 1 {
 			t.Errorf("%s: answers differ: %v", situation, answers)
 		}
-		for _, url := range []string{link.public, link.signed} {
+		for _, url := range []string{link.public, link.signed, link.share, link.share + "/raw"} {
 			visitor.want(403, "HEAD", url, nil)
 			if page := visitor.want(403, "GET", url, nil, "Accept: text/html"); !strings.Contains(string(page.body), "Public sharing is turned off on this server.") {
 				t.Errorf("%s: page = %s", situation, page.body)
 			}
+		}
+		for _, name := range s3Reads {
+			if r := direct.refusedS3(403, "AccessDenied", presigned, overS3[name].method, overS3[name].path, "", overS3[name].headers...); r.Header.Get("ETag") != "" {
+				t.Errorf("%s: presigned %s headers = %v", situation, name, r.Header)
+			}
+		}
+		for _, name := range []string{"PutObject", "ListParts"} {
+			if r := direct.sign(presigned, overS3[name].method, overS3[name].path, overS3[name].body); r.StatusCode != 200 {
+				t.Errorf("%s: presigned %s = %d %s", situation, name, r.StatusCode, r.body)
+			}
+		}
+		if r := direct.sign(presigned, "DELETE", "/files/missing.txt", ""); r.StatusCode != 204 {
+			t.Errorf("%s: presigned DeleteObject = %d %s", situation, r.StatusCode, r.body)
+		}
+		if got := direct.okS3("GET", "/files/a.txt", ""); string(got.body) != harmless {
+			t.Errorf("%s: a member reads %q over S3", situation, got.body)
+		}
+		if got := direct.okS3("GET", "/files?list-type=2", ""); !strings.Contains(string(got.body), "<Key>a.txt</Key>") {
+			t.Errorf("%s: a member lists %s over S3", situation, got.body)
 		}
 		for _, who := range []*client{owner.client, key} {
 			for _, r := range []response{
@@ -127,6 +174,8 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 				who.refused(403, code, "PATCH", closedBucket(owner), object{"visibility": "public"}),
 				who.refused(403, code, "POST", owner.at("/presign"), object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60}),
 				who.refused(403, code, "POST", owner.at("/presign"), object{"method": "GET", "key": "missing.txt", "expires_in_seconds": 60}),
+				who.refused(403, code, "POST", owner.sharing(""), object{"bucket_id": owner.bucket, "key": "a.txt"}),
+				who.refused(403, code, "POST", owner.at("/shares"), "planted upload"),
 			} {
 				if body := strings.ToLower(string(r.body)); strings.Contains(body, "hash") || strings.Contains(body, "scan") {
 					t.Errorf("%s: a member learns the reason: %s", situation, r.body)
@@ -205,6 +254,9 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 	admin.setPolicy(object{"public_exposure": "allowed"})
 	admin.exposed(true, true, "allowed_by_policy")
 	served("allowed again")
+	if in.stores("planted upload") {
+		t.Error("an upload that could not be shared was stored")
+	}
 }
 
 func closedBucket(tn tenant) string {
@@ -242,7 +294,7 @@ func TestHashScannerSharesOnlyCheckedFiles(t *testing.T) {
 	link := private.share("a.txt")
 	in.scan()
 	visitor := in.visitor()
-	for _, url := range []string{owner.publicURL("old.txt"), owner.publicURL("known.txt"), link.signed} {
+	for _, url := range []string{owner.publicURL("old.txt"), owner.publicURL("known.txt"), link.signed, link.share + "/raw"} {
 		visitor.want(200, "GET", url, nil)
 	}
 	in.report(link.public, "other")
@@ -262,6 +314,11 @@ func TestHashScannerSharesOnlyCheckedFiles(t *testing.T) {
 		t.Errorf("reach before the check = %s", got)
 	}
 	visitor.refused(503, "awaiting_scan", "GET", link.signed, nil)
+	for _, path := range []string{"", "/raw", "/download", "/oembed"} {
+		if r := visitor.refused(503, "awaiting_scan", "GET", link.share+path, nil); r.Header.Get("Retry-After") == "" {
+			t.Errorf("share%s has no Retry-After", path)
+		}
+	}
 	for _, key := range []string{"a.txt", "untouched.txt"} {
 		private.want(200, "GET", private.preview(key), nil)
 	}
@@ -331,6 +388,8 @@ func TestAttestationOpensPublicBucketsOnly(t *testing.T) {
 	visitor.want(200, "GET", owner.publicURL("a.txt"), nil)
 	owner.refused(403, "public_exposure_blocked", "POST", owner.at("/presign"), object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60})
 	visitor.refused(403, "public_exposure_blocked", "GET", owner.publicURL("a.txt")+"?signature=x", nil)
+	owner.refused(403, "public_exposure_blocked", "POST", owner.sharing(""), object{"bucket_id": owner.bucket, "key": "a.txt"})
+	visitor.refused(403, "public_exposure_blocked", "GET", contentOrigin+"/s/aaaaaaaaaaaaaaaa", nil)
 
 	admin.setPolicy(object{"hash_scan_attestation": nil})
 	admin.setPolicy(object{"hash_scan_attestation": nil})

@@ -28,9 +28,10 @@ export function confirmation(c: Pick<Case, "content" | "id" | "organization">, a
 export function matches(expected: string | null | undefined, value: string) {
   return expected === undefined || (!!expected && expected.toLowerCase() === value.trim().toLowerCase());
 }
+export const isAttached = ({ file }: Case) => file != null && "attached" in file && file.attached === true;
 export function available(c: Case) {
   const live = c.content === "in_bucket";
-  const kept = live || c.content === "retained";
+  const kept = !isAttached(c) && (live || c.content === "retained");
   const active = c.status === "open" || c.status === "quarantined";
   const options: Decision[] = [];
   if (c.legal_hold) options.push("release_hold");
@@ -41,6 +42,8 @@ export function available(c: Case) {
   if (c.organization?.slug && !c.organization.suspended) options.push("suspend_owner");
   return options;
 }
+
+export const changedAtSource = (c: Case) => "content_changed" in c && c.content_changed === true;
 
 export function differences(before: Case, now: Case) {
   const lines: string[] = [];
@@ -64,6 +67,8 @@ export function differences(before: Case, now: Case) {
         ? "The organization was suspended."
         : "The suspension of the organization was lifted.",
     );
+  if (changedAtSource(now) && !changedAtSource(before))
+    lines.push("The object changed at its source after the finding.");
   if (now.content !== before.content) {
     if (now.content === "retained") lines.push("The object left its bucket. Parcel keeps a copy.");
     if (now.content === "deleted") lines.push("The object was deleted. Parcel holds no copy.");

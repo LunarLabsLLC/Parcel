@@ -17,6 +17,8 @@ const (
 	Failed      State = "error"
 )
 
+var States = []State{Unscanned, Pending, Clean, Flagged, Quarantined, Failed}
+
 type Audience int
 
 const (

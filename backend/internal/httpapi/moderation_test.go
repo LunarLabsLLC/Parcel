@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 )
@@ -102,12 +103,15 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 
 	owner.put(key, listed)
 	owner.put("good.txt", harmless)
-	etag := `"` + sum(listed) + `"`
+	etag := md5Tag(listed)
 	if r := visitor.refused(503, "awaiting_scan", "GET", public, nil); r.Header.Get("Retry-After") == "" || r.Header.Get("ETag") != "" {
 		t.Errorf("waiting headers = %v", r.Header)
 	}
 	signed := owner.presign(object{"key": key}).str("url")
 	preview := owner.preview(key)
+	share, locked := owner.link(key, nil).url, owner.link(key, object{"password": secret}).url
+	unlocked := in.visitor()
+	unlocked.want(303, "POST", locked, "password="+url.QueryEscape(secret), asForm)
 	signedPut := owner.presign(object{"key": key, "method": "PUT"}).str("url")
 	upload := owner.begin(key)
 	part := owner.part(upload, 1, []byte("replacement"))
@@ -115,8 +119,50 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 		t.Errorf("preview before the scan = %q", got.body)
 	}
 
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	pendingPart := direct.multipart("copy.bin")
+	direct.refusedS3(503, "ServiceUnavailable", presigned, "GET", "/files/"+key, "")
+	direct.refusedS3(503, "ServiceUnavailable", presigned, "GET", "/files/"+key+"?tagging", "")
+	if got := direct.okS3("GET", "/files/"+key, ""); string(got.body) != listed {
+		t.Errorf("a member reads %q before the scan", got.body)
+	}
+
 	in.scan()
 	visitor.want(200, "GET", owner.publicURL("good.txt"), nil)
+	if got := direct.sign(presigned, "GET", "/files/good.txt", ""); string(got.body) != harmless {
+		t.Errorf("presigned S3 GET = %d %s", got.StatusCode, got.body)
+	}
+	for _, tc := range []struct {
+		status             int
+		code               string
+		how                signing
+		method, path, body string
+		headers            []string
+	}{
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "HEAD", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"Range: bytes=0-3"}},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"If-None-Match: " + etag}},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"If-Match: \"other\""}},
+		{404, "NoSuchKey", presigned, "GET", "/files/" + key, "", nil},
+		{404, "NoSuchKey", presigned, "HEAD", "/files/" + key, "", nil},
+		{404, "NoSuchKey", presigned, "GET", "/files/" + key + "?tagging", "", nil},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "clean", nil},
+		{403, "AccessDenied", presigned, "PUT", "/files/" + key, "clean", nil},
+		{403, "AccessDenied", signing{}, "DELETE", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "PUT", "/files/copy.txt", "", []string{"X-Amz-Copy-Source: /files/" + key}},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "", []string{"X-Amz-Copy-Source: /files/good.txt"}},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "", []string{"X-Amz-Copy-Source: /files/" + key, "X-Amz-Metadata-Directive: REPLACE"}},
+		{403, "AccessDenied", signing{}, "PUT", pendingPart, "", []string{"X-Amz-Copy-Source: /files/" + key}},
+	} {
+		r := direct.refusedS3(tc.status, tc.code, tc.how, tc.method, tc.path, tc.body, tc.headers...)
+		if strings.Contains(string(r.body), listed[:9]) || r.Header.Get("ETag") != "" || r.Header.Get("X-Amz-Checksum-Sha256") != "" {
+			t.Errorf("%s %s leaks the file: %v %s", tc.method, tc.path, r.Header, r.body)
+		}
+	}
+	if r := direct.okS3("POST", "/files?delete", "<Delete><Object><Key>"+key+"</Key></Object></Delete>"); !strings.Contains(string(r.body), "<Code>AccessDenied</Code>") {
+		t.Errorf("multi-object delete = %s", r.body)
+	}
 	key403 := in.keyClient(second(owner.key([]string{"object:read", "object:write", "object:delete"}, nil)))
 	for name, attempt := range map[string]func() response{
 		"public GET":       func() response { return visitor.refused(404, "not_found", "GET", public, nil) },
@@ -140,6 +186,25 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 		"API key": func() response { return key403.refused(403, "object_quarantined", "GET", content, nil) },
 		"presign": func() response {
 			return owner.refused(403, "object_quarantined", "POST", owner.at("/presign"), object{"method": "GET", "key": key, "expires_in_seconds": 60})
+		},
+		"share page":      func() response { return visitor.refused(404, "not_found", "GET", share, nil) },
+		"share HEAD":      func() response { return visitor.want(404, "HEAD", share, nil) },
+		"share browser":   func() response { return visitor.want(404, "GET", share, nil, browser) },
+		"share file":      func() response { return visitor.refused(404, "not_found", "GET", share+"/raw", nil) },
+		"share file HEAD": func() response { return visitor.want(404, "HEAD", share+"/raw", nil) },
+		"share range": func() response {
+			return visitor.refused(404, "not_found", "GET", share+"/raw", nil, "Range: bytes=0-3")
+		},
+		"share cached": func() response {
+			return visitor.refused(404, "not_found", "GET", share+"/raw", nil, "If-None-Match: "+etag)
+		},
+		"share download":   func() response { return visitor.refused(404, "not_found", "GET", share+"/download", nil) },
+		"share oembed":     func() response { return visitor.refused(404, "not_found", "GET", share+"/oembed", nil) },
+		"unlocked page":    func() response { return unlocked.refused(404, "not_found", "GET", locked, nil) },
+		"unlocked file":    func() response { return unlocked.refused(404, "not_found", "GET", locked+"/raw", nil) },
+		"owner on a share": func() response { return owner.refused(404, "not_found", "GET", share+"/raw", nil) },
+		"new share": func() response {
+			return owner.refused(403, "object_quarantined", "POST", owner.sharing(""), object{"bucket_id": owner.bucket, "key": key})
 		},
 		"replace":        func() response { return owner.refused(403, "object_quarantined", "PUT", content, "clean") },
 		"signed replace": func() response { return visitor.refused(403, "object_quarantined", "PUT", signedPut, "clean") },
@@ -347,6 +412,11 @@ func TestFlaggedFilesWaitForReview(t *testing.T) {
 	visitor.refused(404, "not_found", "GET", public, nil)
 	owner.refused(409, "object_under_review", "POST", owner.at("/presign"), object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60})
 	owner.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	for _, query := range []string{"", "?tagging"} {
+		direct.refusedS3(404, "NoSuchKey", presigned, "GET", "/files/a.txt"+query, "")
+		direct.okS3("GET", "/files/a.txt"+query, "")
+	}
 
 	id := admin.onlyCase("?status=open&category=malware")
 	if r := admin.want(200, "GET", moderated+"/cases/"+id, nil); r.str("findings.0.scanner") != "clamav" || r.str("findings.0.label") != "Parcel.Synthetic" {
@@ -611,6 +681,7 @@ func TestSuspension(t *testing.T) {
 	owner.want(200, "PATCH", "/me", object{"name": "Olive"})
 	signed := owner.presign(object{"key": "secret.txt"}).str("url")
 	signedPut := owner.presign(object{"key": "new.txt", "method": "PUT"}).str("url")
+	share := owner.link("secret.txt", nil).url + "/raw"
 	preview := owner.preview("secret.txt")
 	owner.want(200, "GET", preview, nil)
 	visitor := in.visitor()
@@ -624,6 +695,7 @@ func TestSuspension(t *testing.T) {
 
 	visitor.refused(404, "not_found", "GET", owner.publicURL("secret.txt"), nil)
 	visitor.refused(404, "not_found", "GET", signed, nil)
+	visitor.refused(404, "not_found", "GET", share, nil)
 	owner.refused(404, "not_found", "GET", preview, nil)
 	visitor.refused(404, "not_found", "PUT", signedPut, "x")
 	key := in.keyClient(owner.apiKey)
@@ -652,6 +724,7 @@ func TestSuspension(t *testing.T) {
 	admin.want(204, "DELETE", suspension, nil)
 	admin.refused(404, "not_found", "DELETE", suspension, nil)
 	visitor.want(200, "GET", signed, nil)
+	visitor.want(200, "GET", share, nil)
 
 	admin.act(id, object{"action": "suspend_owner", "disable_accounts": true})
 	owner.refused(401, "unauthenticated", "GET", "/me", nil)

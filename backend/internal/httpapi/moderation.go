@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,10 +18,14 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
 )
 
 func (s *Server) acceptReport(w http.ResponseWriter, r *http.Request, link string, report cases.NewReport) (cases.Receipt, error) {
-	report.BucketID, report.Key = s.reportedFile(link)
+	var err error
+	if report.BucketID, report.Key, report.ObjectID, err = s.reportedFile(r.Context(), link); err != nil {
+		return cases.Receipt{}, err
+	}
 	if err := report.Check(); err != nil {
 		return cases.Receipt{}, err
 	}
@@ -64,17 +69,21 @@ func (s *Server) reportAbuse(rq *transport.Request) error {
 	return rq.JSON(http.StatusAccepted, receipt)
 }
 
-func (s *Server) reportedFile(link string) (bucketID, key string) {
-	u, err := url.Parse(strings.TrimSpace(link))
-	if err != nil || !slices.Contains(s.hosts, strings.ToLower(u.Host)) {
-		return "", ""
+func (s *Server) reportedFile(ctx context.Context, link string) (bucketID, key, objectID string, err error) {
+	u, _ := url.Parse(strings.TrimSpace(link))
+	if u == nil || !slices.Contains(s.hosts, strings.ToLower(u.Host)) {
+		return "", "", "", nil
+	}
+	if rest, isShare := strings.CutPrefix(u.Path, shares.PathPrefix); isShare {
+		slug, _, _ := strings.Cut(rest, "/")
+		return s.Shares.Reported(ctx, slug)
 	}
 	path, isContent := strings.CutPrefix(u.Path, contentPrefix)
 	bucketID, key, found := strings.Cut(path, "/")
-	if !isContent || !found || !validate.UUID(bucketID) || objects.CheckKey(key) != "" {
-		return "", ""
+	if !isContent || !found || !validate.UUID(bucketID) || objects.CheckStoredKey(key) != "" {
+		return "", "", "", nil
 	}
-	return strings.ToLower(bucketID), key
+	return strings.ToLower(bucketID), key, "", nil
 }
 
 func (s *Server) moderationSummary(rq *transport.Request) error {
@@ -190,7 +199,11 @@ func (s *Server) dryRunModerationPolicy(rq *transport.Request) error {
 	if wait, ok := s.dryRuns.Allow(rq.Principal.ID(), time.Now()); !ok {
 		return tooManyRequests(rq.W, wait)
 	}
-	result, err := s.Policy.DryRun(rq.Context(), change)
+	closed, err := s.Buckets.ClosedAttachments(rq.Context())
+	if err != nil {
+		return err
+	}
+	result, err := s.Policy.DryRun(rq.Context(), change, closed)
 	if err != nil {
 		return err
 	}

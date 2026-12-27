@@ -218,6 +218,8 @@ export function useConfig(monitor = false) {
       const { data } = await api.GET("/auth/config", { signal });
       if (before && before.public_links !== data?.public_sharing?.public_links && !signal.aborted)
         void client.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).includes("/buckets") });
+      if (before && before.signed_links !== data?.public_sharing?.signed_links && !signal.aborted)
+        void client.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).includes("/shares") });
       return data!;
     },
     refetchInterval: monitor ? 60000 : false,

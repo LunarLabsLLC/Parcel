@@ -3,6 +3,9 @@ info:
   title: Parcel API
   version: 1.0.0-alpha.1
   summary: Control plane API for Parcel.
+  license:
+    name: LunarLabs Open Source License 1.0
+    url: https://github.com/LunarLabsLLC/Parcel/blob/main/LICENSE
   description: |
     Every resource belongs to an organization, and every tenant path starts with `/orgs/{org}`.
 
@@ -50,13 +53,48 @@ info:
     the operator allows it. Members keep reading files through this API and seeing previews, and signed `PUT` URLs keep
     accepting uploads.
 
+    **Share links.** `{content origin}/s/{link}` is a page for people, `/s/{link}/raw` the file, `/s/{link}/download` the
+    file as a download and `/s/{link}/oembed` its oEmbed description. They follow the same rules as signed URLs: they
+    are open while `public_sharing.signed_links` is true and the file has passed the same checks. A link that expired,
+    ran out of downloads or was revoked answers `410` `share_expired`, `share_limit_reached` or `share_revoked`; an
+    unknown link and a blocked file both answer `404`. A link with a password answers `403`
+    `share_password_required` until the password was sent to `/s/{link}` as the form field `password`, which sets a
+    cookie for one hour. The cookie opens only that link, and a new password or a revocation ends it. A wrong password
+    answers `403` `share_password_wrong`, and too many answer `429`. Passwords need HTTPS on the content origin, except on
+    a loopback address: without it, setting or sending one answers `409` `share_password_needs_https`.
+
+    **Who may use a share link.** A link belongs to the person who made it, also when one of their API keys did.
+    `shares.read.own`, `shares.update.own` and `shares.revoke.own` cover the caller's own links, and the `.all` permissions
+    cover every link of the project. A link that the caller may not read answers `404` like one that does not exist.
+
+    **Sharing settings.** Organizations and projects have settings for new links: a default lifetime, folder, names,
+    visibility and bucket, and limits that hold for everyone. A request outside the limits answers `422`
+    `share_policy_violation` with the fields in `errors`. Without settings a link ends after 30 days, and no link may live
+    longer until the organization raises `max_expires_in_seconds`. An expired link never deletes its file.
+
+    **Attached buckets.** A bucket can show the files of a bucket in other S3-compatible storage without copying them.
+    Parcel keeps an index and reads the files on demand. Such a bucket is read-only: uploads, changes and deletions of
+    objects answer `409` `bucket_read_only`. A file that changed in the storage since the last sync answers `503`
+    `object_changed` once, then the new version is served. Storage that does not answer gives `502`
+    `attachment_unavailable`. When `attachment.shareable` is false, only members can read the files: making the bucket
+    public and creating a `GET` URL answer `403`, with `attachment_not_trusted` when the operator does not list the
+    endpoint, and with `attachment_sharing_off` when the sharing policy does not allow it. Scans, quarantine, reports and
+    previews work as for other files. Quotas do not apply, because Parcel stores nothing.
+
+    **Presigned URLs.** They are not share links: nobody can revoke one of them alone. The sharing policy limits them. A
+    lifetime beyond its limit answers `422` `share_policy_violation`. A URL from before a shorter limit answers `403` with
+    the same code while it is still valid for longer than the limit. When the policy allows only links that can be revoked
+    one by one, creating or using a presigned URL answers `403` `presigned_links_off`.
+
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
     call `POST /auth/login` again. Other operations keep working with it.
 
     **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
     this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
-    `awaiting_scan` or `public_exposure_blocked` sends a short page when the request accepts `text/html`, and a problem document to every other client.
+    `awaiting_scan` or `public_exposure_blocked`, and a signed URL that has expired, has a wrong signature or was stopped
+    by the sharing rules, send a short page when the request accepts `text/html`, and a problem document to every other
+    client. Share links do the same.
 
     **Errors.** Every error is `application/problem+json` (RFC 9457) with a stable `code`.
 servers:
@@ -68,9 +106,11 @@ tags:
   - name: members
   - name: projects
   - name: api-keys
+  - name: s3-keys
   - name: buckets
   - name: objects
   - name: multipart
+  - name: shares
   - name: audit
   - name: moderation
 security:
@@ -504,6 +544,28 @@ paths:
     parameters:
       - $ref: "#/components/parameters/Org"
       - $ref: "#/components/parameters/ApiKeyId"
+    patch:
+      operationId: updateApiKey
+      tags: [api-keys]
+      summary: Change the lifetime of the links an API key makes
+      description: |
+        Creators can change their own keys. Changing someone else's key needs `shares.settings.manage`. Links that the key
+        already made keep their expiry.
+      x-parcel-permission: api_key:read
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateApiKeyRequest" }
+      responses:
+        "200":
+          description: The changed key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
     delete:
       operationId: revokeApiKey
       tags: [api-keys]
@@ -542,6 +604,70 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CreatedApiKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/s3-keys:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listS3Keys
+      tags: [s3-keys]
+      summary: List S3 access keys
+      description: |
+        S3 access keys are a kind of credential of their own, with their own list. Both lists have the newest first, so an
+        app can show them in one table with a filter for the kind.
+      x-parcel-permission: api_key:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/S3KeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createS3Key
+      tags: [s3-keys]
+      summary: Create an S3 access key
+      description: |
+        For S3 clients. The key signs requests to the S3 endpoint and is not accepted by this API. It acts with the
+        overlap of its scopes and its creator's current permissions, inside its project or bucket when it has one.
+        Only a signed-in session can create keys. There is no rotation: create a second key, move the clients, then
+        revoke the first. Answers `s3_endpoint_disabled` while the operator has not set `PARCEL_S3_API_URL`.
+      x-parcel-permission: api_key:create
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateS3KeyRequest" }
+      responses:
+        "201":
+          description: Created. The secret access key is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedS3Key" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/s3-keys/{s3_key_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/S3KeyId"
+    delete:
+      operationId: revokeS3Key
+      tags: [s3-keys]
+      summary: Revoke an S3 access key
+      description: |
+        Requests and presigned URLs signed with the key stop working at once. Creators can revoke their own keys.
+        Revoking someone else's key needs `api_key:revoke`.
+      x-parcel-permission: api_key:read
+      security:
+        - session: []
+      responses:
+        "204": { description: Revoked. }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/audit-events:
     parameters:
@@ -582,6 +708,46 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditEventList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/share-settings:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getOrganizationShareSettings
+      tags: [shares]
+      summary: Read the sharing settings of an organization
+      description: |
+        `effective` is what a project without settings of its own uses.
+      x-parcel-permission: shares.settings.manage
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateOrganizationShareSettings
+      tags: [shares]
+      summary: Change the sharing settings of an organization
+      description: |
+        Fields left out stay as they are, and `null` goes back to the level above. Existing links keep their terms, also when a limit gets stricter.
+      x-parcel-permission: shares.settings.manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateShareSettingsRequest" }
+      responses:
+        "200":
+          description: The changed settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects:
     parameters:
@@ -683,6 +849,206 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RestrictedObjectList" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/share-settings:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: getProjectShareSettings
+      tags: [shares]
+      summary: Read the sharing settings of a project
+      description: |
+        For everyone who may create links. `effective` is what a new link gets when the request says nothing, with the limits
+        it must keep, and `sources` says which level decided each value. For an API key with a lifetime of its own,
+        `effective.default_expires_in_seconds` is that lifetime.
+      x-parcel-permission: [shares.create, shares.settings.manage]
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateProjectShareSettings
+      tags: [shares]
+      summary: Change the sharing settings of a project
+      description: |
+        Fields left out stay as they are, and `null` goes back to the level above. A project can tighten the limits of its organization. A looser one, or a default that the organization decides, answers `422` `share_policy_violation`.
+      x-parcel-permission: shares.settings.manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateShareSettingsRequest" }
+      responses:
+        "200":
+          description: The changed settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/shares:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: listShares
+      tags: [shares]
+      summary: List share links of a project
+      description: |
+        Filters combine. `bucket_id`, `key` and `status=active` together give the links that open one object, for a
+        warning before it is replaced or deleted.
+
+        Without `shares.read.all` the list holds only the caller's own links, so it cannot say that no one else shares an
+        object.
+      x-parcel-permission: [shares.read.own, shares.read.all]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: search
+          in: query
+          description: A part of the key in any case, or the address of a link.
+          schema: { type: string, maxLength: 1024 }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/ShareStatus" }
+        - name: reach
+          in: query
+          description: Repeat it to ask for several values, as in `reach=under_review&reach=quarantined`.
+          schema: { type: array, items: { $ref: "#/components/schemas/ShareReach" } }
+        - name: password_protected
+          in: query
+          description: Only links with (`true`) or without (`false`) a password.
+          schema: { type: boolean }
+        - name: created_by
+          in: query
+          description: The `id` in `created_by`, of a user or an API key.
+          schema: { type: string, format: uuid }
+        - name: bucket_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: key
+          in: query
+          description: The whole key.
+          schema: { $ref: "#/components/schemas/ObjectKey" }
+      responses:
+        "200":
+          description: Links, newest first, including expired and revoked ones.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createShare
+      tags: [shares]
+      summary: Create a share link for an object
+      description: |
+        Also needs `object:read`, because everyone with the link can read the file. The link follows the object: when the
+        file is replaced, the link serves the new one after it was checked. When the object is deleted, the link stops
+        working and a new object with the same key does not revive it.
+
+        What the request leaves out comes from the sharing settings of the project, and a request outside their limits
+        answers `422` `share_policy_violation`.
+
+        The password, the limit and the end protect the link. In a public bucket everyone can still open the file at its
+        public address.
+
+        A quarantined object answers `403` `object_quarantined`, and a flagged one `409` `object_under_review`. While the
+        instance does not allow signed links, the answer is `403` `public_exposure_blocked`, and existing links stop
+        working until it does. A file that still needs a scan is queued, and its link answers `503` `awaiting_scan` until
+        the scan is done.
+
+        This operation does not accept `Idempotency-Key`, because Parcel would have to keep a digest of the password. A
+        repeated request creates a second link.
+      x-parcel-permission: shares.create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateShareRequest" }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/shares/{share_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/ShareId"
+    get:
+      operationId: getShare
+      tags: [shares]
+      summary: Read a share link
+      x-parcel-permission: [shares.read.own, shares.read.all]
+      responses:
+        "200":
+          description: The link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateShare
+      tags: [shares]
+      summary: Change a share link
+      description: |
+        Fields left out stay as they are. `null` removes the password, the expiry, the download limit or the embed. A new
+        password closes the link for everyone who opened it with the old one. A revoked link answers `409`
+        `share_revoked`.
+
+        The caller must also be allowed to read the link and needs `object:read`. The sharing settings apply to what the request changes: a
+        shorter lifetime is always fine, and a longer one counts from the creation of the link.
+      x-parcel-permission: [shares.update.own, shares.update.all]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateShareRequest" }
+      responses:
+        "200":
+          description: The changed link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: revokeShare
+      tags: [shares]
+      summary: Revoke a share link
+      description: |
+        Works at once: the next request for the link is refused, also from someone who already entered its password. A
+        download that is already running is not cut off. Revoking twice is not an error.
+      x-parcel-permission: [shares.revoke.own, shares.revoke.all]
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/shares/{share_id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/ShareId"
+    post:
+      operationId: restoreShare
+      tags: [shares]
+      summary: Undo a revocation
+      description: |
+        For an Undo button. It works for 10 minutes after the revocation and then answers `409` `share_revoked`. A link
+        that is not revoked is returned unchanged. When someone else revoked the link, its owner needs
+        `shares.update.all` to undo it. Also needs `object:read`. Visitors have to enter a password again.
+      x-parcel-permission: [shares.update.own, shares.update.all]
+      responses:
+        "200":
+          description: The link, with the limits it had.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Share" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -719,6 +1085,113 @@ paths:
           description: Created.
           headers:
             Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/attached-buckets:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    post:
+      operationId: attachBucket
+      tags: [buckets]
+      summary: Attach a bucket in other storage
+      description: |
+        Creates a private bucket that shows the files of an existing bucket in S3-compatible storage. Nothing is copied
+        and Parcel never writes to that storage. Parcel first runs the checks of `testAttachment`. When one fails, the
+        answer is `422` `attachment_refused` and nothing is stored. `errors` then has the field and, as `detail`, an
+        `AttachmentRefusal`. The files appear when the first sync is done.
+
+        The operator decides which endpoints can be attached. Without other settings, that is only the storage in
+        `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. Every endpoint that cannot be used gives the same answer,
+        `endpoint_unavailable`; the log of the server has the cause.
+
+        At most 10 test, attach, reconnect and sync requests per minute and organization, and four connections at a time
+        per instance. More answer `429` `rate_limited`. Tests and refused attempts are in the audit log.
+      x-parcel-permission: bucket:create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttachBucketRequest" }
+      responses:
+        "201":
+          description: Attached. The first sync is queued.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/attached-buckets/test:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    post:
+      operationId: testAttachment
+      tags: [buckets]
+      summary: Try a connection to other storage
+      description: |
+        Takes the body of `attachBucket` and stores nothing but an audit event. `name` is not checked. Parcel lists
+        one file and starts to read it. It never writes, so there is no write check. Fields that are not valid answer
+        `422` `validation_failed`, as they do for `attachBucket`.
+      x-parcel-permission: bucket:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttachBucketRequest" }
+      responses:
+        "200":
+          description: The checks in the order they ran, also when one failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttachmentTest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/attachment:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    patch:
+      operationId: reconnectAttachedBucket
+      tags: [buckets]
+      summary: Replace the credentials of an attached bucket
+      description: |
+        Parcel tries the new credentials before it stores them, and answers `422` `attachment_refused` when they do not
+        work, as `attachBucket` does. A bucket that is not attached answers `409` `bucket_not_attached`.
+      x-parcel-permission: bucket:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StorageCredentials" }
+      responses:
+        "200":
+          description: Stored. A sync is queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/attachment/sync:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: syncAttachedBucket
+      tags: [buckets]
+      summary: Look for changes in the attached storage now
+      description: |
+        Parcel also does this every 15 minutes. Does nothing while a sync is queued or running. A bucket that is not
+        attached answers `409` `bucket_not_attached`.
+      x-parcel-permission: bucket:update
+      responses:
+        "202":
+          description: Queued. Read the bucket to follow `attachment.sync_state`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Bucket" }
@@ -760,11 +1233,38 @@ paths:
     delete:
       operationId: deleteBucket
       tags: [buckets]
-      summary: Delete an empty bucket
-      description: Unfinished multipart uploads are aborted. A bucket with objects answers `409` `bucket_not_empty`.
+      summary: Delete an empty bucket or detach an attached one
+      description: |
+        Unfinished multipart uploads are aborted. A bucket with objects answers `409` `bucket_not_empty`.
+
+        An attached bucket is detached, with or without objects. Parcel forgets the index and the credentials. Nothing
+        changes in the attached storage.
+
+        S3 access keys that are limited to the bucket are deleted with it. `getBucketDependents` counts them.
       x-parcel-permission: bucket:delete
       responses:
         "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/dependents:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: getBucketDependents
+      tags: [buckets]
+      summary: Count what stops working without this bucket
+      description: |
+        For the confirmation before a bucket is deleted or detached. The number of files is `object_count` of the bucket.
+        Public links exist when its `public_base_url` is not null. Signed URLs also stop, but Parcel does not store them
+        and cannot count them.
+      x-parcel-permission: bucket:delete
+      responses:
+        "200":
+          description: The counts right now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BucketDependents" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets/{bucket}/objects:
     parameters:
@@ -906,10 +1406,7 @@ paths:
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"
-        - name: If-None-Match
-          in: header
-          schema: { type: string, enum: ["*"] }
-          description: Fail with `412` `object_exists` when the key is taken.
+        - $ref: "#/components/parameters/CreateOnly"
         - $ref: "#/components/parameters/ChecksumSha256"
       requestBody:
         required: true
@@ -938,10 +1435,20 @@ paths:
       tags: [objects]
       summary: Create a time-limited URL
       description: |
-        `GET` needs `object:read` and `PUT` needs `object:write`. The URL works for anyone who has it until it expires,
-        so keep lifetimes short. A `GET` URL for a quarantined object answers `403` `object_quarantined`, and for a
-        flagged object `409` `object_under_review`. While the instance does not allow signed links, `GET` answers `403`
-        `public_exposure_blocked`, and URLs created earlier stop working. `PUT` is not affected.
+        `GET` needs `object:read` and `shares.create`, and `PUT` needs `object:write`. The URL works for anyone who has it
+        until it expires, so keep lifetimes short. A `GET` URL for a quarantined object answers `403`
+        `object_quarantined`, and for a flagged object `409` `object_under_review`. While the instance does not allow
+        signed links, `GET` answers `403` `public_exposure_blocked`, and URLs created earlier stop working. `PUT` is not
+        affected.
+
+        A signed URL cannot be revoked alone, so it is not a share link, but the sharing settings limit both methods. A
+        lifetime longer than a share link may have answers `422` `share_policy_violation`. With `require_revocable_links`,
+        creating one answers `403` `presigned_links_off`, and URLs created earlier stop working.
+
+        A signed URL cannot ask for a password, so a `GET` URL is also refused, and one created earlier stops working:
+
+        - `403` `unprotected_links_off` where the sharing settings do not allow a share link without a password.
+        - `403` `object_password_protected` while the object has an active share link with a password.
       x-parcel-permission: [object:read, object:write]
       requestBody:
         required: true
@@ -997,6 +1504,174 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/PreviewList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/shares:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: uploadShare
+      tags: [shares]
+      summary: Upload a file or text and get a share link
+      description: |
+        Made for ShareX, scripts and the clipboard. An API key needs only `shares.create`: with nothing else it can add new
+        files and gets their links, but cannot list, read, replace or delete anything. The role of the person behind the
+        request must also allow `object:write`.
+
+        Options left out come from the lifetime of the API key and then from the sharing settings of the project. An option
+        outside their limits answers `422` `share_policy_violation`, and nothing is stored.
+
+        Send `multipart/form-data` with the file in the field `file`, or send the bytes as the body. Without a file name
+        the upload is stored as text. Nothing is ever replaced: with `naming=original` a name that is taken answers `412`
+        `object_exists`.
+
+        With `Accept: text/plain` the answer is the link alone, ready for the clipboard. While the instance does not
+        allow signed links, an upload that asks for a link answers `403` `public_exposure_blocked` and stores nothing.
+      x-parcel-permission: shares.create
+      parameters:
+        - name: visibility
+          in: query
+          description: |
+            `public` creates a share link that everyone with the address can open. `password` does too, and needs
+            `X-Share-Password`. `members` only stores the file, and `url` is its address in the web app, which asks for a
+            sign-in. It allows no lifetime, download limit or password, and in a public bucket it answers `409`
+            `bucket_is_public`, because everyone can open the files there.
+          schema: { $ref: "#/components/schemas/ShareVisibility" }
+        - name: naming
+          in: query
+          description: |
+            `random` stores the file under 12 random characters and its extension, so the original name is not shown to
+            anyone. `original` keeps the name.
+          schema: { $ref: "#/components/schemas/ShareNaming" }
+        - name: folder
+          in: query
+          description: |
+            Where the file goes in the bucket, such as `screenshots/desk`, or empty for the top. It sorts the files and is no
+            limit for the key, which can add files anywhere in the bucket while the settings let it choose.
+          allowEmptyValue: true
+          schema: { $ref: "#/components/schemas/ShareFolder" }
+        - name: date_pattern
+          in: query
+          schema: { $ref: "#/components/schemas/ShareDatePattern" }
+        - name: filename
+          in: query
+          description: Name of the file. Needed for a raw body that is not text, and wins over the name in a form.
+          schema: { type: string, minLength: 1, maxLength: 1024 }
+        - name: expires_in_seconds
+          in: query
+          schema: { $ref: "#/components/schemas/ShareLifetime" }
+        - name: max_downloads
+          in: query
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: X-Share-Password
+          in: header
+          description: Password for the link. It is a header because query strings end up in logs.
+          schema: { type: string, minLength: 8, maxLength: 256 }
+        - $ref: "#/components/parameters/ChecksumSha256"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+          "*/*":
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadedShare" }
+            text/plain:
+              schema: { type: string, description: The value of `url` and a line break. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/share-settings:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: getBucketShareSettings
+      tags: [shares]
+      summary: Read the sharing settings of a bucket
+      description: |
+        A bucket has one setting of its own, `share_attached_files`. `effective` has every rule that applies to links of
+        this bucket, as for its project.
+      x-parcel-permission: [shares.create, shares.settings.manage]
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateBucketShareSettings
+      tags: [shares]
+      summary: Change the sharing settings of a bucket
+      description: |
+        `share_attached_files` of the bucket wins over the one of its project, in both directions, and `null` goes back to
+        the project. Any other setting answers `422` `validation_failed`.
+      x-parcel-permission: shares.settings.manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                share_attached_files: { type: [boolean, "null"] }
+      responses:
+        "200":
+          description: The changed settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/sharex-config:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: createShareXConfig
+      tags: [shares]
+      summary: Create a ShareX configuration
+      description: |
+        Creates an API key that can only upload to this bucket and returns a custom uploader file for ShareX with the
+        key in it. Save the body as `.sxcu`; `Content-Disposition` has a name for it. The key is shown only here. It
+        appears in the list of API keys under `name` and is revoked and rotated like any other key. The caller also
+        needs `shares.create`.
+
+        `expires_in_seconds` is stored with the key, so `PATCH /orgs/{org}/api-keys/{api_key_id}` changes it without a new
+        file. Other options given here are written into the file. Options left out follow the sharing settings, also when
+        those change later. For `password` visibility, add the header `X-Share-Password` to the uploader in ShareX: the
+        file never contains a password. `members` visibility answers `409` `bucket_is_public` in a public bucket.
+      x-parcel-permission: api_key:create
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateShareXConfigRequest" }
+      responses:
+        "201":
+          description: The configuration. It contains the key, so treat it like a password.
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShareXConfig" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets/{bucket}/multipart-uploads:
     parameters:
@@ -1111,7 +1786,12 @@ paths:
       operationId: completeMultipartUpload
       tags: [multipart]
       summary: Assemble the parts into an object
+      description: |
+        An existing object with the same key is replaced atomically unless `If-None-Match: *` is sent. After a `412`, the
+        upload and its parts are still there.
       x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/CreateOnly"
       requestBody:
         required: true
         content:
@@ -1234,7 +1914,8 @@ paths:
       tags: [moderation]
       summary: Decide a case
       description: |
-        - `dismiss` closes the case and releases a flagged or quarantined file.
+        - `dismiss` closes the case and releases a flagged or quarantined file. A file in attached storage whose content
+          changed after the finding is not released: it counts as a new version and is scanned as the policy says.
         - `quarantine` blocks the file and closes the review. It also confirms a quarantine made by a scanner.
         - `remove` takes the file out of the bucket. Parcel keeps the bytes for the retention time of the policy.
         - `suspend_owner` blocks the whole organization. `disable_accounts` also disables the accounts of its owners,
@@ -1244,12 +1925,12 @@ paths:
         Every action is written to the audit log with its note. The owner sees `owner_notice` and never the note.
 
         `expected_updated_at` is the `updated_at` of the case the administrator saw. It changes with a decision, a
-        report, a finding, a legal hold, a suspension from this case, the file leaving the bucket, and, for an active case,
-        when the suspension of its organization is lifted. An older value answers `409` `case_changed` with `current_case`,
-        and nothing is done.
+        report, a finding, a legal hold, a suspension from this case, new content at the source of an attached file, the
+        file leaving the bucket, and, for an active case, when the suspension of its organization is lifted. An older value
+        answers `409` `case_changed` with `current_case`, and nothing is done.
 
-        Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `no_owner` or
-        `already_suspended`.
+        Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `file_not_stored_here`,
+        `no_owner` or `already_suspended`.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -1458,6 +2139,16 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ShareId:
+      name: share_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    S3KeyId:
+      name: s3_key_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     UploadId:
       name: upload_id
       in: path
@@ -1495,6 +2186,11 @@ components:
       in: header
       schema: { type: string }
       description: Byte ranges as in RFC 9110.
+    CreateOnly:
+      name: If-None-Match
+      in: header
+      schema: { type: string, enum: ["*"] }
+      description: Fail with `412` `object_exists` when the key is taken.
     ChecksumSha256:
       name: X-Checksum-Sha256
       in: header
@@ -1569,7 +2265,8 @@ components:
       maxLength: 1024
       description: |
         UTF-8, at most 1024 bytes. Must not start with `/`, contain control characters, or have `.` or `..` as a path
-        segment.
+        segment. New keys must not contain invisible formatting characters (Unicode category `Cf`) either, such as
+        direction marks and joiners. Objects that already have such a key can still be read, changed and deleted.
     DisplayName:
       type: string
       minLength: 1
@@ -1602,6 +2299,14 @@ components:
         - object:read
         - object:write
         - object:delete
+        - shares.create
+        - shares.read.own
+        - shares.read.all
+        - shares.update.own
+        - shares.update.all
+        - shares.revoke.own
+        - shares.revoke.all
+        - shares.settings.manage
     Scope:
       type: string
       description: Permissions an API key can carry.
@@ -1622,12 +2327,19 @@ components:
         - object:read
         - object:write
         - object:delete
+        - shares.create
+        - shares.read.own
+        - shares.read.all
+        - shares.update.own
+        - shares.update.all
+        - shares.revoke.own
+        - shares.revoke.all
     NextCursor:
       type: [string, "null"]
     AuthConfig:
       type: object
       additionalProperties: false
-      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing]
+      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing, s3]
       properties:
         registration:
           type: string
@@ -1659,6 +2371,11 @@ components:
             signed_links:
               type: boolean
               description: Whether signed `GET` URLs are served and can be created.
+        s3:
+          description: How S3 clients reach this instance. Null while the operator has not set `PARCEL_S3_API_URL`.
+          oneOf:
+            - $ref: "#/components/schemas/S3Access"
+            - type: "null"
         oidc_providers:
           type: array
           description: Empty until single sign-on ships.
@@ -1900,10 +2617,33 @@ components:
           type: [string, "null"]
           format: uuid
           description: Limit the key to one project.
+        bucket_id:
+          type: [string, "null"]
+          format: uuid
+          description: |
+            Limit the key to one bucket. Its project is set too. Such a key can carry `bucket:read`, `object:read`,
+            `object:write`, `object:delete` and `shares.create`, and every operation outside the bucket answers `404`, or
+            `403` `bucket_key` for `/me` and `/orgs`.
         expires_at:
           type: [string, "null"]
           format: date-time
           description: Required so that a key without an expiry is an explicit choice (`null`).
+        share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
+    UpdateApiKeyRequest:
+      type: object
+      additionalProperties: false
+      required: [share_expires_in_seconds]
+      properties:
+        share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
+    ApiKeyShareLifetime:
+      type: [integer, "null"]
+      format: int64
+      minimum: 0
+      maximum: 315360000
+      description: |
+        Lifetime of the links this key makes when the request names none: `0` for permanent links, or 60 to 315360000
+        seconds. `null` follows the project. It must fit the limits of the sharing settings, and when those get stricter
+        later, the limit wins.
     RotateApiKeyRequest:
       type: object
       additionalProperties: false
@@ -1912,13 +2652,15 @@ components:
     ApiKey:
       type: object
       additionalProperties: false
-      required: [id, name, prefix, scopes, project_id, created_by, created_at, expires_at, last_used_at, revoked_at]
+      required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
+         share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         prefix: { type: string, description: "Start of the token, safe to display." }
         scopes: { type: array, items: { $ref: "#/components/schemas/Scope" } }
         project_id: { type: [string, "null"], format: uuid }
+        bucket_id: { type: [string, "null"], format: uuid }
         created_by:
           type: object
           additionalProperties: false
@@ -1930,6 +2672,7 @@ components:
         expires_at: { type: [string, "null"], format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
     ApiKeyList:
       type: object
       additionalProperties: false
@@ -1944,6 +2687,88 @@ components:
       properties:
         api_key: { $ref: "#/components/schemas/ApiKey" }
         token: { type: string }
+    S3Scope:
+      type: string
+      description: Permissions an S3 access key can carry.
+      enum:
+        - bucket:read
+        - object:read
+        - object:write
+        - object:delete
+    CreateS3KeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, expires_at]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/S3Scope" }
+        project_id:
+          type: [string, "null"]
+          format: uuid
+          description: Limit the key to one project.
+        bucket_id:
+          type: [string, "null"]
+          format: uuid
+          description: Limit the key to one bucket.
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Required so that a key without an expiry is an explicit choice (`null`).
+    S3Key:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, access_key_id, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        access_key_id: { type: string, description: Not a secret. }
+        scopes: { type: array, items: { $ref: "#/components/schemas/S3Scope" } }
+        project_id: { type: [string, "null"], format: uuid }
+        bucket_id: { type: [string, "null"], format: uuid }
+        created_by:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+    S3Access:
+      type: object
+      additionalProperties: false
+      required: [endpoint, region, addressing]
+      properties:
+        endpoint: { type: string, format: uri }
+        region: { type: string }
+        addressing:
+          type: string
+          enum: [path]
+          description: |
+            The style that always works. Virtual-hosted style also works when the operator has a wildcard DNS name and
+            certificate, but Parcel cannot see whether that is so.
+    S3KeyList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/S3Key" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedS3Key:
+      type: object
+      additionalProperties: false
+      required: [s3_key, secret_access_key, s3]
+      properties:
+        s3_key: { $ref: "#/components/schemas/S3Key" }
+        secret_access_key: { type: string }
+        s3: { $ref: "#/components/schemas/S3Access" }
     CreateProjectRequest:
       type: object
       additionalProperties: false
@@ -1999,11 +2824,134 @@ components:
       properties:
         visibility: { $ref: "#/components/schemas/Visibility" }
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+    StorageCredentials:
+      type: object
+      additionalProperties: false
+      required: [access_key_id, secret_access_key]
+      description: |
+        Stored encrypted and never returned. The key needs permission to list the bucket and to read its files, and
+        nothing else.
+      properties:
+        access_key_id: { type: string, minLength: 1, maxLength: 256 }
+        secret_access_key: { type: string, minLength: 1, maxLength: 256 }
+    AttachBucketRequest:
+      type: object
+      additionalProperties: false
+      required: [name, endpoint, bucket, access_key_id, secret_access_key]
+      properties:
+        name: { $ref: "#/components/schemas/BucketName" }
+        endpoint:
+          type: string
+          maxLength: 300
+          description: Origin of the storage service, for example `https://s3.example.com`. Paths are not supported.
+        region: { type: string, maxLength: 64, default: us-east-1 }
+        bucket: { type: string, minLength: 3, maxLength: 255, description: Name of the bucket at the endpoint. }
+        prefix:
+          type: string
+          maxLength: 1024
+          default: ""
+          description: Show only keys that start with this prefix. The prefix is not part of the object keys in Parcel.
+        path_style:
+          type: boolean
+          default: true
+          description: False puts the bucket name in the host name, the style that AWS recommends.
+        access_key_id: { type: string, minLength: 1, maxLength: 256 }
+        secret_access_key: { type: string, minLength: 1, maxLength: 256 }
+    AttachmentRefusal:
+      type: string
+      description: |
+        `endpoint_unavailable`: the operator does not allow this endpoint, nothing answers there, or the answer is not that
+        of S3-compatible storage. Parcel does not say which. `access_denied`: the credentials cannot list the bucket.
+        `read_refused`: they can list it but not read a file.
+      enum: [endpoint_unavailable, access_denied, bucket_not_found, wrong_region, read_refused]
+    AttachmentTest:
+      type: object
+      additionalProperties: false
+      required: [checks]
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, result, reason, detail]
+            properties:
+              name: { type: string, enum: [reach_endpoint, list_bucket, read_object] }
+              result:
+                type: string
+                enum: [passed, failed, not_run]
+                description: |
+                  `not_run` after a failed check, and for `read_object` when there is no file that can be read right now.
+              reason:
+                description: Only when the check failed.
+                oneOf:
+                  - $ref: "#/components/schemas/AttachmentRefusal"
+                  - type: "null"
+              detail:
+                type: [string, "null"]
+                description: A sentence that explains `reason`. Never text from the endpoint.
+    BucketDependents:
+      type: object
+      additionalProperties: false
+      required: [s3_keys, api_keys, share_links]
+      properties:
+        s3_keys: { type: integer, format: int64, description: Working S3 access keys that are limited to this bucket. }
+        api_keys: { type: integer, format: int64, description: Working API keys that are limited to this bucket. }
+        share_links: { type: integer, format: int64, description: Share links to files of this bucket that have not ended. }
+    BucketAttachment:
+      type: object
+      additionalProperties: false
+      required:
+        [endpoint, region, bucket, prefix, path_style, access_key_hint, trusted, shareable, sync_state, last_error, synced_at, last_attempt_at,
+         found_objects, skipped_objects]
+      properties:
+        endpoint: { type: string }
+        region: { type: string }
+        bucket: { type: string }
+        prefix: { type: string }
+        path_style: { type: boolean }
+        access_key_hint: { type: string, description: The last characters of the access key ID. }
+        trusted:
+          type: boolean
+          description: Whether the operator lists the endpoint in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`.
+        shareable:
+          type: boolean
+          description: |
+            Whether files can leave the organization through public and signed URLs. True when the endpoint is trusted and
+            the sharing policy allows sharing files of attached storage. A public bucket stops being served when either
+            ends.
+        sync_state:
+          type: string
+          enum: [pending, syncing, ready, failed]
+          description: |
+            `pending` waits for its turn. While `syncing`, files that were found can already be used, and `found_objects`
+            grows. `object_count` and `used_bytes` of the bucket change at the end.
+        last_error:
+          type: [string, "null"]
+          enum:
+            [endpoint_unavailable, access_denied, bucket_not_found, wrong_region, too_many_objects, too_slow, credentials_unreadable, null]
+          description: Why the last sync failed. The files found before stay listed.
+        synced_at: { type: [string, "null"], format: date-time, description: End of the last complete sync. }
+        last_attempt_at:
+          type: [string, "null"]
+          format: date-time
+          description: End of the last sync, complete or not. With `last_error`, the time of the failure.
+        found_objects:
+          type: integer
+          format: int64
+          description: Files that the running sync has found so far, or that the last one found.
+        skipped_objects:
+          type: integer
+          format: int64
+          description: |
+            Files that the last complete sync left out, because their key is not valid in Parcel or because the operator
+            does not allow their type or size.
     Bucket:
       type: object
       additionalProperties: false
       required:
-        [id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, public_base_url, created_at, updated_at]
+        [id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, public_base_url, attachment, created_at,
+         updated_at]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -2016,6 +2964,11 @@ components:
         public_base_url:
           type: [string, "null"]
           description: Append the percent-encoded key. Null for private buckets, and while the instance does not allow public links.
+        attachment:
+          description: Where the files are when Parcel does not store them. Null for a bucket that Parcel stores.
+          oneOf:
+            - $ref: "#/components/schemas/BucketAttachment"
+            - type: "null"
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     BucketList:
@@ -2037,11 +2990,11 @@ components:
         size: { type: integer, format: int64 }
         content_type: { type: string }
         etag: { type: string, description: Opaque and quoted. Changes whenever the content changes. }
-        checksum_sha256: { type: string, description: Lowercase hex. }
+        checksum_sha256: { type: [string, "null"], description: Lowercase hex. Null for a file in attached storage. }
         checksum_type:
           type: string
-          enum: [full, composite]
-          description: "`composite` is the SHA-256 of the concatenated part digests, used for multipart uploads."
+          enum: [full, composite, unknown]
+          description: "`composite` is the SHA-256 of the concatenated part digests, used for multipart uploads. `unknown` has no checksum."
         cache_control: { type: [string, "null"] }
         metadata: { $ref: "#/components/schemas/Metadata" }
         public_url:
@@ -2212,12 +3165,311 @@ components:
             properties:
               number: { type: integer, minimum: 1, maximum: 10000 }
               checksum_sha256: { $ref: "#/components/schemas/Sha256" }
+    ShareVisibility:
+      type: string
+      enum: [public, password, members]
+      description: |
+        Who a new file is for: everyone with the link, everyone with the link and its password, or signed-in members, who
+        get no link.
+    ShareNaming:
+      type: string
+      enum: [random, original]
+    ShareFolder:
+      type: string
+      maxLength: 512
+    ShareDatePattern:
+      type: string
+      enum: [none, YYYY-MM, YYYY-MM-DD, YYYY/MM, YYYY/MM/DD]
+      description: A folder with the date of the upload in UTC, inside `folder`.
+    ShareLifetime:
+      type: integer
+      format: int64
+      minimum: 0
+      maximum: 315360000
+      description: Seconds until a link ends, at least 60, or `0` for a permanent link.
+    ShareSettingsValues:
+      type: object
+      additionalProperties: false
+      description: What this level sets. `null` follows the level above, and at the top the defaults of Parcel.
+      required:
+        [default_bucket_id, default_expires_in_seconds, max_expires_in_seconds, visibility, require_password, naming, folder,
+         date_pattern, projects_may_override, members_may_override, require_revocable_links, share_attached_files]
+      properties: &share_settings
+        default_bucket_id:
+          type: [string, "null"]
+          format: uuid
+          description: Where uploads go when nothing else is chosen. A project uses it only when the bucket is in that project.
+        default_expires_in_seconds:
+          description: Lifetime of links that do not ask for one, made by hand or by an upload tool.
+          oneOf: [{ $ref: "#/components/schemas/ShareLifetime" }, { type: "null" }]
+        max_expires_in_seconds:
+          description: The longest lifetime a link may have. `0` allows permanent links.
+          oneOf: [{ $ref: "#/components/schemas/ShareLifetime" }, { type: "null" }]
+        visibility:
+          oneOf: [{ $ref: "#/components/schemas/ShareVisibility" }, { type: "null" }]
+        require_password:
+          type: [boolean, "null"]
+          description: |
+            Whether every link needs a password. A signed URL cannot ask for one, so creating or using a `GET` URL answers
+            `403` `unprotected_links_off`. The same holds when `members_may_override` is false and `visibility` is not
+            `public`.
+        naming:
+          oneOf: [{ $ref: "#/components/schemas/ShareNaming" }, { type: "null" }]
+        folder:
+          oneOf: [{ $ref: "#/components/schemas/ShareFolder" }, { type: "null" }]
+        date_pattern:
+          oneOf: [{ $ref: "#/components/schemas/ShareDatePattern" }, { type: "null" }]
+        projects_may_override:
+          type: [boolean, "null"]
+          description: |
+            Only for organizations. When false, projects use the defaults of the organization. They can still choose a
+            bucket and tighten the limits.
+        members_may_override:
+          type: [boolean, "null"]
+          description: |
+            When false, the defaults are the limit: a link may end earlier or be better protected, but not live longer or be
+            more open, and names and folders are fixed.
+        require_revocable_links:
+          type: [boolean, "null"]
+          description: |
+            Whether every link must be one that can be revoked alone. Share links can. Signed URLs cannot, so creating or
+            using one answers `403` `presigned_links_off`. A project can turn this on, but not off when its organization
+            requires it.
+        share_attached_files:
+          type: [boolean, "null"]
+          description: |
+            Only for projects and buckets, and the bucket wins. Whether files of attached storage may leave the organization
+            through a public bucket, a signed URL or a share link. False until someone allows it. The operator also has to
+            trust the endpoint. It changes nothing for files that Parcel stores.
+    UpdateShareSettingsRequest:
+      type: object
+      additionalProperties: false
+      properties: *share_settings
+    EffectiveShareSettings:
+      type: object
+      additionalProperties: false
+      required:
+        [default_bucket_id, default_expires_in_seconds, max_expires_in_seconds, visibility, require_password, naming, folder,
+         date_pattern, projects_may_override, members_may_override, require_revocable_links, share_attached_files]
+      properties:
+        default_bucket_id: { type: [string, "null"], format: uuid }
+        default_expires_in_seconds: { $ref: "#/components/schemas/ShareLifetime" }
+        max_expires_in_seconds: { $ref: "#/components/schemas/ShareLifetime" }
+        visibility: { $ref: "#/components/schemas/ShareVisibility" }
+        require_password: { type: boolean }
+        naming: { $ref: "#/components/schemas/ShareNaming" }
+        folder: { $ref: "#/components/schemas/ShareFolder" }
+        date_pattern: { $ref: "#/components/schemas/ShareDatePattern" }
+        projects_may_override: { type: boolean }
+        members_may_override: { type: boolean }
+        require_revocable_links: { type: boolean }
+        share_attached_files: { type: boolean }
+    ShareSettings:
+      type: object
+      additionalProperties: false
+      required: [settings, effective, sources, updated_at]
+      properties:
+        settings: { $ref: "#/components/schemas/ShareSettingsValues" }
+        effective: { $ref: "#/components/schemas/EffectiveShareSettings" }
+        sources:
+          type: object
+          description: Which level decided each field of `effective`, with the same names. `default` is Parcel itself.
+          additionalProperties: { type: string, enum: [default, organization, project, bucket, api_key] }
+        updated_at: { type: [string, "null"], format: date-time, description: Null when this level was never changed. }
+    ShareEmbed:
+      type: [object, "null"]
+      additionalProperties: false
+      description: |
+        What chat services show for the link (OpenGraph and oEmbed). `null` turns it off. A new link has it, with the
+        file name, when the request leaves it out. A link with a password never sends one, and a link with a download
+        limit has no image or video in it.
+      properties:
+        title: { type: [string, "null"], maxLength: 200, description: The file name when null. }
+        description: { type: [string, "null"], maxLength: 500 }
+        color: { type: [string, "null"], pattern: "^#[0-9a-f]{6}$" }
+    SharePassword:
+      type: [string, "null"]
+      minLength: 8
+      maxLength: 256
+      description: Stored as an Argon2id hash and never returned.
+    ShareStatus:
+      type: string
+      enum: [active, expired, limit_reached, revoked, file_deleted]
+      description: |
+        Whether the link itself is open. An `active` link can still be closed for another reason, which `reach` names.
+    Share:
+      type: object
+      additionalProperties: false
+      required:
+        [id, url, file_url, status, reach, bucket_id, bucket_name, key, file, password_protected, expires_at, max_downloads,
+         downloads, last_downloaded_at, show_sender, embed, owner, created_by, created_at, revoked_at, revoked_by]
+      properties:
+        id: { type: string, format: uuid }
+        url: { type: string, format: uri, description: The page for people. Everyone who has it can open the file. }
+        file_url:
+          type: string
+          format: uri
+          description: The file itself. Images, audio, video, PDF and plain text open in the browser, everything else downloads.
+        status: { $ref: "#/components/schemas/ShareStatus" }
+        reach: { $ref: "#/components/schemas/ShareReach" }
+        bucket_id: { type: string, format: uuid }
+        bucket_name: { type: string }
+        key: { type: string }
+        file:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [size, content_type, moderation_state]
+          description: Null when the object was deleted.
+          properties:
+            size: { type: integer, format: int64 }
+            content_type: { type: string }
+            moderation_state: { $ref: "#/components/schemas/ModerationState" }
+        password_protected: { type: boolean }
+        expires_at: { type: [string, "null"], format: date-time }
+        max_downloads: { type: [integer, "null"], format: int64 }
+        downloads:
+          type: integer
+          format: int64
+          description: |
+            How often the content was sent. Previews on the page and by chat services count too. A request counts when it
+            asks for the file from its first byte, so the parts that a video player loads later do not count, and neither
+            does a player that asks for the first two bytes only. A link with a download limit always sends the whole
+            file and shows no preview, so opening its page does not use up a download.
+        last_downloaded_at:
+          type: [string, "null"]
+          format: date-time
+          description: When `downloads` last went up. Parcel keeps nothing about who opened the link.
+        show_sender: { type: boolean, description: Whether the page shows the name of the person who created the link. }
+        embed: { $ref: "#/components/schemas/ShareEmbed" }
+        owner:
+          description: |
+            The person the link belongs to: who made it, or whose API key did. Null when the account is gone, and then only
+            the `.all` permissions reach the link.
+          oneOf:
+            - $ref: "#/components/schemas/SharePerson"
+            - type: "null"
+        created_by:
+          description: |
+            Who made the link: a `user`, or the `api_key` that an upload tool used. Null when the account is gone. The page
+            of a link with `show_sender` always names the person, not the key.
+          oneOf:
+            - $ref: "#/components/schemas/AuditActor"
+            - type: "null"
+        created_at: { type: string, format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        revoked_by:
+          description: Null when the link is not revoked or the account is gone.
+          oneOf:
+            - $ref: "#/components/schemas/SharePerson"
+            - type: "null"
+    SharePerson:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+    ShareReach:
+      type: string
+      enum: [open, awaiting_scan, scan_delayed, under_review, quarantined, members_only, sharing_closed, ended]
+      description: |
+        Whether the link opens the file right now, by the rules that serve it. `open` serves it, after the password if there
+        is one. `awaiting_scan` and `scan_delayed` answer `503` until a scan finishes; the last scan of a delayed one failed.
+        `under_review` and `quarantined` answer `404`, and so does `members_only`: the file is in an
+        attached bucket that is not `shareable`. `sharing_closed` means that the instance serves no signed links.
+        `ended` means that `status` is not `active`, and `status` says why.
+    ShareList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Share" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreateShareRequest:
+      type: object
+      additionalProperties: false
+      required: [key]
+      properties:
+        bucket_id: { type: string, format: uuid, description: The default bucket of the sharing settings when left out. }
+        key: { $ref: "#/components/schemas/ObjectKey" }
+        visibility:
+          description: |
+            Left out, it is `password` when there is one, and the default of the sharing settings otherwise. `members` has no
+            link and is refused, so where it is the default, ask for `public` or `password`.
+          allOf: [{ $ref: "#/components/schemas/ShareVisibility" }]
+        password: { $ref: "#/components/schemas/SharePassword" }
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Left out, the link gets the default lifetime. `null` asks for a permanent link.
+        max_downloads: { type: [integer, "null"], format: int64, minimum: 1 }
+        show_sender: { type: boolean, default: false }
+        embed: { $ref: "#/components/schemas/ShareEmbed" }
+    UpdateShareRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        password: { $ref: "#/components/schemas/SharePassword" }
+        expires_at: { type: [string, "null"], format: date-time }
+        max_downloads: { type: [integer, "null"], format: int64, minimum: 1 }
+        show_sender: { type: boolean }
+        embed: { $ref: "#/components/schemas/ShareEmbed" }
+    UploadedShare:
+      type: object
+      additionalProperties: false
+      required: [url, share, object]
+      properties:
+        url: { type: string, format: uri, description: "The share link, or the address in the web app when the file is for members." }
+        share:
+          oneOf:
+            - $ref: "#/components/schemas/Share"
+            - type: "null"
+        object: { $ref: "#/components/schemas/Object" }
+    CreateShareXConfigRequest:
+      type: object
+      additionalProperties: false
+      required: [name, expires_at]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the key expires. Required so that a key without an expiry is an explicit choice (`null`).
+        upload:
+          type: object
+          additionalProperties: false
+          description: What each upload asks for. The same options as `uploadShare`.
+          properties:
+            visibility: { $ref: "#/components/schemas/ShareVisibility" }
+            naming: { $ref: "#/components/schemas/ShareNaming" }
+            folder: { $ref: "#/components/schemas/ShareFolder" }
+            date_pattern: { $ref: "#/components/schemas/ShareDatePattern" }
+            expires_in_seconds: { $ref: "#/components/schemas/ShareLifetime" }
+            max_downloads: { type: integer, format: int64, minimum: 1 }
+    ShareXConfig:
+      type: object
+      additionalProperties: false
+      description: A custom uploader of ShareX. The field names are its own.
+      required: [Version, Name, DestinationType, RequestMethod, RequestURL, Parameters, Headers, Body, FileFormName, URL, ErrorMessage]
+      properties:
+        Version: { type: string }
+        Name: { type: string }
+        DestinationType: { type: string }
+        RequestMethod: { type: string }
+        RequestURL: { type: string, format: uri }
+        Parameters: { type: object, additionalProperties: { type: string } }
+        Headers: { type: object, additionalProperties: { type: string } }
+        Body: { type: string }
+        FileFormName: { type: string }
+        URL: { type: string }
+        ErrorMessage: { type: string }
     AuditActor:
       type: object
       additionalProperties: false
       required: [type, id, name]
       properties:
-        type: { type: string, enum: [user, api_key, signed_url, system] }
+        type: { type: string, enum: [user, api_key, s3_key, signed_url, system] }
         id: { type: [string, "null"], format: uuid }
         name: { type: string }
     AuditEvent:
@@ -2265,7 +3517,7 @@ components:
       additionalProperties: false
       required: [url, category, description, good_faith]
       properties:
-        url: { type: string, maxLength: 8192, description: The full link of the file on this instance. }
+        url: { type: string, maxLength: 8192, description: "The full link of the file on this instance: public, signed or a share link." }
         category:
           type: string
           enum: [child_safety, malware, phishing, copyright, personal_data, illegal, other]
@@ -2334,13 +3586,18 @@ components:
     CaseFile:
       type: object
       additionalProperties: false
-      required: [id, size, content_type, checksum_sha256, checksum_type, bucket_name, project_id, visibility, state]
+      required: [id, size, content_type, checksum_sha256, checksum_type, bucket_name, project_id, visibility, state, attached]
       properties:
         id: { type: string, format: uuid }
         size: { type: integer, format: int64 }
         content_type: { type: string }
-        checksum_sha256: { $ref: "#/components/schemas/Sha256" }
-        checksum_type: { type: string, enum: [full, composite] }
+        checksum_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$", description: Null for a file in attached storage. }
+        checksum_type: { type: string, enum: [full, composite, unknown] }
+        attached:
+          type: boolean
+          description: |
+            The file is in storage that its owner attached. Parcel can quarantine it, but cannot delete it or keep evidence:
+            `remove` and `place_hold` answer `409` `file_not_stored_here`.
         bucket_name: { type: string }
         project_id: { type: string, format: uuid }
         visibility:
@@ -2366,7 +3623,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, content_changed, reach, findings, report_count, legal_hold,
          retain_until, opened_at, updated_at, resolved_at]
       properties:
         id: { type: string, format: uuid }
@@ -2389,6 +3646,11 @@ components:
           type: string
           enum: [in_bucket, retained, deleted, not_found]
           description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        content_changed:
+          type: boolean
+          description: |
+            The file of an attached bucket changed at its source after the last finding. Then `dismiss` closes the case and does not
+            release the new content.
         reach:
           description: Null when the file is not in the bucket.
           oneOf:
@@ -2421,7 +3683,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, content_changed, reach, findings, report_count, legal_hold,
          retain_until, opened_at, updated_at, resolved_at,
          storage_key, uploaded_by, reports, events]
       properties:
@@ -2445,6 +3707,11 @@ components:
           type: string
           enum: [in_bucket, retained, deleted, not_found]
           description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        content_changed:
+          type: boolean
+          description: |
+            The file of an attached bucket changed at its source after the last finding. Then `dismiss` closes the case and does not
+            release the new content.
         reach:
           description: Null when the file is not in the bucket.
           oneOf:
@@ -2533,8 +3800,8 @@ components:
         public_buckets:
           type: integer
           description: |
-            Buckets set to public, whether or not public sharing is open. Without those of suspended organizations,
-            which are closed anyway.
+            Buckets set to public, whether or not public sharing is open. Without those of suspended organizations and
+            attached buckets that the sharing policy keeps to members, which are closed anyway.
         public_bucket_organizations: { type: integer, description: Organizations that own these buckets. }
     ModerationPolicy:
       type: object
@@ -2619,7 +3886,8 @@ components:
           additionalProperties: false
           required: [before, after, buckets, organizations, files_opening, files_closing]
           description: |
-            Files in public buckets. Those of suspended organizations are not counted, because they are closed anyway.
+            Files in public buckets. Those of suspended organizations, and of attached buckets that the sharing policy
+            keeps to members, are not counted, because they are closed anyway.
           properties:
             before: { $ref: "#/components/schemas/SharingState" }
             after: { $ref: "#/components/schemas/SharingState" }

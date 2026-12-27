@@ -15,18 +15,22 @@ export function Notice({
   icon,
   children,
 }: {
-  tone?: Exclude<Tone, "neutral">;
+  tone?: Tone;
   icon?: Glyph;
   children: ReactNode;
 }) {
+  const neutral = tone === "neutral";
   return (
     <div
       className={s.notice}
-      style={{ background: `var(--pc-${tone}-subtle)`, borderColor: `var(--pc-${tone}-border)` }}
+      style={{
+        background: neutral ? "var(--pc-bg-sunken)" : `var(--pc-${tone}-subtle)`,
+        borderColor: neutral ? "var(--pc-border-default)" : `var(--pc-${tone}-border)`,
+      }}
       role={tone === "danger" ? "alert" : "status"}
     >
-      <span style={{ color: `var(--pc-${tone}-text)` }}>
-        <Icon name={icon ?? symbols[tone]} variant="bold" />
+      <span style={{ color: neutral ? "var(--pc-text-secondary)" : `var(--pc-${tone}-text)` }}>
+        <Icon name={icon ?? (neutral ? "info-circle" : symbols[tone])} variant="bold" />
       </span>
       <div className="grow">{children}</div>
     </div>
@@ -65,7 +69,11 @@ export function Empty({
 }) {
   return (
     <div className={s.empty}>
-      <Tile icon={icon} tone={icon === "folder-2" ? "blue" : "neutral"} size="xl" />
+      <Tile
+        icon={icon}
+        tone={icon === "folder-2" ? "blue" : icon === "link-2" ? "coral" : "neutral"}
+        size="xl"
+      />
       <div className="stack tight">
         <h3>{title}</h3>
         <p className="muted small">{children}</p>
@@ -74,12 +82,24 @@ export function Empty({
     </div>
   );
 }
-export function Loading({ layout }: { layout?: "case" | "form" | "table" }) {
+export function Loading({ layout }: { layout?: "case" | "form" | "table" | "rules" }) {
   return (
     <div role="status" aria-label="Loading" className={s.loading} data-layout={layout}>
-      {["a", "b", "c", "d", "e", "f", "g", "h"].map((line) => (
-        <div key={line} />
-      ))}
+      {["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+        .slice(0, layout === "rules" ? 10 : 8)
+        .map((line) => (
+          <div key={line}>
+            {(layout === "table" || layout === "rules") && (
+              <>
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+              </>
+            )}
+          </div>
+        ))}
     </div>
   );
 }

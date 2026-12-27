@@ -1,0 +1,66 @@
+.image {
+  width: var(--pc-space-24);
+  height: var(--pc-space-24);
+  object-fit: contain;
+  object-position: center;
+  flex: none;
+  background: var(--pc-bg-sunken);
+  border-radius: var(--pc-radius-md);
+}
+.form {
+  font: var(--pc-text-small);
+}
+.form textarea {
+  font: var(--pc-text-code);
+}
+.form table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+.form td,
+.form th {
+  padding: var(--pc-space-1);
+  border-bottom: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.form th {
+  background: var(--pc-bg-sunken);
+  height: var(--pc-row-header);
+  color: var(--pc-text-secondary);
+  font: var(--pc-text-caption);
+}
+.form code,
+.result code {
+  font: var(--pc-text-code-small);
+}
+.destination {
+  min-height: var(--pc-control-md);
+}
+.result {
+  display: grid;
+  align-items: center;
+  gap: var(--pc-space-2);
+  grid-template-columns: minmax(0, 1fr) max-content auto;
+}
+.result :global(.filename) > span,
+.form :global(.filename) > span {
+  flex-wrap: nowrap;
+  inline-size: 100%;
+}
+.form th:last-child {
+  width: var(--pc-control-lg);
+}
+@media (min-width: 40rem) {
+  .form th:first-child {
+    width: 36%;
+  }
+}
+@media (max-width: 39.9375rem) {
+  .form :is(th, td):nth-child(2) {
+    display: none;
+  }
+  .form th:nth-child(3) {
+    width: 4.5rem;
+  }
+}

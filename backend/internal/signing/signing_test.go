@@ -130,3 +130,24 @@ func TestSecretRotation(t *testing.T) {
 		t.Errorf("URL signed with a retired key: %v, want ErrInvalid", err)
 	}
 }
+
+func TestUnlockToken(t *testing.T) {
+	s, expires := signer(t, secret, ""), now.Add(time.Minute)
+	token := s.UnlockToken("link", "key", expires)
+	if !s.Unlocks(token, "link", "key", now) || !signer(t, other, secret).Unlocks(token, "link", "key", now) {
+		t.Error("a fresh token does not work")
+	}
+	for name, works := range map[string]bool{
+		"expired":          s.Unlocks(token, "link", "key", expires),
+		"other link":       s.Unlocks(token, "other", "key", now),
+		"changed link key": s.Unlocks(token, "link", "other", now),
+		"longer lifetime":  s.Unlocks("9"+token, "link", "key", now),
+		"empty":            s.Unlocks("", "link", "key", now),
+		"viewer token":     s.Unlocks(s.ViewerToken("link", expires), "link", "key", now),
+		"other key":        signer(t, other, "").Unlocks(token, "link", "key", now),
+	} {
+		if works {
+			t.Errorf("%s token works", name)
+		}
+	}
+}

@@ -34,6 +34,10 @@ Made by LunarLabs on 2026-12-27.
 | Public files above 100 MiB | Wait for an administrator. `oversize_action` stays `flag` |
 | Private buckets | Not scanned |
 | Evidence | Kept for 365 days |
+| Attached storage | Only endpoints that the operator lists, by default. Members get a general error, the cause is in the server log. Changes of the list are recorded in the audit log of the instance |
+| Sharing attached files | Private by default. Needs a listed endpoint, a sharing policy that allows it, and a member with the permission |
+| Evidence copy of attached files | None. Parcel does not copy them |
+| Presigned S3 URLs | Not share links. The sharing policy limits their lifetime, and can refuse them because they cannot be revoked one by one |
 
 **How the block holds on the managed instance.** Two variables, and neither can be changed through the API:
 
@@ -156,7 +160,29 @@ This table applies while sharing is open. While it is [closed](#public-exposure)
 
 `error` means a scanner failed. Parcel tries again after 1 minute, then 2, up to every 10 minutes.
 
-One function, `objects.Service.Content`, returns file bytes to a client, and it needs to know who is asking. The API, public links, signed links and previews all use it, so no path skips the check for quarantined files. Sharing, registries and the edge must use it too.
+One function, `objects.Service.Content`, returns file bytes to a client, and it needs to know who is asking. The API, public links, signed links and previews all use it, so no path skips the check for quarantined files. [Share links](0008-sharing.md) use it for all four of their addresses. Registries and the edge must use it too.
+
+### Attached buckets
+
+An [attached bucket](../storage/s3-compatibility.md#attached-buckets) shows files that Parcel does not store. The owner can change them at any time, without Parcel. The same rules apply as far as that allows:
+
+| Topic | Rule |
+| --- | --- |
+| Scans, states, quarantine, reports, suspension | Same as for stored files. The scanner reads the file from the attached storage |
+| Media type and size policy | Files that break it are left out of the index. The type is guessed from the file name, and the content is not compared with it |
+| What a result belongs to | One version: key, ETag, size and modification time. A changed file keeps its ID, cases and links, and needs a new scan. A flagged one stays flagged, and the history of its case shows the change |
+| `dismiss` after the content changed | The finding was about the earlier content, so the new content is not released. It is scanned like any new version |
+| Slow or large files | Two of the four scans that run at once are only for stored files, and an organization has one attached file scanned at a time. The source must send 512 KiB per second and may pause for 30 seconds. Files above 5 GiB count as too large to scan |
+| Public and signed links | Only when the operator trusts the endpoint and the sharing policy allows sharing attached files. Private by default |
+| A quarantined file changes or disappears | It stays quarantined and listed until an administrator decides |
+| `remove`, `place_hold` | `409 file_not_stored_here`. Parcel cannot delete the file or keep evidence |
+| The bucket is detached or attached again | Open cases stay, with `content: deleted`. Files that are attached again are new files without earlier results |
+
+**Why sharing needs a trusted endpoint.** A scan result says something about the bytes that the scanner received. Whoever runs the storage can answer the scanner with one file and a visitor with another, with the same ETag and date. Parcel cannot notice that. For a service that the tenant runs, a scan therefore proves nothing. The operator lists the services that do not cooperate with a tenant in this way, such as their own MinIO or a large provider. All other attached buckets can be read by members only, as if they had opened the storage themselves.
+
+**Why a trusted endpoint is not enough.** The operator says with the list that a scan result can be believed. Whether files should leave the organization is another question, and the sharing policy answers it.
+
+**An operator who must preserve evidence** has to secure an attached file at its source. The case shows the bucket and the key, and the audit log has the endpoint.
 
 ### Policy
 
@@ -253,7 +279,7 @@ The most severe cases come first, and inside a severity the one that waits longe
 
 | Action | Effect |
 | --- | --- |
-| `dismiss` | Closes the case and releases the file |
+| `dismiss` | Closes the case and releases the file. Content of an attached file that [changed after the finding](#attached-buckets) is scanned first |
 | `quarantine` | Blocks the file, or confirms the scanner's quarantine |
 | `remove` | Takes the file out of the bucket and keeps the bytes for the retention time |
 | `suspend_owner` | Blocks the organization, its keys and all its links. Can also disable its owners' accounts |
@@ -304,7 +330,7 @@ Deleting at once would destroy evidence and make mistakes permanent.
 Anyone can report a file at `/report`, without an account and without JavaScript. `POST /abuse-reports` does the same for programs. Both follow the same rules.
 
 - The page loads three things, all from the app's address: the fonts Archivo and Inter, and the favicon. They are in the server binary under `/report/{version}/…` and cached for a year, so the page works without the web app. Its policy allows them with `font-src 'self'` and `img-src 'self'`. The script and the styles are allowed by their exact hash only.
-- The link must be the address of a file on this instance.
+- The link must be the address of a file on this instance, or a [share link](0008-sharing.md). The page of a share link opens the form with the address filled in.
 - One client address can send 5 reports at once and then one every 2 minutes.
 - The answer is the same whether or not the file exists.
 - Parcel stores no address, browser or link signature of the reporter. A name and an email address are optional, except for copyright.
@@ -387,7 +413,6 @@ The [Online Safety Act 2023](https://www.legislation.gov.uk/ukpga/2023/50/conten
 - Reports to NCMEC or the National Crime Agency
 - Email to reporters and owners, an appeals form, transparency reports
 - Scheduled scans of files that were already checked
-- A web page for the queue. The API is complete
 - Reading Cloudflare's notification. It is an email to a person
 
 ## Evidence
@@ -399,6 +424,8 @@ The [Online Safety Act 2023](https://www.legislation.gov.uk/ukpga/2023/50/conten
 - Outdated facts and repeated requests: `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`
 - No file without a scan result on an attestation: `TestServingWithoutAScanNeedsOpenSharing`
 - Queue and reach: `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestRestrictedObjectsOfAProject`
+- Share links: `TestShareLinksCanBeReported`, and every share address in `TestQuarantineBlocksEveryServingPath`, `TestClosedExposureRefusesEveryPublicPath`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly` and `TestSuspension`
+- The pages in the web app: `web/tests/admin/`, and the [visual review](../design/reviews/fable-visual-review-7.md) that approved them
 - Pages for people: `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormWithoutJavaScript`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`, `TestBrowsersGetAPageInPlaceOfAProblem`. `publicpage`: `TestPagesServeTheirFilesUnchanged`, `TestBrandFilesAreTheBrandFiles`
 - Sign-in and headers: `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestCloudflareKeepsPublicFilesUnderReview`
 - `moderation/scan`: `TestVerdicts`, `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestMatchesAndReloads`, `TestRefusesBrokenLists`, `TestProvidersNeverReportAResult`
