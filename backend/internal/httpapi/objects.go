@@ -126,14 +126,22 @@ func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, key 
 	if err != nil {
 		return objects.Object{}, false, err
 	}
-	condition := rq.Header.Get("If-None-Match")
-	if condition != "" && condition != "*" {
-		return objects.Object{}, false, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	condition, err := createCondition(rq)
+	if err != nil {
+		return objects.Object{}, false, err
 	}
 	return s.Objects.Put(rq.Context(), loc, objects.Upload{
 		Key: key, Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"),
-		Condition: objects.Condition{CreateOnly: condition == "*"}, SHA256: sha, MaxSize: maxSize,
+		Condition: condition, SHA256: sha, MaxSize: maxSize,
 	})
+}
+
+func createCondition(rq *transport.Request) (objects.Condition, error) {
+	match := rq.Header.Get("If-None-Match")
+	if match != "" && match != "*" {
+		return objects.Condition{}, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	}
+	return objects.Condition{CreateOnly: match == "*"}, nil
 }
 
 func expectedChecksum(rq *transport.Request) ([]byte, error) {
@@ -308,12 +316,16 @@ func (s *Server) completeMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	condition, err := createCondition(rq)
+	if err != nil {
+		return err
+	}
 	loc, err := s.locate(rq)
 	if err != nil {
 		return err
 	}
 	rq.AllowLongResponse()
-	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, objects.Condition{}, nil)
+	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, condition, nil)
 	if err != nil {
 		return err
 	}

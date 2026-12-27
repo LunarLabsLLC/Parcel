@@ -488,3 +488,23 @@ func TestAReplacementDuringTheCleanupIsCleanedUpToo(t *testing.T) {
 		t.Errorf("%d bytes of the replaced file stay on the disk", left)
 	}
 }
+
+func TestMultipartCompletesOnlyANewObject(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("big.bin", "old")
+	upload := owner.begin("big.bin")
+	parts := object{"parts": []object{owner.part(upload, 1, []byte("content"))}}
+	owner.refused(422, "validation_failed", "POST", upload+"/complete", parts, `If-None-Match: "etag"`)
+	owner.refused(412, "object_exists", "POST", upload+"/complete", parts, "If-None-Match: *")
+	if got := owner.want(200, "GET", owner.at("/objects/content?key=big.bin"), nil); string(got.body) != "old" {
+		t.Errorf("object = %q", got.body)
+	}
+	owner.want(204, "DELETE", owner.at("/objects?key=big.bin"), nil)
+	owner.want(200, "POST", upload+"/complete", parts, "If-None-Match: *")
+	if got := owner.want(200, "GET", owner.at("/objects/content?key=big.bin"), nil); string(got.body) != "content" {
+		t.Errorf("object = %q", got.body)
+	}
+}

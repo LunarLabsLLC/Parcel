@@ -1118,10 +1118,7 @@ paths:
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"
-        - name: If-None-Match
-          in: header
-          schema: { type: string, enum: ["*"] }
-          description: Fail with `412` `object_exists` when the key is taken.
+        - $ref: "#/components/parameters/CreateOnly"
         - $ref: "#/components/parameters/ChecksumSha256"
       requestBody:
         required: true
@@ -1323,7 +1320,12 @@ paths:
       operationId: completeMultipartUpload
       tags: [multipart]
       summary: Assemble the parts into an object
+      description: |
+        An existing object with the same key is replaced atomically unless `If-None-Match: *` is sent. After a `412`, the
+        upload and its parts are still there.
       x-parcel-permission: object:write
+      parameters:
+        - $ref: "#/components/parameters/CreateOnly"
       requestBody:
         required: true
         content:
@@ -1712,6 +1714,11 @@ components:
       in: header
       schema: { type: string }
       description: Byte ranges as in RFC 9110.
+    CreateOnly:
+      name: If-None-Match
+      in: header
+      schema: { type: string, enum: ["*"] }
+      description: Fail with `412` `object_exists` when the key is taken.
     ChecksumSha256:
       name: X-Checksum-Sha256
       in: header
