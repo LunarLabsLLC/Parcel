@@ -40,6 +40,7 @@ const (
 type reason string
 
 const (
+	unavailable     reason = "endpoint_unavailable"
 	unreachable     reason = "unreachable"
 	privateAddress  reason = "private_address"
 	endpointRefused reason = "endpoint_refused"
@@ -54,19 +55,22 @@ const (
 )
 
 var explanations = map[reason]string{
-	unreachable:     "Parcel could not reach this endpoint. It has to answer over HTTPS with a valid certificate.",
-	privateAddress:  "This endpoint is on a private network. Only the operator of this instance can allow that, with PARCEL_ATTACH_TRUSTED_ENDPOINTS.",
-	endpointRefused: "The operator of this instance does not allow this endpoint.",
-	accessDenied:    "The endpoint refused these credentials. They need permission to list the bucket and to read its files.",
-	readRefused:     "These credentials can list the bucket, but the endpoint refused to let them read a file.",
-	bucketNotFound:  "The endpoint has no bucket with this name.",
-	wrongRegion:     "The bucket is in another region.",
-	unexpected:      "The endpoint did not answer like an S3-compatible service.",
+	unavailable:    "Parcel cannot use this endpoint. It has to be an S3-compatible service that the operator of this instance allows, and it has to answer with a valid certificate.",
+	accessDenied:   "The endpoint refused these credentials. They need permission to list the bucket and to read its files.",
+	readRefused:    "These credentials can list the bucket, but the endpoint refused to let them read a file.",
+	bucketNotFound: "The endpoint has no bucket with this name.",
+	wrongRegion:    "The bucket is in another region.",
 }
 
 var fieldOf = map[reason]string{
-	unreachable: "endpoint", privateAddress: "endpoint", endpointRefused: "endpoint", unexpected: "endpoint",
-	accessDenied: "access_key_id", readRefused: "access_key_id", bucketNotFound: "bucket", wrongRegion: "region",
+	unavailable: "endpoint", accessDenied: "access_key_id", readRefused: "access_key_id", bucketNotFound: "bucket", wrongRegion: "region",
+}
+
+func (r reason) public() reason {
+	if slices.Contains([]reason{unreachable, privateAddress, endpointRefused, unexpected}, r) {
+		return unavailable
+	}
+	return r
 }
 
 type failure struct{ reason reason }
@@ -146,9 +150,11 @@ func (s *Service) connect(source Source, c Credentials) (*remote, error) {
 	case s.cfg.OnlyTrusted || !strings.HasPrefix(source.Endpoint, "https://"):
 		return nil, failure{endpointRefused}
 	}
+	confined := *client
+	confined.Transport = guarded{client.Transport, source}
 	return &remote{source: source, Client: s3.New(s3.Options{
 		Region: source.Region, BaseEndpoint: &source.Endpoint, UsePathStyle: source.PathStyle,
-		HTTPClient:                  &http.Client{CheckRedirect: client.CheckRedirect, Transport: guarded{client.Transport, source}},
+		HTTPClient:                  &confined,
 		Credentials:                 credentials.NewStaticCredentialsProvider(c.AccessKeyID, c.SecretAccessKey, ""),
 		RetryMaxAttempts:            2,
 		RequestChecksumCalculation:  aws.RequestChecksumCalculationWhenRequired,
@@ -236,6 +242,10 @@ func (f file) indexable() bool {
 
 func (f file) same(other file) bool {
 	return f.etag == other.etag && f.size == other.size && f.modified.Unix() == other.modified.Unix()
+}
+
+func fileOf(etag *string, size *int64, modified *time.Time) file {
+	return file{size: aws.ToInt64(size), etag: normalized(etag), modified: aws.ToTime(modified)}
 }
 
 func decodeKey(out *s3.ListObjectsV2Output, raw *string) (string, error) {

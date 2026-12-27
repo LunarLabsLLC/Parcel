@@ -367,3 +367,25 @@ func TestSeveralRangesGetTheWholeFile(t *testing.T) {
 		t.Errorf("one range = %q", r.body)
 	}
 }
+
+func TestRedirectsOfAttachedStorageAreNotFollowed(t *testing.T) {
+	t.Parallel()
+	files, source := newShelf(t, "content", "a.txt")
+	elsewhere := pretender(t, func(http.ResponseWriter, *http.Request) { t.Error("Parcel followed a redirect") })
+	in := start(t, trusting(fmt.Sprint(source["endpoint"], ",", elsewhere["endpoint"])))
+	in.firstAccount()
+	owner := in.tenant("olive").attachTo(source)
+	owner.synced("ready", 1)
+	target := "/orgs/" + owner.org + "/projects/" + owner.project + "/attached-buckets"
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		files.breakDown(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Amz-Bucket-Region", "eu-central-1")
+			http.Redirect(w, r, elsewhere["endpoint"].(string)+r.URL.RequestURI(), status)
+		})
+		owner.refused(502, "attachment_unavailable", "GET", owner.at("/objects/content?key=a.txt"), nil)
+		if r := owner.want(200, "POST", target+"/test", source); r.str("checks.0.result")+r.str("checks.1.result") == "passedpassed" {
+			t.Errorf("%d: connection test = %s", status, r.body)
+		}
+		owner.synced("failed", 1)
+	}
+}

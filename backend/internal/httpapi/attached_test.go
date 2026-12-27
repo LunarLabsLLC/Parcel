@@ -364,7 +364,7 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	}
 	internal.StartTLS()
 	t.Cleanup(internal.Close)
-	in := start(t)
+	in := start(t, "PARCEL_ATTACH_ENDPOINTS=public")
 	in.firstAccount()
 	owner := in.tenant("olive")
 	target := "/orgs/" + owner.org + "/projects/" + owner.project + "/attached-buckets"
@@ -385,33 +385,48 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 		"https://169.254.169.254", "https://10.0.0.1", "https://192.168.0.1", "https://[fd00:ec2::254]",
 	} {
 		source["endpoint"], source["path_style"] = endpoint, true
-		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "private_address" {
+		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "endpoint_unavailable" {
 			t.Errorf("%q = %s", endpoint, r.body)
 		}
 	}
 	source["endpoint"] = internal.URL
-	if r := owner.want(200, "POST", target+"/test", source); r.str("checks.0.reason") != "private_address" || r.str("checks.1.result") != "not_run" {
+	if r := owner.want(200, "POST", target+"/test", source); r.str("checks.0.reason") != "endpoint_unavailable" || r.str("checks.1.result") != "not_run" {
 		t.Errorf("connection test = %s", r.body)
 	}
 	owner.refused(429, "rate_limited", "POST", target+"/test", source)
+
+	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting("https://storage.internal"))
+	answers := map[string]bool{}
+	for _, endpoint := range []string{internal.URL, "http://s3.example.com", "https://s3.example.com", "https://169.254.169.254", "https://storage.internal"} {
+		source["endpoint"] = endpoint
+		r := owner.refused(422, "attachment_refused", "POST", target, source)
+		answers[r.str("detail")+r.str("errors.0.detail")] = true
+	}
+	if len(answers) != 1 {
+		t.Errorf("the answers tell the endpoints apart: %v", answers)
+	}
 	if reached.Load() != 0 {
 		t.Error("Parcel connected to an internal address")
 	}
-	in.boot("PARCEL_ATTACH_ENDPOINTS=trusted", trusting("https://storage.internal"))
-	source["endpoint"] = "https://s3.example.com"
-	if r := owner.refused(422, "validation_failed", "POST", target, source); r.str("errors.0.field") != "endpoint" {
-		t.Errorf("an endpoint outside the list = %s", r.body)
-	}
-	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting(internal.URL))
+	in.boot(trusting(internal.URL))
 	source["endpoint"] = internal.URL
 	for range 10 {
-		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "unreachable" {
+		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "endpoint_unavailable" {
 			t.Errorf("an endpoint without a valid certificate = %s", r.body)
 		}
 	}
 	owner.refused(429, "rate_limited", "POST", target, source)
 	if reached.Load() == 0 {
 		t.Error("the operator allowed this address, but Parcel did not connect")
+	}
+	seen := string(owner.want(200, "GET", "/orgs/"+owner.org+"/audit-events?limit=100", nil).body)
+	for _, detail := range []string{"private_address", "endpoint_refused", "unreachable"} {
+		if strings.Contains(seen, detail) || !strings.Contains(in.logs.String(), `"reason":"`+detail+`"`) {
+			t.Errorf("%s belongs in the log of the operator only: %s", detail, seen)
+		}
+	}
+	if !strings.Contains(seen, `"result":"endpoint_unavailable"`) || !strings.Contains(seen, "bucket.attach_refused") {
+		t.Errorf("audit log = %s", seen)
 	}
 	if left := in.count(`SELECT count(*) FROM bucket_attachments`); left != 0 {
 		t.Errorf("%d refused endpoints were stored", left)
@@ -446,9 +461,11 @@ func TestConnectionTestStoresNothing(t *testing.T) {
 			refuse(w, 403, "InvalidObjectState")
 		case bucket == "vanished":
 			refuse(w, 404, "NoSuchKey")
+		case bucket == "replaced":
+			_, _ = io.WriteString(w, "<html>")
 		default:
 			read.Add(1)
-			_, _ = io.WriteString(w, "content")
+			served(w, `"etag"`, "text", modified)
 		}
 	})
 	in := start(t, trusting(source["endpoint"]))
@@ -460,10 +477,11 @@ func TestConnectionTestStoresNothing(t *testing.T) {
 		"working":    "passed passed passed",
 		"empty":      "passed passed not_run",
 		"archived":   "passed passed not_run",
-		"vanished":   "passed passed not_run",
+		"vanished":   "passed passed failed:endpoint_unavailable",
+		"replaced":   "passed passed failed:endpoint_unavailable",
 		"locked":     "passed failed:access_denied not_run",
 		"unreadable": "passed passed failed:read_refused",
-		"no-storage": "failed:unexpected_answer not_run not_run",
+		"no-storage": "failed:endpoint_unavailable not_run not_run",
 	} {
 		source["bucket"], source["prefix"] = bucket, "in/"
 		r := owner.want(200, "POST", target+"/test", source)
@@ -492,8 +510,17 @@ func TestConnectionTestStoresNothing(t *testing.T) {
 	}
 	source["region"] = "not a region"
 	owner.refused(422, "validation_failed", "POST", target+"/test", source)
-	if after := in.fingerprint(owner.org); !maps.Equal(known, after) {
+	after := in.fingerprint(owner.org)
+	known["audit_events"], after["audit_events"] = "", ""
+	if !maps.Equal(known, after) {
 		t.Errorf("a connection test left traces:\n%v\n%v", known, after)
+	}
+	recorded := map[string]int{}
+	for _, action := range owner.want(200, "GET", "/orgs/"+owner.org+"/audit-events?limit=100", nil).items("data", "action") {
+		recorded[action]++
+	}
+	if recorded["bucket.attach_test"] != 8 || recorded["bucket.attach_refused"] != 1 {
+		t.Errorf("audit log = %v", recorded)
 	}
 }
 
@@ -583,7 +610,7 @@ func TestUntrustedAttachmentIsForMembersOnly(t *testing.T) {
 	}
 	in.boot(trusting(""))
 	owner.refused(502, "attachment_unavailable", "GET", content, nil)
-	if r := owner.synced("failed", 2); r.value("attachment.shareable") != false || r.str("attachment.last_error") != "endpoint_refused" {
+	if r := owner.synced("failed", 2); r.value("attachment.shareable") != false || r.str("attachment.last_error") != "endpoint_unavailable" {
 		t.Errorf("without trust: %s", r.body)
 	}
 }
@@ -694,6 +721,21 @@ func pretender(t *testing.T, handle http.HandlerFunc) (source object) {
 	return object{"name": "elsewhere", "endpoint": server.URL, "bucket": "files", "access_key_id": "x", "secret_access_key": "x"}
 }
 
+func served(w http.ResponseWriter, etag, body string, at time.Time) {
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Last-Modified", at.Format(http.TimeFormat))
+	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+	_, _ = io.WriteString(w, body)
+}
+
+func behave(w http.ResponseWriter, r *http.Request, out listing) {
+	if r.URL.Query().Has("list-type") {
+		answerXML(w, out)
+		return
+	}
+	served(w, `"etag"`, "text", modified)
+}
+
 func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 	t.Parallel()
 	page := func(more listing, token string) listing {
@@ -704,22 +746,22 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 		reason string
 		answer func(w http.ResponseWriter, call int64)
 	}{
-		"keys out of order": {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("b", "a")) }},
-		"a key twice":       {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("a", "a")) }},
-		"the same page":     {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "next")) }},
-		"no token":          {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "")) }},
-		"no XML":            {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html>") }},
-		"a text":            {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "Back soon") }},
-		"a web page":        {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html><p>Back soon</p></html>") }},
-		"nothing":           {"unexpected_answer", func(w http.ResponseWriter, _ int64) {}},
-		"a server error":    {"unexpected_answer", func(w http.ResponseWriter, _ int64) { w.WriteHeader(500) }},
+		"keys out of order": {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("b", "a")) }},
+		"a key twice":       {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("a", "a")) }},
+		"the same page":     {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "next")) }},
+		"no token":          {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "")) }},
+		"no XML":            {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html>") }},
+		"a text":            {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "Back soon") }},
+		"a web page":        {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html><p>Back soon</p></html>") }},
+		"nothing":           {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) {}},
+		"a server error":    {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) { w.WriteHeader(500) }},
 		"a refusal":         {"access_denied", func(w http.ResponseWriter, _ int64) { w.WriteHeader(403) }},
 		"a missing bucket":  {"bucket_not_found", func(w http.ResponseWriter, _ int64) { w.WriteHeader(404) }},
 		"a redirect": {"wrong_region", func(w http.ResponseWriter, _ int64) {
 			w.Header().Set("Location", "http://169.254.169.254/")
 			w.WriteHeader(301)
 		}},
-		"an endless listing": {"unexpected_answer", func(w http.ResponseWriter, _ int64) {
+		"an endless listing": {"endpoint_unavailable", func(w http.ResponseWriter, _ int64) {
 			_, _ = io.WriteString(w, "<ListBucketResult><IsTruncated>false</IsTruncated>")
 			for range 40 << 10 {
 				if _, err := io.WriteString(w, strings.Repeat("<x></x>", 150)); err != nil {
@@ -733,9 +775,9 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 			t.Parallel()
 			var broken atomic.Bool
 			var calls atomic.Int64
-			source := pretender(t, func(w http.ResponseWriter, _ *http.Request) {
+			source := pretender(t, func(w http.ResponseWriter, r *http.Request) {
 				if !broken.Load() {
-					answerXML(w, listed1("kept.txt"))
+					behave(w, r, listed1("kept.txt"))
 					return
 				}
 				tc.answer(w, calls.Add(1))
@@ -756,12 +798,6 @@ func TestStorageThatMisbehavesIsRefused(t *testing.T) {
 
 func TestOnlyTheIndexedVersionIsServed(t *testing.T) {
 	t.Parallel()
-	served := func(w http.ResponseWriter, etag, body string, at time.Time) {
-		w.Header().Set("ETag", etag)
-		w.Header().Set("Last-Modified", at.Format(http.TimeFormat))
-		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
-		_, _ = io.WriteString(w, body)
-	}
 	for name, get := range map[string]func(w http.ResponseWriter){
 		"another tag":  func(w http.ResponseWriter) { served(w, `"other"`, "evil", modified) },
 		"another date": func(w http.ResponseWriter) { served(w, `"etag"`, "evil", modified.Add(time.Hour)) },
@@ -774,20 +810,19 @@ func TestOnlyTheIndexedVersionIsServed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			var broken atomic.Bool
 			source := pretender(t, func(w http.ResponseWriter, r *http.Request) {
-				switch {
-				case r.URL.Query().Has("list-type"):
-					answerXML(w, listed1("a.txt"))
-				case r.Method == http.MethodHead:
-					served(w, `"etag"`, "good", modified)
-				default:
+				if broken.Load() && r.Method == http.MethodGet && !r.URL.Query().Has("list-type") {
 					get(w)
+					return
 				}
+				behave(w, r, listed1("a.txt"))
 			})
 			in := start(t, trusting(source["endpoint"]))
 			in.firstAccount()
 			owner := in.tenant("olive").attachTo(source)
 			owner.synced("ready", 1)
+			broken.Store(true)
 			req := owner.request("GET", owner.at("/objects/content?key=a.txt"), nil)
 			res, err := owner.http.Do(req)
 			if err != nil {
@@ -803,7 +838,7 @@ func TestOnlyTheIndexedVersionIsServed(t *testing.T) {
 
 func TestOneOrganizationSyncsOneBucketAtATime(t *testing.T) {
 	t.Parallel()
-	source := pretender(t, func(w http.ResponseWriter, _ *http.Request) { answerXML(w, listed1("a.txt")) })
+	source := pretender(t, func(w http.ResponseWriter, r *http.Request) { behave(w, r, listed1("a.txt")) })
 	in := start(t, trusting(source["endpoint"]))
 	in.firstAccount()
 	first := in.tenant("olive").attachTo(source)

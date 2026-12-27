@@ -99,7 +99,7 @@ func (s *Service) size(ctx context.Context, storageKey string) (int64, error) {
 	if err != nil && !changedAtSource(err) {
 		return 0, s.unavailable(ctx, f.bucketID, err)
 	}
-	if err == nil && head.LastModified != nil && f.same(file{size: aws.ToInt64(head.ContentLength), etag: normalized(head.ETag), modified: *head.LastModified}) {
+	if err == nil && f.same(fileOf(head.ETag, head.ContentLength, head.LastModified)) {
 		return f.size, nil
 	}
 	return 0, s.recheck(ctx, f)
@@ -150,11 +150,7 @@ func (s *Service) open(ctx context.Context, storageKey string, offset, length in
 	if err != nil {
 		return nil, s.unavailable(ctx, f.bucketID, err)
 	}
-	served := file{etag: normalized(out.ETag), size: f.size}
-	if out.LastModified != nil {
-		served.modified = *out.LastModified
-	}
-	if !served.same(f.file) || aws.ToInt64(out.ContentLength) != length || aws.ToString(out.ContentRange) != contentRange {
+	if !f.same(fileOf(out.ETag, &f.size, out.LastModified)) || aws.ToInt64(out.ContentLength) != length || aws.ToString(out.ContentRange) != contentRange {
 		out.Body.Close()
 		return nil, s.recheck(ctx, f)
 	}

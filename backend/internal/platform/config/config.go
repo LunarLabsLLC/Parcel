@@ -264,11 +264,11 @@ func ParseOrigin(raw string) (*url.URL, bool) {
 }
 
 func (l *loader) attachments() Attachments {
-	a := Attachments{OnlyTrusted: l.oneOf("PARCEL_ATTACH_ENDPOINTS", "public", "trusted") == "trusted"}
-	for _, item := range l.list("PARCEL_ATTACH_TRUSTED_ENDPOINTS") {
+	a := Attachments{OnlyTrusted: l.oneOf("PARCEL_ATTACH_ENDPOINTS", "trusted", "public") == "trusted"}
+	for i, item := range l.list("PARCEL_ATTACH_TRUSTED_ENDPOINTS") {
 		origin, valid := ParseOrigin(item)
 		if !valid {
-			l.fail("PARCEL_ATTACH_TRUSTED_ENDPOINTS", fmt.Sprintf("has %q, which is not an origin such as https://s3.example.com", item))
+			l.fail("PARCEL_ATTACH_TRUSTED_ENDPOINTS", fmt.Sprintf("has an entry, number %d, that is not an origin such as https://s3.example.com", i+1))
 			continue
 		}
 		a.TrustedEndpoints = append(a.TrustedEndpoints, origin.String())

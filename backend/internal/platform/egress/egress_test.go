@@ -1,8 +1,11 @@
 package egress
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -80,6 +84,69 @@ func TestConnectionsToInternalAddressesAreRefused(t *testing.T) {
 	if res.StatusCode != http.StatusFound {
 		t.Errorf("a redirect was followed: %d", res.StatusCode)
 	}
+}
+
+func nameserver(t *testing.T, answer func(ipv6 bool) netip.Addr) *net.Resolver {
+	t.Helper()
+	conn, err := new(net.ListenConfig).ListenPacket(t.Context(), "udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	go func() {
+		packet := make([]byte, 512)
+		for {
+			n, from, err := conn.ReadFrom(packet)
+			if err != nil {
+				return
+			}
+			end := 12 + bytes.IndexByte(packet[12:n], 0) + 5
+			address := answer(packet[end-3] == 28)
+			reply := append([]byte{packet[0], packet[1], 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0}, packet[12:end]...)
+			reply = append(reply, 0xc0, 12, 0, packet[end-3], 0, 1, 0, 0, 0, 0, 0, byte(address.BitLen()/8))
+			_, _ = conn.WriteTo(append(reply, address.AsSlice()...), from)
+		}
+	}()
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "udp", conn.LocalAddr().String())
+	}}
+}
+
+func TestANameThatMovesToAnInternalAddressIsRefused(t *testing.T) {
+	var reached atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Store(true) }))
+	defer server.Close()
+	var moved atomic.Bool
+	system := net.DefaultResolver
+	defer func() { net.DefaultResolver = system }()
+	net.DefaultResolver = nameserver(t, func(ipv6 bool) netip.Addr {
+		switch {
+		case ipv6 && moved.Load():
+			return netip.IPv6Loopback()
+		case ipv6:
+			return netip.MustParseAddr("2606:4700::1111")
+		case moved.Load():
+			return netip.MustParseAddr("127.0.0.1")
+		}
+		return netip.MustParseAddr("1.1.1.1")
+	})
+	before, err := net.DefaultResolver.LookupNetIP(t.Context(), "ip", "storage.example.com")
+	if err != nil || len(before) != 2 || !Public(before[0]) || !Public(before[1]) {
+		t.Fatalf("first lookup = %v %v", before, err)
+	}
+	moved.Store(true)
+	url := strings.Replace(server.URL, "127.0.0.1", "storage.example.com", 1)
+	res, err := fetch(t, false, url)
+	if err == nil {
+		res.Body.Close()
+	}
+	if !errors.Is(err, ErrRefused) || reached.Load() {
+		t.Errorf("after the name moved: %v, reached the server: %t", err, reached.Load())
+	}
+	if res, err = fetch(t, true, url); err != nil || !reached.Load() {
+		t.Fatalf("an operator approved this endpoint: %v", err)
+	}
+	res.Body.Close()
 }
 
 func TestNoOtherCodeOpensConnections(t *testing.T) {

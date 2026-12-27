@@ -145,9 +145,9 @@ func (s *Service) run(ctx context.Context, j job) error {
 	}
 	state, why := "ready", (*string)(nil)
 	if f, unreadable := errors.AsType[failure](err); unreadable {
-		text := string(f.reason)
+		text := string(f.reason.public())
 		state, why = "failed", &text
-		s.log.WarnContext(ctx, "an attached bucket could not be read", "bucket_id", j.BucketID, "reason", text)
+		s.log.WarnContext(ctx, "an attached bucket could not be read", "bucket_id", j.BucketID, "endpoint", j.Endpoint, "reason", f.reason)
 	} else if err != nil {
 		return err
 	}

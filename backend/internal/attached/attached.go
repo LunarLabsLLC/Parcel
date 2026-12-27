@@ -105,12 +105,7 @@ func (s *Service) checkSource(fields *validate.Fields, in *Source) {
 		fields.Add("endpoint", "must be an origin such as https://s3.example.com, without a path")
 	default:
 		in.Endpoint = endpoint.String()
-		if s.trusts(in.Endpoint) {
-			break
-		}
-		if s.cfg.OnlyTrusted {
-			fields.Add("endpoint", "is not one of the endpoints that the operator of this instance allows")
-		} else if endpoint.Scheme != "https" {
+		if !s.cfg.OnlyTrusted && !s.trusts(in.Endpoint) && endpoint.Scheme != "https" {
 			fields.Add("endpoint", "must use https")
 		}
 	}
@@ -152,7 +147,7 @@ func (s *Service) Attach(ctx context.Context, grant authz.Grant, userID, name st
 	if err := s.checkInput(&source, credentials); err != nil {
 		return buckets.Bucket{}, err
 	}
-	if err := s.probe(ctx, source, credentials); err != nil {
+	if err := s.probe(ctx, grant, "bucket.attach_refused", source, credentials); err != nil {
 		return buckets.Bucket{}, err
 	}
 	bucket, err := s.buckets.CreateAttached(ctx, grant, userID, name, func(ctx context.Context, tx pgx.Tx, bucketID string) error {
@@ -175,8 +170,8 @@ func (s *Service) Attach(ctx context.Context, grant authz.Grant, userID, name st
 	return bucket, err
 }
 
-func (s *Service) probe(ctx context.Context, source Source, credentials Credentials) error {
-	_, refusal, err := s.try(ctx, source, credentials)
+func (s *Service) probe(ctx context.Context, grant authz.Grant, action string, source Source, credentials Credentials) error {
+	_, refusal, err := s.try(ctx, grant, action, source, credentials)
 	if err != nil || refusal == "" {
 		return err
 	}
@@ -213,7 +208,7 @@ func (s *Service) SetCredentials(ctx context.Context, grant authz.Grant, credent
 	if err != nil {
 		return buckets.Bucket{}, err
 	}
-	if err := s.probe(ctx, source, credentials); err != nil {
+	if err := s.probe(ctx, grant, "bucket.reconnect_refused", source, credentials); err != nil {
 		return buckets.Bucket{}, err
 	}
 	sealed, err := s.seal(grant.BucketID, credentials)

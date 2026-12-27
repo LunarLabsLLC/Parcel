@@ -810,10 +810,12 @@ paths:
         answer is `422` `attachment_refused` and nothing is stored. `errors` then has the field and, as `detail`, an
         `AttachmentRefusal`. The files appear when the first sync is done.
 
-        The endpoint must use HTTPS on a public address, unless the operator listed it in
-        `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. Only files from such a trusted endpoint can be shared outside the organization.
+        The operator decides which endpoints can be attached. Without other settings, that is only the storage in
+        `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. Every endpoint that cannot be used gives the same answer,
+        `endpoint_unavailable`; the log of the server has the cause.
 
-        At most 10 test, attach, reconnect and sync requests per minute and organization.
+        At most 10 test, attach, reconnect and sync requests per minute and organization, and four connections at a time
+        per instance. More answer `429` `rate_limited`. Tests and refused attempts are in the audit log.
       x-parcel-permission: bucket:create
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -840,7 +842,7 @@ paths:
       tags: [buckets]
       summary: Try a connection to other storage
       description: |
-        Takes the body of `attachBucket` and stores nothing, neither here nor there. `name` is not checked. Parcel lists
+        Takes the body of `attachBucket` and stores nothing but an audit event. `name` is not checked. Parcel lists
         one file and starts to read it. It never writes, so there is no write check. Fields that are not valid answer
         `422` `validation_failed`, as they do for `attachBucket`.
       x-parcel-permission: bucket:create
@@ -2332,11 +2334,10 @@ components:
     AttachmentRefusal:
       type: string
       description: |
-        `private_address`: the endpoint is on a private, loopback, link-local or other special address, and only the
-        operator can allow that. `endpoint_refused`: the operator allows other endpoints only. `access_denied`: the
-        credentials cannot list the bucket. `read_refused`: they can list it but not read a file.
-      enum:
-        [unreachable, private_address, endpoint_refused, unexpected_answer, access_denied, bucket_not_found, wrong_region, read_refused]
+        `endpoint_unavailable`: the operator does not allow this endpoint, nothing answers there, or the answer is not that
+        of S3-compatible storage. Parcel does not say which. `access_denied`: the credentials cannot list the bucket.
+        `read_refused`: they can list it but not read a file.
+      enum: [endpoint_unavailable, access_denied, bucket_not_found, wrong_region, read_refused]
     AttachmentTest:
       type: object
       additionalProperties: false
@@ -2396,8 +2397,7 @@ components:
         last_error:
           type: [string, "null"]
           enum:
-            [unreachable, private_address, endpoint_refused, unexpected_answer, access_denied, bucket_not_found, wrong_region,
-             too_many_objects, too_slow, credentials_unreadable, null]
+            [endpoint_unavailable, access_denied, bucket_not_found, wrong_region, too_many_objects, too_slow, credentials_unreadable, null]
           description: Why the last sync failed. The files found before stay listed.
         synced_at: { type: [string, "null"], format: date-time, description: End of the last complete sync. }
         last_attempt_at:

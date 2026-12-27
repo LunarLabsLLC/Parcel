@@ -51,7 +51,7 @@ func (s *Server) testAttachment(rq *transport.Request) error {
 	if err := s.slowAttachments(rq); err != nil {
 		return err
 	}
-	checks, err := s.Attached.Test(rq.Context(), in.source(), in.Credentials)
+	checks, err := s.Attached.Test(rq.Context(), rq.Grant, in.source(), in.Credentials)
 	if err != nil {
 		return err
 	}

@@ -29,7 +29,7 @@ func execute(t *testing.T, pool *pgxpool.Pool, statement string, args ...any) {
 	}
 }
 
-func attachments(t *testing.T, organizations, each int, endpoint string) *Service {
+func attachments(t *testing.T, each int, endpoint string) *Service {
 	t.Helper()
 	pool := databasetest.New(t)
 	if _, err := database.Migrate(t.Context(), pool); err != nil {
@@ -46,35 +46,33 @@ func attachments(t *testing.T, organizations, each int, endpoint string) *Servic
 	if err := s.policy.Start(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
-	for org := range organizations {
-		var id, project string
-		err := pool.QueryRow(t.Context(), `
-			WITH org AS (INSERT INTO organizations (name, slug, kind) VALUES ($1, $1, 'team') RETURNING id)
-			INSERT INTO projects (organization_id, name, slug) SELECT id, 'App', 'app' FROM org RETURNING organization_id::text, id::text`, fmt.Sprintf("org-%d", org)).Scan(&id, &project)
+	var id, project string
+	err = pool.QueryRow(t.Context(), `
+		WITH org AS (INSERT INTO organizations (name, slug, kind) VALUES ($1, $1, 'team') RETURNING id)
+		INSERT INTO projects (organization_id, name, slug) SELECT id, 'App', 'app' FROM org RETURNING organization_id::text, id::text`, "olive").Scan(&id, &project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for bucket := range each {
+		name := fmt.Sprintf("bucket-%d", bucket)
+		var bucketID string
+		if err := pool.QueryRow(t.Context(), `INSERT INTO buckets (organization_id, project_id, name) VALUES ($1, $2, $3) RETURNING id::text`, id, project, name).Scan(&bucketID); err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := s.seal(bucketID, Credentials{"x", "x"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		for bucket := range each {
-			name := fmt.Sprintf("bucket-%d", bucket)
-			var bucketID string
-			if err := pool.QueryRow(t.Context(), `INSERT INTO buckets (organization_id, project_id, name) VALUES ($1, $2, $3) RETURNING id::text`, id, project, name).Scan(&bucketID); err != nil {
-				t.Fatal(err)
-			}
-			sealed, err := s.seal(bucketID, Credentials{"x", "x"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			execute(t, pool, `
-				INSERT INTO bucket_attachments (bucket_id, organization_id, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, access_key_hint, trusted)
-				VALUES ($1, $2, $3, 'us-east-1', $4, 'in/', true, $5, '', true)`, bucketID, id, endpoint, name, sealed)
-		}
+		execute(t, pool, `
+			INSERT INTO bucket_attachments (bucket_id, organization_id, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, access_key_hint, trusted)
+			VALUES ($1, $2, $3, 'us-east-1', $4, 'in/', true, $5, '', true)`, bucketID, id, endpoint, name, sealed)
 	}
 	return s
 }
 
 func TestClaimsOfOneOrganizationDoNotOverlap(t *testing.T) {
 	t.Parallel()
-	s := attachments(t, 1, 6, "https://s3.example.com")
+	s := attachments(t, 6, "https://s3.example.com")
 	for round := range 60 {
 		execute(t, s.pool, `UPDATE bucket_attachments SET sync_state = 'pending', sync_run = NULL, sync_not_before = now()`)
 		var group sync.WaitGroup
@@ -102,7 +100,7 @@ func TestClaimsOfOneOrganizationDoNotOverlap(t *testing.T) {
 
 func TestSyncsOfSuspendedOrganizationsWait(t *testing.T) {
 	t.Parallel()
-	s := attachments(t, 1, 1, "https://s3.example.com")
+	s := attachments(t, 1, "https://s3.example.com")
 	execute(t, s.pool, `
 		WITH opened AS (INSERT INTO moderation_cases (category, source, bucket_id, object_key) SELECT 'other', 'report', id, 'a.txt' FROM buckets RETURNING id)
 		INSERT INTO organization_suspensions (organization_id, case_id, reason) SELECT o.id, c.id, 'abuse' FROM organizations o, opened c`)
@@ -159,7 +157,7 @@ func (s *Service) progress(t *testing.T) string {
 func TestLongSyncsTakeTurns(t *testing.T) {
 	t.Parallel()
 	source := &pages{keys: []string{"a", "b\x00", "b\xff", "c", "d"}}
-	s := attachments(t, 1, 2, source.serve(t))
+	s := attachments(t, 2, source.serve(t))
 	s.slice = 0
 	for range 10 {
 		s.step(t)
@@ -183,7 +181,7 @@ func TestLongSyncsTakeTurns(t *testing.T) {
 func TestASyncGoesOnWhereItStopped(t *testing.T) {
 	t.Parallel()
 	source := &pages{keys: []string{"a", "b", "c"}}
-	s := attachments(t, 1, 1, source.serve(t))
+	s := attachments(t, 1, source.serve(t))
 	s.slice = 0
 	s.step(t)
 	s.step(t)
