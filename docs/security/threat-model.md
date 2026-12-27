@@ -107,7 +107,7 @@ Someone inside the organization goes beyond their role, or a key goes beyond its
 
 **Proof:** `s3api/sigv4`: the published AWS examples, `TestRefusesAnyChangeToASignedRequest`, `TestRefusesMalformedAuthentication`, `TestRefusesTamperedChunks`, `TestSignedBodyMustMatchItsHash`. `httpapi`: `TestS3AccessIsDeniedByDefault`, `TestS3KeyLifecycle`, `TestS3RefusesWhatItCannotDo`, `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`.
 
-**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object or replace the signing secret to stop it early. A presigned S3 URL ends with its access key, or when the creator loses the right. A signed S3 request can be repeated for 15 minutes by whoever reads it, so the endpoint needs HTTPS. With `UNSIGNED-PAYLOAD`, which many clients choose over HTTPS, the signature does not cover the body.
+**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object or replace the signing secret to stop it early. A presigned S3 URL is not a share link: nobody can revoke it alone. It ends when it expires, when its access key expires or is revoked, or when the creator loses the right. The sharing policy limits how long it may live, and can refuse all URLs that cannot be revoked one by one. A signed S3 request can be repeated for 15 minutes by whoever reads it, so the endpoint needs HTTPS. With `UNSIGNED-PAYLOAD`, which many clients choose over HTTPS, the signature does not cover the body.
 
 ### 3. Credential compromise
 
@@ -188,13 +188,15 @@ A tenant makes Parcel call an internal address, such as a cloud metadata service
 - One client, `platform/egress`, opens connections to addresses from tenants. It checks the address at the moment of each connection, after DNS, so a name that changes its address in between gains nothing. It refuses private, loopback, link-local, multicast, documentation and other special ranges, IPv4 inside IPv6, and the metadata addresses of the large clouds.
 - Redirects are never followed. Proxies from the environment are ignored.
 - Endpoints must be `https` origins without path, query or credentials. The certificate is checked.
-- Only the operator can allow a private address or plain HTTP, by listing the endpoint in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. No API can. Attaching a bucket records the endpoint in the audit log. With `PARCEL_ATTACH_ENDPOINTS=trusted`, no other endpoint can be used at all. Both apply to every request, also to buckets attached earlier.
-- Limits: connection and answer time, one minute without data, 64 KiB of headers, 32 MiB for a listing, 20 minutes for a comparison, 10 attempts per minute and organization.
-- The tenant learns one of a few reasons, never the answer or an error text of the endpoint. A private address gets a reason of its own, `private_address`, because people who run their own storage could not tell what to change otherwise.
+- Only endpoints that the operator lists in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` can be used. This is the default. `PARCEL_ATTACH_ENDPOINTS=public` also opens public addresses with HTTPS. A private address or plain HTTP always needs an entry in the list, and no API can add one. This applies to every request, also to buckets attached earlier.
+- The list is part of the server configuration. At each start, Parcel compares it with the last one it recorded and writes a change to the instance audit log: time, revision, old and new endpoints. The actor is the system, because Parcel cannot know who edited the configuration. An endpoint with a user name or password in it is refused at start and not printed.
+- One attached bucket cannot send Parcel elsewhere: a request to another host than the endpoint, or its own bucket name below it, is refused before it is sent.
+- Limits: connection and answer time, one minute without data, 64 KiB of headers, 20 minutes for a comparison, 10 attempts per minute and organization, four connection tests at a time on the instance. An answer may be as large as the request needs: 64 KiB, plus 4 KiB for each key asked for. A page with more files than asked for is refused.
+- The tenant gets the same answer, `endpoint_unavailable`, for every endpoint that Parcel does not use or that does not answer like S3. The cause, such as `private_address`, is only in the log of the server. Connection tests and refused attempts are in the audit log of the organization, with the general reason.
 
-**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestNoOtherCodeOpensConnections`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
+**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestANameThatMovesToAnInternalAddressIsRefused` (IPv4 and IPv6), `TestNoOtherCodeOpensConnections`. `attached`: `TestRequestsStayAtTheEndpoint`, `TestAListingIsNoLargerThanItsRequest`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestRedirectsOfAttachedStorageAreNotFollowed`, `TestAListingIsBoundedByWhatWasAsked`, `TestOnlyAFewConnectionTestsRunAtOnce`, `TestChangesOfTheTrustedEndpointsAreRecorded`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
 
-**Remaining risk:** `private_address` tells a member who may create buckets that a name exists in the DNS of the server and leads to a private address, with 10 attempts per minute and organization. They learn neither the address nor whether something answers there, because Parcel refuses before it connects. With `PARCEL_ATTACH_ENDPOINTS=trusted`, it refuses before it looks up a name. The time until an answer can still tell a tenant whether a public address responds. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
+**Remaining risk:** with `PARCEL_ATTACH_ENDPOINTS=public`, the time until an answer can tell a member who may create buckets whether a name exists in the DNS of the server, or whether a public address responds, with 10 attempts per minute and organization. By default, Parcel refuses before it looks up a name. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
 
 **Required before pull zones, registry proxies and webhooks ship:** they use the same client, and their own hostile answers are tested.
 
@@ -294,11 +296,12 @@ Someone fills the disk or produces a large bill.
 - Unfinished multipart uploads end after seven days. Files of failed uploads and replaced objects are deleted by a worker.
 - A full disk gives a clear error, and the existing object stays intact.
 - Uploads through the S3 endpoint and server-side copies take the same path, with the same quota.
-- An attached bucket stores rows only, at most 1,000,000. One bucket of an organization is compared at a time, so an organization with slow storage does not stop the others.
+- The space of a part is reserved with its announced length before a byte is stored, and given back when the upload fails. A replaced part is deleted only after the new one is accepted.
+- An attached bucket stores rows only, at most 1,000,000. One bucket of an organization is compared at a time, also with several servers, and each comparison gives way after a minute. An organization with slow storage does not stop the others.
 
-**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`.
+**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`, `TestPartsAreReservedBeforeTheyAreStored`, `TestParallelPartsStayWithinTheQuota`. `attached`: `TestClaimsOfOneOrganizationDoNotOverlap`, `TestLongSyncsTakeTurns`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`.
 
-**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The number of attached buckets is not limited either. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
+**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The number of attached buckets, unfinished uploads and parts for an organization is not limited either, and an upload that sends a byte now and then can hold a connection. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
 
 ### 15. Image transform abuse
 
@@ -383,7 +386,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - The queue starts with child safety and known hash matches. A more severe report raises a case that waits as something else.
 - The operator can refuse media types and sizes for the whole instance.
 - The S3 endpoint has no way around these rules: uploads are scanned, a quarantined file is refused, and a presigned `GET` counts as a signed link.
-- Files in attached buckets leave the organization only when the operator trusts the endpoint, because whoever runs the storage could show the scanner another file. A result belongs to one version, and each read checks that the version is still there. See [Attached buckets](../adr/0007-content-moderation.md#attached-buckets).
+- Files in attached buckets leave the organization only when the operator trusts the endpoint and the sharing policy allows it. Neither is enough alone, and both are off at first. The trust is needed because whoever runs the storage could show the scanner another file. A result belongs to one version, and each read checks that the version is still there. An outage or a wrong answer of the storage never removes a file, its cases or its state from Parcel. Only a valid listing without the file does. See [Attached buckets](../adr/0007-content-moderation.md#attached-buckets).
 
 **Controls against abuse of the tools**
 
@@ -396,7 +399,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - Owners cannot destroy evidence: a version with an open case outlives its deletion until the retention time ends, and longer under a legal hold.
 - A broken or empty hash list stops the server at startup. If it breaks later, scans fail instead of passing. Errors name the line number and never the hash.
 
-**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`, `TestAttachedFilesAreModerated`, `TestAttachedFileThatChangedIsNotServedAsTheOldOne`, `TestOnlyTheIndexedVersionIsServed`, `TestUntrustedAttachmentIsForMembersOnly`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
+**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`, `TestAttachedFilesAreModerated`, `TestAttachedFileThatChangedIsNotServedAsTheOldOne`, `TestOnlyTheIndexedVersionIsServed`, `TestUntrustedAttachmentIsForMembersOnly`, `TestAttachedFilesStayPrivateWithoutASharingPolicy`, `TestPresignedURLsFollowTheSharingPolicy`, `TestAnOutageOfTheStorageLosesNothing`, `TestAChangeAtTheSourceKeepsTheFile`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
 
 **Required before sharing, registries and the edge ship**
 
@@ -422,7 +425,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - Kept evidence is stored next to other files, without encryption of its own.
 - Parcel cannot delete or preserve a file in an attached bucket. The owner can also detach the bucket. The case stays, without the file.
 - Detaching and attaching a bucket again drops the scan results and quarantines of its files. They are scanned again before they are shared, but a decision that an administrator made by hand is lost. Suspend the organization to stop a repeat.
-- With `scan_private: true`, files of untrusted attached storage are scanned as well. A server that answers very slowly holds up a scan for five minutes or longer, and many such files delay the scans of others. Use `PARCEL_ATTACH_ENDPOINTS=trusted` when strangers can create buckets.
+- With `scan_private: true`, files of untrusted attached storage are scanned as well. A server that answers very slowly holds up a scan for five minutes or longer, and many such files delay the scans of others. This needs `PARCEL_ATTACH_ENDPOINTS=public`, so do not set that when strangers can create buckets.
 
 ## Audit log
 
@@ -430,7 +433,7 @@ Every change writes its audit event in the same transaction, so a change without
 
 **Proof:** `httpapi`: `TestAuditTrail`.
 
-**Gaps:** reads are not recorded. Someone with full database access can still delete events. Export to an external system is planned.
+**Gaps:** reads are not recorded. Entries of the instance itself, such as changes of the moderation policy and of the trusted endpoints, have no page and no API yet: read them in the table `audit_events`, where `organization_id` is null. Someone with full database access can still delete events. Export to an external system is planned.
 
 ## Operator checklist
 
@@ -440,7 +443,7 @@ Every change writes its audit event in the same transaction, so a change without
 4. Keep `PARCEL_REGISTRATION=invite_only` and set bucket quotas.
 5. Back up the database and the storage together, and keep `PARCEL_SECRET_KEY` somewhere safe.
 6. If you turn on the S3 endpoint, use HTTPS and let no cache or CDN store its answers.
-7. List only storage in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` whose operator you trust. If strangers can create buckets, set `PARCEL_ATTACH_ENDPOINTS=trusted`.
+7. List only storage in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` whose operator you trust. If strangers can create buckets, keep `PARCEL_ATTACH_ENDPOINTS=trusted`, the default.
 8. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
 
 ## Keeping this page honest

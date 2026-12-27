@@ -85,6 +85,7 @@ The [S3 endpoint](../storage/s3-compatibility.md#parcel-as-a-server) has its own
 The formula is the same, and the same authorizer decides. Revoking a key deletes its secret.
 
 - Someone with the database alone cannot sign requests. Someone with the database and `PARCEL_SECRET_KEY` can.
+- A [presigned URL](../storage/s3-compatibility.md#presigned-urls) carries the rights of its key and ends with it. Parcel checks the key, the rights of its creator and the sharing policy each time it is used.
 - After a change of `PARCEL_SECRET_KEY`, Parcel encrypts the secrets again at the next start, as long as the old key is in `PARCEL_SECRET_KEY_PREVIOUS`. Without it, S3 access keys and attached buckets stop working and have to be set up again.
 
 ### Service accounts (planned)

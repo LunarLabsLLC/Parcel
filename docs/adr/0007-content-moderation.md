@@ -34,6 +34,10 @@ Made by LunarLabs on 2026-12-27.
 | Public files above 100 MiB | Wait for an administrator. `oversize_action` stays `flag` |
 | Private buckets | Not scanned |
 | Evidence | Kept for 365 days |
+| Attached storage | Only endpoints that the operator lists, by default. Members get a general error, the cause is in the server log. Changes of the list are recorded in the audit log of the instance |
+| Sharing attached files | Private by default. Needs a listed endpoint, a sharing policy that allows it, and a member with the permission |
+| Evidence copy of attached files | None. Parcel does not copy them |
+| Presigned S3 URLs | Not share links. The sharing policy limits their lifetime, and can refuse them because they cannot be revoked one by one |
 
 **How the block holds on the managed instance.** Two variables, and neither can be changed through the API:
 
@@ -166,13 +170,15 @@ An [attached bucket](../storage/s3-compatibility.md#attached-buckets) shows file
 | --- | --- |
 | Scans, states, quarantine, reports, suspension | Same as for stored files. The scanner reads the file from the attached storage |
 | Media type and size policy | Files that break it are left out of the index. The type is guessed from the file name, and the content is not compared with it |
-| What a result belongs to | One version: key, ETag, size and modification time. A changed file is a new file and needs a new scan |
-| Public and signed links | Only when the operator trusts the endpoint |
+| What a result belongs to | One version: key, ETag, size and modification time. A changed file keeps its ID, cases and links, and needs a new scan. A flagged one stays flagged |
+| Public and signed links | Only when the operator trusts the endpoint and the sharing policy allows sharing attached files. Private by default |
 | A quarantined file changes or disappears | It stays quarantined and listed until an administrator decides |
 | `remove`, `place_hold` | `409 file_not_stored_here`. Parcel cannot delete the file or keep evidence |
 | The bucket is detached or attached again | Open cases stay, with `content: deleted`. Files that are attached again are new files without earlier results |
 
 **Why sharing needs a trusted endpoint.** A scan result says something about the bytes that the scanner received. Whoever runs the storage can answer the scanner with one file and a visitor with another, with the same ETag and date. Parcel cannot notice that. For a service that the tenant runs, a scan therefore proves nothing. The operator lists the services that do not cooperate with a tenant in this way, such as their own MinIO or a large provider. All other attached buckets can be read by members only, as if they had opened the storage themselves.
+
+**Why a trusted endpoint is not enough.** The operator says with the list that a scan result can be believed. Whether files should leave the organization is another question, and the sharing policy answers it.
 
 **An operator who must preserve evidence** has to secure an attached file at its source. The case shows the bucket and the key, and the audit log has the endpoint.
 

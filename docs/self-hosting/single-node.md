@@ -99,8 +99,8 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | `PARCEL_S3_PREFIX` | | Folder inside the bucket |
 | `PARCEL_S3_ACCESS_KEY_ID`, `PARCEL_S3_SECRET_ACCESS_KEY` | | Set both, or neither to use the AWS default sources |
 | `PARCEL_S3_PATH_STYLE` | `false` | `true` for most self-hosted services |
-| `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | | Storage whose files may be shared, and which may be on your own network. See [Attach existing buckets](#attach-existing-buckets) |
-| `PARCEL_ATTACH_ENDPOINTS` | `public` | `trusted` allows only the endpoints in the list above |
+| `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | | Storage that members can attach, also on your own network. See [Attach existing buckets](#attach-existing-buckets) |
+| `PARCEL_ATTACH_ENDPOINTS` | `trusted` | Only the endpoints in the list above. `public` allows every public address with HTTPS as well |
 
 The `PARCEL_S3_…` settings in this table say where Parcel keeps its files. They have nothing to do with `PARCEL_S3_API_URL`.
 
@@ -142,17 +142,34 @@ A member who may create buckets can [attach a bucket](../storage/s3-compatibilit
 
 | Endpoint | Can be attached | Files can be shared |
 | --- | --- | --- |
-| Public address with HTTPS | Yes, unless `PARCEL_ATTACH_ENDPOINTS=trusted` | No, members only |
-| Private address or plain HTTP | No | No |
-| Listed in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | Yes | Yes, by the same rules as other files |
+| Listed in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` | Yes | When the sharing policy allows sharing attached files. Then by the same rules as other files |
+| Another public address with HTTPS | Only with `PARCEL_ATTACH_ENDPOINTS=public` | No, members only |
+| Another private address, or plain HTTP | No | No |
 
 ```sh
 PARCEL_ATTACH_TRUSTED_ENDPOINTS=http://minio.internal:9000,https://s3.eu-central-1.amazonaws.com
 ```
 
+This is also how you allow storage on your own network. Parcel refuses every private address that is not in the list, whatever name points to it.
+
 List an endpoint only when you trust its operator not to help a member of your instance to cheat the scanner. [ADR 0007](../adr/0007-content-moderation.md#attached-buckets) explains why. Each entry has to match what members enter: scheme, host and port, without a path.
 
-If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading, unless the address is private or plain HTTP.
+If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading only with `PARCEL_ATTACH_ENDPOINTS=public`, and not when the address is private or plain HTTP.
+
+**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. There is no page for this log yet:
+
+```sql
+SELECT created_at, metadata FROM audit_events WHERE action = 'attachments.endpoints_update' ORDER BY created_at;
+```
+
+**When a member cannot attach a bucket,** the answer says only `endpoint_unavailable`. Look for `attached storage was refused` in the log. It has the endpoint and the cause:
+
+| Cause in the log | What to do |
+| --- | --- |
+| `endpoint_refused` | Add the endpoint to `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
+| `private_address` | The same, if you want Parcel to use this address of your network |
+| `unreachable` | Check the address, the certificate and your firewall |
+| `unexpected_answer` | Something answers, but not like an S3 service |
 
 Behind a firewall that blocks outgoing connections, allow the services you want to attach.
 
@@ -252,9 +269,11 @@ The database is changed automatically at startup. An older version refuses to st
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
-| A presigned S3 `GET` gets `AccessDenied` | The instance does not allow signed links. See [Share files publicly](#share-files-publicly) |
-| `422 attachment_refused` with `unreachable` | The endpoint does not answer or has no valid certificate |
-| `422 attachment_refused` with `private_address` | The endpoint is on a private address that is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
-| `403 attachment_not_trusted` | Files of this attached bucket are for members only. See [Attach existing buckets](#attach-existing-buckets) |
+| A presigned S3 URL gets `AccessDenied` | The message says why: the instance does not allow signed links, see [Share files publicly](#share-files-publicly), or the sharing policy does not allow [this URL](../storage/s3-compatibility.md#presigned-urls) |
+| `422 attachment_refused` with `endpoint_unavailable` | The endpoint is not allowed, not reachable or not an S3 service. The log has the cause. See [Attach existing buckets](#attach-existing-buckets) |
+| `403 attachment_not_trusted` | Files of this attached bucket are for members only, because its endpoint is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
+| `403 attachment_sharing_off` | The sharing policy does not allow sharing files of attached storage |
+| `403 presigned_links_off` | The sharing policy allows only links that can be revoked one by one. Use a share link |
+| `422 share_policy_violation` | The link would live longer than the sharing policy allows |
 | `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |

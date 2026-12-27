@@ -68,11 +68,11 @@ A bucket is managed or attached:
 Rules for attached buckets:
 
 1. Attaching copies nothing. Parcel lists the backend with `ListObjectsV2` into the same `objects` table and repeats this on a schedule. The table is a cache in this mode, and the interface says when it was last refreshed.
-2. Every read sends `If-Match` with the ETag Parcel indexed, and compares ETag, size and modification time of the answer. If the object changed behind its back, Parcel refreshes the row instead of serving new bytes with old headers. The time matters because a multipart ETag, or a server that ignores `If-Match`, does not prove that the content is the same.
+2. Every read sends `If-Match` with the ETag Parcel indexed, and compares ETag, size and modification time of the answer. If the object changed behind its back, Parcel refreshes the row instead of serving new bytes with old headers. The row keeps its ID, so cases and links survive. Only a listing of the key changes or removes a row: an outage, an error page or refused credentials change nothing. An ETag is compared as text and never read as an MD5 value. The time matters because a multipart ETag, or a server that ignores `If-Match`, does not prove that the content is the same.
 3. Attached buckets are read-only. Writing would need a second, explicit choice and is not built.
 4. Detaching removes Parcel's rows and never touches the backend.
 5. Credentials are encrypted with a key derived from `PARCEL_SECRET_KEY`, are write-only in the API and never appear in logs.
-6. The endpoint is chosen by a tenant, so it is a server-side request forgery risk. Requests go through a dialer that refuses private, loopback and link-local addresses after DNS resolution. Only the operator can allow a private endpoint, by listing it in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. See the [threat model](../security/threat-model.md#7-server-side-request-forgery).
+6. The endpoint is chosen by a tenant, so it is a server-side request forgery risk. Requests go through a dialer that refuses private, loopback and link-local addresses after DNS resolution. Only endpoints in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` can be used, unless the operator opens public ones with `PARCEL_ATTACH_ENDPOINTS=public`. A private endpoint always needs an entry in the list. See the [threat model](../security/threat-model.md#7-server-side-request-forgery).
 7. Each version of a file gets an internal key under `attached/`, so scan results, cases and previews treat it like a stored file. The storage driver sends such keys to the attached bucket and everything else to the instance's storage.
 8. [ADR 0007](0007-content-moderation.md#attached-buckets) decides how moderation applies.
 
