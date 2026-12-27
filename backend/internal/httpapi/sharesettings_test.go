@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -552,36 +553,46 @@ func TestAStoppedSignedURLGivesNoReason(t *testing.T) {
 		return owner.presign(object{"method": method, "expires_in_seconds": 7200}).str("url")
 	}
 	read, write, preview := signed("GET"), signed("PUT"), owner.preview("a.txt")
-	var first string
-	stopped := func(code string) {
+	var first response
+	stopped := func(code, address string) {
 		t.Helper()
-		page := visitor.want(403, "GET", read, nil, browser)
+		page := visitor.want(403, "GET", address, nil, browser)
 		page.mentions("<title>This link no longer works</title>", "<h1>This link no longer works</h1>", "Ask whoever sent it for a new one.")
-		if first == "" {
-			first = string(page.body)
+		page.Header.Del("Date")
+		page.Header.Del("X-Request-Id")
+		if first.Response == nil {
+			first = page
 		}
-		if string(page.body) != first {
-			t.Errorf("the page for %s differs from that of another reason", code)
+		if string(page.body) != string(first.body) || !reflect.DeepEqual(page.Header, first.Header) {
+			t.Errorf("the page for %s differs from that of another reason: %v, not %v", code, page.Header, first.Header)
 		}
 		if h := page.Header; h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("Cache-Control") != "no-store" || h.Get("Vary") != "Accept" || !strings.HasPrefix(h.Get("Content-Security-Policy"), "sandbox;") || len(page.Cookies()) != 0 {
 			t.Errorf("page headers = %v", h)
 		}
-		if head := visitor.want(403, "HEAD", read, nil, browser); len(head.body) != 0 {
+		if head := visitor.want(403, "HEAD", address, nil, browser); len(head.body) != 0 {
 			t.Errorf("HEAD body = %s", head.body)
 		}
-		if r := visitor.refused(403, code, "GET", read, nil, "Accept: image/avif,*/*"); r.Header.Get("Vary") != "Accept" {
+		if r := visitor.refused(403, code, "GET", address, nil, "Accept: image/avif,*/*"); r.Header.Get("Vary") != "Accept" {
 			t.Errorf("problem headers = %v", r.Header)
 		}
-		visitor.refused(403, "signature_invalid", "GET", read+"x", nil, browser)
 		owner.want(200, "GET", preview, nil, browser)
 	}
+	short := owner.presign(object{"expires_in_seconds": 1}).str("url")
+	in.eventually("the link expires", func() bool { return visitor.send("GET", short, nil).StatusCode == 403 })
+	stopped("signature_expired", short)
+	for _, wrong := range []string{read + "x", write, strings.Replace(read, "a.txt", "missing.txt", 1)} {
+		stopped("signature_invalid", wrong)
+	}
+	visitor.refused(403, "signature_invalid", "PUT", read, "planted", browser)
 	for code, change := range map[string]object{
 		"presigned_links_off":    {"require_revocable_links": true},
 		"unprotected_links_off":  {"require_password": true},
 		"share_policy_violation": {"max_expires_in_seconds": 3600},
 	} {
 		owner.set(false, change)
-		stopped(code)
+		stopped(code, read)
+		stopped("signature_expired", short)
+		stopped("signature_invalid", read+"x")
 		if code != "unprotected_links_off" {
 			visitor.refused(403, code, "PUT", write, "planted", browser)
 		}
@@ -589,7 +600,7 @@ func TestAStoppedSignedURLGivesNoReason(t *testing.T) {
 		visitor.want(200, "GET", read, nil, browser)
 	}
 	owner.link("a.txt", object{"password": secret})
-	stopped("object_password_protected")
+	stopped("object_password_protected", read)
 
 	in.exec(`UPDATE objects SET moderation_state = 'quarantined' WHERE key = 'a.txt'`)
 	visitor.want(404, "GET", read, nil, browser).mentions("<h1>This file is not available</h1>")

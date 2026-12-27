@@ -170,7 +170,7 @@ A private file ends up in a shared cache, a referrer header, a log or on another
 - A share link with a password gives chat services nothing, and a link with a download limit gives them no picture. All share pages ask search engines not to list them.
 - The content host never sees the session cookie. Its own cookies work only for previews, together with a preview URL, and for share links whose password was given.
 - A browser gets the same page, byte for byte, for a file that is missing, private, under review, quarantined or owned by a suspended organization.
-- A browser gets one other page, also the same byte for byte, for a signed URL that the sharing settings or a link with a password stopped. The reason is only in the problem document for programs, and only for a valid signature.
+- A browser gets one other page, also the same byte for byte, for a signed URL whose signature is expired or wrong, or that the sharing settings or a link with a password stopped. The reason is only in the problem document for programs. Which rule stopped a link is told only for a valid signature.
 - Cloudflare is told to store public files and to ask again for each request. Signed links and previews never carry that header.
 - A preview URL works for 15 minutes, and only with the cookie of the session that asked. Every request checks that the session exists and that the user may still read the bucket. A copied URL answers `403` without looking up the file.
 - The token for that cookie travels in request and response bodies, never in a URL. Only the app origin can hand it in.

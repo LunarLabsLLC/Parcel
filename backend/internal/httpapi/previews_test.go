@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	urlsigning "github.com/LunarLabsLLC/Parcel/backend/internal/signing"
 )
 
 const (
@@ -47,7 +49,8 @@ func TestPreviews(t *testing.T) {
 	}
 	link := r.str("data.0.url")
 	owner.refused(403, "preview_session_required", "GET", link, nil)
-	if cookie := owner.startPreviews(r); cookie.Name != previewCookie || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || !cookie.Expires.Equal(expires) {
+	cookie := owner.startPreviews(r)
+	if cookie.Name != previewCookie || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" || !cookie.Expires.Equal(expires) {
 		t.Errorf("cookie = %+v", cookie)
 	}
 	shown := owner.want(200, "GET", link, nil)
@@ -59,6 +62,12 @@ func TestPreviews(t *testing.T) {
 	if part := owner.want(206, "GET", link, nil, "Range: bytes=1-1"); string(part.body) != "n" {
 		t.Errorf("range = %q", part.body)
 	}
+	viewer, _, err := in.app.API.Signer.VerifyViewer(cookie.Value, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := in.app.API.Signer.Query(urlsigning.Claims{Method: "GET", BucketID: owner.bucket, Key: "photo.png", ExpiresAt: time.Now().Add(-time.Second), Viewer: viewer})
+	owner.refused(403, "signature_expired", "GET", contentOrigin+"/c/"+owner.bucket+"/photo.png?"+ended.Encode(), nil, browser)
 	owner.refused(404, "not_found", "GET", strings.Replace(link, contentOrigin, appOrigin, 1), nil)
 	owner.refused(403, "preview_session_required", "GET", strings.Replace(link, "photo.png", "page.html", 1), nil)
 	owner.put("photo.png", "<script>alert(1)</script>", "Content-Type: text/html")

@@ -35,7 +35,7 @@ const (
 	neverStored     = "private, no-store"
 )
 
-var stoppedLinks = []string{"presigned_links_off", "unprotected_links_off", "object_password_protected", "share_policy_violation"}
+var stoppedLinks = []string{"signature_expired", "signature_invalid", "presigned_links_off", "unprotected_links_off", "object_password_protected", "share_policy_violation"}
 
 var uncacheable = regexp.MustCompile(`(?i)\b(no-store|private)\b`)
 
@@ -61,7 +61,7 @@ func (s *Server) failContent(w http.ResponseWriter, r *http.Request, err error) 
 		status, notice.Sentence = http.StatusForbidden, "Public sharing is turned off on this server."
 	case refusal != nil && refusal.Status == http.StatusGone:
 		status, notice = http.StatusGone, publicpage.Notice{Title: closedShares[refusal.Code], Sentence: refusal.Detail}
-	case refusal != nil && slices.Contains(stoppedLinks, refusal.Code):
+	case refusal != nil && slices.Contains(stoppedLinks, refusal.Code) && !r.URL.Query().Has("preview"):
 		status, notice = http.StatusForbidden, publicpage.Notice{Title: "This link no longer works", Sentence: "Ask whoever sent it for a new one."}
 	case !errors.Is(err, problem.NotFound("object")):
 		s.fail(w, r, err)

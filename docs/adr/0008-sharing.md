@@ -80,7 +80,7 @@ Organizations and projects can set what a new link gets when nobody chooses, and
 
 A signed `PUT` opens nothing, so uploads keep working. An S3 presigned URL follows the same rule, also when it lists a bucket or copies: the source of a presigned copy counts as read, with the settings of its own bucket.
 
-**A browser that opens a stopped signed URL gets a page without the reason:** "This link no longer works. Ask whoever sent it for a new one." It is the same page for every rule, because a visitor can do the same thing in every case. A program gets the problem document with the code. Whoever holds the URL can therefore still read the reason there. A signed `PUT`, and a signature that is expired or wrong, always get the problem document. The S3 endpoint always answers with an S3 error, because programs use it.
+**A browser that opens a stopped signed URL gets a page without the reason:** "This link no longer works. Ask whoever sent it for a new one." It is the same page for every rule, and for a signature that is expired or wrong, because a visitor can do the same thing in every case. A program gets the problem document with the code. Whoever holds the URL can therefore still read the reason there. A signed `PUT` and a preview always get the problem document. The S3 endpoint always answers with an S3 error, because programs use it.
 
 `settings.Store.LinkRules` answers the questions about the settings for one bucket, `buckets.LinkRules` has the two checks, and `shares.Service.CheckUnprotected` looks at the links of a file. Everything that shares a file asks them.
 

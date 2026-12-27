@@ -92,9 +92,9 @@ info:
 
     **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
     this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
-    `awaiting_scan` or `public_exposure_blocked`, and a signed URL that the sharing rules stopped, send a short page when
-    the request accepts `text/html`, and a problem document to every other client. Share links do
-    the same.
+    `awaiting_scan` or `public_exposure_blocked`, and a signed URL that has expired, has a wrong signature or was stopped
+    by the sharing rules, send a short page when the request accepts `text/html`, and a problem document to every other
+    client. Share links do the same.
 
     **Errors.** Every error is `application/problem+json` (RFC 9457) with a stable `code`.
 servers:

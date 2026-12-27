@@ -30,7 +30,7 @@ When both are different hosts, each path works only on its own host. A request f
 
 ### When a file cannot be shown
 
-A browser gets a small page of Parcel's own: "This file is not available" with `404`, "This file is being checked" with `503`, "Public sharing is turned off on this server." with `403`, or "This link no longer works" with `403` for a signed URL that the sharing settings or a link with a password stopped. It has no script and no cookie, and the same policy as above. Programs get a problem document. The page never says whether the file is missing, private or blocked, or why a signed URL was stopped.
+A browser gets a small page of Parcel's own: "This file is not available" with `404`, "This file is being checked" with `503`, "Public sharing is turned off on this server." with `403`, or "This link no longer works" with `403` for a signed URL whose signature is expired or wrong, or that the sharing settings or a link with a password stopped. It has no script and no cookie, and the same policy as above. Programs get a problem document. The page never says whether the file is missing, private or blocked, or why a signed URL was stopped.
 
 The `503` page links to its own address, so a signed link keeps its signature. The sandbox lets this link work; checked in Chromium and Firefox. The page and `Retry-After` name the same time. It starts at 5 seconds and grows to 10 minutes while no scanner answers.
 
