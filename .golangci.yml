@@ -39,6 +39,12 @@ linters:
       - path: backend/internal/(storage/s3/s3|identity/password/password|moderation/scan/clamav/clamav)\.go
         linters: [gosec]
         text: G115
+      - path: backend/internal/(objects|s3api|s3api/checksum)/[a-z]+\.go
+        linters: [gosec]
+        text: G401|G501|G505
+      - path: backend/internal/platform/sealing/sealing\.go
+        linters: [gosec]
+        text: G407
       - path: backend/cmd/parcel-server/main\.go
         linters: [gosec]
         text: G704
