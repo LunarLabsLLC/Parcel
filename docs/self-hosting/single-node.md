@@ -1,0 +1,202 @@
+# Run Parcel on one server
+
+Parcel is not production-ready yet. See [readiness](../readiness.md) before you store anything important.
+
+You need Docker with Compose, and two host names for real use: one for the app and one for files.
+
+## Start
+
+1. Create the settings file:
+
+   ```sh
+   cd deploy/compose
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+2. Fill in the secrets in `.env`. Create each value with `openssl rand -hex 32`:
+   - `POSTGRES_PASSWORD`
+   - `PARCEL_SECRET_KEY`
+   - `PARCEL_SETUP_TOKEN`
+
+3. Build and start:
+
+   ```sh
+   docker compose up --build --detach --wait
+   ```
+
+4. Open `http://localhost:8080/register` and create the first account with the setup token.
+
+Without `PARCEL_SETUP_TOKEN`, Parcel creates a token at each start and writes it to the log until the first account exists.
+
+## Go online
+
+Put a reverse proxy that handles HTTPS in front of port 8080 and point both names at it.
+
+```sh
+PARCEL_PUBLIC_URL=https://parcel.example.com
+PARCEL_CONTENT_URL=https://parcel-content.example
+PARCEL_TRUSTED_PROXIES=172.16.0.0/12
+```
+
+The proxy must:
+
+- keep the original `Host` header
+- set `X-Forwarded-For`
+- allow large request bodies and not buffer them
+- compress JavaScript and CSS, because Parcel sends them uncompressed
+- send `Strict-Transport-Security`
+
+`PARCEL_TRUSTED_PROXIES` must contain only addresses of your proxy. The example is a Docker network range; check yours.
+
+Use a separate domain for files. Without one, Parcel offers uploaded files only as downloads and the web app has no previews. [ADR 0005](../adr/0005-untrusted-content-origin.md) explains why.
+
+Previews use a cookie on the content domain. Safest for every browser is a subdomain next to the app, such as `parcel.example.com` and `files.example.com`. A separate domain isolates files better, and then needs HTTPS and a browser with partitioned cookies. If a browser refuses the cookie, previews stay empty and downloads work. The [table in ADR 0005](../adr/0005-untrusted-content-origin.md#previews-in-the-web-app) has the details.
+
+## Settings
+
+Every secret can also come from a file: add `_FILE` to the name and set the path, for example `PARCEL_SECRET_KEY_FILE=/run/secrets/key`. Parcel reports all configuration mistakes at once and does not start with any.
+
+### General
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PARCEL_DATABASE_URL` | required | PostgreSQL 16 or newer |
+| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links |
+| `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, so existing links keep working after a change |
+| `PARCEL_PUBLIC_URL` | `http://localhost:8080` | Address of the app and API |
+| `PARCEL_CONTENT_URL` | same as the app | Address of uploaded files |
+| `PARCEL_ALLOWED_HOSTS` | | More host names to answer, separated by commas |
+| `PARCEL_TRUSTED_PROXIES` | | Addresses or ranges of your proxy |
+| `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account |
+| `PARCEL_SETUP_TOKEN` | generated | Needed for the first account |
+| `PARCEL_SESSION_TTL` | `336h` | Longest time a sign-in lasts |
+
+### Limits and logs
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PARCEL_MAX_UPLOAD_BYTES` | `5368709120` | Largest single request. Larger files use multipart |
+| `PARCEL_RATE_LIMIT_PER_SECOND` | `100` | For each client address |
+| `PARCEL_DATABASE_MAX_CONNS` | `20` | |
+| `PARCEL_HTTP_ADDR` | `:8080` | |
+| `PARCEL_METRICS_ADDR` | `127.0.0.1:9090` | Do not make it public |
+| `PARCEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `PARCEL_LOG_FORMAT` | `json` | or `text` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | | Turns traces on |
+
+### Storage
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PARCEL_STORAGE_DRIVER` | `filesystem` | or `s3` |
+| `PARCEL_STORAGE_PATH` | set in the image | Absolute directory for the filesystem driver |
+| `PARCEL_SPOOL_DIR` | set in the image | Temporary space for uploads to S3 |
+| `PARCEL_S3_ENDPOINT` | AWS | Address of the service |
+| `PARCEL_S3_REGION` | `us-east-1` | `auto` for Cloudflare R2 |
+| `PARCEL_S3_BUCKET` | | Must exist |
+| `PARCEL_S3_PREFIX` | | Folder inside the bucket |
+| `PARCEL_S3_ACCESS_KEY_ID`, `PARCEL_S3_SECRET_ACCESS_KEY` | | Set both, or neither to use the AWS default sources |
+| `PARCEL_S3_PATH_STYLE` | `false` | `true` for most self-hosted services |
+
+### Moderation
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PARCEL_PUBLIC_EXPOSURE` | `requires_hash_scanner` | Who can get files without a sign-in. `allowed`, `requires_hash_scanner` or `disabled`, see [Share files publicly](#share-files-publicly) |
+| `PARCEL_CLOUDFLARE_ATTESTATION` | `forbidden` | `permitted` lets an instance administrator [state that Cloudflare's CSAM tool is on](cloudflare-csam.md#5-tell-parcel), which opens public buckets |
+| `PARCEL_CLAMAV_ADDR` | | Host and port of ClamAV, for example `clamav:3310` |
+| `PARCEL_CLAMAV_MAX_BYTES` | `104857600` | Largest file to scan. Must not be above `StreamMaxLength` and `MaxFileSize` in `clamd.conf` |
+| `PARCEL_HASH_LIST_FILE` | | File with one SHA-256 hash per line. Parcel reads it again when it changes |
+| `PARCEL_HASH_PROVIDER` | `none` | `photodna` and `cloudflare_csam` stop the server and explain why. Parcel has no client for PhotoDNA, and Cloudflare's tool is [set up at Cloudflare](cloudflare-csam.md) |
+
+The Compose file passes on the settings listed in `.env.example`. Add others under `environment`.
+
+## Share files publicly
+
+**A new instance shares nothing.** Public buckets and signed download links answer `403 public_exposure_blocked`. Uploads and downloads in the app and with API keys work, and members see previews of their own files. Choose one:
+
+| Your instance | Set |
+| --- | --- |
+| You trust everyone who can upload | `PARCEL_PUBLIC_EXPOSURE=allowed` |
+| Strangers can upload, and you have a list of known hashes | `PARCEL_HASH_LIST_FILE`, and leave `PARCEL_PUBLIC_EXPOSURE` empty |
+| Strangers can upload, and Cloudflare's CSAM tool checks your public files | A hash list as well, because the tool sees images only and only after they are public. If you accept that, `PARCEL_CLOUDFLARE_ATTESTATION=permitted` and an [attestation](cloudflare-csam.md#5-tell-parcel) open public buckets |
+| Nothing may be public | `PARCEL_PUBLIC_EXPOSURE=disabled` |
+
+- ClamAV alone does not open sharing. It finds malware, not known abuse material.
+- With a hash list, each file is shared only after it was checked. Replace the list with `mv`, so Parcel never reads half a file: a broken list closes sharing until it is repaired.
+- `/api/v1/admin/moderation/policy` shows under `exposure` what is open right now, and why.
+- An administrator can close sharing at once, without a restart. `expected_updated_at` is the `updated_at` that the policy shows:
+
+  ```http
+  PATCH /api/v1/admin/moderation/policy
+  {"expected_updated_at": "2026-12-27T14:02:11.482913Z", "public_exposure": "disabled"}
+  ```
+
+  Existing links stop with the next request. The API cannot go below the variable: with `requires_hash_scanner` set, it refuses `allowed`.
+- If you used `allowed` behind a CDN, purge the CDN after you close sharing.
+
+## Check public files
+
+Do this before strangers can upload or see files. [ADR 0007](../adr/0007-content-moderation.md) has the reasons, the limits and the legal questions to clarify.
+
+1. Add ClamAV. It used about 1 GB of memory in our check and [needs 3 to 4 GB](https://docs.clamav.net/manual/Installing/Docker.html) when it updates its signatures. Set in `.env`:
+
+   ```sh
+   COMPOSE_PROFILES=clamav
+   PARCEL_CLAMAV_ADDR=clamav:3310
+   ```
+
+2. Run `docker compose up --detach --wait`.
+3. Sign in as the first account, which is an instance administrator, and open `/api/v1/admin/moderation/scanners`. ClamAV must be `ready`.
+
+From then on:
+
+- A new public file answers `503 awaiting_scan` until it is checked. That usually takes less than a second for a small file.
+- Existing public files are closed too, until the scanner has seen them. To keep them online meanwhile, first set `public_without_scan` to `allow` in the moderation policy. This works only with `PARCEL_PUBLIC_EXPOSURE=allowed`.
+- Public files above 100 MiB wait for your decision. Set `oversize_action` to `allow` if you accept the risk, or raise the limits here and in `clamav/clamd.conf`.
+- Someone has to read the queue at `/api/v1/admin/moderation/cases`. The most severe cases come first. The web app has no page for it yet.
+- Anyone can report a file at `/report` on your app address, without an account. Publish that address, for example in your terms.
+- Administration asks you to sign in again when your last sign-in is older than one hour.
+
+To use a hash list, mount the file into the `parcel` container and set its path in `PARCEL_HASH_LIST_FILE`. Keep it out of images, backups and repositories that others can read. Never use a list without the permission of its provider.
+
+If you use Cloudflare, it can also compare public images with lists of known abuse material. [Set up the CSAM Scanning Tool](cloudflare-csam.md).
+
+## Back up
+
+You need three things, and one without the others is useless:
+
+1. The database: `docker compose exec -T postgres pg_dump -U parcel -Fc parcel > parcel.dump`
+2. The files: the `data` volume, or your S3 bucket
+3. `.env`, stored somewhere else
+
+Take the database dump first and the files after it. Deleted files stay on disk for only a few minutes, so a file deleted between the two steps is missing from the copy. To avoid that, stop the `parcel` service during the backup.
+
+Try a restore before you rely on it.
+
+## Upgrade
+
+1. Back up.
+2. Get the new version and run `docker compose up --build --detach --wait`.
+
+The database is changed automatically at startup. An older version refuses to start on a newer database, so going back means restoring the backup.
+
+## Problems
+
+| You see | Reason |
+| --- | --- |
+| `421 unknown_host` | The host name is not in `PARCEL_PUBLIC_URL`, `PARCEL_CONTENT_URL` or `PARCEL_ALLOWED_HOSTS`, or the proxy changes `Host` |
+| `403 cross_origin_request` | The address in the browser is not `PARCEL_PUBLIC_URL` |
+| Everyone shares one rate limit | `PARCEL_TRUSTED_PROXIES` is missing |
+| `403 preview_session_required` | A preview URL was opened by someone else, in another browser, or after sign-out. If all previews fail, the browser refused the cookie, or the address in the browser is not `PARCEL_PUBLIC_URL` |
+| Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
+| A public file answers `503 awaiting_scan` for a long time | The scanner is not reachable. Look at `/api/v1/admin/moderation/scanners` |
+| `403 public_exposure_blocked` | The instance does not share files publicly. See [Share files publicly](#share-files-publicly) |
+| `409 public_exposure_locked` | `PARCEL_PUBLIC_EXPOSURE` does not allow a looser value. Change it and restart |
+| `409 policy_changed`, `409 case_changed` | Someone changed the policy or the case after you read it. Nothing was done. The answer contains the current state: look at it, then send the request again with its `updated_at` |
+| `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
+| `403 object_quarantined` | A scanner or an administrator blocked the file |
+| `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
+| `/readyz` answers `503` | The database or storage is not reachable; the log says which |

@@ -1,0 +1,424 @@
+# Threat model
+
+This page lists what can go wrong in Parcel, what stops it, and which test proves it. It follows STRIDE: spoofing (S), tampering (T), repudiation (R), information disclosure (I), denial of service (D) and elevation of privilege (E).
+
+- Last updated: 2026-12-27
+- No independent security review has happened yet. See [readiness](../readiness.md).
+
+**How to read the status**
+
+| Status | Meaning |
+| --- | --- |
+| Covered | The feature exists, the controls are in the code and the named tests pass |
+| Partly covered | Some controls exist; the gap is written down |
+| Gate | The feature does not exist yet. It must not ship before the listed tests exist and pass |
+
+Test names are Go tests under `backend/internal/`.
+
+## What we protect
+
+1. Private files, packages and releases of each organization
+2. The integrity of what people download, above all software updates
+3. Credentials: passwords, sessions, API keys, signing keys, storage and origin credentials
+4. The audit log
+5. Availability of public downloads
+
+## Who might attack
+
+| Actor | Can do |
+| --- | --- |
+| Anonymous visitor | Send any request to the app, content and edge hosts |
+| Member of another organization | Has a valid account and knows IDs from elsewhere |
+| Member with a small role | Has valid access and wants more |
+| Holder of a leaked key or link | Uses it from anywhere until it ends |
+| Uploader | Controls file names, types and content |
+| Upstream server | Controls the answers a proxy, pull zone or attached bucket receives |
+| Someone who reports files | Sends reports without an account, true or false |
+| Someone on an edge machine | Reads that machine's memory and disk |
+
+## Trust boundaries
+
+```text
+browser / client ──▶ app origin ──────▶ parcel-server ──▶ PostgreSQL
+                                             │      └──▶ ClamAV (optional)
+browser ──────────▶ content origin ─────────┘──────────▶ storage backend
+
+visitor ──▶ parcel-edge (planned) ──▶ parcel-server or an external origin
+```
+
+The operator, PostgreSQL and the storage backend are trusted. An operator with access to the disk or database can read everything. Parcel does not encrypt files at rest; use disk or backend encryption for that.
+
+## Overview
+
+| # | Threat | STRIDE | Status |
+| --- | --- | --- | --- |
+| 1 | [Cross-tenant exposure](#1-cross-tenant-exposure) | I, E | Covered |
+| 2 | [Unauthorized object access](#2-unauthorized-object-access) | I, E | Covered |
+| 3 | [Credential compromise](#3-credential-compromise) | S, E | Partly covered |
+| 4 | [Cache poisoning](#4-cache-poisoning) | T | Gate |
+| 5 | [Private content leakage](#5-private-content-leakage) | I | Covered for the server, gate for the edge |
+| 6 | [Host header injection](#6-host-header-injection) | S, T | Covered |
+| 7 | [Server-side request forgery](#7-server-side-request-forgery) | I, E | Gate |
+| 8 | [Path traversal](#8-path-traversal) | I, T | Covered |
+| 9 | [Malicious uploads](#9-malicious-uploads) | T, E | Covered for browsers; malware scan is optional |
+| 10 | [Registry compromise](#10-registry-compromise) | T, S | Gate |
+| 11 | [Dependency confusion](#11-dependency-confusion) | S, T | Gate |
+| 12 | [Update tampering](#12-update-tampering) | T | Gate |
+| 13 | [Denial of service](#13-denial-of-service) | D | Partly covered |
+| 14 | [Storage exhaustion](#14-storage-exhaustion) | D | Partly covered |
+| 15 | [Image transform abuse](#15-image-transform-abuse) | D, E | Gate |
+| 16 | [Supply chain](#16-supply-chain) | T | Partly covered |
+| 17 | [Compromised edge node](#17-compromised-edge-node) | I, T | Gate |
+| 18 | [Domain takeover](#18-domain-takeover) | S | Gate |
+| 19 | [Unauthorized invalidation](#19-unauthorized-invalidation) | T, D | Gate |
+| 20 | [Illegal and harmful content](#20-illegal-and-harmful-content) | T, D, R | Partly covered; gate for sharing, registries and the edge |
+
+Actions nobody can deny later (R) are handled by the [audit log](#audit-log).
+
+## Threats
+
+### 1. Cross-tenant exposure
+
+A member of organization B reads or changes something that belongs to organization A.
+
+**Controls**
+
+- Every tenant route goes through one authorizer that denies by default. The server does not start when a route has no access rule.
+- Each part of a path is resolved inside the part before it. Handlers use the verified IDs, not the text in the URL.
+- Compound foreign keys stop a row from pointing into another organization.
+- Resources of other organizations answer `404`, the same as missing ones.
+
+**Proof:** `httpapi`: `TestEveryTenantRouteIsClosedToOutsiders`, `TestOwnOrganizationInThePathDoesNotOpenForeignResources`, `TestListsOnlyShowOwnTenant`, `TestAPIKeyStaysInItsOrganization`. They read the server's route table, so a new route is tested without anyone adding it. After the attacks they compare the victim's rows with a copy made before.
+
+### 2. Unauthorized object access
+
+Someone inside the organization goes beyond their role, or a key goes beyond its scopes.
+
+**Controls**
+
+- A key's rights are its scopes, cut down to the current rights of its creator, on every request.
+- A key can be limited to one project and never manages members or other keys.
+- A signed URL allows one method on one key until it expires, for at most seven days. Changing any part breaks the signature.
+- Nobody can hand out a role stronger than their own.
+
+**Proof:** `httpapi`: `TestRolesAreEnforcedOnEveryRoute`, `TestAPIKeyScopesAreEnforcedOnEveryRoute`, `TestProjectKeyStaysInItsProject`, `TestRoleChangesCannotEscalate`, `TestAPIKeyLimits`, `TestSignedDownloads`, `TestSignedUploads`. `signing`: `TestVerifyAcceptsOnlyTheSignedRequest`, `TestFieldsCannotBleedIntoEachOther`.
+
+**Remaining risk:** a signed URL works until it expires, even after its creator loses access. Delete the object or replace the signing secret to stop it early.
+
+### 3. Credential compromise
+
+Passwords are guessed, or a session, key or secret leaks.
+
+**Controls**
+
+- Passwords use Argon2id with 64 MiB and three passes. An unknown email address costs the same time as a wrong password.
+- Sign-in, registration and invitation lookups are limited per client address. Sign-in is also limited per account.
+- Sessions, API keys and invitation tokens are stored as hashes only.
+- The invitation page removes the fragment from browser history and sends the token in the request body for preview, registration or acceptance. A change of account stops transfers and clears the previous account’s cached data before navigation.
+- The session cookie is `HttpOnly` and `SameSite=Lax`, with the `__Host-` prefix on HTTPS. Requests that change something are refused when the browser reports another site.
+- A password change ends all other sessions. Keys can expire, be rotated and be revoked.
+- Everything under `/admin/` needs a sign-in from the last hour, for reading too. Signing in again ends the session it replaces, so a copied cookie never gains the new hour.
+- A disabled account is told so, with the operator's notice, only after the right password. A wrong password and an unknown address still get the same answer after the same work. **A second factor must be checked before this answer.**
+- Secrets in the configuration print as `[redacted]`.
+
+**Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`.
+
+**Gaps:** no second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
+
+### 4. Cache poisoning
+
+An attacker makes the edge store a harmful or wrong response and serve it to others.
+
+**Required before the edge ships** ([ADR 0003](../adr/0003-edge-architecture.md))
+
+- The cache key contains organization, zone, generation, path and every request value that may change the response.
+- Request headers outside the key are removed before the origin sees them. A `Vary` on any other header prevents storing.
+- Only complete responses to `GET` are stored.
+
+**Tests that must exist:** two requests that differ only in a header outside the key get the same response and the origin never sees that header; a response with `Vary: X-Custom`, `Set-Cookie`, `private` or `no-store` is not stored; a truncated origin response is not stored; a fuzz test finds no two different field lists with the same key.
+
+### 5. Private content leakage
+
+A private file ends up in a shared cache, a referrer header, a log or on another page.
+
+**Controls**
+
+- Signed responses carry `Cache-Control: private, no-store`. Downloads through the API are `private, no-cache`.
+- Private files without a signature answer `404`.
+- `Referrer-Policy: no-referrer` is sent with every page, file and API answer. The report page alone uses `same-origin`, because browsers otherwise hide the origin of its form.
+- Request logs and traces contain the route pattern, not the path or query, so file names and link signatures stay out.
+- The content host never sees the session cookie. Its own cookie works only for previews and only together with a preview URL.
+- A browser gets the same page, byte for byte, for a file that is missing, private, under review, quarantined or owned by a suspended organization.
+- Cloudflare is told to store public files and to ask again for each request. Signed links and previews never carry that header.
+- A preview URL works for 15 minutes, and only with the cookie of the session that asked. Every request checks that the session exists and that the user may still read the bucket. A copied URL answers `403` without looking up the file.
+- The token for that cookie travels in request and response bodies, never in a URL. Only the app origin can hand it in.
+
+**Proof:** `httpapi`: `TestSignedDownloads`, `TestPublicContentIsIsolatedFromTheApp`, `TestPreviews`, `TestPreviewsBelongToOneSession`, `TestPreviewSessionStartsOnlyFromTheApp`, `TestErrorsDoNotLeakInternals`, `TestBrowsersGetAPageInPlaceOfAProblem`, `TestCloudflareKeepsPublicFilesUnderReview`. `app`: `TestRunServesObservesAndStops` sends a signed link and searches the exported traces for its signature and file name.
+
+**Tests that must exist for the edge:** a private zone never answers from cache without a valid signature; two organizations with the same path never share an entry; a revoked zone key stops working within the configured time.
+
+**Remaining risk:** previews write no audit event, like other reads. Someone who copies both a preview URL and the preview token or cookie from a member's browser can use them for up to 15 minutes, or until the member signs out. A browser can replay a picture or video from its own memory after sign-out. Making a bucket private again does not remove copies other caches already hold.
+
+### 6. Host header injection
+
+A forged `Host` or `X-Forwarded-*` header produces links to an attacker's site or reaches the wrong part of Parcel.
+
+**Controls**
+
+- Only hosts from the configuration are answered, everything else gets `421`. Health checks are the exception and return a fixed text.
+- Links are built from `PARCEL_PUBLIC_URL` and `PARCEL_CONTENT_URL`, never from the request.
+- `X-Forwarded-For` counts only when the connection comes from a proxy in `PARCEL_TRUSTED_PROXIES`. `X-Forwarded-Host` is ignored.
+
+**Proof:** `httpapi`: `TestUnknownHostsAreRefused`, `TestForwardedAddressIsOnlyTrustedFromProxies`, `TestWebAppIsServedOnTheAppOriginOnly`.
+
+### 7. Server-side request forgery
+
+A tenant makes Parcel call an internal address, such as a cloud metadata service. Nothing in Parcel calls an address chosen by a tenant today. Pull zones, attached buckets, registry proxies and webhooks will.
+
+**Required before any of them ships**
+
+- One shared dialer checks the address after DNS resolution, on every connection and redirect. It refuses private, loopback, link-local, multicast and unspecified addresses, including IPv4 addresses inside IPv6.
+- Only `http` and `https`, no credentials in the URL, limits on redirects, response size and time.
+- Only an instance administrator can allow a private address, and the audit log records it.
+
+**Tests that must exist:** a table of blocked addresses in every notation; a name that resolves to a public address first and a private one at connect time; a redirect from a public to a private address; a check that no other HTTP client is used for tenant addresses.
+
+### 8. Path traversal
+
+A crafted name reads or writes outside the storage area.
+
+**Controls**
+
+- An object key is a value in PostgreSQL. The file name on disk is random and made by Parcel.
+- Keys with `.` or `..` segments, a leading slash or control characters are refused.
+- The filesystem driver opens files through `os.Root`, which refuses paths and symbolic links that leave the directory.
+- The web app is served from files inside the binary.
+
+**Proof:** `httpapi`: `TestObjectKeysCannotLeaveTheBucket`. `storage/filesystem`: `TestSymlinkCannotEscapeRoot`, `TestConformance`. `webapp`: `TestFilesAndFallback`.
+
+**Tests that must exist for registries:** names and versions with `..`, encoded slashes and Unicode look-alikes for each format; archives are never unpacked to disk paths taken from the archive.
+
+### 9. Malicious uploads
+
+Someone uploads HTML or SVG with a script, or a file that pretends to be another type.
+
+**Controls** ([ADR 0005](../adr/0005-untrusted-content-origin.md))
+
+- Uploaded files are served from their own origin, with a `sandbox` content security policy and `nosniff`.
+- Only images, audio, video, plain text and PDF are displayed. The rest downloads.
+- Without a separate origin everything downloads and previews are refused.
+- The web app has a content security policy with a new nonce for each page load and allows no inline scripts without it.
+
+**Proof:** `httpapi`: `TestPublicContentIsIsolatedFromTheApp`, `TestSharedOriginNeverRendersUploads`, `TestPreviews`. `webapp`: `TestPageGetsAFreshNonce`, `TestContentOriginInPolicy`, `TestMissingBuildAndMissingNonce`. Checked by hand in Chromium and Firefox on 2026-12-27: a script inside an SVG did not run.
+
+**Gap:** without a configured scanner, Parcel does not look for malware, and a scanner misses things. A public bucket can host a harmful file, so use a content domain you can afford to have blocked. [Section 20](#20-illegal-and-harmful-content) has the details.
+
+### 10. Registry compromise
+
+A package is replaced, or a stolen token publishes a bad version.
+
+**Required before the first registry ships**
+
+- A published version cannot be changed. Deleting it does not free the version number.
+- Publishing needs its own scope that is separate from reading, and a key can be limited to one repository.
+- Digests are calculated by Parcel and compared with what the client sent.
+- An OCI blob is readable only through a repository that references it, and an upload session belongs to one repository.
+- Every publish, tag change and deletion is in the audit log with the key that did it.
+
+**Tests that must exist, for each format, with the real client:** publishing the same version twice fails; a read key cannot publish; a wrong digest is refused; a blob digest from another repository answers `404`; an upload ID from another repository answers `404`.
+
+### 11. Dependency confusion
+
+A build asks for an internal package and gets a public one with the same name.
+
+**Required before proxy or group repositories ship**
+
+- A hosted repository never asks an upstream.
+- In a group, hosted repositories win. A name that exists in a hosted repository is never looked up elsewhere, even when upstream has a higher version.
+- Namespaces such as `@acme/*` can be reserved so that upstreams are never asked for them.
+- A package keeps the source it first came from. A change needs approval.
+
+**Tests that must exist:** a public package with the same name and a higher version is never served; a reserved name produces no upstream request; an upstream failure does not change which source wins.
+
+### 12. Update tampering
+
+A user installs a changed update, or an old version with known holes.
+
+**Required before release channels ship**
+
+- Release assets cannot change after publishing. A bad release is withdrawn, not edited.
+- The private signing key of an application stays with its publisher. Parcel checks signatures against the public key registered for the project and refuses an asset that does not match.
+- Moving a channel to an older version needs its own permission and a reason in the audit log.
+- Manifests are generated from the database, never uploaded.
+
+**Tests that must exist:** the Tauri and Electron updaters accept a good update and refuse one changed byte, a wrong key and a swapped signature; changing a published asset fails; a channel does not go backwards without the extra permission.
+
+### 13. Denial of service
+
+Someone uses up processor time, memory or connections.
+
+**Controls**
+
+- Limits per client address, where one IPv6 `/64` counts as one client.
+- Only a few password hashes run at the same time; others wait.
+- Time limits for headers, bodies and responses, and size limits for headers and JSON.
+- Uploads are streamed. Memory use does not grow with the file size.
+- Page sizes are capped.
+
+**Proof:** `httpapi`: `TestGeneralRateLimit`, `TestCredentialGuessingIsSlowedDown`, `TestUploadLimit`. `platform/ratelimit`: `TestLimiter`, `TestClientKeyGroupsIPv6Networks`. `identity/password`: `TestHashingWaitsForASlot`.
+
+**Gaps:** no load test has run. Limits are per process. There is no limit on simultaneous transfers for one client, and no protection against floods from many addresses; that needs the network in front of Parcel.
+
+### 14. Storage exhaustion
+
+Someone fills the disk or produces a large bill.
+
+**Controls**
+
+- A bucket can have a quota. It is checked under a lock, and parts of unfinished uploads count.
+- Unfinished multipart uploads end after seven days. Files of failed uploads and replaced objects are deleted by a worker.
+- A full disk gives a clear error, and the existing object stays intact.
+
+**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`.
+
+**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
+
+### 15. Image transform abuse
+
+A small image that unpacks to a huge one, or a flaw in a decoder. Parcel does not transform images yet.
+
+**Required before it ships**
+
+- Decoding runs in a separate process without network or credentials, with memory and time limits.
+- Dimensions are read and checked before decoding.
+- Only sizes the zone allows, or signed parameters, so nobody can fill the cache with endless variants.
+
+**Tests that must exist:** a decompression bomb is refused within the memory limit; a crash in the decoder does not affect other requests; an unsigned size outside the list is refused; the decoder process cannot open a network connection.
+
+### 16. Supply chain
+
+A dependency, build tool or image used by Parcel is malicious.
+
+**Controls**
+
+- Go modules are verified through `go.sum`. Web packages install from a frozen lockfile without install scripts.
+- Base images are pinned by digest, CI actions by commit.
+- CI scans dependencies and the image with Trivy and the history with Gitleaks, and writes an SBOM.
+- The image has no shell, runs as an unprivileged user and works with a read-only root filesystem.
+
+**Gaps:** the CI workflow has not run yet, because nothing has been pushed. Images are not signed and have no provenance. This is planned with the first release.
+
+### 17. Compromised edge node
+
+Someone gains control of an edge machine.
+
+**Required before the edge ships** ([ADR 0003](../adr/0003-edge-architecture.md))
+
+- An edge has its own key and no database or storage credentials.
+- It receives only the zones of its pool. Signing keys are derived per zone.
+- An edge can be revoked. Its zone keys are rotated and other edges continue.
+
+**Tests that must exist:** an edge cannot read a zone outside its pool; a revoked edge gets no more data; a key from one zone does not sign for another; an unsigned or older configuration is refused.
+
+**Remaining risk:** a controlled edge can change what it serves for its own zones. Signed release assets still protect updates.
+
+### 18. Domain takeover
+
+Someone claims a hostname they do not own, or one a customer has abandoned.
+
+**Required before custom domains ship**
+
+- Ownership is proven with a DNS TXT record that contains a token bound to the project, and checked again every day.
+- A certificate is requested only for verified names.
+- After a name is removed, another organization needs a fresh proof to claim it.
+
+**Tests that must exist:** a name without the record gets no certificate and no traffic; a token from another project fails; a hostname in use cannot be added twice; a name that stops verifying is detached.
+
+### 19. Unauthorized invalidation
+
+Someone clears another tenant's cache, or uses purges to overload an origin.
+
+**Required before the edge ships**
+
+- Purging needs `cdn:purge` on the project that owns the zone. The zone comes from the path and is resolved like every other tenant resource.
+- Purges are limited per zone and recorded in the audit log.
+- Edges accept invalidations only from the signed configuration log.
+
+**Tests that must exist:** the route is covered by the tests in section 1 automatically; a key without the scope gets `403`; a purge sent straight to an edge is refused; a purge of one zone leaves the others in cache.
+
+### 20. Illegal and harmful content
+
+Someone uses Parcel to spread abuse material, malware, phishing pages or copied works. Or someone abuses the moderation tools themselves. The design is in [ADR 0007](../adr/0007-content-moderation.md).
+
+**Controls against the content**
+
+- A new instance shares nothing without a sign-in. `public_exposure` opens it: after a match against known hashes, or because the operator chose `allowed`. The check comes before any lookup, so a closed instance gives the same answer for every file, existing or not.
+- Making the policy stricter closes existing public buckets and signed links with the next request. Previews stay, because they show a file only to a signed-in member who can also download it. A hash list that stops working does the same. ClamAV never counts as a hash check.
+- With `requires_hash_scanner`, each file needs its own hash check, and Parcel ignores cache times set by owners.
+- `PARCEL_PUBLIC_EXPOSURE` limits what the API can choose, so a stolen administrator session cannot choose `allowed` where the variable forbids it. `PARCEL_CLOUDFLARE_ATTESTATION` does the same for attestations, and is `forbidden` by default.
+- `/auth/config` tells everyone whether public and signed links are open, and never why. The number of public buckets is for instance administrators only.
+- An administrator can see what a policy change opens and closes before saving it. The dry run needs the same recent sign-in, is limited per account and saves nothing.
+- With a scanner configured, no file reaches a public or signed link before it is checked. A failed scan counts as not checked, and the link stays closed unless the operator chose otherwise. That choice counts only with `public_exposure: allowed`, never on an attestation.
+- Flagged and quarantined files have no preview, also not through a URL from before the decision.
+- A quarantined file cannot be read, replaced, relabelled or deleted by anyone. One function guards every path that returns file bytes.
+- A result belongs to one version of a file. A file replaced during its scan gets its own scan.
+- A suspension blocks an organization, its keys and all its links at once. An account stays disabled until its last suspension is lifted.
+- The queue starts with child safety and known hash matches. A more severe report raises a case that waits as something else.
+- The operator can refuse media types and sizes for the whole instance.
+
+**Controls against abuse of the tools**
+
+- The queue, the policy and suspensions need the session of an instance administrator who signed in within the last hour. API keys never work there, and every action is in the audit log with a note.
+- Administrators get metadata only. No operation gives them file contents.
+- A decision, a policy change and the lifting of a suspension name the version they were made on. An outdated one is refused with the current state, so an old page cannot release a file that was blocked meanwhile or undo a stop of public sharing. A repeated request is applied once. See [Decisions on outdated facts](../adr/0007-content-moderation.md#decisions-on-outdated-facts).
+- A report never blocks a file. The answer does not reveal whether the file exists. Reports are limited per client address, and Parcel stores no address or browser of the reporter.
+- The report form never reads the session, and refuses requests that another site sends through its visitors. Text from reporters is escaped, and the page runs only its own script, allowed by hash.
+- Owners see that a file was blocked. They do not see the scanner, the label, the reporter or the administrator.
+- Owners cannot destroy evidence: a version with an open case outlives its deletion until the retention time ends, and longer under a legal hold.
+- A broken or empty hash list stops the server at startup. If it breaks later, scans fail instead of passing. Errors name the line number and never the hash.
+
+**Proof:** `httpapi`: `TestQuarantineBlocksEveryServingPath`, `TestOnlySharingStartsAScan`, `TestScannerOutage`, `TestReplacedFileKeepsItsOwnVerdict`, `TestMultipartUploadsAreScannedByContent`, `TestFlaggedFilesWaitForReview`, `TestEvidenceIsKeptUntilRetentionAndHoldEnd`, `TestOwnerCannotDestroyReportedEvidence`, `TestAbuseReports`, `TestAbuseReportsAreRateLimited`, `TestModerationDataStaysWithInstanceAdmins`, `TestSuspension`, `TestUploadPolicy`, `TestEICAREndToEnd`, `TestReachSaysWhatIsServed`, `TestCaseQueueStartsWithTheMostSevere`, `TestAMoreSevereReportRaisesTheCase`, `TestReportPageRunsOnlyItsOwnCode`, `TestReportFormKeepsWhatWasTyped`, `TestReportFormRefusesOtherSites`. `TestClosedExposureRefusesEveryPublicPath`, `TestFreshInstanceSharesNothing`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestForbiddenAttestationOpensNothing`, `TestConfigurationLimitsThePolicy`, `TestSummaryCountsWhatWouldClose`, `TestPolicyDryRunMatchesTheRealChange`, `TestPolicyDryRunNeverPersists`, `TestPolicyDryRunRefusesLikeTheRealChange`, `TestStaleDecisionIsRefused`, `TestOnlyOneOfSeveralDecisionsCounts`, `TestStaleSuspensionIsNotLifted`, `TestStalePolicyIsRefused`, `TestRepeatedDecisionIsReplayed`, `TestDecisionWithALostAnswerIsReplayed`, `TestServingWithoutAScanNeedsOpenSharing`. `moderation/scan`: `TestOutageIsNeverClean`, `TestUnreadableFileIsNeverClean`, `TestRealClamd`, `TestRefusesBrokenLists`. `signing`: `TestPreviewWorksForOneViewer`, `TestViewerToken`.
+
+**Required before sharing, registries and the edge ship**
+
+- Every new way to read a file goes through the same guard and is added to `TestQuarantineBlocksEveryServingPath`. If it needs no sign-in, also to `TestClosedExposureRefusesEveryPublicPath`.
+- An edge stops serving when the policy closes public exposure.
+- The edge drops its copies when a file is quarantined or removed, or an organization is suspended.
+- The report form accepts the address of a short link, a package and a release.
+
+**Gaps**
+
+- Known abuse images are found only as identical files. A resized copy is not found. This needs a provider that must first approve the operator.
+- ClamAV reports a zip as clean when it holds a single file above the scan limit, and nobody can look inside encrypted archives.
+- With `public_exposure: allowed` and no scanner, public files are not checked at all. The server says so at startup.
+- An attestation about Cloudflare rests on a person's word. Where the operator set `PARCEL_CLOUDFLARE_ATTESTATION=permitted`, a stolen administrator session could give one. It opens public buckets only. The managed instance of LunarLabs forbids attestations.
+- Any hash list with one entry satisfies the policy. Parcel cannot judge the quality of a list.
+- Signed upload links work while sharing is closed. A stranger with one can put files into a private bucket, but nobody can read them without a sign-in.
+- [Cloudflare's CSAM tool](../self-hosting/cloudflare-csam.md) checks images only, after they are public, and reports by email once a day. Its behaviour with Parcel's headers was not tried.
+- With `public_exposure: allowed`, a public file whose owner set a cache time stays in the CDN for that time after it is blocked or sharing is closed. The operator has to purge it.
+- A download in progress is not stopped, and copies in browsers and other caches remain.
+- Members see previews of files that nobody has scanned, as they can download them.
+- The connection to ClamAV is not encrypted. Someone on that network could read files or fake results.
+- Reports from many addresses can fill the queue. There is no limit for all reporters together.
+- Kept evidence is stored next to other files, without encryption of its own.
+
+## Audit log
+
+Every change writes its audit event in the same transaction, so a change without a record cannot exist. Events name the actor, the address, the user agent and the request ID. The database refuses updates to events.
+
+**Proof:** `httpapi`: `TestAuditTrail`.
+
+**Gaps:** reads are not recorded. Someone with full database access can still delete events. Export to an external system is planned.
+
+## Operator checklist
+
+1. Put HTTPS in front of Parcel and send `Strict-Transport-Security`.
+2. Use a separate domain for `PARCEL_CONTENT_URL`.
+3. List only your proxy in `PARCEL_TRUSTED_PROXIES`.
+4. Keep `PARCEL_REGISTRATION=invite_only` and set bucket quotas.
+5. Back up the database and the storage together, and keep `PARCEL_SECRET_KEY` somewhere safe.
+6. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
+
+## Keeping this page honest
+
+A change that adds a route, an outgoing request, a file parser or a new kind of credential updates this page in the same pull request. A gate moves to "covered" only when its tests exist and pass.

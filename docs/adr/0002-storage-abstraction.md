@@ -1,0 +1,96 @@
+# ADR 0002: Storage abstraction
+
+- Status: accepted. The driver interface, the filesystem driver and the S3 driver are implemented. Attached buckets are designed here and not built yet.
+- Date: 2026-12-27
+
+## Context
+
+Self-hosters bring different storage: a disk, a NAS, a MinIO or Garage cluster, Cloudflare R2, Amazon S3. Some already have buckets full of files. Parcel must work on all of them, and must not depend on features only some of them have.
+
+## Decision
+
+### PostgreSQL knows, storage holds
+
+PostgreSQL is the source of truth for which objects exist, who owns them, their size, checksum and headers. The storage backend holds bytes under keys that Parcel picks. Listing, quotas, permissions and search never ask the backend.
+
+### A small driver interface
+
+| Method | Meaning |
+| --- | --- |
+| `Put(key, reader)` | Store all bytes or nothing. Returns size and SHA-256 |
+| `Open(key, offset, length)` | Read a range |
+| `Size(key)` | Stored size |
+| `Delete(key)` | Remove; succeeds when the key is already gone |
+| `CreateMultipart`, `PutPart`, `CompleteMultipart`, `AbortMultipart` | Large uploads in parts |
+| `Check()` | Is the backend usable? Drives `/readyz` |
+
+Every driver passes the same conformance suite (`storage/storagetest`). Bucket policies, ACLs, object tags, versioning, lifecycle rules, events and conditional writes of the backend are deliberately not used, because support for them varies.
+
+### Managed objects use opaque keys
+
+A stored file is named `v1/<organization>/<bucket>/<xx>/<random>`. The name a user gives an object is only a column in PostgreSQL. This has three effects:
+
+1. A user's key never reaches a filesystem path, so there is nothing to traverse.
+2. Replacing an object writes a new file and then switches one row in a transaction. A reader sees the old or the new content, never a mix, and a failed upload changes nothing.
+3. Renaming or moving an object is a metadata change.
+
+The cost: someone looking at the raw disk sees random names, and restoring needs the database. Back up both.
+
+### Files are cleaned up through an outbox
+
+An upload first inserts a row in `storage_cleanup` that says "delete this file in 24 hours". The transaction that publishes the object removes the row. If the process dies in between, the row stays and the worker deletes the file. Replaced and deleted files are queued with a five-minute delay so downloads already running can finish.
+
+### Filesystem driver
+
+Files are opened through `os.Root`, which refuses paths and symbolic links that leave the storage directory. A write goes to a temporary file, is synced, is renamed into place, and then the directory is synced.
+
+### S3 driver
+
+The driver uses eight object operations and one bucket operation, listed in [S3 compatibility](../storage/s3-compatibility.md). It writes each upload to a local spool file first, because the size and the checksum must be known before the object is sent, and because a failed request can then be repeated.
+
+- Ceiling: the spool directory needs room for the largest upload times the number of uploads at once. A single upload is limited to 5 GiB by default (`PARCEL_MAX_UPLOAD_BYTES`); larger files use multipart, which spools one part at a time.
+- Way out if that hurts: stream uploads above a threshold as a backend multipart upload.
+
+The SDK's automatic CRC checksums are switched to "when required", since older S3-compatible servers reject the extra headers. Parcel verifies SHA-256 itself.
+
+### Attaching existing buckets without migration
+
+A bucket will have a mode:
+
+| | Managed (today) | Attached (planned) |
+| --- | --- | --- |
+| Backend key | Random, chosen by Parcel | The existing key |
+| Where | The instance's storage | An endpoint, bucket and prefix the user names |
+| Who may write there | Only Parcel | Parcel and anything else |
+| Checksums | SHA-256 always | Unknown until Parcel reads the object |
+| Overwrite | Atomic switch | Whatever the backend does |
+
+Rules for attached buckets:
+
+1. Attaching copies nothing. Parcel lists the backend with `ListObjectsV2` into the same `objects` table and repeats this on a schedule. The table is a cache in this mode, and the interface says when it was last refreshed.
+2. Every read sends `If-Match` with the ETag Parcel indexed. If the object changed behind its back, Parcel refreshes the row instead of serving new bytes with old headers.
+3. Read-only is the default. Writing needs a second, explicit choice.
+4. Detaching removes Parcel's rows and never touches the backend.
+5. Credentials are encrypted with a key derived from `PARCEL_SECRET_KEY`, are write-only in the API and never appear in logs.
+6. The endpoint is chosen by a tenant, so it is a server-side request forgery risk. Requests go through a dialer that refuses private, loopback and link-local addresses after DNS resolution. Only an instance administrator can allow a private endpoint. See the [threat model](../security/threat-model.md).
+
+## Compatibility notes
+
+"Tested" means the conformance suite and an upload, range read, multipart and delete through the HTTP API passed on 2026-12-27 against the version named. "By documentation" means the vendor documents every operation the driver uses and nobody has run the suite there yet.
+
+| Backend | Status | Notes |
+| --- | --- | --- |
+| RustFS 1.0.6 | Tested | |
+| Garage 2.5.0 | Tested | Region must match `s3_region` in `garage.toml`. No bucket versioning or ACLs, which Parcel does not use |
+| Versity S3 Gateway 1.11.0 | Tested | Used in Parcel's own CI |
+| MinIO RELEASE.2026-12-21 (Chainguard build) | Tested | The upstream `minio/minio` repository is archived and marked "no longer maintained". Prefer another server for a new installation |
+| SeaweedFS | By documentation | |
+| Ceph RGW | By documentation | |
+| Amazon S3 | By documentation | Use a bucket without versioning, or deleted files stay as old versions. Set `PARCEL_S3_PATH_STYLE=false` |
+| Cloudflare R2 | By documentation | Region `auto`. All parts of a multipart upload except the last must have the same size. One request carries at most 4.995 GiB, so lower `PARCEL_MAX_UPLOAD_BYTES` |
+
+## Alternatives
+
+- **User keys as backend keys everywhere.** Readable on disk, but it brings back path handling, non-atomic overwrites and expensive renames. Attached mode accepts this only where the bucket already exists.
+- **Content-addressed storage.** Saves space when files repeat. It needs reference counting across tenants, and a shared digest can reveal that another tenant has a file. Registries deduplicate inside one repository's scope instead.
+- **A POSIX mount for everything (s3fs and similar).** Hides failures and breaks rename and sync guarantees.
