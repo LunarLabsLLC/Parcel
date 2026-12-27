@@ -101,6 +101,9 @@ func TestS3AccessIsDeniedByDefault(t *testing.T) {
 	if after := in.fingerprint(alice.org); !maps.Equal(untouched, after) {
 		t.Errorf("a refused request changed the tenant:\nbefore %v\nafter  %v", untouched, after)
 	}
+	if used := in.count(`SELECT count(*) FROM s3_access_keys WHERE access_key_id = $1 AND last_used_at IS NOT NULL`, good.accessKey); used != 0 {
+		t.Error("requests that were not signed with the key count as its use")
+	}
 
 	fromVault := "X-Amz-Copy-Source: /vault/secret.txt"
 	foreign.refusedS3(404, "NoSuchBucket", signing{}, "PUT", "/files/stolen.txt", "", fromVault)

@@ -90,14 +90,11 @@ func (c *call) serve(known bool) error {
 	if err != nil {
 		return err
 	}
-	principal, secret, err := c.api.Keys.AuthenticateS3(r.Context(), claim.KeyID)
+	principal, err := c.api.Keys.AuthenticateS3(r.Context(), claim.KeyID, func(secret string) error { return claim.Verify(r, secret) })
 	if errors.Is(err, apikeys.ErrInvalid) {
 		return fault.New(http.StatusForbidden, "InvalidAccessKeyId", "This access key is unknown, expired or revoked.")
 	}
 	if err != nil {
-		return err
-	}
-	if err := claim.Verify(r, secret); err != nil {
 		return err
 	}
 	c.claim, c.Principal = claim, principal

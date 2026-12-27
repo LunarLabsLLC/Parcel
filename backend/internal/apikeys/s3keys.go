@@ -58,32 +58,37 @@ func oneS3Key(rows pgx.Rows, err error) (S3Key, error) {
 	return key, err
 }
 
-func (s *Service) AuthenticateS3(ctx context.Context, accessKeyID string) (p authz.Principal, secret string, err error) {
+func (s *Service) AuthenticateS3(ctx context.Context, accessKeyID string, verify func(secret string) error) (authz.Principal, error) {
+	var p authz.Principal
 	key := authz.APIKeyPrincipal{S3: true}
 	p.APIKey = &key
 	var sealed []byte
 	var stale bool
-	err = s.pool.QueryRow(ctx, `
+	err := s.pool.QueryRow(ctx, `
 		SELECT k.id::text, k.name, k.organization_id::text, coalesce(k.project_id::text, ''), coalesce(k.bucket_id::text, ''), k.scopes,
 			u.id::text, u.name, k.sealed_secret, k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
 		FROM s3_access_keys k JOIN users u ON u.id = k.created_by
 		WHERE k.access_key_id = $1 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL`,
 		accessKeyID).Scan(&key.ID, &key.Name, &key.OrgID, &key.ProjectID, &key.BucketID, &key.Scopes, &p.UserID, &p.UserName, &sealed, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return authz.Principal{}, "", ErrInvalid
+		return authz.Principal{}, ErrInvalid
 	}
 	if err != nil {
-		return authz.Principal{}, "", fmt.Errorf("read S3 access key: %w", err)
+		return authz.Principal{}, fmt.Errorf("read S3 access key: %w", err)
 	}
-	if secret, err = s.vault.Open(key.ID, sealed); err != nil {
-		return authz.Principal{}, "", fmt.Errorf("open S3 access key %s: %w", key.ID, err)
+	secret, err := s.vault.Open(key.ID, sealed)
+	if err != nil {
+		return authz.Principal{}, fmt.Errorf("open S3 access key %s: %w", key.ID, err)
+	}
+	if err := verify(secret); err != nil {
+		return authz.Principal{}, err
 	}
 	if stale {
 		if _, err := s.pool.Exec(ctx, `UPDATE s3_access_keys SET last_used_at = now() WHERE id = $1`, key.ID); err != nil {
-			return authz.Principal{}, "", fmt.Errorf("touch S3 access key: %w", err)
+			return authz.Principal{}, fmt.Errorf("touch S3 access key: %w", err)
 		}
 	}
-	return p, secret, nil
+	return p, nil
 }
 
 func (s *Service) ListS3(ctx context.Context, orgID string, page paging.Page) (paging.List[S3Key], error) {
