@@ -1774,6 +1774,7 @@ export interface components {
             file: components["schemas"]["CaseFile"] | null;
             organization: components["schemas"]["CaseOrganization"] | null;
             content: "in_bucket" | "retained" | "deleted" | "not_found";
+            content_changed: boolean;
             reach: components["schemas"]["CaseReach"] | null;
             findings: {
                 scanner: string;
@@ -1802,6 +1803,7 @@ export interface components {
             file: components["schemas"]["CaseFile"] | null;
             organization: components["schemas"]["CaseOrganization"] | null;
             content: "in_bucket" | "retained" | "deleted" | "not_found";
+            content_changed: boolean;
             reach: components["schemas"]["CaseReach"] | null;
             findings: {
                 scanner: string;

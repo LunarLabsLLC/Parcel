@@ -715,6 +715,17 @@ func TestADismissalDoesNotReleaseContentNobodyScanned(t *testing.T) {
 				return list.str(fmt.Sprintf("data.%d.id", slices.Index(list.items("data", "key"), key)))
 			}
 			first, same := caseOf("a.txt"), caseOf("same.txt")
+			changed := func(id string, want bool) {
+				t.Helper()
+				if r := admin.want(200, "GET", moderated+"/cases/"+id, nil); r.value("content_changed") != want {
+					t.Errorf("content_changed = %v, want %v", r.value("content_changed"), want)
+				}
+				list := admin.want(200, "GET", moderated+"/cases", nil)
+				if i := slices.Index(list.items("data", "id"), id); list.value(fmt.Sprintf("data.%d.content_changed", i)) != want {
+					t.Errorf("content_changed in the list is not %v: %s", want, list.body)
+				}
+			}
+			changed(first, false)
 			outdated := admin.decision(first, object{"action": "dismiss"})
 
 			files.store("a.txt", version{content: clamavtest.Marker + " again", etag: `"second"`, at: modified.Add(time.Hour)})
@@ -726,6 +737,8 @@ func TestADismissalDoesNotReleaseContentNobodyScanned(t *testing.T) {
 				t.Errorf("the case does not say that its file changed: %s", told.body)
 			}
 			in.report(owner.publicURL("a.txt"), "other")
+			changed(first, true)
+			changed(same, false)
 			admin.setPolicy(tc.policy)
 			if r := admin.act(first, object{"action": "dismiss"}); r.str("file.state") != tc.want {
 				t.Errorf("a new version is %s after the dismissal, want %s", r.str("file.state"), tc.want)
@@ -741,6 +754,7 @@ func TestADismissalDoesNotReleaseContentNobodyScanned(t *testing.T) {
 			if state := owner.state("a.txt"); state != "flagged" {
 				t.Fatalf("the new version is %s after its scan, want flagged", state)
 			}
+			changed(caseOf("a.txt"), false)
 			if r := admin.act(caseOf("a.txt"), object{"action": "dismiss"}); r.str("file.state") != "clean" {
 				t.Errorf("the scanned new version is %s after the dismissal, want clean", r.str("file.state"))
 			}

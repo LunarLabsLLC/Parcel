@@ -92,7 +92,8 @@ info:
 
     **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
     this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
-    `awaiting_scan` or `public_exposure_blocked` sends a short page when the request accepts `text/html`, and a problem document to every other client. Share links do
+    `awaiting_scan` or `public_exposure_blocked`, and a signed URL that the sharing rules stopped, send a short page when
+    the request accepts `text/html`, and a problem document to every other client. Share links do
     the same.
 
     **Errors.** Every error is `application/problem+json` (RFC 9457) with a stable `code`.
@@ -3622,7 +3623,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, content_changed, reach, findings, report_count, legal_hold,
          retain_until, opened_at, updated_at, resolved_at]
       properties:
         id: { type: string, format: uuid }
@@ -3645,6 +3646,11 @@ components:
           type: string
           enum: [in_bucket, retained, deleted, not_found]
           description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        content_changed:
+          type: boolean
+          description: |
+            The file of an attached bucket changed at its source after the last finding. Then `dismiss` closes the case and does not
+            release the new content.
         reach:
           description: Null when the file is not in the bucket.
           oneOf:
@@ -3677,7 +3683,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, status, category, severity, source, bucket_id, key, file, organization, content, reach, findings, report_count, legal_hold,
+        [id, status, category, severity, source, bucket_id, key, file, organization, content, content_changed, reach, findings, report_count, legal_hold,
          retain_until, opened_at, updated_at, resolved_at,
          storage_key, uploaded_by, reports, events]
       properties:
@@ -3701,6 +3707,11 @@ components:
           type: string
           enum: [in_bucket, retained, deleted, not_found]
           description: "`retained` means the file left the bucket and Parcel still keeps its bytes for this case."
+        content_changed:
+          type: boolean
+          description: |
+            The file of an attached bucket changed at its source after the last finding. Then `dismiss` closes the case and does not
+            release the new content.
         reach:
           description: Null when the file is not in the bucket.
           oneOf:

@@ -104,24 +104,25 @@ type Reach struct {
 }
 
 type Case struct {
-	ID           string     `json:"id"`
-	Status       string     `json:"status"`
-	Category     string     `json:"category"`
-	Severity     string     `json:"severity"`
-	Source       string     `json:"source"`
-	BucketID     string     `json:"bucket_id"`
-	Key          string     `json:"key"`
-	File         *File      `json:"file"`
-	Organization *Owner     `json:"organization"`
-	Content      string     `json:"content"`
-	Reach        *Reach     `json:"reach"`
-	Findings     []Finding  `json:"findings"`
-	ReportCount  int        `json:"report_count"`
-	LegalHold    bool       `json:"legal_hold"`
-	RetainUntil  *time.Time `json:"retain_until"`
-	OpenedAt     time.Time  `json:"opened_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-	ResolvedAt   *time.Time `json:"resolved_at"`
+	ID             string     `json:"id"`
+	Status         string     `json:"status"`
+	Category       string     `json:"category"`
+	Severity       string     `json:"severity"`
+	Source         string     `json:"source"`
+	BucketID       string     `json:"bucket_id"`
+	Key            string     `json:"key"`
+	File           *File      `json:"file"`
+	Organization   *Owner     `json:"organization"`
+	Content        string     `json:"content"`
+	ContentChanged bool       `json:"content_changed"`
+	Reach          *Reach     `json:"reach"`
+	Findings       []Finding  `json:"findings"`
+	ReportCount    int        `json:"report_count"`
+	LegalHold      bool       `json:"legal_hold"`
+	RetainUntil    *time.Time `json:"retain_until"`
+	OpenedAt       time.Time  `json:"opened_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
 }
 
 type Detail struct {
@@ -193,7 +194,7 @@ const selectCases = `
 		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), encode(c.checksum_sha256, 'hex'),
 		coalesce(c.checksum_type, ''), coalesce(c.bucket_name, ''), coalesce(c.project_id::text, ''), b.visibility, o.moderation_state,
 		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false),
-		c.storage_key LIKE 'attached/%', a.trusted
+		c.storage_key LIKE 'attached/%', a.trusted, c.content_changed
 	FROM moderation_cases c
 	LEFT JOIN objects o ON o.storage_key = c.storage_key
 	LEFT JOIN buckets b ON b.id = c.bucket_id
@@ -210,7 +211,7 @@ func scanCase(row pgx.CollectableRow) (Case, error) {
 	err := row.Scan(&c.ID, &c.Status, &c.Category, &c.Source, &c.BucketID, &c.Key, &c.Findings, &c.ReportCount, &c.LegalHold,
 		&c.RetainUntil, &c.OpenedAt, &c.UpdatedAt, &c.ResolvedAt, &retained, &owner.ID, &owner.Name, &owner.Slug, &owner.Suspended,
 		&file.ID, &file.Size, &file.ContentType, &file.ChecksumSHA256, &file.ChecksumType, &file.BucketName, &file.ProjectID,
-		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.trusted)
+		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.trusted, &c.ContentChanged)
 	c.Severity = severities[rank(c.Category)]
 	if file.storageKey == "" {
 		c.Content = contentNotFound
