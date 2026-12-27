@@ -35,6 +35,7 @@ type Driver interface {
 
 	CreateMultipart(ctx context.Context, key string) (uploadID string, err error)
 	PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (Part, Written, error)
+	DeletePart(ctx context.Context, key, uploadID string, part Part) error
 	CompleteMultipart(ctx context.Context, key, uploadID string, parts []Part) error
 	AbortMultipart(ctx context.Context, key, uploadID string) error
 

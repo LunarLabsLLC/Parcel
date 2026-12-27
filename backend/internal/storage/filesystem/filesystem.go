@@ -3,7 +3,6 @@ package filesystem
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -123,35 +122,24 @@ func (d *Driver) PutPart(ctx context.Context, _, uploadID string, number int, r 
 	if !uploadIDPattern.MatchString(uploadID) || number < 1 {
 		return storage.Part{}, storage.Written{}, storage.ErrInvalidUpload
 	}
-	dir := path.Join(multipartDir, uploadID)
-	if _, err := d.root.Stat(dir); err != nil {
+	if _, err := d.root.Stat(path.Join(multipartDir, uploadID)); err != nil {
 		return storage.Part{}, storage.Written{}, storage.ErrInvalidUpload
 	}
-	staged := path.Join(dir, "staged-"+rand.Text())
-	written, err := d.writeAtomic(staged, func(w io.Writer) (storage.Written, error) {
+	part := storage.Part{Number: number, ETag: rand.Text()}
+	written, err := d.writeAtomic(partPath(uploadID, part), func(w io.Writer) (storage.Written, error) {
 		return storage.CopyHashed(ctx, w, r)
 	})
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
+	return part, written, err
+}
+
+func (d *Driver) DeletePart(ctx context.Context, _, uploadID string, part storage.Part) error {
+	if err := errors.Join(ctx.Err(), checkPart(uploadID, part)); err != nil {
+		return err
 	}
-	part := storage.Part{Number: number, ETag: hex.EncodeToString(written.SHA256[:])}
-	replaced, err := fs.Glob(d.root.FS(), path.Join(dir, strconv.Itoa(number)+"-*"))
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
+	if err := d.root.Remove(partPath(uploadID, part)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete part: %w", err)
 	}
-	name, err := partPath(uploadID, part)
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
-	}
-	if err := d.root.Rename(staged, name); err != nil {
-		return storage.Part{}, storage.Written{}, translate(err)
-	}
-	for _, old := range replaced {
-		if old != name {
-			_ = d.root.Remove(old)
-		}
-	}
-	return part, written, d.syncDir(dir)
+	return nil
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
@@ -169,7 +157,7 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 	if err != nil {
 		return err
 	}
-	return d.AbortMultipart(ctx, key, uploadID)
+	return d.root.RemoveAll(path.Join(multipartDir, uploadID))
 }
 
 func (d *Driver) AbortMultipart(_ context.Context, _, uploadID string) error {
@@ -191,14 +179,10 @@ func (d *Driver) Check(ctx context.Context) error {
 }
 
 func (d *Driver) appendPart(ctx context.Context, w io.Writer, uploadID string, part storage.Part) error {
-	name, err := partPath(uploadID, part)
-	if err != nil {
+	if err := errors.Join(ctx.Err(), checkPart(uploadID, part)); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	f, err := d.root.Open(name)
+	f, err := d.root.Open(partPath(uploadID, part))
 	if err != nil {
 		return storage.ErrInvalidUpload
 	}
@@ -261,13 +245,17 @@ func (d *Driver) syncDir(dir string) error {
 	return f.Sync()
 }
 
-var partETagPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var partETagPattern = regexp.MustCompile(`^([0-9a-f]{64}|[A-Z2-7]{26})$`)
 
-func partPath(uploadID string, part storage.Part) (string, error) {
+func checkPart(uploadID string, part storage.Part) error {
 	if !uploadIDPattern.MatchString(uploadID) || part.Number < 1 || !partETagPattern.MatchString(part.ETag) {
-		return "", storage.ErrInvalidUpload
+		return storage.ErrInvalidUpload
 	}
-	return path.Join(multipartDir, uploadID, strconv.Itoa(part.Number)+"-"+part.ETag), nil
+	return nil
+}
+
+func partPath(uploadID string, part storage.Part) string {
+	return path.Join(multipartDir, uploadID, strconv.Itoa(part.Number)+"-"+part.ETag)
 }
 
 func translate(err error) error {

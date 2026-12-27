@@ -38,7 +38,7 @@ func releaseLease(ctx context.Context, tx pgx.Tx, storageKey string) error {
 }
 
 func (s *Service) discard(ctx context.Context, storageKey string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 	if _, err := s.pool.Exec(ctx, `UPDATE storage_cleanup SET not_before = now() WHERE storage_key = $1`, storageKey); err != nil {
 		s.log.WarnContext(ctx, "failed upload stays leased until its lease ends", "error", err)

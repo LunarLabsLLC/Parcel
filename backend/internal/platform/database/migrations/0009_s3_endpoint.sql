@@ -28,7 +28,9 @@ CREATE INDEX s3_access_keys_org_created_idx ON s3_access_keys (organization_id, 
 
 ALTER TABLE multipart_uploads
     ADD COLUMN checksum_algorithm text,
-    ADD COLUMN checksum_type text;
+    ADD COLUMN checksum_type text,
+    ADD COLUMN pending_bytes bigint NOT NULL DEFAULT 0,
+    ADD CONSTRAINT multipart_uploads_pending_bytes CHECK (pending_bytes >= 0);
 CREATE INDEX multipart_uploads_key_idx ON multipart_uploads (bucket_id, key, id);
 
 ALTER TABLE multipart_parts
