@@ -60,8 +60,9 @@ info:
     previews work as for other files. Quotas do not apply, because Parcel stores nothing.
 
     **Presigned URLs.** They are not share links: nobody can revoke one of them alone. The sharing policy limits them. A
-    lifetime beyond its limit answers `422` `share_policy_violation`. When the policy allows only links that can be
-    revoked one by one, creating or using a presigned URL answers `403` `presigned_links_off`.
+    lifetime beyond its limit answers `422` `share_policy_violation`. A URL from before a shorter limit answers `403` with
+    the same code while it is still valid for longer than the limit. When the policy allows only links that can be revoked
+    one by one, creating or using a presigned URL answers `403` `presigned_links_off`.
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:

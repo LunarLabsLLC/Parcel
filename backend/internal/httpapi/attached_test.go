@@ -1084,6 +1084,14 @@ func TestPresignedURLsFollowTheSharingPolicy(t *testing.T) {
 	earlier := owner.presign(nil).str("url")
 	visitor.want(200, "GET", earlier, nil)
 
+	in.rule(buckets.LinkRules{})
+	long, upload := owner.presign(ask("GET", 7200)).str("url"), owner.presign(ask("PUT", 7200)).str("url")
+	in.rule(buckets.LinkRules{Longest: time.Hour})
+	visitor.refused(403, "share_policy_violation", "GET", long, nil)
+	visitor.refused(403, "share_policy_violation", "PUT", upload, "changed")
+	in.rule(buckets.LinkRules{Longest: 2 * time.Hour})
+	visitor.want(200, "GET", long, nil)
+
 	in.rule(buckets.LinkRules{RevocableOnly: true})
 	for _, method := range []string{"GET", "PUT"} {
 		owner.refused(403, "presigned_links_off", "POST", owner.at("/presign"), ask(method, 60))
@@ -1097,4 +1105,30 @@ func TestPresignedURLsFollowTheSharingPolicy(t *testing.T) {
 	key.okS3("GET", "/files/a.txt", "")
 	owner.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
 	owner.want(200, "GET", owner.preview("a.txt"), nil)
+}
+
+func TestPresignedCopiesRespectTheirSource(t *testing.T) {
+	t.Parallel()
+	_, source := newShelf(t, harmless, "a.txt")
+	in := start(t, trusting(source["endpoint"]))
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.attachTo(source).synced("ready", 1)
+	key := owner.s3(authz.S3Scopes, nil, nil)
+	const from = "X-Amz-Copy-Source: /elsewhere/a.txt"
+	copies := map[string]string{"copy": "/files/copy.txt", "part": key.multipart("part.txt")}
+	for name, path := range copies {
+		if r := key.sign(presigned, "PUT", path, "", from); r.StatusCode != 403 || !strings.Contains(string(r.body), "<Code>AccessDenied</Code>") {
+			t.Errorf("presigned %s from a bucket for members only = %d %s", name, r.StatusCode, r.body)
+		}
+		if r := key.sign(signing{}, "PUT", path, "", from); r.StatusCode != 200 {
+			t.Errorf("signed %s = %d %s", name, r.StatusCode, r.body)
+		}
+	}
+	in.rule(buckets.LinkRules{AttachedFiles: true})
+	for name, path := range copies {
+		if r := key.sign(presigned, "PUT", path, "", from); r.StatusCode != 200 {
+			t.Errorf("presigned %s from a shareable bucket = %d %s", name, r.StatusCode, r.body)
+		}
+	}
 }

@@ -118,7 +118,11 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if signed {
-		if err := s.checkPresigned(r.Context(), loc, 0); err != nil {
+		err := s.checkPresigned(r.Context(), loc, time.Until(claims.ExpiresAt))
+		if refusal, ok := errors.AsType[*problem.Error](err); ok && refusal.Status == http.StatusUnprocessableEntity {
+			return problem.Forbidden(refusal.Code, "The sharing policy no longer allows a link that is valid for this long. Ask for a new one.")
+		}
+		if err != nil {
 			return err
 		}
 	}

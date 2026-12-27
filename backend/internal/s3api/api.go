@@ -116,7 +116,7 @@ func (c *call) serve(known bool) error {
 		c.loc, c.Grant, err = c.locate(c.bucket, c.op.needs)
 	}
 	if err == nil && claim.Presigned {
-		err = c.checkPresigned()
+		err = c.checkPresigned(c.Grant, c.loc)
 	}
 	if err != nil {
 		return err
@@ -124,15 +124,15 @@ func (c *call) serve(known bool) error {
 	return c.op.handle(c)
 }
 
-func (c *call) checkPresigned() error {
-	rules, err := c.api.Buckets.LinkRules(c.Context(), c.Grant.OrgID, c.Grant.ProjectID)
+func (c *call) checkPresigned(grant authz.Grant, loc objects.Location) error {
+	rules, err := c.api.Buckets.LinkRules(c.Context(), grant.OrgID, grant.ProjectID)
 	if err != nil {
 		return err
 	}
 	if err := rules.CheckPresigned(c.claim.Lifetime); err != nil {
 		return err
 	}
-	return c.loc.CheckShareable()
+	return loc.CheckShareable()
 }
 
 func (c *call) locate(bucket string, needs authz.Set) (objects.Location, authz.Grant, error) {

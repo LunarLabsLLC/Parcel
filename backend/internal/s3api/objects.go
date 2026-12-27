@@ -151,7 +151,10 @@ func (c *call) source() (objects.Location, objects.Object, error) {
 	if err != nil || !found || bucket == "" || key == "" {
 		return objects.Location{}, objects.Object{}, fault.Invalid("X-Amz-Copy-Source has to be the bucket and the URL-encoded key.")
 	}
-	loc, _, err := c.locate(bucket, authz.Set{authz.ObjectRead})
+	loc, grant, err := c.locate(bucket, authz.Set{authz.ObjectRead})
+	if err == nil && c.claim.Presigned {
+		err = c.checkPresigned(grant, loc)
+	}
 	if err != nil {
 		return objects.Location{}, objects.Object{}, err
 	}

@@ -212,7 +212,8 @@ A presigned URL is not a share link. Whoever has it acts with the access key tha
 
 - Parcel checks the sharing policy each time the URL is used. A URL that was signed for longer than the policy allows answers `AccessDenied`, also when it was signed before the policy changed.
 - When the policy allows only links that can be revoked one by one, every presigned URL answers `AccessDenied` with that reason. `POST …/presign` in the REST API answers `403 presigned_links_off`.
-- Signed URLs from the REST API follow the same policy, with one difference: when the longest lifetime becomes shorter, existing ones keep theirs.
+- Signed URLs from the REST API follow the same policy. They do not say when they were made, so Parcel compares the time they have left: after the longest lifetime becomes shorter, a URL with more time left than that answers `403 share_policy_violation`, and works again once less is left.
+- A copy (`CopyObject`, `UploadPartCopy`) with a presigned URL also needs a source that may be shared. A source in an attached bucket that only members can read answers `AccessDenied`.
 - Give a key only the bucket and the scopes it needs, and an expiry, when you sign URLs for others with it.
 
 ### Tested clients

@@ -274,6 +274,6 @@ The database is changed automatically at startup. An older version refuses to st
 | `403 attachment_not_trusted` | Files of this attached bucket are for members only, because its endpoint is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
 | `403 attachment_sharing_off` | The sharing policy does not allow sharing files of attached storage |
 | `403 presigned_links_off` | The sharing policy allows only links that can be revoked one by one. Use a share link |
-| `422 share_policy_violation` | The link would live longer than the sharing policy allows |
+| `422 share_policy_violation`, `403 share_policy_violation` | The link would live, or still lives, longer than the sharing policy allows. Create a new one |
 | `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |
