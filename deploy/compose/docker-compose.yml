@@ -1,0 +1,96 @@
+name: parcel
+
+services:
+  postgres:
+    image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: parcel
+      POSTGRES_USER: parcel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env, see .env.example}
+    volumes:
+      - postgres:/var/lib/postgresql
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=parcel", "--dbname=parcel"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  parcel:
+    image: ${PARCEL_IMAGE:-parcel-server:local}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PARCEL_PUBLIC_URL: ${PARCEL_PUBLIC_URL:-http://localhost:8080}
+      PARCEL_CONTENT_URL: ${PARCEL_CONTENT_URL:-http://127.0.0.1:8080}
+      PARCEL_DATABASE_URL: postgres://parcel:${POSTGRES_PASSWORD}@postgres:5432/parcel?sslmode=disable
+      PARCEL_SECRET_KEY: ${PARCEL_SECRET_KEY:?set it in .env, see .env.example}
+      PARCEL_SECRET_KEY_PREVIOUS: ${PARCEL_SECRET_KEY_PREVIOUS:-}
+      PARCEL_REGISTRATION: ${PARCEL_REGISTRATION:-invite_only}
+      PARCEL_SETUP_TOKEN: ${PARCEL_SETUP_TOKEN:-}
+      PARCEL_TRUSTED_PROXIES: ${PARCEL_TRUSTED_PROXIES:-}
+      PARCEL_METRICS_ADDR: ${PARCEL_METRICS_ADDR:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      PARCEL_STORAGE_DRIVER: ${PARCEL_STORAGE_DRIVER:-filesystem}
+      PARCEL_S3_ENDPOINT: ${PARCEL_S3_ENDPOINT:-}
+      PARCEL_S3_REGION: ${PARCEL_S3_REGION:-}
+      PARCEL_S3_BUCKET: ${PARCEL_S3_BUCKET:-}
+      PARCEL_S3_PREFIX: ${PARCEL_S3_PREFIX:-}
+      PARCEL_S3_ACCESS_KEY_ID: ${PARCEL_S3_ACCESS_KEY_ID:-}
+      PARCEL_S3_SECRET_ACCESS_KEY: ${PARCEL_S3_SECRET_ACCESS_KEY:-}
+      PARCEL_S3_PATH_STYLE: ${PARCEL_S3_PATH_STYLE:-}
+      PARCEL_PUBLIC_EXPOSURE: ${PARCEL_PUBLIC_EXPOSURE:-}
+      PARCEL_CLOUDFLARE_ATTESTATION: ${PARCEL_CLOUDFLARE_ATTESTATION:-}
+      PARCEL_CLAMAV_ADDR: ${PARCEL_CLAMAV_ADDR:-}
+      PARCEL_CLAMAV_MAX_BYTES: ${PARCEL_CLAMAV_MAX_BYTES:-}
+      PARCEL_HASH_LIST_FILE: ${PARCEL_HASH_LIST_FILE:-}
+      PARCEL_HASH_PROVIDER: ${PARCEL_HASH_PROVIDER:-}
+    ports:
+      - "${PARCEL_BIND:-127.0.0.1:8080}:8080"
+    volumes:
+      - data:/var/lib/parcel
+    networks:
+      - database
+      - default
+      - scanner
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  clamav:
+    image: clamav/clamav:1.5@sha256:46eb6eaa5c37f92e472b9347090a5bb09f6d2ed57a0fce36af0843ddea98eddd
+    profiles:
+      - clamav
+    restart: unless-stopped
+    user: clamav
+    entrypoint: ["/init-unprivileged"]
+    volumes:
+      - ./clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamav:/var/lib/clamav
+    networks:
+      - scanner
+    mem_limit: 4g
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  database:
+    internal: true
+  scanner:
+
+volumes:
+  postgres:
+  data:
+  clamav:

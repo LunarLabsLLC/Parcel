@@ -1,0 +1,49 @@
+name: parcel-test
+
+services:
+  postgres:
+    image: ${PARCEL_TEST_POSTGRES_IMAGE:-postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579}
+    command: ["-c", "fsync=off", "-c", "max_connections=300"]
+    environment:
+      POSTGRES_DB: parcel
+      POSTGRES_USER: parcel
+      POSTGRES_PASSWORD: parcel
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=parcel", "--dbname=parcel"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  s3:
+    image: versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    command: ["--health", "/health", "posix", "/data"]
+    environment:
+      ROOT_ACCESS_KEY: parceltest
+      ROOT_SECRET_KEY: parceltest-secret
+    ports:
+      - "127.0.0.1:57070:7070"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7070/health"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  clamav:
+    image: clamav/clamav:1.5_base@sha256:ee425afd8686954aa1cb6588d92d38ede7b26323e8a1c16b4a9fa1d05032463a
+    entrypoint: ["clamd", "--config-file=/etc/parcel-test/clamd.conf"]
+    ports:
+      - "127.0.0.1:53310:3310"
+    volumes:
+      - ./clamav/clamd.test.conf:/etc/parcel-test/clamd.conf:ro
+      - ./clamav/eicar.hsb:/var/lib/clamav/eicar.hsb:ro
+    healthcheck:
+      test: ["CMD-SHELL", "echo PING | nc 127.0.0.1 3310 | grep -q PONG"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
