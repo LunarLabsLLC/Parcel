@@ -122,7 +122,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Trivy on the repository and configuration | No high or critical findings |
 | Trivy on the image | No high or critical findings |
 | Gitleaks | No findings |
-| Web app: types, lint, 64 tests, build and size limits | Pass |
+| Web app: types, lint, 67 tests, build and size limits | Pass |
 | 32 security checks of share links and bucket keys removed one at a time | A test failed each time. Before the sharing settings were added |
 | The same for 12 rules of the list, the count, the uploads and the page of share links | A test failed each time. Before the sharing settings were added |
 | The same for 67 rules of the sharing settings, the permissions, the password cookie and the review fixes | A test failed each time |
