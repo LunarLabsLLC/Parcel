@@ -36,12 +36,12 @@ type NewSession struct {
 
 var ErrNoSession = errors.New("session is missing or expired")
 
-func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (NewSession, error) {
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, providerID *string) (NewSession, error) {
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id::text`,
-		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt).Scan(&created.ID)
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, providerID).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
 	}
@@ -117,6 +117,9 @@ func (s *Service) DeleteExpired(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-idleTimeout))
 	if err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_attempts WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("delete expired sign-in attempts: %w", err)
 	}
 	return nil
 }

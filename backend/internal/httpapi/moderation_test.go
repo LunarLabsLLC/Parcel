@@ -621,7 +621,7 @@ func TestAbuseReportsAreRateLimited(t *testing.T) {
 
 func adminRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.InstanceAdmin })
-	if len(routes) < 9 {
+	if len(routes) < 16 {
 		in.t.Fatalf("only %d instance routes found", len(routes))
 	}
 	return routes
@@ -647,7 +647,7 @@ func TestModerationDataStaysWithInstanceAdmins(t *testing.T) {
 
 	before := in.count(`SELECT count(*) FROM audit_events`)
 	for _, r := range adminRoutes(in) {
-		target := strings.NewReplacer("{case_id}", id, "{organization_id}", owner.org).Replace(r.Path)
+		target := strings.NewReplacer("{case_id}", id, "{organization_id}", owner.org, "{provider_id}", id).Replace(r.Path)
 		var body any
 		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
 			body = object{"action": "dismiss", "note": "mine now"}

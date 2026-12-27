@@ -11,6 +11,7 @@ type Route struct {
 	Tenant        bool
 	InstanceAdmin bool
 	SessionOnly   bool
+	RecentSignIn  bool
 	Throttled     bool
 	Idempotent    bool
 	Permissions   authz.Set
@@ -21,7 +22,7 @@ func (s *Server) Routes() []Route {
 	for i, r := range s.routes {
 		out[i] = Route{
 			Method: r.method, Path: r.path, Public: r.access.audience == everyone, Tenant: r.access.audience == members,
-			InstanceAdmin: r.access.audience == administrators, SessionOnly: r.access.sessionOnly,
+			InstanceAdmin: r.access.audience == administrators, SessionOnly: r.access.sessionOnly, RecentSignIn: r.access.recent,
 			Throttled: r.throttled, Idempotent: r.idempotent, Permissions: r.access.permissions,
 		}
 	}

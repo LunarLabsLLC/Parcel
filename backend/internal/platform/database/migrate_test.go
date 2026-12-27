@@ -1,6 +1,7 @@
 package database_test
 
 import (
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -63,5 +64,49 @@ func TestMigrateRefusesUnsafeHistory(t *testing.T) {
 				t.Errorf("failed migration left table b behind: %v %v", leftover, err)
 			}
 		})
+	}
+}
+
+func TestPasswordsKeepTheirAge(t *testing.T) {
+	t.Parallel()
+	pool := databasetest.New(t)
+	names, err := fs.Glob(database.Embedded, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fstest.MapFS{}
+	for _, name := range names {
+		if base := strings.TrimPrefix(name, "migrations/"); base < "0012" {
+			body, err := fs.ReadFile(database.Embedded, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[base] = &fstest.MapFile{Data: body}
+		}
+	}
+	if _, err := database.MigrateFrom(t.Context(), pool, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		WITH people AS (
+			INSERT INTO users (email, name, password_hash, created_at) VALUES
+				('changed@example.test', 'Changed', 'hash', '2026-01-01'), ('first@example.test', 'First', 'hash', '2026-02-01'), ('none@example.test', 'None', NULL, '2026-03-01')
+			RETURNING id, email
+		)
+		INSERT INTO audit_events (action, actor_type, actor_id, actor_name, resource_type, resource_name, user_agent, request_id, created_at)
+		SELECT 'account.password_change', 'user', id, email, 'account', email, '', '', at::timestamptz
+		FROM people, unnest(ARRAY['2026-04-01', '2026-05-01']) at WHERE email = 'changed@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(coalesce(to_char(password_changed_at, 'YYYY-MM-DD'), 'never'), ' ' ORDER BY email) FROM users`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "2026-05-01 2026-02-01 never" {
+		t.Errorf("passwords changed at %s", got)
 	}
 }

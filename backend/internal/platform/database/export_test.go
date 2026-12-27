@@ -1,3 +1,6 @@
 package database
 
-var MigrateFrom = migrate
+var (
+	MigrateFrom = migrate
+	Embedded    = embedded
+)

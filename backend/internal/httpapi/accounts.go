@@ -10,21 +10,36 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/password"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
-func (s *Server) sessionCookie() string {
+const (
+	sessionCookie = "parcel_session"
+	attemptCookie = "parcel_sign_in"
+)
+
+func (s *Server) cookieName(base string) string {
 	if s.cfg.SecureCookies() {
-		return "__Host-parcel_session"
+		return "__Host-" + base
 	}
-	return "parcel_session"
+	return base
 }
 
-func (s *Server) setSession(w http.ResponseWriter, value string, expires time.Time) {
+func (s *Server) cookieValue(r *http.Request, base string) string {
+	cookie, err := r.Cookie(s.cookieName(base))
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, base, value string, expires time.Time) {
 	cookie := &http.Cookie{
-		Name:     s.sessionCookie(),
+		Name:     s.cookieName(base),
 		Value:    value,
 		Path:     "/",
 		Expires:  expires,
@@ -38,13 +53,17 @@ func (s *Server) setSession(w http.ResponseWriter, value string, expires time.Ti
 	http.SetCookie(w, cookie)
 }
 
+func (s *Server) clearCookie(w http.ResponseWriter, base string) {
+	s.setCookie(w, base, "", time.Unix(1, 0))
+}
+
 func (s *Server) sessionPrincipal(r *http.Request) (authz.Principal, error) {
 	unauthenticated := problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
-	cookie, err := r.Cookie(s.sessionCookie())
-	if err != nil || cookie.Value == "" {
+	value := s.cookieValue(r, sessionCookie)
+	if value == "" {
 		return authz.Principal{}, unauthenticated
 	}
-	principal, err := s.Accounts.Authenticate(r.Context(), cookie.Value)
+	principal, err := s.Accounts.Authenticate(r.Context(), value)
 	if errors.Is(err, identity.ErrNoSession) {
 		return authz.Principal{}, unauthenticated
 	}
@@ -52,13 +71,13 @@ func (s *Server) sessionPrincipal(r *http.Request) (authz.Principal, error) {
 }
 
 type authConfig struct {
-	Registration      string        `json:"registration"`
-	PasswordMinLength int           `json:"password_min_length"`
-	OIDCProviders     []string      `json:"oidc_providers"`
-	ContentOrigin     *string       `json:"content_origin"`
-	MaxUploadBytes    int64         `json:"max_upload_bytes"`
-	PublicSharing     publicSharing `json:"public_sharing"`
-	S3                *s3Access     `json:"s3"`
+	Registration      string             `json:"registration"`
+	PasswordMinLength int                `json:"password_min_length"`
+	OIDCProviders     []providers.Button `json:"oidc_providers"`
+	ContentOrigin     *string            `json:"content_origin"`
+	MaxUploadBytes    int64              `json:"max_upload_bytes"`
+	PublicSharing     publicSharing      `json:"public_sharing"`
+	S3                *s3Access          `json:"s3"`
 }
 
 type publicSharing struct {
@@ -75,7 +94,11 @@ func (s *Server) authConfig(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: []string{}, MaxUploadBytes: s.cfg.MaxUploadBytes, S3: s.s3Access(),
+	buttons, err := s.Providers.Buttons(rq.Context())
+	if err != nil {
+		return err
+	}
+	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: buttons, MaxUploadBytes: s.cfg.MaxUploadBytes, S3: s.s3Access(),
 		PublicSharing: publicSharing{PublicLinks: current.Exposure.PublicLinks, SignedLinks: current.Exposure.SignedLinks}}
 	if origin := s.cfg.IsolatedContentOrigin(); origin != "" {
 		out.ContentOrigin = &origin
@@ -119,26 +142,34 @@ func (s *Server) registerAccount(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	s.setSession(rq.W, session.Token, session.ExpiresAt)
-	return s.writeMe(rq, http.StatusCreated, user, authz.Principal{UserID: user.ID})
+	return s.welcome(rq, http.StatusCreated, user, session)
+}
+
+func (s *Server) welcome(rq *transport.Request, status int, user identity.User, session identity.NewSession) error {
+	s.setCookie(rq.W, sessionCookie, session.Token, session.ExpiresAt)
+	return s.writeMe(rq, status, user, authz.Principal{UserID: user.ID})
+}
+
+type passwordSignIn struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 func (s *Server) login(rq *transport.Request) error {
-	in, err := transport.Decode[struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-	}](rq)
+	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.User, identity.NewSession, error) {
+		return s.Accounts.Login(rq.Context(), in.Email, in.Password, replaced)
+	})
+}
+
+func (s *Server) withPassword(rq *transport.Request, enter func(in passwordSignIn, replaced string) (identity.User, identity.NewSession, error)) error {
+	in, err := transport.Decode[passwordSignIn](rq)
 	if err != nil {
 		return err
 	}
 	if wait, ok := s.credentials.Allow("account:"+strings.ToLower(strings.TrimSpace(in.Email)), time.Now()); !ok {
 		return tooManyRequests(rq.W, wait)
 	}
-	replaced := ""
-	if cookie, err := rq.Cookie(s.sessionCookie()); err == nil {
-		replaced = cookie.Value
-	}
-	user, session, err := s.Accounts.Login(rq.Context(), in.Email, in.Password, replaced)
+	user, session, err := enter(in, s.cookieValue(rq.Request, sessionCookie))
 	if err != nil {
 		if _, rejected := errors.AsType[*problem.Error](err); rejected {
 			s.loginResults.WithLabelValues("rejected").Inc()
@@ -146,15 +177,14 @@ func (s *Server) login(rq *transport.Request) error {
 		return err
 	}
 	s.loginResults.WithLabelValues("accepted").Inc()
-	s.setSession(rq.W, session.Token, session.ExpiresAt)
-	return s.writeMe(rq, http.StatusOK, user, authz.Principal{UserID: user.ID})
+	return s.welcome(rq, http.StatusOK, user, session)
 }
 
 func (s *Server) logout(rq *transport.Request) error {
 	if err := s.Accounts.EndSession(rq.Context(), rq.Principal.UserID, rq.Principal.SessionID); err != nil {
 		return err
 	}
-	s.setSession(rq.W, "", time.Unix(1, 0))
+	s.clearCookie(rq.W, sessionCookie)
 	rq.W.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	return rq.NoContent()
 }
@@ -189,7 +219,7 @@ func (s *Server) changePassword(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Accounts.ChangePassword(rq.Context(), rq.Principal.UserID, rq.Principal.SessionID, in.CurrentPassword, in.NewPassword); err != nil {
+	if err := s.Accounts.ChangePassword(rq.Context(), rq.Principal, in.CurrentPassword, in.NewPassword); err != nil {
 		return err
 	}
 	return rq.NoContent()
@@ -223,7 +253,7 @@ func (s *Server) previewInvitation(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	preview, err := s.Tenancy.PreviewInvitation(rq.Context(), in.Token)
+	preview, err := s.Tenancy.PreviewInvitation(rq.Context(), token.Hash(in.Token))
 	if err != nil {
 		return err
 	}
@@ -239,7 +269,7 @@ func (s *Server) acceptInvitation(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	org, err := s.Tenancy.AcceptInvitation(rq.Context(), in.Token, user.ID, user.Email)
+	org, err := s.Tenancy.AcceptInvitation(rq.Context(), token.Hash(in.Token), user.ID, user.Email)
 	if err != nil {
 		return err
 	}

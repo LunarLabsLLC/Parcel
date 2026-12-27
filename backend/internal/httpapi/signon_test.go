@@ -1,0 +1,417 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
+)
+
+const identityProviders = "/admin/authentication/providers"
+
+type signInProvider struct {
+	*openidtest.Provider
+	in    *instance
+	admin *client
+	id    string
+	name  string
+}
+
+func startWithProvider(t *testing.T) (*instance, *client, signInProvider) {
+	t.Helper()
+	idp := openidtest.Start(t)
+	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+idp.Issuer)
+	admin := in.firstAccount()
+	return in, admin, admin.addProvider(idp, "Keycloak")
+}
+
+func (c *client) newProvider(idp *openidtest.Provider, name string) object {
+	c.in.t.Helper()
+	return object{
+		"id": c.want(200, "GET", "/admin/authentication", nil).str("new_provider.id"), "name": name, "kind": "oidc", "issuer": idp.Issuer,
+		"client_id": openidtest.ClientID, "client_secret": openidtest.ClientSecret,
+	}
+}
+
+func (c *client) addProvider(idp *openidtest.Provider, name string) signInProvider {
+	c.in.t.Helper()
+	p := signInProvider{Provider: idp, in: c.in, admin: c, name: name}
+	p.id = c.want(201, "POST", identityProviders, c.newProvider(idp, name)).str("id")
+	c.want(200, "PATCH", identityProviders+"/"+p.id, object{"enabled": true})
+	return p
+}
+
+func (p signInProvider) as(subject, email string, verified bool) signInProvider {
+	p.SignInAs(openidtest.Claims{"sub": subject, "email": email, "email_verified": verified, "name": "Mira"})
+	return p
+}
+
+func (p signInProvider) departs(c *client, invitation ...string) *url.URL {
+	c.in.t.Helper()
+	body := object{}
+	if len(invitation) > 0 {
+		body["invitation_token"] = invitation[0]
+	}
+	return p.Authorize(c.in.t, c.want(200, "POST", "/auth/providers/"+p.id+"/start", body).str("authorization_url"))
+}
+
+func (c *client) arrives(callback *url.URL, headers ...string) response {
+	c.in.t.Helper()
+	r := c.want(303, "GET", callback.String(), nil, headers...)
+	if r.Header.Get("Cache-Control") != "no-store" || r.Header.Get("Referrer-Policy") != "no-referrer" || len(r.body) != 0 {
+		c.in.t.Errorf("the redirect has headers %v and body %q", r.Header, r.body)
+	}
+	return r
+}
+
+func (c *client) attempt() response {
+	c.in.t.Helper()
+	return c.want(200, "GET", "/auth/attempt", nil)
+}
+
+func (c *client) step() string {
+	c.in.t.Helper()
+	r := c.attempt()
+	if reason := r.value("reason"); reason != nil {
+		return r.str("step") + " " + reason.(string)
+	}
+	return r.str("step")
+}
+
+func (p signInProvider) signIn(c *client, invitation ...string) string {
+	c.in.t.Helper()
+	c.arrives(p.departs(c, invitation...))
+	return c.step()
+}
+
+func (c *client) wantStep(want, got string) {
+	c.in.t.Helper()
+	if got != want {
+		c.in.t.Fatalf("step = %s, want %s", got, want)
+	}
+}
+
+func (p signInProvider) registers(name string) *client {
+	p.in.t.Helper()
+	c := p.in.visitor()
+	c.email = name + "@provider.test"
+	c.wantStep("connect", p.as("subject-"+name, c.email, true).signIn(c))
+	c.userID = c.want(201, "POST", "/auth/attempt/register", object{"name": name}).str("user.id")
+	return c
+}
+
+func (c *client) signedInAs() string {
+	c.in.t.Helper()
+	return c.want(200, "GET", "/me", nil).str("user.id")
+}
+
+func (c *client) attemptCookie() string {
+	c.in.t.Helper()
+	origin, err := url.Parse(appOrigin)
+	if err != nil {
+		c.in.t.Fatal(err)
+	}
+	for _, cookie := range c.http.Jar.Cookies(origin) {
+		if cookie.Name == "parcel_sign_in" {
+			return cookie.Value
+		}
+	}
+	return ""
+}
+
+func TestSignInWithAProvider(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	if r := in.visitor().want(200, "GET", "/auth/config", nil); r.str("oidc_providers.0.id") != idp.id || r.str("oidc_providers.0.name") != "Keycloak" {
+		t.Errorf("config = %s", r.body)
+	}
+	mira := in.visitor()
+	callback := idp.as("subject-mira", "Mira@Provider.test", true).departs(mira)
+	if r := mira.arrives(callback); r.Header.Get("Location") != "/login/continue" || r.Header.Get("Set-Cookie") == "" {
+		t.Errorf("redirect = %v", r.Header)
+	}
+	r := mira.attempt()
+	if r.str("step") != "connect" || r.str("reported.email") != "mira@provider.test" || r.str("reported.name") != "Mira" ||
+		r.value("may_register") != true || r.str("provider.name") != "Keycloak" {
+		t.Errorf("attempt = %s", r.body)
+	}
+	mira.refused(401, "unauthenticated", "GET", "/me", nil)
+	r = mira.want(201, "POST", "/auth/attempt/register", object{"name": "Mira"})
+	if r.str("user.email") != "mira@provider.test" || r.value("user.password_changed_at") != nil || r.value("user.instance_admin") != false {
+		t.Errorf("account = %s", r.body)
+	}
+	id := r.str("user.id")
+	if mira.attemptCookie() != "" || mira.step() != "signed_in" {
+		t.Error("the sign-in did not end")
+	}
+
+	again := in.visitor()
+	again.wantStep("signed_in", idp.signIn(again))
+	if again.signedInAs() != id {
+		t.Error("the second sign-in opened another account")
+	}
+	in.visitor().refused(401, "invalid_credentials", "POST", "/auth/login", object{"email": "mira@provider.test", "password": secret})
+	in.visitor().refused(401, "invalid_credentials", "POST", "/auth/login", object{"email": "mira@provider.test", "password": ""})
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE actor_id = $1 AND action IN ('account.register', 'account.login')
+		AND metadata ->> 'method' = 'provider' AND metadata ->> 'provider_id' = $2`, id, idp.id); n != 2 {
+		t.Errorf("%d audit events name the provider, want 2", n)
+	}
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE actor_id = $1 AND action = 'account.provider_connect'
+		AND metadata ->> 'signed_in_as' = 'mira@provider.test'`, id); n != 1 {
+		t.Errorf("%d audit events for the connection", n)
+	}
+	if n := in.count(`SELECT count(*) FROM sign_in_attempts`); n != 0 {
+		t.Errorf("%d attempts are left", n)
+	}
+}
+
+func TestProviderSecretsStayInside(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	mira := in.visitor()
+	r := mira.want(200, "POST", "/auth/providers/"+idp.id+"/start", object{})
+	cookie := r.Cookies()[0]
+	if cookie.Name != "parcel_sign_in" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" || cookie.Expires.IsZero() {
+		t.Errorf("cookie = %+v", cookie)
+	}
+	if strings.Contains(string(r.body), cookie.Value) {
+		t.Error("the authorization address carries the browser's secret")
+	}
+	callback := idp.Authorize(t, r.str("authorization_url"))
+	mira.arrives(callback)
+	next := mira.attemptCookie()
+	if next == "" || next == cookie.Value {
+		t.Error("the cookie does not change after the provider")
+	}
+	mira.want(201, "POST", "/auth/attempt/register", object{"name": "Mira"})
+	idp.RefuseWith("invalid_client")
+	in.visitor().wantStep("refused provider_failed", idp.signIn(in.visitor()))
+	seen := in.logs.String() + string(admin.want(200, "GET", "/admin/authentication", nil).body) +
+		string(admin.want(200, "GET", identityProviders+"/"+idp.id, nil).body) +
+		in.text(`SELECT string_agg(e::text, ' ') FROM audit_events e`) + in.text(`SELECT string_agg(a::text, ' ') FROM sign_in_attempts a`)
+	for name, private := range map[string]string{
+		"client secret": openidtest.ClientSecret, "code": callback.Query().Get("code"), "state": callback.Query().Get("state"),
+		"cookie": cookie.Value, "second cookie": next, "access token": "access-token-for-tests", "text of the provider": "text of the provider",
+	} {
+		if strings.Contains(seen, private) {
+			t.Errorf("the %s is in a log, an answer or the audit log", name)
+		}
+	}
+	if !strings.Contains(in.logs.String(), "invalid_client") {
+		t.Error("the log does not say why a sign-in failed")
+	}
+	if in.count(`SELECT count(*) FROM identity_providers WHERE position($1 in encode(sealed_client_secret, 'escape')) > 0`, openidtest.ClientSecret) != 0 {
+		t.Error("the client secret is stored in the clear")
+	}
+}
+
+func TestSignInBelongsToTheBrowserThatBeganIt(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	attacker := idp.registers("attacker")
+
+	callback := idp.as("subject-attacker", attacker.email, true).departs(attacker)
+	fresh := in.visitor()
+	fresh.arrives(callback)
+	fresh.wantStep("none", fresh.step())
+	fresh.refused(401, "unauthenticated", "GET", "/me", nil)
+
+	victim := in.register("victim", nil)
+	victim.arrives(callback)
+	if victim.signedInAs() != victim.userID {
+		t.Error("a link of the attacker changed who is signed in")
+	}
+
+	own := idp.departs(victim)
+	victim.arrives(callback)
+	if victim.signedInAs() != victim.userID || in.count(`SELECT count(*) FROM sign_in_attempts WHERE stage = 'provider'`) != 2 {
+		t.Error("the answer of another browser was used")
+	}
+	forged := *callback
+	query := forged.Query()
+	query.Del("state")
+	forged.RawQuery = query.Encode()
+	victim.arrives(&forged)
+	if victim.signedInAs() != victim.userID {
+		t.Error("an answer without a state was used")
+	}
+	own.RawQuery = strings.Replace(own.RawQuery, "code="+own.Query().Get("code"), "code="+callback.Query().Get("code"), 1)
+	victim.arrives(own)
+	victim.wantStep("refused provider_failed", victim.step())
+	if victim.signedInAs() != victim.userID {
+		t.Error("a code of the attacker signed the victim in")
+	}
+}
+
+func TestCallbackWorksOnce(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	idp.AcceptCodesAgain()
+	browser, thief := in.visitor(), in.visitor()
+	callback := idp.departs(browser)
+	copied := "Cookie: parcel_sign_in=" + browser.attemptCookie()
+	asked, release := make(chan bool), make(chan bool)
+	idp.Tamper(func(openidtest.Claims) {
+		idp.Tamper(nil)
+		asked <- true
+		<-release
+	})
+	var wg sync.WaitGroup
+	wg.Go(func() { browser.arrives(callback) })
+	<-asked
+	during := thief.arrives(callback, copied)
+	close(release)
+	wg.Wait()
+	after := thief.arrives(callback, copied)
+	if during.Header.Get("Set-Cookie") != "" || after.Header.Get("Set-Cookie") != "" {
+		t.Error("a second use of the same answer opened a session")
+	}
+	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+	if browser.signedInAs() != mira.userID || in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID) != 2 {
+		t.Error("the first use did not open exactly one session")
+	}
+}
+
+func TestSignInsExpire(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	idp.registers("mira")
+	expire := func() { in.exec(`UPDATE sign_in_attempts SET expires_at = now() - interval '1 second'`) }
+	late := in.visitor()
+	callback := idp.departs(late)
+	expire()
+	late.arrives(callback)
+	late.wantStep("none", late.step())
+	late.refused(401, "unauthenticated", "GET", "/me", nil)
+
+	idp.as("subject-late", "late@provider.test", true)
+	late.wantStep("connect", idp.signIn(late))
+	expire()
+	late.wantStep("none", late.step())
+	late.refused(409, "sign_in_stopped", "POST", "/auth/attempt/register", object{"name": "Late"})
+	late.refused(409, "sign_in_stopped", "POST", "/auth/attempt/connect", object{"email": "admin@example.test", "password": secret})
+	running := in.visitor()
+	idp.departs(running)
+	in.app.Maintain(t.Context())
+	if n := in.count(`SELECT count(*) FROM sign_in_attempts`); n != 1 {
+		t.Errorf("%d attempts after the clean-up, want the running one", n)
+	}
+}
+
+func TestAnswersOfAnotherProvider(t *testing.T) {
+	t.Parallel()
+	honest, evil := openidtest.Start(t), openidtest.Start(t)
+	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+honest.Issuer+","+evil.Issuer)
+	admin := in.firstAccount()
+	first, second := admin.addProvider(honest, "Honest"), admin.addProvider(evil, "Evil")
+	victim := first.registers("victim")
+
+	browser := in.visitor()
+	callback := first.departs(browser)
+	moved := *callback
+	moved.Path = strings.Replace(moved.Path, first.id, second.id, 1)
+	browser.arrives(&moved)
+	browser.wantStep("none", browser.step())
+	browser.refused(401, "unauthenticated", "GET", "/me", nil)
+	query := callback.Query()
+	query.Set("iss", evil.Issuer)
+	callback.RawQuery = query.Encode()
+	browser.arrives(callback)
+	browser.wantStep("refused provider_failed", browser.step())
+
+	thief := in.visitor()
+	thief.wantStep("connect", second.as("subject-victim", victim.email, true).signIn(thief))
+	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestForgedTokensDoNotSignIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	for name, tamper := range map[string]func(openidtest.Claims){
+		"audience": func(c openidtest.Claims) { c["aud"] = "another-client" },
+		"issuer":   func(c openidtest.Claims) { c["iss"] = "https://attacker.test" },
+		"nonce":    func(c openidtest.Claims) { c["nonce"] = "replayed" },
+		"expiry":   func(c openidtest.Claims) { c["exp"] = 1 },
+	} {
+		idp.Tamper(tamper)
+		browser := in.visitor()
+		if step := idp.signIn(browser); step != "refused provider_failed" {
+			t.Errorf("a forged %s = %s", name, step)
+		}
+		browser.refused(401, "unauthenticated", "GET", "/me", nil)
+	}
+	if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID); n != 1 {
+		t.Errorf("%d sessions after forged tokens", n)
+	}
+}
+
+func TestCancelledSignIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	browser := in.visitor()
+	callback := idp.departs(browser)
+	callback.RawQuery = url.Values{"error": {"access_denied"}, "state": {callback.Query().Get("state")}, "iss": {idp.Issuer}}.Encode()
+	browser.arrives(callback)
+	browser.wantStep("refused cancelled", browser.step())
+	browser.wantStep("refused cancelled", browser.step())
+	browser.want(204, "DELETE", "/auth/attempt", nil)
+	browser.wantStep("none", browser.step())
+	browser.want(204, "DELETE", "/auth/attempt", nil)
+}
+
+func TestProviderCookiesOverHTTPS(t *testing.T) {
+	t.Parallel()
+	idp := openidtest.Start(t)
+	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+idp.Issuer)
+	p := in.firstAccount().addProvider(idp, "Keycloak")
+	in.boot("PARCEL_PUBLIC_URL=https://parcel.test")
+	const base = "https://parcel.test" + httpapi.Prefix
+	r := in.visitor().want(200, "POST", base+"/auth/providers/"+p.id+"/start", object{})
+	cookie := r.Cookies()[0]
+	if cookie.Name != "__Host-parcel_sign_in" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
+		t.Errorf("https cookie = %+v", cookie)
+	}
+	if redirect := p.Authorize(t, r.str("authorization_url")); !strings.HasPrefix(redirect.String(), base+"/auth/providers/"+p.id+"/callback?") {
+		t.Errorf("redirect address = %s", redirect)
+	}
+}
+
+func TestProviderSignInIsLimited(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	in.visitor().limited("/auth/providers/"+idp.id+"/start", object{})
+	oneAddress, answered := in.visitor(), 0
+	for ; answered < 30; answered++ {
+		email := fmt.Sprintf("person-%d@example.test", answered)
+		if oneAddress.send("POST", "/auth/attempt/connect", object{"email": email, "password": secret}).StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if answered == 30 {
+		t.Error("connecting many accounts from one address is not limited")
+	}
+	in.visitor().limited("/auth/attempt/register", object{"name": "Mira"})
+	mira := in.register("mira", nil)
+	mira.limited("/me/providers/"+idp.id+"/connect", nil)
+
+	guesses := 0
+	for range 40 {
+		browser := in.visitor()
+		browser.wantStep("connect", idp.as("subject-guess", "guess@provider.test", true).signIn(browser))
+		if browser.send("POST", "/auth/attempt/connect", object{"email": mira.email, "password": "wrong wrong wrong"}).StatusCode == http.StatusTooManyRequests {
+			break
+		}
+		guesses++
+	}
+	if guesses == 40 {
+		t.Error("guessing one account's password from many addresses is not limited")
+	}
+	in.visitor().refused(429, "rate_limited", "POST", "/auth/login", object{"email": mira.email, "password": secret})
+}

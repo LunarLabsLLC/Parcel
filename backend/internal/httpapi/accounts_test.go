@@ -269,7 +269,7 @@ func TestAdministrationNeedsARecentSignIn(t *testing.T) {
 	admin.want(200, "GET", moderated+"/summary", nil)
 	in.exec(`UPDATE sessions SET created_at = now() - interval '61 minutes'`)
 	for _, r := range adminRoutes(in) {
-		target := strings.NewReplacer("{case_id}", admin.userID, "{organization_id}", admin.userID).Replace(r.Path)
+		target := strings.NewReplacer("{case_id}", admin.userID, "{organization_id}", admin.userID, "{provider_id}", admin.userID).Replace(r.Path)
 		admin.refused(403, "recent_sign_in_required", r.Method, target, nil)
 		member.refused(403, "instance_admin_required", r.Method, target, nil)
 	}

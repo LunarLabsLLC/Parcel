@@ -1,0 +1,417 @@
+package identity
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
+)
+
+const (
+	attemptLifetime = 10 * time.Minute
+
+	stepNone      = "none"
+	stepConnect   = "connect"
+	stepConnected = "connected"
+	stepRefused   = "refused"
+	stepSignedIn  = "signed_in"
+
+	reasonCancelled          = "cancelled"
+	reasonProviderFailed     = "provider_failed"
+	reasonEmailUnverified    = "email_unverified"
+	reasonAccountDisabled    = "account_disabled"
+	reasonConnectedElsewhere = "connected_elsewhere"
+	reasonAlreadyConnected   = "already_connected"
+	reasonSignedOut          = "signed_out"
+)
+
+type NewAttempt struct {
+	Token     string
+	ExpiresAt time.Time
+}
+
+type attempt struct {
+	providerID   string
+	providerName string
+	sessionID    *string
+	invitation   []byte
+	stage        string
+	reason       *string
+	subject      *string
+	email        *string
+	name         *string
+	userID       *string
+}
+
+func newAttempt() NewAttempt {
+	return NewAttempt{Token: token.New(), ExpiresAt: time.Now().Add(attemptLifetime)}
+}
+
+func (s *Service) StartSignIn(ctx context.Context, providerID, invitationToken string) (string, NewAttempt, error) {
+	invitation := hashOf(invitationToken)
+	if invitation != nil {
+		if _, err := tenancy.New(s.pool).PreviewInvitation(ctx, invitation); err != nil {
+			return "", NewAttempt{}, err
+		}
+	}
+	return s.leaveForProvider(ctx, providerID, nil, invitation)
+}
+
+func (s *Service) StartConnecting(ctx context.Context, principal authz.Principal, providerID string) (string, NewAttempt, error) {
+	if !validate.UUID(providerID) {
+		return "", NewAttempt{}, providers.NotFound()
+	}
+	var connected bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1 AND provider_id = $2)`,
+		principal.UserID, providerID).Scan(&connected)
+	if err != nil {
+		return "", NewAttempt{}, fmt.Errorf("check connected provider: %w", err)
+	}
+	if connected {
+		return "", NewAttempt{}, alreadyConnected()
+	}
+	return s.leaveForProvider(ctx, providerID, &principal.SessionID, nil)
+}
+
+func (s *Service) leaveForProvider(ctx context.Context, providerID string, sessionID *string, invitation []byte) (string, NewAttempt, error) {
+	provider, connection, err := s.providers.Open(ctx, providerID)
+	if err != nil {
+		return "", NewAttempt{}, err
+	}
+	started := newAttempt()
+	address, err := s.openid.AuthorizationURL(ctx, connection, openid.ProofFor(started.Token))
+	if err != nil {
+		s.log.WarnContext(ctx, "sign-in provider is unavailable", "request_id", reqctx.From(ctx).RequestID, "provider_id", provider.ID, "error", err)
+		return "", NewAttempt{}, problem.New(http.StatusBadGateway, "provider_unavailable", "This sign-in provider did not answer. Try again, or sign in another way.")
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO sign_in_attempts (token_hash, provider_id, session_id, invitation_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
+		token.Hash(started.Token), provider.ID, sessionID, invitation, started.ExpiresAt)
+	if err != nil {
+		return "", NewAttempt{}, fmt.Errorf("start sign-in attempt: %w", err)
+	}
+	return address, started, nil
+}
+
+type Return struct {
+	Connecting bool
+	Session    *NewSession
+	Attempt    *NewAttempt
+}
+
+type returning struct {
+	attempt
+	accounts       *Service
+	secret         string
+	currentSession string
+	identity       openid.Identity
+}
+
+func (s *Service) ReturnFromProvider(ctx context.Context, providerID, secret string, answer url.Values, currentSession string) (Return, error) {
+	proof := openid.ProofFor(secret)
+	if secret == "" || !proof.Started(answer.Get("state")) || !validate.UUID(providerID) {
+		return Return{}, nil
+	}
+	r := returning{attempt: attempt{providerID: providerID}, accounts: s, secret: secret, currentSession: currentSession}
+	err := s.pool.QueryRow(ctx, `
+		UPDATE sign_in_attempts SET stage = 'returned' WHERE token_hash = $1 AND provider_id = $2 AND stage = 'provider' AND expires_at > now()
+		RETURNING session_id::text, invitation_hash`, token.Hash(secret), providerID).Scan(&r.sessionID, &r.invitation)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Return{}, nil
+	}
+	if err != nil {
+		return Return{}, fmt.Errorf("claim sign-in attempt: %w", err)
+	}
+	provider, connection, err := s.providers.Open(ctx, providerID)
+	if errors.Is(err, providers.NotFound()) {
+		return r.refuse(ctx, reasonProviderFailed, nil)
+	}
+	if err != nil {
+		return Return{}, err
+	}
+	r.providerName = provider.Name
+	r.identity, err = s.openid.Finish(ctx, connection, proof, answer)
+	if errors.Is(err, openid.ErrCancelled) {
+		return r.refuse(ctx, reasonCancelled, nil)
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "sign-in at a provider failed", "request_id", reqctx.From(ctx).RequestID, "provider_id", providerID, "error", err)
+		return r.refuse(ctx, reasonProviderFailed, nil)
+	}
+	if r.sessionID != nil {
+		return r.connect(ctx)
+	}
+	return r.signIn(ctx)
+}
+
+func (r returning) refuse(ctx context.Context, reason string, userID *string) (Return, error) {
+	return Return{Connecting: r.sessionID != nil}, r.accounts.settleAttempt(ctx, r.secret, stepRefused, &reason, userID)
+}
+
+func (r returning) verifiedEmail() string {
+	if !r.identity.EmailVerified {
+		return ""
+	}
+	return normalEmail(r.identity.Email)
+}
+
+func (r returning) signIn(ctx context.Context) (Return, error) {
+	var userID string
+	var disabled bool
+	err := r.accounts.pool.QueryRow(ctx, `
+		SELECT u.id::text, u.disabled_at IS NOT NULL FROM user_identities i JOIN users u ON u.id = i.user_id
+		WHERE i.provider_id = $1 AND i.subject = $2`, r.providerID, r.identity.Subject).Scan(&userID, &disabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r.offer(ctx)
+	}
+	if err != nil {
+		return Return{}, fmt.Errorf("find connected account: %w", err)
+	}
+	if disabled {
+		return r.refuse(ctx, reasonAccountDisabled, &userID)
+	}
+	var session NewSession
+	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			UPDATE user_identities SET last_used_at = now(), email = coalesce(nullif($3, ''), email) WHERE provider_id = $1 AND subject = $2`,
+			r.providerID, r.identity.Subject, r.verifiedEmail()); err != nil {
+			return fmt.Errorf("touch connected provider: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE token_hash = $1`, token.Hash(r.secret)); err != nil {
+			return fmt.Errorf("end sign-in attempt: %w", err)
+		}
+		_, session, err = r.accounts.signIn(ctx, tx, userID, arrival{
+			method: methodProvider, providerID: &r.providerID, providerName: r.providerName, replaces: r.currentSession, invitation: r.invitation,
+		})
+		return err
+	})
+	if refusal, known := errors.AsType[*problem.Error](err); known {
+		return r.refuse(ctx, refusal.Code, nil)
+	}
+	return Return{Session: &session}, err
+}
+
+func (r returning) offer(ctx context.Context) (Return, error) {
+	email := r.verifiedEmail()
+	if email == "" {
+		return r.refuse(ctx, reasonEmailUnverified, nil)
+	}
+	next := newAttempt()
+	_, err := r.accounts.pool.Exec(ctx, `
+		UPDATE sign_in_attempts SET token_hash = $2, stage = 'connect', subject = $3, email = $4, name = $5, expires_at = $6 WHERE token_hash = $1`,
+		token.Hash(r.secret), token.Hash(next.Token), r.identity.Subject, email, displayName(r.identity.Name), next.ExpiresAt)
+	if err != nil {
+		return Return{}, fmt.Errorf("keep provider sign-in: %w", err)
+	}
+	return Return{Attempt: &next}, nil
+}
+
+func (r returning) connect(ctx context.Context) (Return, error) {
+	principal, err := r.accounts.Authenticate(ctx, r.currentSession)
+	if errors.Is(err, ErrNoSession) || err == nil && principal.SessionID != *r.sessionID {
+		return r.refuse(ctx, reasonSignedOut, nil)
+	}
+	if err != nil {
+		return Return{}, err
+	}
+	email := r.verifiedEmail()
+	if email == "" {
+		return r.refuse(ctx, reasonEmailUnverified, nil)
+	}
+	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
+		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, principal.UserID))
+		if err != nil {
+			return err
+		}
+		return connect(ctx, tx, user, link{providerID: r.providerID, providerName: r.providerName, subject: r.identity.Subject, email: email})
+	})
+	switch {
+	case errors.Is(err, connectedElsewhere()):
+		return r.refuse(ctx, reasonConnectedElsewhere, nil)
+	case errors.Is(err, alreadyConnected()):
+		return r.refuse(ctx, reasonAlreadyConnected, nil)
+	case err != nil:
+		return Return{}, err
+	}
+	return Return{Connecting: true}, r.accounts.settleAttempt(ctx, r.secret, stepConnected, nil, nil)
+}
+
+func (s *Service) settleAttempt(ctx context.Context, secret, stage string, reason, userID *string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE sign_in_attempts SET stage = $2, reason = $3, user_id = $4 WHERE token_hash = $1`,
+		token.Hash(secret), stage, reason, userID)
+	if err != nil {
+		return fmt.Errorf("settle sign-in attempt: %w", err)
+	}
+	return nil
+}
+
+func normalEmail(reported string) string {
+	var fields validate.Fields
+	email := fields.Email("email", reported)
+	if fields.Err() != nil {
+		return ""
+	}
+	return email
+}
+
+func displayName(reported string) string {
+	name := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, reported))
+	if runes := []rune(name); len(runes) > 100 {
+		name = strings.TrimSpace(string(runes[:100]))
+	}
+	return name
+}
+
+type AttemptView struct {
+	Step        string            `json:"step"`
+	Reason      *string           `json:"reason"`
+	Notice      *string           `json:"notice"`
+	Provider    *providers.Button `json:"provider"`
+	Reported    *Reported         `json:"reported"`
+	MayRegister bool              `json:"may_register"`
+}
+
+type Reported struct {
+	Email string `json:"email"`
+	Name  string `json:"name"`
+}
+
+const liveAttempt = `
+	SELECT a.provider_id::text, p.name, a.session_id::text, a.invitation_hash, a.stage, a.reason, a.subject, a.email, a.name, a.user_id::text
+	FROM sign_in_attempts a JOIN identity_providers p ON p.id = a.provider_id AND p.enabled
+	WHERE a.token_hash = $1 AND a.expires_at > now() AND a.stage = ANY ($2)`
+
+func readAttempt(ctx context.Context, db database.Querier, secret, lock string, stages ...string) (attempt, error) {
+	var a attempt
+	err := db.QueryRow(ctx, liveAttempt+lock, token.Hash(secret), stages).Scan(
+		&a.providerID, &a.providerName, &a.sessionID, &a.invitation, &a.stage, &a.reason, &a.subject, &a.email, &a.name, &a.userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, problem.Conflict("sign_in_stopped", "This sign-in took too long and was stopped. Start again.")
+	}
+	if err != nil {
+		return a, fmt.Errorf("read sign-in attempt: %w", err)
+	}
+	return a, nil
+}
+
+func (s *Service) Attempt(ctx context.Context, secret, currentSession string) (AttemptView, error) {
+	a, err := readAttempt(ctx, s.pool, secret, "", stepConnect, stepConnected, stepRefused)
+	if _, stopped := errors.AsType[*problem.Error](err); stopped {
+		if _, err := s.Authenticate(ctx, currentSession); err == nil {
+			return AttemptView{Step: stepSignedIn}, nil
+		} else if !errors.Is(err, ErrNoSession) {
+			return AttemptView{}, err
+		}
+		return AttemptView{Step: stepNone}, nil
+	}
+	if err != nil {
+		return AttemptView{}, err
+	}
+	view := AttemptView{Step: a.stage, Reason: a.reason, Provider: &providers.Button{ID: a.providerID, Name: a.providerName}}
+	if a.userID != nil {
+		if disabled, ok := errors.AsType[*problem.Error](s.accountDisabled(ctx, *a.userID)); ok {
+			view.Notice = disabled.Notice
+		}
+	}
+	if a.stage == stepConnect {
+		view.Reported = &Reported{Email: *a.email, Name: *a.name}
+		err := s.mayRegister(ctx, newAccount{email: *a.email, invitation: a.invitation})
+		if _, refused := errors.AsType[*problem.Error](err); err != nil && !refused {
+			return AttemptView{}, err
+		}
+		view.MayRegister = err == nil
+	}
+	return view, nil
+}
+
+func (s *Service) DropAttempt(ctx context.Context, secret string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_attempts WHERE token_hash = $1`, token.Hash(secret)); err != nil {
+		return fmt.Errorf("drop sign-in attempt: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string) (attempt, arrival, error) {
+	a, err := readAttempt(ctx, tx, secret, " FOR UPDATE OF a", stepConnect)
+	if err != nil {
+		return a, arrival{}, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE token_hash = $1`, token.Hash(secret)); err != nil {
+		return a, arrival{}, fmt.Errorf("use sign-in attempt: %w", err)
+	}
+	return a, arrival{
+		method: methodProvider, providerID: &a.providerID, providerName: a.providerName,
+		connects: &link{providerID: a.providerID, providerName: a.providerName, subject: *a.subject, email: *a.email},
+	}, nil
+}
+
+func (s *Service) ConnectWithPassword(ctx context.Context, attemptSecret, email, secret, replacedSession string) (User, NewSession, error) {
+	if _, err := readAttempt(ctx, s.pool, attemptSecret, "", stepConnect); err != nil {
+		return User{}, NewSession{}, err
+	}
+	userID, err := s.checkPassword(ctx, email, secret)
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	var user User
+	var session NewSession
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		a, by, err := s.useAttempt(ctx, tx, attemptSecret)
+		if err != nil {
+			return err
+		}
+		by.method, by.providerID, by.replaces, by.invitation = methodPassword, nil, replacedSession, a.invitation
+		user, session, err = s.signIn(ctx, tx, userID, by)
+		return err
+	})
+	return user, session, err
+}
+
+func (s *Service) RegisterWithProvider(ctx context.Context, attemptSecret, name string) (User, NewSession, error) {
+	var fields validate.Fields
+	name = fields.Name("name", name)
+	if err := fields.Err(); err != nil {
+		return User{}, NewSession{}, err
+	}
+	a, err := readAttempt(ctx, s.pool, attemptSecret, "", stepConnect)
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	in := newAccount{email: *a.email, name: name, invitation: a.invitation}
+	if err := s.mayRegister(ctx, in); err != nil {
+		return User{}, NewSession{}, err
+	}
+	var user User
+	var session NewSession
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		_, by, err := s.useAttempt(ctx, tx, attemptSecret)
+		if err != nil {
+			return err
+		}
+		user, session, err = s.createAccount(ctx, tx, in, by)
+		return err
+	})
+	return user, session, emailTaken(err)
+}

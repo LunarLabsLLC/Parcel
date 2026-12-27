@@ -16,6 +16,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
 
+const recentSignIn = time.Hour
+
 type Principal struct {
 	UserID     string
 	UserName   string
@@ -47,6 +49,10 @@ func (p Principal) ID() string {
 		return p.APIKey.ID
 	}
 	return p.UserID
+}
+
+func (p Principal) SignedInRecently() bool {
+	return time.Since(p.SignedInAt) <= recentSignIn
 }
 
 type principalKey struct{}

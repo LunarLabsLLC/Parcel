@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -13,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/password"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -34,9 +38,11 @@ type User struct {
 	Name          string    `json:"name"`
 	InstanceAdmin bool      `json:"instance_admin"`
 	CreatedAt     time.Time `json:"created_at"`
+
+	PasswordChangedAt *time.Time `json:"password_changed_at"`
 }
 
-const userColumns = `id::text, email, name, instance_admin, created_at`
+const userColumns = `id::text, email, name, instance_admin, created_at, password_changed_at`
 
 type Service struct {
 	pool         *pgxpool.Pool
@@ -44,11 +50,17 @@ type Service struct {
 	registration config.Registration
 	setupToken   string
 	sessionTTL   time.Duration
+	providers    *providers.Store
+	openid       *openid.Client
+	log          *slog.Logger
 	claimed      atomic.Bool
 }
 
-func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration) *Service {
-	return &Service{pool: pool, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL}
+func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, log *slog.Logger) *Service {
+	return &Service{
+		pool: pool, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
+		providers: store, openid: client, log: log,
+	}
 }
 
 func (s *Service) Claimed(ctx context.Context) (bool, error) {
@@ -94,56 +106,88 @@ func (s *Service) Register(ctx context.Context, r Registration) (User, NewSessio
 	if err := fields.Err(); err != nil {
 		return User{}, NewSession{}, err
 	}
-	if err := s.mayRegister(ctx, r); err != nil {
+	in := newAccount{email: r.Email, name: r.Name, setupToken: r.SetupToken, invitation: hashOf(r.InvitationToken)}
+	if err := s.mayRegister(ctx, in); err != nil {
 		return User{}, NewSession{}, err
 	}
 	hash, err := s.hasher.Hash(ctx, r.Password)
 	if err != nil {
 		return User{}, NewSession{}, err
 	}
+	in.passwordHash = &hash
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if user, err = s.insertUser(ctx, tx, r, hash); err != nil {
-			return err
-		}
-		if _, err := tenancy.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
-			return err
-		}
-		if r.InvitationToken != "" {
-			if _, err := tenancy.AcceptInvitation(ctx, tx, r.InvitationToken, user.ID, user.Email); err != nil {
-				return err
-			}
-		}
-		if err := recordAccount(ctx, tx, "account.register", user); err != nil {
-			return err
-		}
-		session, err = s.startSession(ctx, tx, user.ID)
+		user, session, err = s.createAccount(ctx, tx, in, arrival{method: methodPassword})
 		return err
 	})
-	if constraint, taken := database.UniqueViolation(err); taken && constraint == "users_email_key" {
-		return User{}, NewSession{}, problem.Conflict("email_taken", "An account with this email address already exists.")
+	return user, session, emailTaken(err)
+}
+
+type newAccount struct {
+	email        string
+	name         string
+	passwordHash *string
+	setupToken   string
+	invitation   []byte
+}
+
+func hashOf(secret string) []byte {
+	if secret == "" {
+		return nil
 	}
+	return token.Hash(secret)
+}
+
+func emailTaken(err error) error {
+	if constraint, taken := database.UniqueViolation(err); taken && constraint == "users_email_key" {
+		return problem.Conflict("email_taken", "An account with this email address already exists.")
+	}
+	return err
+}
+
+func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, by arrival) (User, NewSession, error) {
+	user, err := s.insertUser(ctx, tx, in)
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	if _, err := tenancy.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
+		return User{}, NewSession{}, err
+	}
+	if in.invitation != nil {
+		if _, err := tenancy.AcceptInvitation(ctx, tx, in.invitation, user.ID, user.Email); err != nil {
+			return User{}, NewSession{}, err
+		}
+	}
+	if err := recordAccount(ctx, tx, "account.register", user, by.describe()); err != nil {
+		return User{}, NewSession{}, err
+	}
+	if by.connects != nil {
+		if err := connect(ctx, tx, user, *by.connects); err != nil {
+			return User{}, NewSession{}, err
+		}
+	}
+	session, err := s.startSession(ctx, tx, user.ID, by.providerID)
 	return user, session, err
 }
 
-func (s *Service) mayRegister(ctx context.Context, r Registration) error {
+func (s *Service) mayRegister(ctx context.Context, in newAccount) error {
 	mode, err := s.RegistrationMode(ctx)
 	if err != nil {
 		return err
 	}
 	switch {
 	case mode == RegistrationSetup:
-		if s.setupToken == "" || subtle.ConstantTimeCompare([]byte(r.SetupToken), []byte(s.setupToken)) != 1 {
+		if s.setupToken == "" || subtle.ConstantTimeCompare([]byte(in.setupToken), []byte(s.setupToken)) != 1 {
 			return problem.Forbidden("setup_token_invalid", "The first account needs the setup token from the server configuration or log.")
 		}
 	case mode == string(config.RegistrationOpen):
-	case r.InvitationToken != "":
-		preview, err := tenancy.New(s.pool).PreviewInvitation(ctx, r.InvitationToken)
+	case in.invitation != nil:
+		preview, err := tenancy.New(s.pool).PreviewInvitation(ctx, in.invitation)
 		if err != nil {
 			return err
 		}
-		if preview.Email != r.Email {
+		if preview.Email != in.email {
 			return problem.Forbidden("invitation_for_another_email", "This invitation was sent to a different email address.")
 		}
 	default:
@@ -152,7 +196,7 @@ func (s *Service) mayRegister(ctx context.Context, r Registration) error {
 	return nil
 }
 
-func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, r Registration, hash string) (User, error) {
+func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, in newAccount) (User, error) {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, firstAccountLock); err != nil {
 		return User{}, fmt.Errorf("lock registration: %w", err)
 	}
@@ -160,13 +204,13 @@ func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, r Registration, has
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users)`).Scan(&first); err != nil {
 		return User{}, fmt.Errorf("check for accounts: %w", err)
 	}
-	if !first && r.SetupToken != "" && r.InvitationToken == "" && s.registration != config.RegistrationOpen {
+	if !first && in.setupToken != "" && in.invitation == nil && s.registration != config.RegistrationOpen {
 		return User{}, problem.Forbidden("registration_closed", "This instance was already set up.")
 	}
-	rows, err := tx.Query(ctx, `
-		INSERT INTO users (email, name, password_hash, instance_admin) VALUES ($1, $2, $3, $4) RETURNING `+userColumns,
-		r.Email, r.Name, hash, first)
-	return oneUser(rows, err)
+	return oneUser(tx.Query(ctx, `
+		INSERT INTO users (email, name, password_hash, password_changed_at, instance_admin)
+		VALUES ($1, $2, $3, CASE WHEN $3::text IS NOT NULL THEN now() END, $4) RETURNING `+userColumns,
+		in.email, in.name, in.passwordHash, first))
 }
 
 func oneUser(rows pgx.Rows, err error) (User, error) {
@@ -181,40 +225,86 @@ func oneUser(rows pgx.Rows, err error) (User, error) {
 }
 
 func (s *Service) Login(ctx context.Context, email, secret, replacedSession string) (User, NewSession, error) {
-	email = new(validate.Fields).Email("email", email)
-	var userID string
-	var hash *string
-	var disabled bool
-	err := s.pool.QueryRow(ctx, `SELECT id::text, password_hash, disabled_at IS NOT NULL FROM users WHERE email = $1`, email).
-		Scan(&userID, &hash, &disabled)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return User{}, NewSession{}, fmt.Errorf("find account: %w", err)
-	}
-	valid, err := s.hasher.Verify(ctx, hash, secret)
+	userID, err := s.checkPassword(ctx, email, secret)
 	if err != nil {
 		return User{}, NewSession{}, err
-	}
-	if !valid {
-		return User{}, NewSession{}, problem.New(http.StatusUnauthorized, "invalid_credentials", "The email address or password is wrong.")
-	}
-	if disabled {
-		return User{}, NewSession{}, s.accountDisabled(ctx, userID)
 	}
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if user, err = oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID)); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, token.Hash(replacedSession)); err != nil {
-			return fmt.Errorf("end replaced session: %w", err)
-		}
-		if session, err = s.startSession(ctx, tx, userID); err != nil {
-			return err
-		}
-		return recordAccount(ctx, tx, "account.login", user)
+		user, session, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, replaces: replacedSession})
+		return err
 	})
 	return user, session, err
+}
+
+func (s *Service) checkPassword(ctx context.Context, email, secret string) (userID string, err error) {
+	email = new(validate.Fields).Email("email", email)
+	var hash *string
+	var disabled bool
+	err = s.pool.QueryRow(ctx, `SELECT id::text, password_hash, disabled_at IS NOT NULL FROM users WHERE email = $1`, email).
+		Scan(&userID, &hash, &disabled)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("find account: %w", err)
+	}
+	valid, err := s.hasher.Verify(ctx, hash, secret)
+	if err != nil {
+		return "", err
+	}
+	if !valid {
+		return "", problem.New(http.StatusUnauthorized, "invalid_credentials", "The email address or password is wrong.")
+	}
+	if disabled {
+		return "", s.accountDisabled(ctx, userID)
+	}
+	return userID, nil
+}
+
+const (
+	methodPassword = "password"
+	methodProvider = "provider"
+)
+
+type arrival struct {
+	method       string
+	providerID   *string
+	providerName string
+	replaces     string
+	connects     *link
+	invitation   []byte
+}
+
+func (a arrival) describe() map[string]any {
+	out := map[string]any{"method": a.method}
+	if a.providerID != nil {
+		out["provider_id"], out["provider"] = *a.providerID, a.providerName
+	}
+	return out
+}
+
+func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arrival) (User, NewSession, error) {
+	user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	if by.connects != nil {
+		if err := connect(ctx, tx, user, *by.connects); err != nil {
+			return User{}, NewSession{}, err
+		}
+	}
+	if by.invitation != nil {
+		if _, err := tenancy.AcceptInvitation(ctx, tx, by.invitation, user.ID, user.Email); err != nil && !errors.Is(err, tenancy.AlreadyMember()) {
+			return User{}, NewSession{}, err
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, token.Hash(by.replaces)); err != nil {
+		return User{}, NewSession{}, fmt.Errorf("end replaced session: %w", err)
+	}
+	session, err := s.startSession(ctx, tx, userID, by.providerID)
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	return user, session, recordAccount(ctx, tx, "account.login", user, by.describe())
 }
 
 func (s *Service) accountDisabled(ctx context.Context, userID string) error {
@@ -232,6 +322,13 @@ func (s *Service) User(ctx context.Context, userID string) (User, error) {
 	return oneUser(s.pool.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 }
 
+func (s *Service) CountWithPassword(ctx context.Context) (count int64, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE password_hash IS NOT NULL`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count accounts with a password: %w", err)
+	}
+	return count, nil
+}
+
 func (s *Service) Rename(ctx context.Context, userID, name string) (User, error) {
 	var fields validate.Fields
 	name = fields.Name("name", name)
@@ -243,7 +340,8 @@ func (s *Service) Rename(ctx context.Context, userID, name string) (User, error)
 
 const passwordRule = "must have at least 12 characters and at most 256 bytes"
 
-func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current, next string) error {
+func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal, current, next string) error {
+	userID := principal.UserID
 	if !password.Acceptable(next) {
 		return problem.InvalidField("new_password", passwordRule)
 	}
@@ -251,11 +349,13 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&stored); err != nil {
 		return fmt.Errorf("read password: %w", err)
 	}
-	valid, err := s.hasher.Verify(ctx, stored, current)
-	if err != nil {
+	if stored == nil {
+		if !principal.SignedInRecently() {
+			return RecentSignInRequired("Sign in again to set a password.")
+		}
+	} else if valid, err := s.hasher.Verify(ctx, stored, current); err != nil {
 		return err
-	}
-	if !valid {
+	} else if !valid {
 		return problem.InvalidField("current_password", "is wrong")
 	}
 	hash, err := s.hasher.Hash(ctx, next)
@@ -263,29 +363,36 @@ func (s *Service) ChangePassword(ctx context.Context, userID, sessionID, current
 		return err
 	}
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		changed, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1 AND password_hash = $3`, userID, hash, stored)
+		changed, err := tx.Exec(ctx, `
+			UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now()
+			WHERE id = $1 AND password_hash IS NOT DISTINCT FROM $3`, userID, hash, stored)
 		if err != nil {
 			return fmt.Errorf("change password: %w", err)
 		}
 		if changed.RowsAffected() == 0 {
 			return problem.Conflict("password_changed_elsewhere", "The password was changed by another request.")
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, sessionID); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, principal.SessionID); err != nil {
 			return fmt.Errorf("end other sessions: %w", err)
 		}
 		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 		if err != nil {
 			return err
 		}
-		return recordAccount(ctx, tx, "account.password_change", user)
+		return recordAccount(ctx, tx, "account.password_change", user, nil)
 	})
 }
 
-func recordAccount(ctx context.Context, tx pgx.Tx, action string, user User) error {
+func RecentSignInRequired(detail string) error {
+	return problem.Forbidden("recent_sign_in_required", detail)
+}
+
+func recordAccount(ctx context.Context, tx pgx.Tx, action string, user User, metadata map[string]any) error {
 	return audit.Record(ctx, tx, audit.Entry{
 		Action:   action,
 		Actor:    &audit.Actor{Type: "user", ID: &user.ID, Name: user.Name},
 		Resource: audit.Resource{Type: "account", ID: &user.ID, Name: user.Email},
+		Metadata: metadata,
 	})
 }
 

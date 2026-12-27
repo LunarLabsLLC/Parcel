@@ -63,6 +63,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/providers/{provider_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["startProviderSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/providers/{provider_id}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get: operations["returnFromProvider"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/attempt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getSignInAttempt"];
+        put?: never;
+        post?: never;
+        delete: operations["dropSignInAttempt"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/attempt/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["connectWithPassword"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/attempt/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["registerWithProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/invitations/preview": {
         parameters: {
             query?: never;
@@ -122,6 +206,58 @@ export interface paths {
         put?: never;
         post: operations["changePassword"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listMyProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/providers/{provider_id}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["connectMyProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["disconnectMyProvider"];
         options?: never;
         head?: never;
         patch?: never;
@@ -947,6 +1083,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/authentication": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getAuthentication"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/authentication/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/authentication/providers/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["testIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/authentication/providers/{provider_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getIdentityProvider"];
+        put?: never;
+        post?: never;
+        delete: operations["deleteIdentityProvider"];
+        options?: never;
+        head?: never;
+        patch: operations["updateIdentityProvider"];
+        trace?: never;
+    };
+    "/admin/authentication/providers/{provider_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["testSavedIdentityProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/moderation/summary": {
         parameters: {
             query?: never;
@@ -1137,11 +1357,7 @@ export interface components {
                 signed_links: boolean;
             };
             s3: components["schemas"]["S3Access"] | null;
-            oidc_providers: {
-                id: string;
-                name: string;
-                start_url: string;
-            }[];
+            oidc_providers: components["schemas"]["SignInProvider"][];
         };
         RegisterRequest: {
             email: string;
@@ -1154,11 +1370,105 @@ export interface components {
             email: string;
             password: string;
         };
+        SignInProvider: {
+            id: string;
+            name: string;
+        };
+        StartProviderSignInRequest: {
+            invitation_token?: string;
+        };
+        ProviderDeparture: {
+            authorization_url: string;
+        };
+        RegisterWithProviderRequest: {
+            name: components["schemas"]["DisplayName"];
+        };
+        SignInAttempt: {
+            step: "none" | "connect" | "connected" | "refused" | "signed_in";
+            reason: ("cancelled" | "provider_failed" | "email_unverified" | "account_disabled" | "connected_elsewhere" | "already_connected" | "signed_out" | "invitation_invalid" | "invitation_for_another_email") | null;
+            notice: string | null;
+            provider: components["schemas"]["SignInProvider"] | null;
+            reported: {
+                email: string;
+                name: string;
+            } | null;
+            may_register: boolean;
+        };
+        MyProvider: {
+            id: string;
+            name: string;
+            connection: {
+                email: string;
+                connected_at: string;
+                last_used_at: string | null;
+            } | null;
+            can_disconnect: boolean;
+        };
+        MyProviderList: {
+            data: components["schemas"]["MyProvider"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        IdentityProviderKind: "oidc" | "google";
+        IdentityProviderName: string;
+        IdentityProviderClientId: string;
+        IdentityProviderClientSecret: string;
+        IdentityProviderConnection: {
+            kind: components["schemas"]["IdentityProviderKind"];
+            issuer?: string;
+            client_id: components["schemas"]["IdentityProviderClientId"];
+            client_secret: components["schemas"]["IdentityProviderClientSecret"];
+        };
+        CreateIdentityProviderRequest: {
+            id: string;
+            name: components["schemas"]["IdentityProviderName"];
+            kind: components["schemas"]["IdentityProviderKind"];
+            issuer?: string;
+            client_id: components["schemas"]["IdentityProviderClientId"];
+            client_secret: components["schemas"]["IdentityProviderClientSecret"];
+        };
+        UpdateIdentityProviderRequest: {
+            name?: components["schemas"]["IdentityProviderName"];
+            client_id?: components["schemas"]["IdentityProviderClientId"];
+            client_secret?: components["schemas"]["IdentityProviderClientSecret"];
+            enabled?: boolean;
+        };
+        IdentityProvider: {
+            id: string;
+            kind: components["schemas"]["IdentityProviderKind"];
+            name: string;
+            issuer: string;
+            client_id: string;
+            enabled: boolean;
+            redirect_url: string;
+            accounts: number;
+            accounts_without_another_way: number;
+            last_sign_in_at: string | null;
+            created_at: string;
+            updated_at: string;
+        };
+        Authentication: {
+            password: {
+                accounts: number;
+            };
+            providers: components["schemas"]["IdentityProvider"][];
+            new_provider: {
+                id: string;
+                redirect_url: string;
+            };
+        };
+        IdentityProviderTest: {
+            checks: {
+                name: "read_discovery" | "read_keys" | "check_client";
+                result: "passed" | "failed" | "not_run";
+                reason: ("unreachable" | "private_address" | "issuer_mismatch" | "unusable_endpoints" | "pkce_unsupported" | "client_auth_unknown" | "no_signing_keys" | "client_refused" | "client_not_checked") | null;
+                detail: string | null;
+            }[];
+        };
         UpdateMeRequest: {
             name: components["schemas"]["DisplayName"];
         };
         ChangePasswordRequest: {
-            current_password: string;
+            current_password?: string;
             new_password: string;
         };
         User: {
@@ -1167,6 +1477,7 @@ export interface components {
             name: string;
             instance_admin: boolean;
             created_at: string;
+            password_changed_at: string | null;
         };
         Me: {
             authenticated_with: "session" | "api_key";
@@ -1970,6 +2281,7 @@ export interface components {
         ShareId: string;
         S3KeyId: string;
         UploadId: string;
+        ProviderId: string;
         CaseId: string;
         OrganizationId: string;
         ObjectKey: components["schemas"]["ObjectKey"];
@@ -2073,6 +2385,148 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    startProviderSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartProviderSignInRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderDeparture"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    returnFromProvider: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                iss?: string;
+                error?: string;
+            };
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            303: {
+                headers: {
+                    Location?: "/login/continue" | "/account/security";
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getSignInAttempt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInAttempt"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    dropSignInAttempt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    connectWithPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerWithProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterWithProviderRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
             };
             default: components["responses"]["Problem"];
         };
@@ -2181,6 +2635,69 @@ export interface operations {
                 "application/json": components["schemas"]["ChangePasswordRequest"];
             };
         };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMyProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyProviderList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    connectMyProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderDeparture"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    disconnectMyProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             204: {
                 headers: {
@@ -4035,6 +4552,164 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AbuseReportReceipt"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAuthentication: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Authentication"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateIdentityProviderRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityProviderConnection"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderTest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIdentityProviderRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProvider"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testSavedIdentityProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: components["parameters"]["ProviderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityProviderTest"];
                 };
             };
             default: components["responses"]["Problem"];

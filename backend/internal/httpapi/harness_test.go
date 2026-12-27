@@ -337,14 +337,14 @@ func (c *client) refused(status int, code, method, target string, body any, head
 	return r
 }
 
-func (c *client) limited(method, target string, body any) {
+func (c *client) limited(target string, body any) {
 	c.in.t.Helper()
 	for range 30 {
-		if c.send(method, target, body).StatusCode == http.StatusTooManyRequests {
+		if c.send("POST", target, body).StatusCode == http.StatusTooManyRequests {
 			return
 		}
 	}
-	c.in.t.Errorf("%s %s is not limited", method, target)
+	c.in.t.Errorf("POST %s is not limited", target)
 }
 
 type contract struct {

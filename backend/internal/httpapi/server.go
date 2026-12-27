@@ -27,6 +27,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/worker"
@@ -48,6 +49,7 @@ type Services struct {
 	Pool          *pgxpool.Pool
 	Authorizer    *authz.Authorizer
 	Accounts      *identity.Service
+	Providers     *providers.Store
 	Tenancy       *tenancy.Service
 	APIKeys       *apikeys.Service
 	Buckets       *buckets.Service

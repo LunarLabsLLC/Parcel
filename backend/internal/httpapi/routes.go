@@ -12,6 +12,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
@@ -21,9 +22,8 @@ import (
 )
 
 const (
-	apiPrefix    = "/api/v1"
-	recentSignIn = time.Hour
-	claimedTime  = time.Minute
+	apiPrefix   = "/api/v1"
+	claimedTime = time.Minute
 )
 
 type audience int
@@ -40,13 +40,15 @@ type access struct {
 	audience    audience
 	permissions authz.Set
 	sessionOnly bool
+	recent      bool
 }
 
 var (
 	public        = access{audience: everyone}
 	anyCaller     = access{audience: signedIn}
 	sessionUser   = access{audience: signedIn, sessionOnly: true}
-	instanceAdmin = access{audience: administrators, sessionOnly: true}
+	recentUser    = access{audience: signedIn, sessionOnly: true, recent: true}
+	instanceAdmin = access{audience: administrators, sessionOnly: true, recent: true}
 )
 
 func can(anyOf ...authz.Permission) access {
@@ -127,8 +129,8 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.audience == administrators && !principal.InstanceAdmin {
 		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
 	}
-	if r.access.audience == administrators && time.Since(principal.SignedInAt) > recentSignIn {
-		return problem.Forbidden("recent_sign_in_required", "Sign in again to administer this instance.")
+	if r.access.recent && !principal.SignedInRecently() {
+		return identity.RecentSignInRequired("Sign in again to do this.")
 	}
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
@@ -203,11 +205,23 @@ func (s *Server) register() {
 	s.handle("POST /auth/invitations/preview", public, s.previewInvitation, throttled)
 	s.handle("POST /auth/invitations/accept", sessionUser, s.acceptInvitation, throttled)
 
+	const provider = "/auth/providers/{provider_id}"
+	s.handle("POST "+provider+"/start", public, s.startSignIn, throttled)
+	s.handle("GET "+provider+"/callback", public, s.returnFromProvider)
+	s.handle("GET /auth/attempt", public, s.getSignInAttempt)
+	s.handle("DELETE /auth/attempt", public, s.dropSignInAttempt)
+	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword, throttled)
+	s.handle("POST /auth/attempt/register", public, s.registerWithProvider, throttled)
+
 	s.handle("GET /me", anyCaller, s.getMe)
 	s.handle("PATCH /me", sessionUser, s.updateMe)
 	s.handle("POST /me/password", sessionUser, s.changePassword, throttled)
 	s.handle("GET /me/sessions", sessionUser, s.listSessions)
 	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
+
+	s.handle("GET /me/providers", sessionUser, s.listMyProviders)
+	s.handle("POST /me/providers/{provider_id}/connect", recentUser, s.connectProvider, throttled)
+	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
 
 	s.handle("GET /orgs", anyCaller, s.listOrganizations)
 	s.handle("POST /orgs", sessionUser, s.createOrganization, idempotent)
@@ -286,6 +300,15 @@ func (s *Server) register() {
 	s.handle("POST "+uploads+"/{upload_id}/complete", can(authz.ObjectWrite), s.completeMultipartUpload)
 
 	s.handle("POST /abuse-reports", public, s.reportAbuse)
+
+	const identityProviders = "/admin/authentication/providers"
+	s.handle("GET /admin/authentication", instanceAdmin, s.getAuthentication)
+	s.handle("POST "+identityProviders, instanceAdmin, s.createIdentityProvider)
+	s.handle("POST "+identityProviders+"/test", instanceAdmin, s.testIdentityProvider)
+	s.handle("GET "+identityProviders+"/{provider_id}", instanceAdmin, s.getIdentityProvider)
+	s.handle("PATCH "+identityProviders+"/{provider_id}", instanceAdmin, s.updateIdentityProvider)
+	s.handle("DELETE "+identityProviders+"/{provider_id}", instanceAdmin, s.deleteIdentityProvider)
+	s.handle("POST "+identityProviders+"/{provider_id}/test", instanceAdmin, s.testSavedIdentityProvider)
 
 	const moderation = "/admin/moderation"
 	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)

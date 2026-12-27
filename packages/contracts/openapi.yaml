@@ -88,7 +88,18 @@ info:
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
-    call `POST /auth/login` again. Other operations keep working with it.
+    call `POST /auth/login` again, or sign in at a provider again. Other operations keep working with it. Operations with
+    `x-parcel-recent-sign-in` ask the same of everyone.
+
+    **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
+    binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
+    Parcel, and Parcel sends it on to `/login/continue`, or to `/account/security` when a signed-in person connects a
+    provider. No code, token or error stands in that address: read `GET /auth/attempt` there and show its `step`.
+
+    **Accounts and email addresses.** Parcel never joins a provider's sign-in to an account because the email addresses are
+    the same. The first time, `step` is `connect`: the person proves that an account is theirs with its password, or
+    creates a new account. After that the provider's own identifier of the person signs them in. A provider that does not
+    report the address as verified cannot be connected and cannot create an account.
 
     **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
     this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
@@ -113,6 +124,7 @@ tags:
   - name: shares
   - name: audit
   - name: moderation
+  - name: authentication
 security:
   - session: []
   - apiKey: []
@@ -187,6 +199,129 @@ paths:
       responses:
         "204": { description: Signed out. }
         default: { $ref: "#/components/responses/Problem" }
+  /auth/providers/{provider_id}/start:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: startProviderSignIn
+      tags: [auth]
+      summary: Begin a sign-in at a provider
+      description: |
+        Navigate to `authorization_url` in the same browser. `502` `provider_unavailable` means that the provider did not answer.
+        With an `invitation_token` the person joins that organization when they arrive, and may create an account even when
+        registration is by invitation. The invitation is for one email address: the account must have the same one.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StartProviderSignInRequest" }
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderDeparture" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/providers/{provider_id}/callback:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      operationId: returnFromProvider
+      tags: [auth]
+      summary: Return from a provider
+      description: |
+        The redirect address of a provider, for browsers only. It always sends the browser on, also when the sign-in
+        failed. Read `GET /auth/attempt` for the outcome. An answer that this browser did not ask for changes nothing.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: iss, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: To `/login/continue`, or to `/account/security` when a signed-in person connects a provider.
+          headers:
+            Location: { schema: { type: string, enum: [/login/continue, /account/security] } }
+            Set-Cookie: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt:
+    get:
+      operationId: getSignInAttempt
+      tags: [auth]
+      summary: Read what this browser has to do next
+      description: |
+        Reads the sign-in that the cookie of `POST /auth/providers/{provider_id}/start` belongs to. It can be read again until it
+        ends, so reloading the page is safe.
+      security: []
+      responses:
+        "200":
+          description: The next step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInAttempt" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: dropSignInAttempt
+      tags: [auth]
+      summary: Forget this sign-in
+      description: |
+        For "Cancel", and after an outcome was shown. It succeeds when there is none.
+      security: []
+      responses:
+        "204": { description: Forgotten. }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/connect:
+    post:
+      operationId: connectWithPassword
+      tags: [auth]
+      summary: Connect the provider to an existing account and sign in
+      description: |
+        Only in the step `connect`. The answers for a wrong password and for a disabled account are those of `POST /auth/login`,
+        and wrong passwords can be corrected. `409` `sign_in_stopped` means that 10 minutes have passed: start again. `409`
+        `provider_already_connected` means that this account is connected to another sign-in at the same provider.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Connected and signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/register:
+    post:
+      operationId: registerWithProvider
+      tags: [auth]
+      summary: Create an account from the provider's sign-in
+      description: |
+        Only in the step `connect`, and only while `may_register` is true. The account gets the email address that the provider
+        reported and has no password. `409` `email_taken` means that an account with this address exists: it can be connected
+        with its password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterWithProviderRequest" }
+      responses:
+        "201":
+          description: Account created and signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
   /auth/invitations/preview:
     post:
       operationId: previewInvitation
@@ -258,7 +393,10 @@ paths:
     post:
       operationId: changePassword
       tags: [me]
-      summary: Change the password and end every other session
+      summary: Set or change the password and end every other session
+      description: |
+        An account without a password sets its first one without `current_password`, and needs a sign-in during the last
+        hour for it: `403` `recent_sign_in_required`.
       security:
         - session: []
       requestBody:
@@ -268,6 +406,60 @@ paths:
             schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
       responses:
         "204": { description: Changed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers:
+    get:
+      operationId: listMyProviders
+      tags: [me]
+      summary: List the sign-in providers and which of them are connected
+      description: |
+        Every provider that is turned on. The list is empty when the instance has none.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProviderList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers/{provider_id}/connect:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: connectMyProvider
+      tags: [me]
+      summary: Connect a provider to this account
+      description: |
+        Works like `POST /auth/providers/{provider_id}/start`, and the browser comes back to `/account/security`. There
+        `GET /auth/attempt` answers `connected`, or `refused` with a reason. The session must be the same one at the end.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderDeparture" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers/{provider_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    delete:
+      operationId: disconnectMyProvider
+      tags: [me]
+      summary: Disconnect a provider from this account
+      description: |
+        Ends the other sessions that began at this provider. The only way to sign in cannot be removed: `409`
+        `last_sign_in_method`.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Disconnected. }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions:
     get:
@@ -1829,6 +2021,139 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AbuseReportReceipt" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication:
+    get:
+      operationId: getAuthentication
+      tags: [authentication]
+      summary: Read how people sign in to this instance
+      description: |
+        `new_provider` is a fresh ID for the next provider, with its redirect address, so that both can be entered at the
+        provider before the form is saved.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The ways to sign in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Authentication" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers:
+    post:
+      operationId: createIdentityProvider
+      tags: [authentication]
+      summary: Add a sign-in provider
+      description: |
+        A new provider is off. Test it, then turn it on with `enabled`. `409` `provider_exists` means that a provider with this
+        issuer is there already.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateIdentityProviderRequest" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/test:
+    post:
+      operationId: testIdentityProvider
+      tags: [authentication]
+      summary: Try a provider without saving it
+      description: |
+        Reads the provider's discovery document and keys, and asks its token endpoint whether it knows the client. Nobody signs
+        in, and nothing is saved. Too many tests in a row answer `429` `rate_limited`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentityProviderConnection" }
+      responses:
+        "200":
+          description: What worked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderTest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/{provider_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      operationId: getIdentityProvider
+      tags: [authentication]
+      summary: Read a sign-in provider
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The provider. The client secret is never returned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateIdentityProvider
+      tags: [authentication]
+      summary: Change a sign-in provider, or turn it on or off
+      description: |
+        The issuer cannot change, because accounts are connected to people at that issuer. Turning a provider off ends the
+        sessions that began at it, except the caller's. It is refused with `409` `last_sign_in_method` while the caller has no
+        other way to sign in.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateIdentityProviderRequest" }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteIdentityProvider
+      tags: [authentication]
+      summary: Remove a sign-in provider and every connection to it
+      description: |
+        Follows the rules of turning it off. The accounts stay.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/{provider_id}/test:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: testSavedIdentityProvider
+      tags: [authentication]
+      summary: Try a saved provider with its stored client secret
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What worked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderTest" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/moderation/summary:
     get:
       operationId: getModerationSummary
@@ -2154,6 +2479,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ProviderId:
+      name: provider_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     CaseId:
       name: case_id
       in: path
@@ -2378,15 +2708,8 @@ components:
             - type: "null"
         oidc_providers:
           type: array
-          description: Empty until single sign-on ships.
-          items:
-            type: object
-            additionalProperties: false
-            required: [id, name, start_url]
-            properties:
-              id: { type: string }
-              name: { type: string }
-              start_url: { type: string }
+          description: The providers that are turned on, in the order of their buttons.
+          items: { $ref: "#/components/schemas/SignInProvider" }
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -2404,6 +2727,213 @@ components:
       properties:
         email: { type: string, maxLength: 254 }
         password: { type: string, maxLength: 256 }
+    SignInProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: "The text after \"Continue with\"." }
+    StartProviderSignInRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        invitation_token: { type: string }
+    ProviderDeparture:
+      type: object
+      additionalProperties: false
+      required: [authorization_url]
+      properties:
+        authorization_url: { type: string, format: uri, description: Belongs to this browser. Do not share or store it. }
+    RegisterWithProviderRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    SignInAttempt:
+      type: object
+      additionalProperties: false
+      required: [step, reason, notice, provider, reported, may_register]
+      properties:
+        step:
+          type: string
+          enum: [none, connect, connected, refused, signed_in]
+          description: |
+            `signed_in`: the browser has a session, go on into the app. `connect`: show the connect step. `connected`: a
+            signed-in person connected `provider`. `refused`: show `reason`. `none`: there is nothing to continue, or it
+            took longer than 10 minutes.
+        reason:
+          description: |
+            Only with `refused`. `cancelled`: the person cancelled at the provider. `provider_failed`: the answer of the
+            provider was missing or wrong, and the server log says how. `email_unverified`: the provider did not report a
+            verified email address, so the sign-in cannot be connected. `connected_elsewhere`: it is connected to another
+            Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
+            session ended while the person was at the provider. The two `invitation_` reasons are about the invitation that
+            the sign-in began with.
+          oneOf:
+            - type: string
+              enum:
+                [cancelled, provider_failed, email_unverified, account_disabled, connected_elsewhere, already_connected, signed_out,
+                 invitation_invalid, invitation_for_another_email]
+            - type: "null"
+        notice:
+          type: [string, "null"]
+          description: What the operator wrote to the owner of a disabled account. Only with `account_disabled`.
+        provider:
+          oneOf:
+            - $ref: "#/components/schemas/SignInProvider"
+            - type: "null"
+        reported:
+          description: Whom the provider reported. Only with `connect`. The name can be empty.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [email, name]
+              properties:
+                email: { type: string }
+                name: { type: string }
+            - type: "null"
+        may_register:
+          type: boolean
+          description: |
+            Whether a new account can be created. It says nothing about accounts that exist, because the person has not
+            proved any yet.
+    MyProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name, connection, can_disconnect]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        connection:
+          description: Null while the provider is not connected.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [email, connected_at, last_used_at]
+              properties:
+                email: { type: string, description: The address that the provider reported. It can differ from the account's. }
+                connected_at: { type: string, format: date-time }
+                last_used_at: { type: [string, "null"], format: date-time }
+            - type: "null"
+        can_disconnect:
+          type: boolean
+          description: False when it is not connected, and when it is the only way to sign in to the account.
+    MyProviderList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/MyProvider" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    IdentityProviderKind:
+      type: string
+      enum: [oidc, google]
+      description: "`oidc` is any OpenID Connect provider with a discovery document. `google` has a fixed issuer."
+    IdentityProviderName: { type: string, minLength: 1, maxLength: 100 }
+    IdentityProviderClientId: { type: string, minLength: 1, maxLength: 255 }
+    IdentityProviderClientSecret: { type: string, minLength: 1, maxLength: 1024, description: Stored encrypted and never returned. }
+    IdentityProviderConnection:
+      type: object
+      additionalProperties: false
+      required: [kind, client_id, client_secret]
+      properties:
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        issuer:
+          type: string
+          maxLength: 300
+          description: |
+            Exactly as the provider writes it, with or without the slash at its end. Leave it out for `google`. It needs
+            HTTPS. A provider at a private address needs an entry in `PARCEL_OIDC_PRIVATE_ORIGINS`.
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+    CreateIdentityProviderRequest:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, client_id, client_secret]
+      properties:
+        id: { type: string, format: uuid, description: The `id` of `new_provider`. }
+        name: { $ref: "#/components/schemas/IdentityProviderName" }
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        issuer: { type: string, maxLength: 300 }
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+    UpdateIdentityProviderRequest:
+      type: object
+      additionalProperties: false
+      description: Fields that are left out stay as they are.
+      properties:
+        name: { $ref: "#/components/schemas/IdentityProviderName" }
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+        enabled: { type: boolean }
+    IdentityProvider:
+      type: object
+      additionalProperties: false
+      required:
+        [id, kind, name, issuer, client_id, enabled, redirect_url, accounts, accounts_without_another_way, last_sign_in_at, created_at,
+         updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        name: { type: string }
+        issuer: { type: string }
+        client_id: { type: string }
+        enabled: { type: boolean }
+        redirect_url: { type: string, format: uri, description: Enter this address at the provider. }
+        accounts: { type: integer, format: int64, description: Accounts that are connected to this provider. }
+        accounts_without_another_way:
+          type: integer
+          format: int64
+          description: Those of them that cannot sign in when this provider is off.
+        last_sign_in_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Authentication:
+      type: object
+      additionalProperties: false
+      required: [password, providers, new_provider]
+      properties:
+        password:
+          type: object
+          additionalProperties: false
+          required: [accounts]
+          properties:
+            accounts: { type: integer, format: int64, description: Accounts that have a password. }
+        providers: { type: array, items: { $ref: "#/components/schemas/IdentityProvider" } }
+        new_provider:
+          type: object
+          additionalProperties: false
+          required: [id, redirect_url]
+          properties:
+            id: { type: string, format: uuid }
+            redirect_url: { type: string, format: uri }
+    IdentityProviderTest:
+      type: object
+      additionalProperties: false
+      required: [checks]
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, result, reason, detail]
+            properties:
+              name: { type: string, enum: [read_discovery, read_keys, check_client] }
+              result: { type: string, enum: [passed, failed, not_run], description: "`not_run` after a failed check." }
+              reason:
+                description: Only when the check failed.
+                oneOf:
+                  - type: string
+                    enum:
+                      [unreachable, private_address, issuer_mismatch, unusable_endpoints, pkce_unsupported, client_auth_unknown,
+                       no_signing_keys, client_refused, client_not_checked]
+                  - type: "null"
+              detail:
+                type: [string, "null"]
+                description: A sentence that explains `reason`. Never text from the provider.
     UpdateMeRequest:
       type: object
       additionalProperties: false
@@ -2413,20 +2943,27 @@ components:
     ChangePasswordRequest:
       type: object
       additionalProperties: false
-      required: [current_password, new_password]
+      required: [new_password]
       properties:
-        current_password: { type: string, maxLength: 256 }
+        current_password:
+          type: string
+          maxLength: 256
+          description: Required when the account has a password. Leave it out for the first one.
         new_password: { type: string, minLength: 12, maxLength: 256 }
     User:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, created_at]
+      required: [id, email, name, instance_admin, created_at, password_changed_at]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         instance_admin: { type: boolean }
         created_at: { type: string, format: date-time }
+        password_changed_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null when the account has no password.
     Me:
       type: object
       additionalProperties: false
