@@ -181,7 +181,7 @@ Everything else answers `501 NotImplemented`. So do parameters and headers that 
 
 ### Rules that differ from Amazon S3
 
-- **Moderation and sharing apply.** A quarantined file answers `AccessDenied`. A presigned `GET` counts as a signed link: it works only while the instance [allows signed links](../self-hosting/single-node.md#share-files-publicly), and answers `503` until a waiting scan is done. Requests signed in the header are reads by a member.
+- **Moderation and sharing apply.** A quarantined file answers `AccessDenied`. A presigned URL that reads, lists or copies counts as a signed link: it works only while the instance [allows signed links](../self-hosting/single-node.md#share-files-publicly). That includes `ListBuckets`, `ListMultipartUploads` and questions about a bucket, such as `HeadBucket`. For one file, `GET`, `HEAD` and the tags answer `503` until a waiting scan is done, and `NoSuchKey` when the file is blocked or under review. Presigned uploads, with `ListParts`, and deletions keep working. Requests signed in the header are reads by a member.
 - **A bucket of another organization answers `NoSuchBucket`,** the same as a missing one.
 - **One range for each request.** A `GET` with several ranges answers `200` with the whole file.
 - **A part needs room before it arrives.** Its announced length counts against the quota from the start. Replacing a part needs room for both until the new one is accepted.

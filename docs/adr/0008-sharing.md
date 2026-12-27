@@ -66,6 +66,7 @@ Organizations and projects can set what a new link gets when nobody chooses, and
 - **No permanent links until someone allows them.** An administrator sets the longest lifetime to `0`.
 - **When members may not choose**, a link can still end earlier or be protected better. It cannot live longer, be more open, or have another name or folder.
 - A request outside the limits answers `422 share_policy_violation` and names each field. An upload is refused before the file is stored.
+- **When the settings change during an upload**, the new ones count. Parcel reads them again before it stores the file. If the link then cannot be created, Parcel removes the file, also when the client has already left. The audit log shows the upload and the deletion.
 - **Existing links keep their terms.** A stricter setting applies when someone changes the expiry or the password. A longer lifetime counts from the day the link was made, so nobody can renew a link again and again.
 - Reading the settings of a project or a bucket needs `shares.create`. The answer has the value and the level that decided it. Changing them needs `shares.settings.manage` and a signed-in person.
 
@@ -78,7 +79,7 @@ Organizations and projects can set what a new link gets when nobody chooses, and
 1. **By the settings:** where a share link without a password is not allowed, the answer is `403 unprotected_links_off`. That is the case with `require_password`, and with `members_may_override: false` when the visibility is `password` or `members`. A visibility of `password` that members may change is only a default and refuses nothing.
 2. **By the file:** while a file has an active share link with a password, the answer is `403 object_password_protected`. It does not matter who made the link. So a new password link stops the signed URLs that exist for its file. When the link expires, is used up or revoked, or loses its password, signed URLs work again. Restoring it refuses them again. Moderation is decided first, so a quarantined file keeps its neutral answer.
 
-A signed `PUT` opens nothing, so uploads keep working. An S3 presigned URL follows the same rule, also when it lists a bucket or copies: the source of a presigned copy counts as read, with the settings of its own bucket.
+A signed `PUT` opens nothing, so uploads keep working. An S3 presigned URL follows the same rule, also when it lists a bucket or copies: the source of a presigned copy counts as read, with the settings of its own bucket. While public sharing is closed, a presigned URL cannot read, list or copy at all.
 
 **A browser that opens a stopped signed URL gets a page without the reason:** "This link no longer works. Ask whoever sent it for a new one." It is the same page for every rule, and for a signature that is expired or wrong, because a visitor can do the same thing in every case. A program gets the problem document with the code. Whoever holds the URL can therefore still read the reason there. A signed `PUT` and a preview always get the problem document. The S3 endpoint always answers with an S3 error, because programs use it.
 
@@ -132,7 +133,7 @@ One SQL statement checks the limit and counts, so two requests cannot share the 
 - **Folder.** `folder=screenshots/desk` sorts the files, and `date_pattern=YYYY/MM` adds a folder for the date in UTC. It is no limit of the key, unless members may not choose. A name with the local time is up to the tool: it knows the time zone of the person, and the server does not.
 - **For members.** `visibility=members` stores the file without a link. The answer has the address in the web app. A public bucket refuses this with `409 bucket_is_public`, because everyone could open the file. A bucket that becomes public later opens the files in it.
 - The password travels in the header `X-Share-Password`, not in the address, because addresses end up in logs. A `.sxcu` file never contains one.
-- While public sharing is closed, an upload that asks for a link is refused before the file is stored.
+- While public sharing is closed, an upload that asks for a link is refused before the file is stored. If it closes during the upload, the file is removed.
 
 ### What members see
 
@@ -225,7 +226,7 @@ A revoked link can come back for 10 minutes. After that it stays closed for good
 - Password: `TestSharePassword`, `TestSharePasswordCannotBeGuessed`, `TestSharePasswordNeedsHTTPS`, `TestPasswordChangeStopsADownloadThatIsStarting`. `signing`: `TestUnlockToken`
 - Counting: `TestShareDownloadLimitHoldsUnderConcurrency`, `TestPlaybackCountsOnce`. Checked by hand on 2026-12-27: an MP4 and a WebM file played with three jumps counted once in Chromium, and the WebM file in Firefox. Safari was not tried
 - Files that try to run: `TestSharedFilesAreInert`, `TestSharesOnOneOriginAreDownloads`, `TestNamesCannotHideTheirEnding`, `TestNewNamesHaveNoInvisibleCharacters`
-- Uploads: `TestShareXUploads`, `TestShareXKeyOnlyAddsFilesToItsBucket`
+- Uploads: `TestShareXUploads`, `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareupload_test.go`: `TestAnUploadWithoutItsLinkIsNotKept`, `TestWithdrawingAnUploadSparesWhatReplacedIt`, `TestAnUploadIsWithdrawnWhenTheClientLeaves`
 - Attached buckets, in `backend/internal/httpapi/shareattached_test.go`: `TestShareLinksFollowTheRulesOfTheirBucket`, `TestAnOutageEndsNoShareLink`, `TestDependentsOfABucket`
 - Reports: `TestShareLinksCanBeReported`, `TestReportsFollowTheFileNotItsName`
 

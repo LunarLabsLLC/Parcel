@@ -3,7 +3,8 @@
 This page lists what can go wrong in Parcel, what stops it, and which test proves it. It follows STRIDE: spoofing (S), tampering (T), repudiation (R), information disclosure (I), denial of service (D) and elevation of privilege (E).
 
 - Last updated: 2026-12-27
-- No independent security review has happened yet. See [readiness](../readiness.md).
+- **Reviewed inside the project, by someone who did not write the code:** sharing ([review 1](../design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](../design/reviews/opus-s3-review-1.md), [review 2](../design/reviews/opus-s3-review-2.md)), and all of it together at `6b15adf` ([final review](../design/reviews/opus-phase2-final-review.md): go, no must-fix). Its two should-fix findings are fixed, each with a test that failed before. Those fixes have had no review of their own.
+- Nobody outside the project has reviewed the security yet. See [readiness](../readiness.md) for each feature.
 
 **How to read the status**
 
@@ -401,7 +402,7 @@ Someone uses Parcel to spread abuse material, malware, phishing pages or copied 
 - A suspension blocks an organization, its keys and all its links at once. An account stays disabled until its last suspension is lifted.
 - The queue starts with child safety and known hash matches. A more severe report raises a case that waits as something else.
 - The operator can refuse media types and sizes for the whole instance.
-- The S3 endpoint has no way around these rules: uploads are scanned, a quarantined file is refused, and a presigned `GET` counts as a signed link. A presigned copy needs a source that may be shared.
+- The S3 endpoint has no way around these rules: uploads are scanned, a quarantined file is refused, and a presigned URL that reads, lists or copies counts as a signed link. While signed links are closed, it answers `AccessDenied`, also for a list of buckets or of unfinished uploads. Presigned uploads and deletions keep working. A presigned `GET`, `HEAD` or request for tags answers for a flagged or quarantined file as if it did not exist. A presigned copy needs a source in a bucket that may be shared, and a quarantined source is refused. A flagged source can be copied, and the copy is checked like a new upload.
 - Slow attached storage cannot stop the scans. Two of the four scans that run at once take only files that Parcel stores, and an organization has one attached file scanned at a time. A source that sends less than 512 KiB per second or pauses for more than 30 seconds is given up, and files above 5 GiB count as too large to scan.
 - Files in attached buckets leave the organization only when the operator trusts the endpoint and the sharing policy allows it. Neither is enough alone, and both are off at first. The trust is needed because whoever runs the storage could show the scanner another file. A result belongs to one version, and each read checks that the version is still there. An outage or a wrong answer of the storage never removes a file, its cases or its state from Parcel. Only a valid listing without the file does. When the content changed after a finding, dismissing the case does not release it: the new version is scanned first, and the case shows the change. See [Attached buckets](../adr/0007-content-moderation.md#attached-buckets).
 

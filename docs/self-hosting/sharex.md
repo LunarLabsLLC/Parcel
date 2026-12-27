@@ -6,7 +6,7 @@ Take a screenshot, get a link. This page sets up a key that can only add files t
 
 - Links work only while your instance [shares files publicly](single-node.md#share-files-publicly). A new instance does not, and then refuses an upload that asks for a link with `403 public_exposure_blocked`.
 - You need a project, a bucket, and at least the role Developer.
-- `curl` and `jq`. The web app has no page for this yet, so the first step uses the API.
+- `curl` and `jq`. The web app can make the key too, under **Sharing**, **Upload tools**. This page uses the API.
 - The curl commands on this page were run against a Parcel server on 2026-12-27. **ShareX and Flameshot themselves were not.** The ShareX file follows its [documentation](https://getsharex.com/docs/custom-uploader).
 
 ## 1. Create the key
@@ -109,6 +109,8 @@ curl -fsS -b cookies -X PATCH -H 'Content-Type: application/json' \
 ### A password for every link
 
 Add the header `X-Share-Password` to the uploader, next to `Authorization`. Parcel never writes a password into the file. Every link of this uploader then has the same password. This needs HTTPS on the content address.
+
+**A password does not protect a file in a public bucket:** the link asks for it, but the public address of the file opens without it, so use a private bucket.
 
 ## 2. ShareX
 
