@@ -40,7 +40,7 @@ async function transfer(j: Job, signal: AbortSignal, changed: () => void) {
             body: {
               bucket_id: j.path.bucket,
               key: j.key,
-              visibility: password ? "password" : "public",
+              visibility: options.visibility,
               password: password || null,
               show_sender: false,
               embed: password ? null : {},

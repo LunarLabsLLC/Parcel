@@ -178,10 +178,10 @@ export function createQueue() {
     stop,
     async cancel(j: Job) {
       j.state = "Cancelled";
-      if (j.quick) j.quick.password = undefined;
       j.controller?.abort();
       try {
         await abort(j);
+        if (j.quick) j.quick.password = undefined;
         void refresh(j.buckets);
       } catch (error) {
         j.state = "Failed";

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { onlineManager } from "@tanstack/react-query";
+import { quickUpload } from "../../src/sharing/quick/upload";
 import { dropped } from "../../src/transfers/drop";
 import { createQueue } from "../../src/transfers/queue";
 import { abort, MiB, upload, type Job } from "../../src/transfers/upload";
@@ -128,6 +129,82 @@ test("cancelling a missing upload removes the last active job", async () => {
   expect(queue.active()).toBe(0);
   expect(queue.uploadIds()).toBe("");
   expect(job.state).toBe("Cancelled");
+});
+
+test("a retry after a failed cancel asks for the same password", async () => {
+  const links: unknown[] = [];
+  Object.assign(globalThis, {
+    fetch: async (request: Request) => {
+      if (request.method === "DELETE") return Response.json({ title: "Unavailable" }, { status: 503 });
+      if (request.url.includes("/objects/metadata"))
+        return Response.json({ title: "Gone", status: 404 }, { status: 404 });
+      if (request.url.endsWith("/shares") && request.method === "POST") {
+        links.push(await request.json());
+        return Response.json({ id: "link" }, { status: 201 });
+      }
+      return Response.json({ key: job.key });
+    },
+  });
+  const quick = () => ({
+    batch: Symbol(),
+    locked: true,
+    options: { visibility: "password" as const, expires_in_seconds: 3600 },
+    password: "correct horse",
+    root: "",
+  });
+  Object.assign(job, {
+    upload: "pending",
+    partBytes: 8 * MiB,
+    parts: [{ number: 1, size: file.size, checksum_sha256: checksum }],
+    quick: quick(),
+  });
+  const queue = createQueue();
+  queue.push([job]);
+  await queue.cancel(job);
+  expect(job).toMatchObject({ state: "Failed", upload: "pending", quick: { password: "correct horse" } });
+
+  job.state = "Queued";
+  const done = new Promise<void>((resolve) => {
+    queue.subscribe(() => {
+      if (job.state === "Done" || job.state === "Failed") resolve();
+    });
+  });
+  queue.start();
+  await done;
+  expect(job.state).toBe("Done");
+  expect(links).toMatchObject([{ visibility: "password", password: "correct horse" }]);
+  expect(job.quick!.password).toBeUndefined();
+
+  Object.assign(job, { state: "Failed", upload: "pending", quick: quick() });
+  Object.assign(globalThis, { fetch: async () => new Response(null, { status: 204 }) });
+  await queue.cancel(job);
+  expect(job.state).toBe("Cancelled");
+  expect(job.quick!.password).toBeUndefined();
+});
+
+test("a link without its password is never asked for as a public one", async () => {
+  const links: { visibility: string }[] = [];
+  Object.assign(globalThis, {
+    fetch: async (request: Request) => {
+      if (request.url.includes("/objects/metadata"))
+        return Response.json({ title: "Gone", status: 404 }, { status: 404 });
+      if (request.url.endsWith("/shares")) {
+        links.push(await request.json());
+        return Response.json({ title: "A password is needed." }, { status: 422 });
+      }
+      return Response.json({ key: job.key });
+    },
+  });
+  Object.assign(job, {
+    upload: "pending",
+    partBytes: 8 * MiB,
+    parts: [{ number: 1, size: file.size, checksum_sha256: checksum }],
+    quick: { batch: Symbol(), locked: true, options: { visibility: "password" }, root: "" },
+  });
+  await quickUpload(job, signal, () => {}, [job]);
+  expect(links[0].visibility).toBe("password");
+  expect(job).toMatchObject({ linkFailed: true });
+  expect(job.link).toBeUndefined();
 });
 
 test("a quarantined key cannot be replaced by a new transfer", async () => {
