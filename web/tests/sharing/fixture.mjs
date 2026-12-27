@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { request } from "playwright-core";
 
@@ -9,11 +10,18 @@ export const text = (p, name) => p.getByText(name, { exact: true });
 export async function signedRefusals(p, url, settings, protect, check) {
   const dialog = p.getByRole("dialog");
   const sign = button(dialog, "Create signed URL");
+  const download = role(dialog, "radio", "Download");
+  const upload = role(dialog, "radio", "Upload");
+  const expires = dialog.getByRole("button", { name: /Expires/ });
+  const verifyUploadOnly = async () => {
+    assert.ok(await download.isDisabled());
+    assert.ok(await upload.isChecked());
+  };
   const open = async () => {
     await p.goto(url);
     await button(p, "Signed URL").click();
     await sign.waitFor();
-    await role(dialog, "radio", "Download").waitFor();
+    await download.waitFor();
   };
   await open();
   await check("signed-url");
@@ -21,25 +29,58 @@ export async function signedRefusals(p, url, settings, protect, check) {
   await sign.click();
   await dialog.getByText(/Signed URLs are not allowed in Web assets now/).waitFor();
   await button(dialog, "Create link").waitFor();
+  assert.equal(await sign.count(), 0);
+  assert.equal(await expires.count(), 0);
+  assert.equal(await download.count(), 0);
   await check("signed-url-disabled");
+  await button(dialog, "Create link").press("Enter");
+  await heading(dialog, "Create link");
+  await text(dialog, new URL(url).searchParams.get("object")).waitFor();
+  await button(dialog, "Create link").waitFor();
+  await check("signed-url-fallback");
   await settings({ require_revocable_links: null });
   await open();
   await settings({ require_password: true });
   await sign.click();
   await dialog.getByText(/Not created. Web assets allows no link/).waitFor();
+  await verifyUploadOnly();
   await check("signed-url-password-policy");
+  await open();
+  await verifyUploadOnly();
+  await check("signed-url-requires-password");
   await settings({ require_password: null });
   await open();
   const remove = await protect();
   await sign.click();
   await dialog.getByText(/Not created. This object has a share link/).waitFor();
+  await verifyUploadOnly();
   await check("signed-url-password-object");
+  await expires.click();
+  await role(p, "option", "15 minutes").click();
+  await verifyUploadOnly();
+  await open();
+  await verifyUploadOnly();
+  await check("signed-url-protected");
   await remove();
   await open();
   await settings({ max_expires_in_seconds: 900, default_expires_in_seconds: 900 });
   await sign.click();
-  await dialog.getByText(/The longest is 15 minutes/).waitFor();
+  const problem = dialog.getByRole("alert").filter({ hasText: /The longest is 15 minutes/ });
+  await problem.waitFor();
+  assert.ok(await sign.isDisabled());
+  assert.ok((await expires.textContent()).includes("Choose a lifetime"));
+  assert.ok(
+    (await expires.getAttribute("aria-describedby"))
+      ?.split(" ")
+      .includes(await problem.evaluate((el) => el.parentElement.id)),
+  );
   await check("signed-url-expiry");
+  await expires.click();
+  await role(p, "option", "15 minutes").waitFor();
+  assert.deepEqual(await p.getByRole("option").allTextContents(), ["15 minutes"]);
+  await role(p, "option", "15 minutes").click();
+  assert.equal(await problem.count(), 0);
+  assert.ok(await sign.isEnabled());
 }
 
 export async function workspace(origin, credentials) {

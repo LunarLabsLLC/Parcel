@@ -236,9 +236,6 @@ try {
           },
           (label) => audit(p, label),
         );
-        await dialog.getByRole("button", { name: /Expires in/ }).click();
-        await role(p, "option", "15 minutes").click();
-        assert.equal(await dialog.getByText(/The longest is 15 minutes/).count(), 0);
         await button(dialog, "Create signed URL").click();
         await button(dialog, "Copy signed URL").waitFor();
         await button(dialog, "Done").click();

@@ -291,8 +291,6 @@ try {
       await button(dialog, "Copy signed URL").waitFor();
       return signed;
     };
-    await dialog.getByRole("button", { name: /Expires in/ }).click();
-    await role(p, "option", "15 minutes").click();
     const download = await issue("GET");
     await capture("signed-url-created");
     const publicClient = await request.newContext();

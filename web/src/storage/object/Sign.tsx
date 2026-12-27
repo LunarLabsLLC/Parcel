@@ -77,6 +77,7 @@ function Method({
   const closed = useSharing()?.signed_links === false;
   const [choice, set] = useState<"GET" | "PUT">(download ? "GET" : "PUT");
   const [expiry, time] = useState<number>();
+  const [denied, block] = useState<"object_password_protected" | "unprotected_links_off">();
   const [type, mime] = useState(item.content_type);
   const [size, limit] = useState(String(Math.max(1, item.size)));
   const longest = Math.min(604800, policy?.limit || 604800);
@@ -95,14 +96,17 @@ function Method({
         })
       ).data!,
     onError: (error) => {
-      if (error instanceof ApiError) return refresh(base, w.base + "/shares", "/auth/config");
+      if (!(error instanceof ApiError)) return;
+      const code = error.problem.code;
+      if (code === "object_password_protected" || code === "unprotected_links_off") block(code);
+      return refresh(base, w.base + "/shares", "/auth/config");
     },
   });
   const problem = mutation.error instanceof ApiError ? mutation.error.problem : undefined;
   const code = problem?.code;
   const off = policy?.require_revocable_links || code === "presigned_links_off";
-  const protectedObject = protectedFile || code === "object_password_protected";
-  const password = policy?.required || policy?.off || code === "unprotected_links_off";
+  const protectedObject = protectedFile || denied === "object_password_protected";
+  const password = policy?.required || policy?.off || denied === "unprotected_links_off";
   const operator = closed || code === "public_exposure_blocked";
   const disabled = !!(operator || password || protectedObject);
   const method = mutation.data ? mutation.variables : disabled && upload ? "PUT" : choice;
@@ -190,6 +194,10 @@ function Method({
     );
   const rejected = code === "share_policy_violation";
   const invalid = selected > longest;
+  const expiryError = rejected
+    ? (policyErrors(problem, w, policy)?.expiry ?? problem?.detail ?? "Choose a shorter expiry.")
+    : undefined;
+  const below = protectedObject && !operator && !password;
   return (
     <Form
       className="stack"
@@ -222,7 +230,7 @@ function Method({
       ) : (
         <b>{download ? "Download" : "Upload"}</b>
       )}
-      {disabled && message}
+      {disabled && !below && message}
       {method === "PUT" && (
         <>
           <Notice tone="caution">This URL allows replacing the current object.</Notice>
@@ -240,32 +248,28 @@ function Method({
 
       <div className="stack tight">
         <Choose
-          label="Expires in"
-          value={String(selected)}
+          label="Expires"
+          placeholder="Choose a lifetime"
+          error={expiryError}
+          value={invalid ? "" : String(selected)}
           onChange={(v) => {
             mutation.reset();
             time(Number(v));
           }}
-          options={[...new Set([900, 3600, 86400, longest, selected])]
-            .filter((v) => v <= longest || v === selected)
+          options={[...new Set([900, 3600, 86400, longest])]
+            .filter((v) => v <= longest)
             .map((v) => ({
               id: String(v),
               label: v === 86400 ? "24 hours" : period(v)!,
-              disabled: v > longest,
             }))}
         />
-        {rejected || invalid ? (
-          <Notice tone="caution">
-            {policyErrors(problem, w, policy)?.expiry ?? problem?.detail ?? "Choose a shorter expiry."}
-          </Notice>
-        ) : (
-          longest < 604800 && (
-            <small>
-              {w.project.name} allows at most {period(longest)}.
-            </small>
-          )
+        {!rejected && longest < 604800 && (
+          <small>
+            {w.project.name} allows at most {period(longest)}.
+          </small>
         )}
       </div>
+      {below && message}
       {!rejected &&
         !["object_password_protected", "unprotected_links_off", "public_exposure_blocked"].includes(
           code ?? "",

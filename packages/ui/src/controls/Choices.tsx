@@ -1,6 +1,7 @@
 import {
   Checkbox,
   ComboBox,
+  FieldError,
   Input,
   Label,
   ListBox,
@@ -52,11 +53,15 @@ export function Choose({
   icon,
   disabled,
   hint,
-}: Options) {
+  error,
+  placeholder,
+}: Options & { error?: string; placeholder?: string }) {
   return (
     <Select
       name={name}
       isDisabled={disabled}
+      isInvalid={error ? true : undefined}
+      placeholder={placeholder}
       aria-label={label}
       className={s.field}
       value={value || null}
@@ -89,6 +94,12 @@ export function Choose({
         </ListBox>
         {hint && <small className="option">{hint}</small>}
       </Popover>
+      {error && (
+        <FieldError className="error">
+          <Icon name="danger" variant="bold" />
+          <span role="alert">{error}</span>
+        </FieldError>
+      )}
     </Select>
   );
 }
