@@ -1659,6 +1659,7 @@ export interface components {
         Limit: number;
         ObjectLimit: number;
         Range: string;
+        CreateOnly: "*";
         ChecksumSha256: components["schemas"]["Sha256"];
         IdempotencyKey: string;
     };
@@ -2991,7 +2992,7 @@ export interface operations {
                 key: components["parameters"]["ObjectKey"];
             };
             header?: {
-                "If-None-Match"?: "*";
+                "If-None-Match"?: components["parameters"]["CreateOnly"];
                 "X-Checksum-Sha256"?: components["parameters"]["ChecksumSha256"];
             };
             path: {
@@ -3258,7 +3259,9 @@ export interface operations {
     completeMultipartUpload: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["CreateOnly"];
+            };
             path: {
                 org: components["parameters"]["Org"];
                 project: components["parameters"]["Project"];
