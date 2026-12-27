@@ -124,9 +124,9 @@ Grants only add permissions. There are no deny rules, because "why can this pers
 
 A session is a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, stored as a hash. On HTTPS the cookie has the `__Host-` prefix. Sessions end after 7 days without use or 14 days in total. Changing the password ends every other session. Requests from other sites that change something are refused by checking `Sec-Fetch-Site` and `Origin`.
 
-### Single sign-on (planned)
+### Single sign-on
 
-`user_identities` links an account to an issuer and subject. Sign-in will use the authorization code flow with PKCE, match only on issuer and subject, and never join an existing account by email address alone.
+Sign-in providers belong to the instance, not to an organization. `user_identities` links an account to a person at a provider, and never by email address. [ADR 0009](0009-sign-on.md) has the rules.
 
 ### Audit
 

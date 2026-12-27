@@ -60,7 +60,7 @@ The operator, PostgreSQL and the storage backend are trusted. An operator with a
 | 4 | [Cache poisoning](#4-cache-poisoning) | T | Gate |
 | 5 | [Private content leakage](#5-private-content-leakage) | I | Covered for the server, gate for the edge |
 | 6 | [Host header injection](#6-host-header-injection) | S, T | Covered |
-| 7 | [Server-side request forgery](#7-server-side-request-forgery) | I, E | Covered for attached buckets, gate for the rest |
+| 7 | [Server-side request forgery](#7-server-side-request-forgery) | I, E | Covered for attached buckets and sign-in providers, gate for the rest |
 | 8 | [Path traversal](#8-path-traversal) | I, T | Covered |
 | 9 | [Malicious uploads](#9-malicious-uploads) | T, E | Covered for browsers; malware scan is optional |
 | 10 | [Registry compromise](#10-registry-compromise) | T, S | Gate |
@@ -141,9 +141,20 @@ Passwords are guessed, or a session, key or secret leaks.
 - S3 keys are not accepted by the REST API, and API keys not by the S3 endpoint. Only a signed-in session creates S3 keys.
 - Parcel uses only the credentials that the tenant entered for an attached bucket, never those of the server or its cloud role.
 
+**Sign-in providers** ([ADR 0009](../adr/0009-sign-on.md))
+
+- *A forged or stolen answer.* The code flow with PKCE. `state`, `nonce` and verifier come from a secret in the cookie of one browser. An answer works once, for 10 minutes, in this browser and at this provider. The ID token must have the right signature, issuer, client, nonce and expiry. `HS256` and `none` are never accepted.
+- *Taking an account through its email address.* An equal address never opens or connects an account. That needs the password of the account, or its own session with a recent sign-in. A provider that does not call the address verified can neither connect nor create an account.
+- *Guessing in the connect step.* It has the same limits, the same answers and the same work as signing in with a password.
+- *Leaks.* The client secret is encrypted like S3 secrets and never returned. Codes, tokens and `state` are in no log, trace, audit entry or answer. Text from the provider is not shown to anyone. The log of the server names the error code.
+- *Leaving.* Turning a provider off, removing it or disconnecting it ends the sessions that began there. Nobody can remove their only way to sign in.
+- Sign-ins, connections and every change of a provider are in the audit log.
+
 **Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`, `TestSharePassword`, `TestSharePasswordCannotBeGuessed`, `TestSharePasswordNeedsHTTPS`, `TestPasswordChangeStopsADownloadThatIsStarting`, `TestShareXUploads`, `TestS3KeyLifecycle`, `TestAttachedCredentialsStaySecret`. `platform/sealing`: the tests of the package. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`. `signing`: `TestUnlockToken`.
 
-**Gaps:** someone with both the database and `PARCEL_SECRET_KEY` can read S3 secrets and the credentials of attached buckets. No second factor, passkeys or single sign-on. Where registration is open, it reveals that an email address already has an account. A session cookie stolen within an hour of the sign-in opens the instance scope. Someone who floods a share link with wrong passwords from many addresses can lock out people who know the password, until the flood ends. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
+For providers, `identity/openid`: `TestForgedIDTokensAreRefused`, `TestOnlyPublishedSignaturesCount`, `TestAlgorithmsNobodyMayUse`, `TestAnIDTokenWorksForItsOwnSignInOnly`, `TestACodeWorksInItsOwnSignInOnly`, `TestAnswersNameTheirProvider`, `TestKeysAreCachedAndRotate`, `TestDiscoveryIsStrict`, `TestGoogle`. `httpapi`: `TestSignInBelongsToTheBrowserThatBeganIt`, `TestCallbackWorksOnce`, `TestSignInsExpire`, `TestAnswersOfAnotherProvider`, `TestAnUnverifiedEmailOpensNothing`, `TestAVerifiedEmailNeverTakesAnAccount`, `TestConnectingWhileSignedIn`, `TestConnectionsNeedARecentSession`, `TestTheLastWayToSignInStays`, `TestDisabledAccountAtAProvider`, `TestProviderSecretsStayInside`, `TestProviderSignInIsLimited`, `TestTurningAProviderOff`, `TestClientSecretsSurviveANewServerKey`, `TestSignInWithDex`.
+
+**Gaps:** someone with both the database and `PARCEL_SECRET_KEY` can read S3 secrets, the credentials of attached buckets and the client secrets of providers. No second factor or passkeys. Whoever controls a provider can sign in to every account that is connected to it. Parcel does not learn when a provider disables a person: their session lives until it ends by itself. A provider that keeps people signed in gives a "recent sign-in" without asking for a password. Where registration is open, it reveals that an email address already has an account, and someone can occupy an address that is not theirs. A session cookie stolen within an hour of the sign-in opens the instance scope. It can also connect a provider of the thief to the account, or set the first password of an account that has none. Someone who floods a share link with wrong passwords from many addresses can lock out people who know the password, until the flood ends. Passwords are not checked against lists of leaked passwords. The server does not redirect HTTP to HTTPS or send `Strict-Transport-Security`; the reverse proxy must.
 
 ### 4. Cache poisoning
 
@@ -196,7 +207,7 @@ A forged `Host` or `X-Forwarded-*` header produces links to an attacker's site o
 
 ### 7. Server-side request forgery
 
-A tenant makes Parcel call an internal address, such as a cloud metadata service. Attached buckets are the first feature where a tenant chooses the address. Pull zones, registry proxies and webhooks will follow.
+A tenant makes Parcel call an internal address, such as a cloud metadata service. Attached buckets are the first feature where a tenant chooses the address. Pull zones, registry proxies and webhooks will follow. An instance administrator chooses the address of a [sign-in provider](../adr/0009-sign-on.md), and its discovery document names more of them.
 
 **Controls**
 
@@ -208,8 +219,9 @@ A tenant makes Parcel call an internal address, such as a cloud metadata service
 - One attached bucket cannot send Parcel elsewhere: a request to another host than the endpoint, or its own bucket name below it, is refused before it is sent.
 - Limits: connection and answer time, one minute without data, 64 KiB of headers, 20 minutes for a comparison, 10 attempts per minute and organization, four connection tests at a time on the instance. An answer may be as large as the request needs: 64 KiB, plus 4 KiB for each key asked for. A page with more files than asked for is refused.
 - The tenant gets the same answer, `endpoint_unavailable`, for every endpoint that Parcel does not use or that does not answer like S3. The cause, such as `private_address`, is only in the log of the server. Connection tests and refused attempts are in the audit log of the organization, with the general reason.
+- Sign-in providers use the same client. A private address or plain HTTP needs an entry in `PARCEL_OIDC_PRIVATE_ORIGINS`, and plain HTTP works on loopback only. This holds for the issuer and for every address in its discovery document. An answer may have 1 MiB and take 15 seconds.
 
-**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestANameThatMovesToAnInternalAddressIsRefused` (IPv4 and IPv6), `TestNoOtherCodeOpensConnections`. `attached`: `TestRequestsStayAtTheEndpoint`, `TestAListingIsNoLargerThanItsRequest`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestRedirectsOfAttachedStorageAreNotFollowed`, `TestAListingIsBoundedByWhatWasAsked`, `TestOnlyAFewConnectionTestsRunAtOnce`, `TestChangesOfTheTrustedEndpointsAreRecorded`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
+**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestANameThatMovesToAnInternalAddressIsRefused` (IPv4 and IPv6), `TestBoundedClientTrustsListedOriginsOnly`, `TestNoOtherCodeOpensConnections`. `identity/openid`: `TestPrivateAddressesNeedTheOperator`. `attached`: `TestRequestsStayAtTheEndpoint`, `TestAListingIsNoLargerThanItsRequest`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestRedirectsOfAttachedStorageAreNotFollowed`, `TestAListingIsBoundedByWhatWasAsked`, `TestOnlyAFewConnectionTestsRunAtOnce`, `TestChangesOfTheTrustedEndpointsAreRecorded`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
 
 **Remaining risk:** with `PARCEL_ATTACH_ENDPOINTS=public`, the time until an answer can tell a member who may create buckets whether a name exists in the DNS of the server, or whether a public address responds, with 10 attempts per minute and organization. By default, Parcel refuses before it looks up a name. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
 
@@ -465,7 +477,8 @@ Every change writes its audit event in the same transaction, so a change without
 5. Back up the database and the storage together, and keep `PARCEL_SECRET_KEY` somewhere safe.
 6. If you turn on the S3 endpoint, use HTTPS and let no cache or CDN store its answers.
 7. List only storage in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` whose operator you trust. If strangers can create buckets, keep `PARCEL_ATTACH_ENDPOINTS=trusted`, the default.
-8. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
+8. Add only sign-in providers that you trust with every account of the people who use them. List a provider in `PARCEL_OIDC_PRIVATE_ORIGINS` only when it is in your own network.
+9. Before strangers can upload or publish: configure a scanner, publish the address of `/report`, name the person who reads the queue, and [clarify your legal duties](../adr/0007-content-moderation.md#legal-duties-of-the-operator) with counsel.
 
 ## Keeping this page honest
 

@@ -34,7 +34,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
 | Audit log | ✅ | ✅ | – | – | |
 | Custom roles, teams, service accounts | – | – | – | – | Phase 2 |
-| Single sign-on (OIDC) | – | – | – | – | Phase 2. Only the table for linked identities exists |
+| Single sign-on (OIDC) | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. Tested with Dex, not with a real Google account. See [ADR 0009](adr/0009-sign-on.md) |
 | Recent sign-in for instance administration | ✅ | ✅ | – | – | One hour |
 | Disabled accounts learn the reason at sign-in | ✅ | ✅ | – | – | After the right password only |
 | Second factor, passkeys | – | – | – | – | Phase 2 |

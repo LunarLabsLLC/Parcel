@@ -62,7 +62,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_DATABASE_URL` | required | PostgreSQL 16 or newer |
-| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets and the credentials of attached buckets |
+| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets, the credentials of attached buckets and the client secrets of sign-in providers |
 | `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, see [Change the secret key](#change-the-secret-key) |
 | `PARCEL_PUBLIC_URL` | `http://localhost:8080` | Address of the app and API |
 | `PARCEL_CONTENT_URL` | same as the app | Address of uploaded files |
@@ -72,6 +72,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account |
 | `PARCEL_SETUP_TOKEN` | generated | Needed for the first account |
 | `PARCEL_SESSION_TTL` | `336h` | Longest time a sign-in lasts |
+| `PARCEL_OIDC_PRIVATE_ORIGINS` | | Sign-in providers in your own network, separated by commas. See [Sign-in providers](#sign-in-providers) |
 
 ### Limits and logs
 
@@ -116,6 +117,32 @@ The `PARCEL_S3_…` settings in this table say where Parcel keeps its files. The
 | `PARCEL_HASH_PROVIDER` | `none` | `photodna` and `cloudflare_csam` stop the server and explain why. Parcel has no client for PhotoDNA, and Cloudflare's tool is [set up at Cloudflare](cloudflare-csam.md) |
 
 The Compose file passes on the settings listed in `.env.example`. Add others under `environment`.
+
+## Sign-in providers
+
+People can sign in with an account at Google, Keycloak, Authentik or another OpenID Connect provider. The web app has no page for it yet, so an instance administrator uses the API.
+
+1. Read `GET /api/v1/admin/authentication`. `new_provider` has an `id` and a `redirect_url`.
+2. Create a client at your provider: type "web" or "confidential", with exactly this redirect address. Parcel asks for the scopes `openid`, `email` and `profile`.
+3. Send the `id`, a `name` for the button, the `kind` (`oidc` or `google`), the `issuer`, the `client_id` and the `client_secret` to `POST /api/v1/admin/authentication/providers`. Leave out the issuer for Google. The issuer is the address before `/.well-known/openid-configuration`, for Keycloak `https://id.example.com/realms/main`.
+4. Test it with `POST /api/v1/admin/authentication/providers/{id}/test`.
+5. Turn it on: `PATCH /api/v1/admin/authentication/providers/{id}` with `{"enabled": true}`.
+
+Things to know:
+
+- **The provider must report the email address as verified**, with `email_verified: true` in the ID token. Without it nobody can connect an account.
+- **Accounts are not joined by email address.** The first time, a person proves an existing account with its password, or creates a new one. With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation.
+- **A provider in your own network** is refused at first. List its origin, then restart:
+
+  ```sh
+  PARCEL_OIDC_PRIVATE_ORIGINS=https://id.example.internal
+  ```
+
+  It needs HTTPS with a certificate that the server trusts. Plain HTTP works on a loopback address only.
+- When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`.
+- Keep a password for at least one instance administrator, for the day the provider is down.
+
+[ADR 0009](../adr/0009-sign-on.md) explains the rules.
 
 ## S3 endpoint
 
@@ -181,7 +208,7 @@ Behind a firewall that blocks outgoing connections, allow the services you want 
 2. Restart. Parcel encrypts the stored secrets with the new key and logs `resealed stored credentials`.
 3. Keep the old key as long as existing links should work, at most seven days, then remove it.
 
-If you change the key without step 1, links, S3 access keys and attached buckets stop working. Create new keys, and enter the credentials of attached buckets again.
+If you change the key without step 1, links, S3 access keys, attached buckets and sign-in providers stop working. Create new keys, and enter the credentials of attached buckets and the client secrets of providers again.
 
 ## Share files publicly
 
