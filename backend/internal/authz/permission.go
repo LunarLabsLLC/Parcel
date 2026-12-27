@@ -50,6 +50,8 @@ var Scopes = All.Without(sessionOnly)
 
 var BucketScopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete, SharesCreate}
 
+var S3Scopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete}
+
 type Set []Permission
 
 func (s Set) Has(p Permission) bool {

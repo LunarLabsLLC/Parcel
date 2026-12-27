@@ -71,16 +71,16 @@ Organizations and projects can set what a new link gets when nobody chooses, and
 
 **Files of attached storage are private until a project or a bucket allows it.** A trusted endpoint says that the operator knows the storage. It does not say that its owner wants to publish it. So a public bucket, a signed URL and a share link need three things: a trusted endpoint, `share_attached_files` on the bucket or its project, and the permission of the person for that action. The bucket wins over the project. An organization cannot allow it for everything at once, and `projects_may_override` does not take the choice away from projects. It changes nothing for files that Parcel stores.
 
-**Signed URLs follow the limits, but they are not share links.** A signed URL is not stored, so nobody can revoke one alone or see who has it. Everyone with the URL can read the file, so a `GET` needs `shares.create` and `object:read`, like a share link. The longest lifetime of a share link holds for new signed URLs too, for `GET` and `PUT`. Where every link has to be revocable, `require_revocable_links` refuses new signed URLs, and those from before stop working with the next request. Previews for signed-in members are not links and stay.
+**Signed URLs follow the limits, but they are not share links.** A signed URL is not stored, so nobody can revoke one alone or see who has it. Everyone with the URL can read the file, so a `GET` needs `shares.create` and `object:read`, like a share link. The longest lifetime of a share link holds for signed URLs too, for `GET` and `PUT`, when they are made and at every use. A presigned S3 URL carries its lifetime. One of the REST API does not, so Parcel compares the time it has left: after the limit becomes shorter, a URL with more time left answers `403 share_policy_violation`, and works again once less is left. An S3 access key cannot have `shares.create`, so for a URL that reads the role of its creator needs it. Where every link has to be revocable, `require_revocable_links` refuses new signed URLs, and those from before stop working with the next request. Previews for signed-in members are not links and stay.
 
 **A signed URL never opens a file that needs a password.** It cannot ask for one, so it would be a way around it. The rule covers every signed request that reads a file, `GET` and `HEAD`, when the URL is made and again each time it is used:
 
 1. **By the settings:** where a share link without a password is not allowed, the answer is `403 unprotected_links_off`. That is the case with `require_password`, and with `members_may_override: false` when the visibility is `password` or `members`. A visibility of `password` that members may change is only a default and refuses nothing.
 2. **By the file:** while a file has an active share link with a password, the answer is `403 object_password_protected`. It does not matter who made the link. So a new password link stops the signed URLs that exist for its file. When the link expires, is used up or revoked, or loses its password, signed URLs work again. Restoring it refuses them again. Moderation is decided first, so a quarantined file keeps its neutral answer.
 
-A signed `PUT` opens nothing, so uploads keep working.
+A signed `PUT` opens nothing, so uploads keep working. An S3 presigned URL follows the same rule, also when it lists a bucket or copies: the source of a presigned copy counts as read, with the settings of its own bucket.
 
-**A browser that opens a stopped signed URL gets a page without the reason:** "This link no longer works. Ask whoever sent it for a new one." It is the same page for every rule, because a visitor can do the same thing in every case. A program gets the problem document with the code. Whoever holds the URL can therefore still read the reason there. A signed `PUT`, and a signature that is expired or wrong, always get the problem document.
+**A browser that opens a stopped signed URL gets a page without the reason:** "This link no longer works. Ask whoever sent it for a new one." It is the same page for every rule, because a visitor can do the same thing in every case. A program gets the problem document with the code. Whoever holds the URL can therefore still read the reason there. A signed `PUT`, and a signature that is expired or wrong, always get the problem document. The S3 endpoint always answers with an S3 error, because programs use it.
 
 `settings.Store.LinkRules` answers the questions about the settings for one bucket, `buckets.LinkRules` has the two checks, and `shares.Service.CheckUnprotected` looks at the links of a file. Everything that shares a file asks them.
 
@@ -155,6 +155,18 @@ Chats read OpenGraph tags and [oEmbed](https://oembed.com/). They get the name o
 
 Links ask search engines not to list them.
 
+### Files of attached buckets
+
+A link to a file of an [attached bucket](0002-storage-abstraction.md) follows the same rule as a signed URL, `attachment.shareable` in the API. Files leave the organization only while the operator lists the endpoint in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` and [`share_attached_files`](#settings-for-new-links) allows it for the bucket or its project.
+
+- **Otherwise nobody can make a link.** The answer is `403`, with `attachment_not_trusted` or `attachment_sharing_off`, before anything is stored.
+- **When either ends, existing links stop serving.** They are not revoked: `status` stays, `reach` is `members_only`, and nothing is counted as a download. When both hold again, the same links work again, unless they ended in the meantime. Their time keeps running.
+- **Visitors get the same `404` as for a missing file**, on share links and signed URLs. The reason concerns the operator and the organization, and a visitor cannot do anything about it.
+- The file and its link survive a change in the other storage: the link serves the new version after the next sync. A file that was deleted there ends its links, also if a file with the same name comes back.
+- An outage of the other storage ends no link and uses up no download. Visitors get `502 attachment_unavailable` until it answers again.
+- Uploads with a link and `sharex-config` answer `409 bucket_read_only`.
+- `GET …/buckets/{bucket}/dependents` counts the links that have not ended and the working API keys limited to the bucket. Detaching the bucket deletes both.
+
 ### Records
 
 The audit log has `share.create`, `share.update`, `share.revoke` and `share.restore` with the person who did it, the owner of the link, and its terms before and after. `administrative` marks a change to a link of someone else. A changed password is recorded as changed, without a value. `share_settings.update` and `api_key.update` have the values before and after as well.
@@ -214,6 +226,7 @@ A revoked link can come back for 10 minutes. After that it stays closed for good
 - Counting: `TestShareDownloadLimitHoldsUnderConcurrency`, `TestPlaybackCountsOnce`. Checked by hand on 2026-12-27: an MP4 and a WebM file played with three jumps counted once in Chromium, and the WebM file in Firefox. Safari was not tried
 - Files that try to run: `TestSharedFilesAreInert`, `TestSharesOnOneOriginAreDownloads`, `TestNamesCannotHideTheirEnding`, `TestNewNamesHaveNoInvisibleCharacters`
 - Uploads: `TestShareXUploads`, `TestShareXKeyOnlyAddsFilesToItsBucket`
+- Attached buckets, in `backend/internal/httpapi/shareattached_test.go`: `TestShareLinksFollowTheRulesOfTheirBucket`, `TestAnOutageEndsNoShareLink`, `TestDependentsOfABucket`
 - Reports: `TestShareLinksCanBeReported`, `TestReportsFollowTheFileNotItsName`
 
 The moderation tests cover every share address: `TestQuarantineBlocksEveryServingPath`, `TestClosedExposureRefusesEveryPublicPath`, `TestHashScannerSharesOnlyCheckedFiles`, `TestAttestationOpensPublicBucketsOnly`, `TestSuspension`. The tenant tests read the route table and include the new routes.

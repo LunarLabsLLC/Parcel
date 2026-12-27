@@ -20,7 +20,21 @@ type Listing struct {
 type ListOptions struct {
 	Prefix    string
 	Delimiter string
+	After     string
 	paging.Page
+}
+
+func (o ListOptions) start() (string, error) {
+	position := keyCursor{After: o.After}
+	if err := paging.Decode(o.Cursor, &position); err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(position.After, o.Prefix) {
+		if folder, ok := commonPrefix(position.After, o.Prefix, o.Delimiter); ok && folder == position.After {
+			return folder + highestRune, nil
+		}
+	}
+	return position.After, nil
 }
 
 type Restricted struct {
@@ -63,14 +77,13 @@ const folderProbe = 8
 
 func (s *Service) List(ctx context.Context, loc Location, opts ListOptions) (Listing, error) {
 	listing := Listing{Data: []Object{}, Prefixes: []string{}}
-	var position keyCursor
-	if err := paging.Decode(opts.Cursor, &position); err != nil {
+	after, err := opts.start()
+	if err != nil {
 		return listing, err
 	}
 	if len(opts.Prefix) > 1024 || len(opts.Delimiter) > 16 {
 		return listing, problem.InvalidField("prefix", "or delimiter is too long")
 	}
-	after := position.After
 	batch := folderProbe * 4
 	for {
 		remaining := opts.Limit - len(listing.Data) - len(listing.Prefixes)

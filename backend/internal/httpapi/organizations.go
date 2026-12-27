@@ -206,7 +206,7 @@ func (s *Server) createAPIKey(rq *transport.Request) error {
 		return err
 	}
 	if !in.ExpiresAt.Set {
-		return problem.InvalidField("expires_at", "is required; send null for a key that never expires")
+		return expiryRequired()
 	}
 	key, token, err := s.APIKeys.Create(rq.Context(), rq.Grant, rq.Principal.UserID,
 		apikeys.NewKey{Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, BucketID: in.BucketID, ExpiresAt: in.ExpiresAt.Value, ShareLifetime: in.ShareLifetime})
@@ -214,6 +214,10 @@ func (s *Server) createAPIKey(rq *transport.Request) error {
 		return err
 	}
 	return rq.JSON(http.StatusCreated, createdAPIKey{APIKey: key, Token: token})
+}
+
+func expiryRequired() error {
+	return problem.InvalidField("expires_at", "is required; send null for a key that never expires")
 }
 
 func (s *Server) rotateAPIKey(rq *transport.Request) error {

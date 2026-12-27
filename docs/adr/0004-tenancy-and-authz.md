@@ -88,6 +88,24 @@ scopes of the key ∩ current permissions of its creator ∩ permissions a key m
 - Expiry must be chosen when the key is created. "Never" is possible and has to be explicit.
 - Rotation gives a new secret. The old one can keep working for up to seven days.
 
+### S3 access keys
+
+The [S3 endpoint](../storage/s3-compatibility.md#parcel-as-a-server) has its own keys, because Signature Version 4 needs the secret itself and Parcel keeps only hashes of API keys.
+
+| | API key | S3 access key |
+| --- | --- | --- |
+| Accepted by | The REST API | The S3 endpoint |
+| Stored | SHA-256 hash | Encrypted with AES-256-GCM, with a key derived from `PARCEL_SECRET_KEY`. The key's ID is part of the encryption, so a secret copied to another row is unreadable |
+| Scopes | Everything a key may have | `bucket:read`, `object:read`, `object:write`, `object:delete` |
+| Limit | One project | One project or one bucket |
+| Rotation | Yes, with a grace period | No. Clients hold two keys at once more easily than one key has two secrets |
+
+The formula is the same, and the same authorizer decides. Revoking a key deletes its secret.
+
+- Someone with the database alone cannot sign requests. Someone with the database and `PARCEL_SECRET_KEY` can.
+- A [presigned URL](../storage/s3-compatibility.md#presigned-urls) carries the rights of its key and ends with it. Parcel checks the key, the rights of its creator and the sharing policy each time it is used.
+- After a change of `PARCEL_SECRET_KEY`, Parcel encrypts the secrets again at the next start, as long as the old key is in `PARCEL_SECRET_KEY_PREVIOUS`. Without it, S3 access keys and attached buckets stop working and have to be set up again.
+
 ### Service accounts (planned)
 
 Today a key depends on a person. A service account will be an actor without a password that belongs to the organization, has a role like a member, and owns keys. The formula above stays the same with the service account as the creator. Until then, use a dedicated user for automation that must outlive staff changes.

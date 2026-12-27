@@ -3,7 +3,6 @@ package filesystem
 import (
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +20,9 @@ const (
 	objectsDir   = "objects"
 	multipartDir = "multipart"
 	tempDir      = "tmp"
+	endedSuffix  = ".ended"
+
+	removeAttempts = 10
 )
 
 var uploadIDPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
@@ -59,7 +61,7 @@ func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Writ
 	if err := storage.ValidateKey(key); err != nil {
 		return storage.Written{}, err
 	}
-	return d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
+	return d.writeObject(key, func(w io.Writer) (storage.Written, error) {
 		return storage.CopyHashed(ctx, w, r)
 	})
 }
@@ -123,42 +125,46 @@ func (d *Driver) PutPart(ctx context.Context, _, uploadID string, number int, r 
 	if !uploadIDPattern.MatchString(uploadID) || number < 1 {
 		return storage.Part{}, storage.Written{}, storage.ErrInvalidUpload
 	}
-	dir := path.Join(multipartDir, uploadID)
-	if _, err := d.root.Stat(dir); err != nil {
+	if _, err := d.root.Stat(path.Join(multipartDir, uploadID)); err != nil {
 		return storage.Part{}, storage.Written{}, storage.ErrInvalidUpload
 	}
-	staged := path.Join(dir, "staged-"+rand.Text())
-	written, err := d.writeAtomic(staged, func(w io.Writer) (storage.Written, error) {
+	part := storage.Part{Number: number, ETag: rand.Text()}
+	written, err := d.writeAtomic(partPath(uploadID, part), func(w io.Writer) (storage.Written, error) {
 		return storage.CopyHashed(ctx, w, r)
 	})
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
+	if errors.Is(err, storage.ErrNotFound) {
+		err = storage.ErrInvalidUpload
 	}
-	part := storage.Part{Number: number, ETag: hex.EncodeToString(written.SHA256[:])}
-	replaced, err := fs.Glob(d.root.FS(), path.Join(dir, strconv.Itoa(number)+"-*"))
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
+	return part, written, err
+}
+
+func (d *Driver) DeletePart(ctx context.Context, _, uploadID string, part storage.Part) error {
+	if err := errors.Join(ctx.Err(), checkPart(uploadID, part)); err != nil {
+		return err
 	}
-	name, err := partPath(uploadID, part)
-	if err != nil {
-		return storage.Part{}, storage.Written{}, err
+	if err := d.root.Remove(partPath(uploadID, part)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete part: %w", err)
 	}
-	if err := d.root.Rename(staged, name); err != nil {
-		return storage.Part{}, storage.Written{}, translate(err)
-	}
-	for _, old := range replaced {
-		if old != name {
-			_ = d.root.Remove(old)
-		}
-	}
-	return part, written, d.syncDir(dir)
+	return nil
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
 	if err := storage.ValidateKey(key); err != nil {
 		return err
 	}
-	_, err := d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
+	release, err := d.claim(uploadID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = d.Size(ctx, key)
+	if err == nil {
+		return errors.Join(storage.ErrInvalidUpload, d.dropParts(uploadID))
+	}
+	if !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	_, err = d.writeObject(key, func(w io.Writer) (storage.Written, error) {
 		for _, part := range parts {
 			if err := d.appendPart(ctx, w, uploadID, part); err != nil {
 				return storage.Written{}, err
@@ -169,14 +175,62 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 	if err != nil {
 		return err
 	}
-	return d.AbortMultipart(ctx, key, uploadID)
+	if err := d.endUpload(uploadID); err != nil {
+		return err
+	}
+	_ = d.removeEnded(uploadID)
+	return nil
 }
 
 func (d *Driver) AbortMultipart(_ context.Context, _, uploadID string) error {
-	if !uploadIDPattern.MatchString(uploadID) {
-		return storage.ErrInvalidUpload
+	release, err := d.claim(uploadID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return d.dropParts(uploadID)
 	}
-	return d.root.RemoveAll(path.Join(multipartDir, uploadID))
+	if err != nil {
+		return err
+	}
+	defer release()
+	return d.dropParts(uploadID)
+}
+
+func (d *Driver) dropParts(uploadID string) error {
+	if err := d.endUpload(uploadID); err != nil {
+		return err
+	}
+	return d.removeEnded(uploadID)
+}
+
+func (d *Driver) endUpload(uploadID string) error {
+	uploadDir := path.Join(multipartDir, uploadID)
+	if err := d.root.Rename(uploadDir, uploadDir+endedSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("end upload: %w", err)
+	}
+	return nil
+}
+
+func (d *Driver) removeEnded(uploadID string) (err error) {
+	for range removeAttempts {
+		if err = d.root.RemoveAll(path.Join(multipartDir, uploadID+endedSuffix)); !errors.Is(err, syscall.ENOTEMPTY) {
+			return err
+		}
+	}
+	return err
+}
+
+func (d *Driver) claim(uploadID string) (release func(), err error) {
+	if !uploadIDPattern.MatchString(uploadID) {
+		return nil, storage.ErrInvalidUpload
+	}
+	f, err := d.root.OpenFile(path.Join(multipartDir, uploadID, "lock"), os.O_CREATE|os.O_RDWR, 0o640)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", storage.ErrInvalidUpload, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%w: another request is completing it: %w", storage.ErrInvalidUpload, err)
+	}
+	return func() { f.Close() }, nil
 }
 
 func (d *Driver) Check(ctx context.Context) error {
@@ -191,20 +245,24 @@ func (d *Driver) Check(ctx context.Context) error {
 }
 
 func (d *Driver) appendPart(ctx context.Context, w io.Writer, uploadID string, part storage.Part) error {
-	name, err := partPath(uploadID, part)
-	if err != nil {
+	if err := errors.Join(ctx.Err(), checkPart(uploadID, part)); err != nil {
 		return err
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	f, err := d.root.Open(name)
+	f, err := d.root.Open(partPath(uploadID, part))
 	if err != nil {
 		return storage.ErrInvalidUpload
 	}
 	defer f.Close()
 	_, err = io.Copy(w, f)
 	return err
+}
+
+func (d *Driver) writeObject(key string, write func(io.Writer) (storage.Written, error)) (storage.Written, error) {
+	name := path.Join(objectsDir, key)
+	if err := d.makeParents(path.Dir(name)); err != nil {
+		return storage.Written{}, translate(err)
+	}
+	return d.writeAtomic(name, write)
 }
 
 func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written, error)) (written storage.Written, err error) {
@@ -228,13 +286,10 @@ func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written
 	if err = f.Close(); err != nil {
 		return written, translate(err)
 	}
-	if err = d.makeParents(path.Dir(name)); err != nil {
-		return written, translate(err)
-	}
 	if err = d.root.Rename(temp, name); err != nil {
 		return written, translate(err)
 	}
-	return written, d.syncDir(path.Dir(name))
+	return written, translate(d.syncDir(path.Dir(name)))
 }
 
 func (d *Driver) makeParents(dir string) error {
@@ -261,13 +316,17 @@ func (d *Driver) syncDir(dir string) error {
 	return f.Sync()
 }
 
-var partETagPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var partETagPattern = regexp.MustCompile(`^([0-9a-f]{64}|[A-Z2-7]{26})$`)
 
-func partPath(uploadID string, part storage.Part) (string, error) {
+func checkPart(uploadID string, part storage.Part) error {
 	if !uploadIDPattern.MatchString(uploadID) || part.Number < 1 || !partETagPattern.MatchString(part.ETag) {
-		return "", storage.ErrInvalidUpload
+		return storage.ErrInvalidUpload
 	}
-	return path.Join(multipartDir, uploadID, strconv.Itoa(part.Number)+"-"+part.ETag), nil
+	return nil
+}
+
+func partPath(uploadID string, part storage.Part) string {
+	return path.Join(multipartDir, uploadID, strconv.Itoa(part.Number)+"-"+part.ETag)
 }
 
 func translate(err error) error {

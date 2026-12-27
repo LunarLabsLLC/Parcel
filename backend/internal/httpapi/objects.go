@@ -126,14 +126,22 @@ func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, key 
 	if err != nil {
 		return objects.Object{}, false, err
 	}
-	condition := rq.Header.Get("If-None-Match")
-	if condition != "" && condition != "*" {
-		return objects.Object{}, false, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	condition, err := createCondition(rq)
+	if err != nil {
+		return objects.Object{}, false, err
 	}
 	return s.Objects.Put(rq.Context(), loc, objects.Upload{
 		Key: key, Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"),
-		CreateOnly: condition == "*", SHA256: sha, MaxSize: maxSize,
+		Condition: condition, SHA256: sha, MaxSize: maxSize,
 	})
+}
+
+func createCondition(rq *transport.Request) (objects.Condition, error) {
+	match := rq.Header.Get("If-None-Match")
+	if match != "" && match != "*" {
+		return objects.Condition{}, problem.InvalidField("If-None-Match", "only * is supported for uploads")
+	}
+	return objects.Condition{CreateOnly: match == "*"}, nil
 }
 
 func expectedChecksum(rq *transport.Request) ([]byte, error) {
@@ -198,12 +206,14 @@ func (s *Server) presignObject(rq *transport.Request) error {
 		return err
 	}
 	if in.Method == http.MethodGet {
-		if err := s.Objects.PrepareLink(rq.Context(), loc, in.Key); err != nil {
-			return err
+		if err = s.Objects.PrepareLink(rq.Context(), loc, in.Key); err == nil {
+			err = s.Shares.CheckUnprotected(rq.Context(), loc.BucketID, in.Key)
 		}
-		if err := s.Shares.CheckUnprotected(rq.Context(), loc.BucketID, in.Key); err != nil {
-			return err
-		}
+	} else {
+		err = loc.CheckWritable()
+	}
+	if err != nil {
+		return err
 	}
 	claims := signing.Claims{
 		Method: in.Method, BucketID: loc.BucketID, Key: in.Key, ContentType: in.ContentType, MaxSize: in.MaxSizeBytes,
@@ -223,7 +233,7 @@ func (s *Server) presignObject(rq *transport.Request) error {
 }
 
 func (s *Server) checkPresigned(ctx context.Context, loc objects.Location, method string, lifetime time.Duration) error {
-	rules, err := s.ShareSettings.LinkRules(ctx, loc.OrgID, loc.ProjectID, loc.BucketID)
+	rules, err := s.Buckets.LinkRules(ctx, loc.OrgID, loc.ProjectID, loc.BucketID)
 	if err != nil {
 		return err
 	}
@@ -264,7 +274,9 @@ func (s *Server) createMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart(in))
+	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart{
+		Key: in.Key, ContentType: in.ContentType, CacheControl: in.CacheControl, Metadata: in.Metadata,
+	})
 	if err != nil {
 		return err
 	}
@@ -296,7 +308,9 @@ func (s *Server) uploadPart(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), number, rq.Stream(), rq.ContentLength, sha)
+	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), objects.Part{
+		Number: number, Body: rq.Stream(), Length: rq.ContentLength, SHA256: sha,
+	})
 	if err != nil {
 		return err
 	}
@@ -310,12 +324,16 @@ func (s *Server) completeMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	condition, err := createCondition(rq)
+	if err != nil {
+		return err
+	}
 	loc, err := s.locate(rq)
 	if err != nil {
 		return err
 	}
 	rq.AllowLongResponse()
-	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts)
+	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, condition, nil)
 	if err != nil {
 		return err
 	}

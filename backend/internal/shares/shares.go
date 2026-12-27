@@ -78,6 +78,8 @@ type Share struct {
 	orgID        string
 	projectID    string
 	passwordHash *string
+	trusted      *bool
+	membersOnly  bool
 	unlockKey    string
 }
 
@@ -133,13 +135,14 @@ type Service struct {
 	hasher        *password.Hasher
 	signer        *signing.Signer
 	policy        *policy.Store
+	links         buckets.LinkPolicy
 	contentURL    string
 	secureContent bool
 }
 
-func New(pool *pgxpool.Pool, signer *signing.Signer, policyStore *policy.Store, contentURL string, secureContent bool) *Service {
+func New(pool *pgxpool.Pool, signer *signing.Signer, policyStore *policy.Store, links buckets.LinkPolicy, contentURL string, secureContent bool) *Service {
 	return &Service{
-		pool: pool, hasher: password.NewHasher(), signer: signer, policy: policyStore, contentURL: contentURL, secureContent: secureContent,
+		pool: pool, hasher: password.NewHasher(), signer: signer, policy: policyStore, links: links, contentURL: contentURL, secureContent: secureContent,
 	}
 }
 
@@ -198,7 +201,8 @@ const selectShares = `
 	SELECT l.id::text, l.slug, l.organization_id::text, l.project_id::text, l.bucket_id::text, b.name, coalesce(l.object_id::text, ''), l.object_key,
 		` + currentStatus + `, l.password_hash, l.expires_at, l.max_downloads, l.downloads, l.last_downloaded_at, l.show_sender, l.embed,
 		l.created_at, l.revoked_at, l.unlock_key::text, u.id::text, u.name, r.id::text, r.name, CASE WHEN k.id IS NOT NULL THEN 'api_key' ELSE 'user' END,
-		coalesce(k.id, u.id)::text, coalesce(k.name, u.name), o.size, o.content_type, o.moderation_state, coalesce(o.hash_checked, false)
+		coalesce(k.id, u.id)::text, coalesce(k.name, u.name), o.size, o.content_type, o.moderation_state, coalesce(o.hash_checked, false),
+		(SELECT a.trusted FROM bucket_attachments a WHERE a.bucket_id = l.bucket_id)
 	FROM share_links l
 	JOIN buckets b ON b.id = l.bucket_id
 	LEFT JOIN objects o ON o.id = l.object_id
@@ -215,7 +219,7 @@ func (s *Service) scan(row pgx.CollectableRow) (Share, error) {
 	var hashChecked bool
 	err := row.Scan(&l.ID, &l.Slug, &l.orgID, &l.projectID, &l.BucketID, &l.BucketName, &l.ObjectID, &l.Key, &l.Status,
 		&l.passwordHash, &l.ExpiresAt, &l.MaxDownloads, &l.Downloads, &l.LastDownloadedAt, &l.ShowSender, &l.Embed,
-		&l.CreatedAt, &l.RevokedAt, &l.unlockKey, &ownerID, &ownerName, &revokerID, &revokerName, &creator.Type, &creator.ID, &creatorName, &size, &contentType, &state, &hashChecked)
+		&l.CreatedAt, &l.RevokedAt, &l.unlockKey, &ownerID, &ownerName, &revokerID, &revokerName, &creator.Type, &creator.ID, &creatorName, &size, &contentType, &state, &hashChecked, &l.trusted)
 	if err != nil {
 		return Share{}, err
 	}
@@ -321,8 +325,10 @@ func (s *Service) Create(ctx context.Context, object objects.Object, loc objects
 		}
 		return record(ctx, tx, "share.create", share, nil, map[string]any{"after": share.terms()})
 	})
-	share.Reach = share.reach(current)
-	return share, err
+	if err != nil {
+		return share, err
+	}
+	return s.reached(ctx, current, share)
 }
 
 func revoked() error {
@@ -442,8 +448,10 @@ func (s *Service) change(ctx context.Context, grant authz.Grant, id, action stri
 	if errors.Is(err, errUnchanged) {
 		err = nil
 	}
-	share.Reach = share.reach(current)
-	return share, err
+	if err != nil {
+		return share, err
+	}
+	return s.reached(ctx, current, share)
 }
 
 func (l Share) terms() map[string]any {

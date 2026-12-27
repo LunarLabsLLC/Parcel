@@ -138,7 +138,7 @@ func TestShareReachIsWhatAVisitorGets(t *testing.T) {
 		}
 		visitor.want(status, "GET", l.url+"/raw", nil)
 		others := ""
-		for _, reach := range []string{"open", "awaiting_scan", "scan_delayed", "under_review", "quarantined", "sharing_closed", "ended"} {
+		for _, reach := range []string{"open", "awaiting_scan", "scan_delayed", "under_review", "quarantined", "members_only", "sharing_closed", "ended"} {
 			if reach != want {
 				others += "&reach=" + reach
 			}

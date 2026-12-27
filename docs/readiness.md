@@ -43,18 +43,21 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | --- | --- | --- | --- | --- | --- |
 | Buckets, visibility, quotas | ✅ | ✅ | – | – | |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
-| Multipart upload | ✅ | ✅ | – | – | Finishing an upload always replaces an object with the same key: the API has no create-only option there yet. It waits for the conditional completion of the S3-compatible endpoint |
+| Multipart upload | ✅ | ✅ | – | – | An attack with 900 uploads and late parts left no parts behind. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
 | Signed URLs, separate content origin | ✅ | ✅ | – | – | |
 | Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server, API and web app. The web app sends the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) before it loads a file. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
 | S3 driver | ✅ | ✅ | – | – | Four servers tested, see [S3 compatibility](storage/s3-compatibility.md) |
-| S3-compatible endpoint | – | – | – | – | Phase 2 |
-| Attached buckets | – | – | – | – | Phase 2 |
+| S3-compatible endpoint, S3 access keys | ✅ | ✅ | – | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL`. Two reviews found defects. All are fixed, each with a test that failed before; the third look is open |
+| Attached buckets, read-only | ✅ | ✅ | – | – | Tested with Versity S3 Gateway only. API only. Only endpoints from the list of the operator. Two reviews found defects. All are fixed, each with a test that failed before; the third look is open. The four connection tests that can run at once are shared by all organizations |
+| Sharing files of attached buckets | ✅ | ✅ | – | – | Off until a project or a bucket allows it, and only for endpoints the operator trusts. Not reviewed together yet |
+| Lifetime limit for signed and presigned URLs | ✅ | ✅ | – | – | Holds for new URLs and at every use. Not reviewed together yet |
+| Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection. A part that arrives after its upload ended is not counted until it stops |
+| Reading the audit log of the instance | – | – | – | – | Entries exist, without an API or page |
 | [Share links](adr/0008-sharing.md): expiry, password, download limit, revoke, audit | ✅ | ✅ | – | – | API and the public page. Closed on a new instance, like all public sharing. New links end after 30 days. A [review](design/reviews/opus-sharing-review-1.md) of an earlier version found 11 problems. All are fixed. **The fixes have no second review yet** |
 | Own links and links of others: eight permissions, for roles and API keys | ✅ | ✅ | – | – | API. Not reviewed yet |
 | [Sharing settings](adr/0008-sharing.md) of organizations and projects, with limits, also for signed URLs | ✅ | ✅ | – | – | API. Not reviewed yet |
-| Signed URLs refused for files that need a password | ✅ | ✅ | – | – | API. By the settings, and while a file has an active link with a password. Not reviewed yet |
-| Permission to share files of attached storage, for a project or a bucket | ◐ | ◐ | – | – | The setting and its check. Nothing uses it before attached buckets arrive |
+| Signed and presigned URLs refused for files that need a password | ✅ | ✅ | – | – | API and S3 endpoint. By the settings, and while a file has an active link with a password. Not reviewed yet |
 | Public page of a share link, text snippets, chat previews | ✅ | ✅ | – | – | Looked at in Chromium at four widths, light and dark. Video played in Chromium and Firefox. **No design review yet.** Not tried in a real chat app or Safari |
 | Uploads from [ShareX, Flameshot and the command line](self-hosting/sharex.md) | ✅ | ◐ | – | – | The curl commands of the guide were run. ShareX and Flameshot themselves were not |
 
@@ -110,7 +113,9 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | --- | --- |
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
 | The same tests on Postgres 16.16, also with the race detector | Pass |
-| Storage suite on MinIO, RustFS and Garage | Pass. Before share links were added; the storage code did not change |
+| Storage suite on MinIO, RustFS and Garage | Pass. Before the sharing settings were added; the storage code did not change |
+| Six S3 clients against the S3 endpoint over HTTP and HTTPS, and the AWS SDK for Go in process | Pass |
+| 105 checks in the S3 endpoint, attached buckets, multipart uploads and link rules removed one at a time | A test failed for each. Before the sharing settings were added |
 | golangci-lint, `go vet`, formatting, `go mod tidy -diff` | Clean |
 | Trivy on the repository and configuration | No high or critical findings |
 | Trivy on the image | No high or critical findings. Before share links were added |

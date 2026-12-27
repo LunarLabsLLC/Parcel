@@ -52,7 +52,7 @@ Decisions, threat model, design system.
 | Requirement | Accepted when |
 | --- | --- |
 | Web app | All phase 1 functions work in it, on desktop, tablet and phone, in light and dark, by keyboard and with a screen reader |
-| S3-compatible endpoint | The clients listed in [S3 compatibility](../storage/s3-compatibility.md#done-when) pass |
+| S3-compatible endpoint | The clients listed in [S3 compatibility](../storage/s3-compatibility.md#tested-clients) pass |
 | Attached buckets | An existing bucket can be browsed and served without copying; detaching changes nothing in it |
 | Moderation before sharing | The scanner, quarantine, report and suspension tests in the [threat model](../security/threat-model.md#20-illegal-and-harmful-content) pass, every sharing path is in them, and the queue and the report form work in the web app. **Public sharing does not ship before this** |
 | Sharing | ShareX uploads with a key limited to one bucket; short links with expiry, password and download limit; a link can be revoked at once |

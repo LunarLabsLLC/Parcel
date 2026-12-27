@@ -30,21 +30,26 @@ type Signer struct {
 }
 
 func New(secret, previous string) (*Signer, error) {
-	s := &Signer{}
+	keys, err := DeriveKeys("parcel/content-url/v1", secret, previous)
+	return &Signer{keys: keys}, err
+}
+
+func DeriveKeys(purpose, secret, previous string) ([][]byte, error) {
+	var keys [][]byte
 	for _, master := range []string{secret, previous} {
 		if master == "" {
 			continue
 		}
-		key, err := hkdf.Key(sha256.New, []byte(master), nil, "parcel/content-url/v1", 32)
+		key, err := hkdf.Key(sha256.New, []byte(master), nil, purpose, 32)
 		if err != nil {
 			return nil, err
 		}
-		s.keys = append(s.keys, key)
+		keys = append(keys, key)
 	}
-	if len(s.keys) == 0 {
-		return nil, errors.New("signing needs a secret key")
+	if len(keys) == 0 {
+		return nil, errors.New("deriving keys needs a secret key")
 	}
-	return s, nil
+	return keys, nil
 }
 
 func (s *Signer) Query(c Claims) url.Values {

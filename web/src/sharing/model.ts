@@ -33,6 +33,7 @@ const reaches = {
   scan_delayed: states.error,
   under_review: states.flagged,
   quarantined: states.quarantined,
+  members_only: { label: "Members only", tone: "neutral", icon: "lock" },
   sharing_closed: { label: "Links closed", tone: "caution", icon: "warning" },
 } as const;
 const ended = {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 )
 
@@ -67,6 +68,7 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 	closed.put("a.txt", harmless)
 	in.scan()
 	link, preview := owner.share("a.txt"), owner.preview("a.txt")
+	direct := owner.s3(authz.S3Scopes, nil, nil)
 	visitor, key := in.visitor(), in.keyClient(owner.apiKey)
 	previewed := func(situation string) {
 		t.Helper()
@@ -92,13 +94,16 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 			t.Errorf("%s: share page = %s", situation, page.body)
 		}
 		visitor.want(200, "GET", link.share+"/oembed", nil)
+		if r := direct.sign(presigned, "GET", "/files/a.txt", ""); string(r.body) != harmless || r.Header.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("%s: presigned S3 GET = %d %s", situation, r.StatusCode, r.body)
+		}
 		previewed(situation)
 	}
 	refused := func(situation string) {
 		t.Helper()
 		t.Log(situation)
 		const code = "public_exposure_blocked"
-		etag := "If-None-Match: \"" + sum(harmless) + "\""
+		etag := "If-None-Match: " + md5Tag(harmless)
 		answers := map[string]bool{}
 		for _, r := range []response{
 			visitor.refused(403, code, "GET", link.public, nil),
@@ -133,6 +138,14 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 			if page := visitor.want(403, "GET", url, nil, "Accept: text/html"); !strings.Contains(string(page.body), "Public sharing is turned off on this server.") {
 				t.Errorf("%s: page = %s", situation, page.body)
 			}
+		}
+		for _, method := range []string{"GET", "HEAD"} {
+			if r := direct.refusedS3(403, "AccessDenied", presigned, method, "/files/a.txt", ""); r.Header.Get("ETag") != "" {
+				t.Errorf("%s: presigned S3 headers = %v", situation, r.Header)
+			}
+		}
+		if got := direct.okS3("GET", "/files/a.txt", ""); string(got.body) != harmless {
+			t.Errorf("%s: a member reads %q over S3", situation, got.body)
 		}
 		for _, who := range []*client{owner.client, key} {
 			for _, r := range []response{

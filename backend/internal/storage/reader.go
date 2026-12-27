@@ -97,21 +97,26 @@ func (o *SeekableObject) Close() error {
 type verifyingReader struct {
 	source   io.Reader
 	hash     hash.Hash
-	expected []byte
+	expected func() []byte
+	mismatch error
+}
+
+func Verify(r io.Reader, h hash.Hash, expected func() []byte, mismatch error) io.Reader {
+	return &verifyingReader{source: r, hash: h, expected: expected, mismatch: mismatch}
 }
 
 func VerifySHA256(r io.Reader, expected []byte) io.Reader {
 	if expected == nil {
 		return r
 	}
-	return &verifyingReader{source: r, hash: sha256.New(), expected: expected}
+	return Verify(r, sha256.New(), func() []byte { return expected }, ErrChecksumMismatch)
 }
 
 func (v *verifyingReader) Read(p []byte) (int, error) {
 	n, err := v.source.Read(p)
 	v.hash.Write(p[:n])
-	if err == io.EOF && !bytes.Equal(v.hash.Sum(nil), v.expected) {
-		return n, ErrChecksumMismatch
+	if err == io.EOF && !bytes.Equal(v.hash.Sum(nil), v.expected()) {
+		return n, v.mismatch
 	}
 	return n, err
 }

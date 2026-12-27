@@ -17,6 +17,7 @@ func (in *instance) furnished(name string) tenant {
 	tn := in.tenant(name)
 	tn.put("secret.txt", name+" secret")
 	tn.apiKeyID, tn.apiKey = tn.key(authz.Scopes, nil)
+	tn.s3KeyID = tn.s3(authz.S3Scopes, nil, nil).keyID
 	tn.invitationID = tn.want(201, "POST", "/orgs/"+tn.org+"/invitations",
 		object{"email": "guest-of-" + name + "@example.test", "role_id": tn.role("viewer")}).str("invitation.id")
 	tn.upload = tn.want(201, "POST", tn.at("/multipart-uploads"), object{"key": "big.bin"}).str("id")
@@ -27,7 +28,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 35 {
+	if len(routes) < 43 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -36,7 +37,7 @@ func tenantRoutes(in *instance) []httpapi.Route {
 func (tn tenant) fill(path string) string {
 	filled := strings.NewReplacer(
 		"{org}", tn.org, "{project}", tn.project, "{bucket}", tn.bucket, "{user_id}", tn.member,
-		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
+		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{s3_key_id}", tn.s3KeyID, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
 	).Replace(path)
 	if strings.Contains(path, "/objects") {
 		filled += "?key=secret.txt"
@@ -69,7 +70,7 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"show_sender": true}
 	case "POST sharex-config":
 		return object{"name": "planted", "expires_at": nil}
-	case "POST api-keys":
+	case "POST api-keys", "POST s3-keys":
 		return object{"name": "planted", "scopes": []string{"object:read"}, "expires_at": nil}
 	case "POST rotate":
 		return object{"grace_period_seconds": 0}
@@ -85,6 +86,10 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "Planted", "slug": "planted"}
 	case "POST buckets":
 		return object{"name": "planted", "visibility": "public"}
+	case "POST attached-buckets", "POST test":
+		return object{"name": "planted", "endpoint": "https://s3.example.com", "bucket": "planted", "access_key_id": "x", "secret_access_key": "x"}
+	case "PATCH attachment":
+		return object{"access_key_id": "x", "secret_access_key": "x"}
 	case "PATCH {org}", "PATCH {project}":
 		return object{"name": "Defaced"}
 	}
@@ -96,7 +101,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 	out := map[string]string{}
 	for table, filter := range map[string]string{
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
-		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
+		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "s3_access_keys": "organization_id = $1", "bucket_attachments": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
 		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
@@ -170,6 +175,10 @@ func TestOwnOrganizationInThePathDoesNotOpenForeignResources(t *testing.T) {
 		mallory.refused(422, "validation_failed", "POST", "/orgs/"+mallory.org+"/api-keys", body).mentions(`"` + field + `"`)
 	}
 	mallory.refused(404, "not_found", "POST", mallory.sharing(""), object{"bucket_id": alice.bucket, "key": "secret.txt"})
+	for _, limit := range []object{{"project_id": alice.project}, {"bucket_id": alice.bucket}} {
+		limit["name"], limit["scopes"], limit["expires_at"] = "x", []string{"object:read"}, nil
+		mallory.refused(422, "validation_failed", "POST", "/orgs/"+mallory.org+"/s3-keys", limit)
+	}
 	if got := string(mallory.want(200, "GET", mallory.at("/objects/content?key=secret.txt"), nil).body); got != "mallory secret" {
 		t.Errorf("own object = %q", got)
 	}
@@ -185,7 +194,7 @@ func TestListsOnlyShowOwnTenant(t *testing.T) {
 			continue
 		}
 		body := string(bob.want(200, r.Method, bob.fill(r.Path), nil).body)
-		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.upload, alice.member, alice.invitationID, alice.shareID} {
+		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.s3KeyID, alice.upload, alice.member, alice.invitationID, alice.shareID} {
 			if strings.Contains(body, foreign) {
 				t.Errorf("GET %s shows another tenant's ID %s", r.Path, foreign)
 			}

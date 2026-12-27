@@ -40,6 +40,7 @@ type Config struct {
 	MetricsAddr       string
 	PublicURL         *url.URL
 	ContentURL        *url.URL
+	S3APIURL          *url.URL
 	AllowedHosts      []string
 	TrustedProxies    []netip.Prefix
 	DatabaseURL       Secret
@@ -55,6 +56,12 @@ type Config struct {
 	LogFormat         string
 	Storage           Storage
 	Moderation        Moderation
+	Attachments       Attachments
+}
+
+type Attachments struct {
+	TrustedEndpoints []string
+	OnlyTrusted      bool
 }
 
 type Moderation struct {
@@ -130,6 +137,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if l.str("PARCEL_CONTENT_URL", "") != "" {
 		c.ContentURL = l.origin("PARCEL_CONTENT_URL", "")
 	}
+	if l.str("PARCEL_S3_API_URL", "") != "" {
+		c.S3APIURL = l.origin("PARCEL_S3_API_URL", "")
+		if slices.ContainsFunc(c.S3Hosts(), func(host string) bool { return slices.Contains(c.Hosts(), host) }) {
+			l.fail("PARCEL_S3_API_URL", "needs its own host name, different from PARCEL_PUBLIC_URL, PARCEL_CONTENT_URL and PARCEL_ALLOWED_HOSTS")
+		}
+	}
 	if c.DatabaseURL == "" {
 		l.fail("PARCEL_DATABASE_URL", "is required")
 	}
@@ -144,6 +157,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c.Storage = l.storage()
 	c.Moderation = l.moderation()
+	c.Attachments = l.attachments()
 	return c, errors.Join(l.errs...)
 }
 
@@ -237,15 +251,35 @@ func (l *loader) level(name string) slog.Level {
 }
 
 func (l *loader) origin(name, fallback string) *url.URL {
-	raw := l.str(name, fallback)
-	u, err := url.Parse(raw)
-	valid := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
-		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && u.User == nil
+	u, valid := ParseOrigin(l.str(name, fallback))
 	if !valid {
 		l.fail(name, "must be an origin such as https://parcel.example.com, without a path")
 		return &url.URL{Scheme: "http", Host: "invalid"}
 	}
-	return &url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host)}
+	return u
+}
+
+func ParseOrigin(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	valid := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && u.User == nil
+	if !valid {
+		return nil, false
+	}
+	return &url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host)}, true
+}
+
+func (l *loader) attachments() Attachments {
+	a := Attachments{OnlyTrusted: l.oneOf("PARCEL_ATTACH_ENDPOINTS", "trusted", "public") == "trusted"}
+	for i, item := range l.list("PARCEL_ATTACH_TRUSTED_ENDPOINTS") {
+		origin, valid := ParseOrigin(item)
+		if !valid {
+			l.fail("PARCEL_ATTACH_TRUSTED_ENDPOINTS", fmt.Sprintf("has an entry, number %d, that is not an origin such as https://s3.example.com", i+1))
+			continue
+		}
+		a.TrustedEndpoints = append(a.TrustedEndpoints, origin.String())
+	}
+	return a
 }
 
 func (l *loader) list(name string) []string {
@@ -332,7 +366,17 @@ func (l *loader) moderation() Moderation {
 }
 
 func (c Config) Hosts() []string {
-	hosts := append([]string{c.PublicURL.Host, c.ContentURL.Host}, c.AllowedHosts...)
+	return withoutDefaultPorts(append([]string{c.PublicURL.Host, c.ContentURL.Host}, c.AllowedHosts...))
+}
+
+func (c Config) S3Hosts() []string {
+	if c.S3APIURL == nil {
+		return nil
+	}
+	return withoutDefaultPorts([]string{c.S3APIURL.Host})
+}
+
+func withoutDefaultPorts(hosts []string) []string {
 	for _, host := range slices.Clone(hosts) {
 		if name, port, err := net.SplitHostPort(host); err == nil && (port == "80" || port == "443") {
 			hosts = append(hosts, name)

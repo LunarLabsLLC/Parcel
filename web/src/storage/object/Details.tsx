@@ -86,7 +86,7 @@ export function Details({
     Modified: item.updated_at,
     Created: item.created_at,
     ETag: item.etag,
-    [item.checksum_type === "full" ? "SHA-256" : "SHA-256, composite of parts"]: item.checksum_sha256,
+    [item.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"]: item.checksum_sha256 ?? "–",
     "Cache control": item.cache_control ?? "–",
   };
   return (

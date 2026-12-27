@@ -343,6 +343,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/s3-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listS3Keys"];
+        put?: never;
+        post: operations["createS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/s3-keys/{s3_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeS3Key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/audit-events": {
         parameters: {
             query?: never;
@@ -532,6 +569,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/projects/{project}/attached-buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["attachBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/attached-buckets/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["testAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["reconnectAttachedBucket"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/attachment/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncAttachedBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/projects/{project}/buckets/{bucket}": {
         parameters: {
             query?: never;
@@ -550,6 +665,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateBucket"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/dependents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get: operations["getBucketDependents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/orgs/{org}/projects/{project}/buckets/{bucket}/objects": {
@@ -1001,6 +1136,7 @@ export interface components {
                 public_links: boolean;
                 signed_links: boolean;
             };
+            s3: components["schemas"]["S3Access"] | null;
             oidc_providers: {
                 id: string;
                 name: string;
@@ -1175,6 +1311,44 @@ export interface components {
             api_key: components["schemas"]["ApiKey"];
             token: string;
         };
+        S3Scope: "bucket:read" | "object:read" | "object:write" | "object:delete";
+        CreateS3KeyRequest: {
+            name: components["schemas"]["DisplayName"];
+            scopes: components["schemas"]["S3Scope"][];
+            project_id?: string | null;
+            bucket_id?: string | null;
+            expires_at: string | null;
+        };
+        S3Key: {
+            id: string;
+            name: string;
+            access_key_id: string;
+            scopes: components["schemas"]["S3Scope"][];
+            project_id: string | null;
+            bucket_id: string | null;
+            created_by: {
+                id: string;
+                name: string;
+            };
+            created_at: string;
+            expires_at: string | null;
+            last_used_at: string | null;
+            revoked_at: string | null;
+        };
+        S3Access: {
+            endpoint: string;
+            region: string;
+            addressing: "path";
+        };
+        S3KeyList: {
+            data: components["schemas"]["S3Key"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreatedS3Key: {
+            s3_key: components["schemas"]["S3Key"];
+            secret_access_key: string;
+            s3: components["schemas"]["S3Access"];
+        };
         CreateProjectRequest: {
             name: components["schemas"]["DisplayName"];
             slug: components["schemas"]["Slug"];
@@ -1207,6 +1381,50 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
         };
+        StorageCredentials: {
+            access_key_id: string;
+            secret_access_key: string;
+        };
+        AttachBucketRequest: {
+            name: components["schemas"]["BucketName"];
+            endpoint: string;
+            region: string;
+            bucket: string;
+            prefix: string;
+            path_style: boolean;
+            access_key_id: string;
+            secret_access_key: string;
+        };
+        AttachmentRefusal: "endpoint_unavailable" | "access_denied" | "bucket_not_found" | "wrong_region" | "read_refused";
+        AttachmentTest: {
+            checks: {
+                name: "reach_endpoint" | "list_bucket" | "read_object";
+                result: "passed" | "failed" | "not_run";
+                reason: components["schemas"]["AttachmentRefusal"] | null;
+                detail: string | null;
+            }[];
+        };
+        BucketDependents: {
+            s3_keys: number;
+            api_keys: number;
+            share_links: number;
+        };
+        BucketAttachment: {
+            endpoint: string;
+            region: string;
+            bucket: string;
+            prefix: string;
+            path_style: boolean;
+            access_key_hint: string;
+            trusted: boolean;
+            shareable: boolean;
+            sync_state: "pending" | "syncing" | "ready" | "failed";
+            last_error: "endpoint_unavailable" | "access_denied" | "bucket_not_found" | "wrong_region" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
+            synced_at: string | null;
+            last_attempt_at: string | null;
+            found_objects: number;
+            skipped_objects: number;
+        };
         Bucket: {
             id: string;
             project_id: string;
@@ -1217,6 +1435,7 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             public_base_url: string | null;
+            attachment: components["schemas"]["BucketAttachment"] | null;
             created_at: string;
             updated_at: string;
         };
@@ -1230,8 +1449,8 @@ export interface components {
             size: number;
             content_type: string;
             etag: string;
-            checksum_sha256: string;
-            checksum_type: "full" | "composite";
+            checksum_sha256: string | null;
+            checksum_type: "full" | "composite" | "unknown";
             cache_control: string | null;
             metadata: components["schemas"]["Metadata"];
             public_url: string | null;
@@ -1413,7 +1632,7 @@ export interface components {
             id: string;
             name: string;
         };
-        ShareReach: "open" | "awaiting_scan" | "scan_delayed" | "under_review" | "quarantined" | "sharing_closed" | "ended";
+        ShareReach: "open" | "awaiting_scan" | "scan_delayed" | "under_review" | "quarantined" | "members_only" | "sharing_closed" | "ended";
         ShareList: {
             data: components["schemas"]["Share"][];
             next_cursor: components["schemas"]["NextCursor"];
@@ -1470,7 +1689,7 @@ export interface components {
             ErrorMessage: string;
         };
         AuditActor: {
-            type: "user" | "api_key" | "signed_url" | "system";
+            type: "user" | "api_key" | "s3_key" | "signed_url" | "system";
             id: string | null;
             name: string;
         };
@@ -1530,8 +1749,9 @@ export interface components {
             id: string;
             size: number;
             content_type: string;
-            checksum_sha256: components["schemas"]["Sha256"];
-            checksum_type: "full" | "composite";
+            checksum_sha256: string | null;
+            checksum_type: "full" | "composite" | "unknown";
+            attached: boolean;
             bucket_name: string;
             project_id: string;
             visibility: components["schemas"]["Visibility"] | null;
@@ -1746,6 +1966,7 @@ export interface components {
         UserId: string;
         ApiKeyId: string;
         ShareId: string;
+        S3KeyId: string;
         UploadId: string;
         CaseId: string;
         OrganizationId: string;
@@ -1754,6 +1975,7 @@ export interface components {
         Limit: number;
         ObjectLimit: number;
         Range: string;
+        CreateOnly: "*";
         ChecksumSha256: components["schemas"]["Sha256"];
         IdempotencyKey: string;
     };
@@ -2424,6 +2646,80 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listS3Keys: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["S3KeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateS3KeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeS3Key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listAuditEvents: {
         parameters: {
             query?: {
@@ -2919,6 +3215,115 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    attachBucket: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachBucketRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    testAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachBucketRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentTest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reconnectAttachedBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageCredentials"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    syncAttachedBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getBucket: {
         parameters: {
             query?: never;
@@ -2988,6 +3393,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBucketDependents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketDependents"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -3162,7 +3591,7 @@ export interface operations {
                 key: components["parameters"]["ObjectKey"];
             };
             header?: {
-                "If-None-Match"?: "*";
+                "If-None-Match"?: components["parameters"]["CreateOnly"];
                 "X-Checksum-Sha256"?: components["parameters"]["ChecksumSha256"];
             };
             path: {
@@ -3557,7 +3986,9 @@ export interface operations {
     completeMultipartUpload: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "If-None-Match"?: components["parameters"]["CreateOnly"];
+            };
             path: {
                 org: components["parameters"]["Org"];
                 project: components["parameters"]["Project"];

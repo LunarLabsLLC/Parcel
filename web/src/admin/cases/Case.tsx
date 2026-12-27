@@ -31,6 +31,7 @@ type Detail = Schema["ModerationCaseDetail"];
 const names: Record<string, string> = {
   "moderation.case_open": "Opened case",
   "moderation.report": "Received report",
+  "moderation.file_changed": "Object changed at its source",
   "moderation.dismiss": "Dismissed case",
   "moderation.quarantine": "Quarantined object",
   "moderation.remove": "Removed object",
@@ -116,7 +117,7 @@ function Facts({ c }: { c: Detail }) {
               <Fact name="Declared type" value={f.content_type} />
               <Fact
                 name={f.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"}
-                value={f.checksum_sha256}
+                value={f.checksum_sha256 ?? "–"}
               />
             </>
           )}

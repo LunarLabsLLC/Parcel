@@ -145,6 +145,10 @@ func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, 
 	return part, written, err
 }
 
+func (d *Driver) DeletePart(context.Context, string, string, storage.Part) error {
+	return nil
+}
+
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
 	completed := make([]types.CompletedPart, 0, len(parts))
 	for _, part := range parts {

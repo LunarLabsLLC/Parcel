@@ -87,7 +87,7 @@ func (s *Service) Act(ctx context.Context, caseID string, a Action) (Detail, err
 			return caseChanged()
 		}
 		if err := map[string]func(context.Context, pgx.Tx, Case, Action) error{
-			Dismiss: dismiss, Quarantine: quarantine, Remove: remove, SuspendOwner: suspendOwner, PlaceHold: placeHold, ReleaseHold: releaseHold,
+			Dismiss: s.dismiss, Quarantine: quarantine, Remove: remove, SuspendOwner: suspendOwner, PlaceHold: placeHold, ReleaseHold: releaseHold,
 		}[a.Kind](ctx, tx, c, a); err != nil {
 			return err
 		}
@@ -127,12 +127,16 @@ func objectGone() error {
 	return problem.Conflict("object_gone", "The file of this case is no longer in the bucket.")
 }
 
+func notKeptHere() error {
+	return problem.Conflict("file_not_stored_here", "This file is in storage that the owner attached. Parcel can quarantine it, but cannot delete or preserve it.")
+}
+
 func tellAboutFile(ctx context.Context, tx pgx.Tx, action string, c Case, notice *string) error {
 	return TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
 		map[string]any{"bucket": c.File.BucketName, "bucket_id": c.BucketID, "notice": notice})
 }
 
-func dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
+func (s *Service) dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 	if !c.active() {
 		return alreadySettled()
 	}
@@ -148,9 +152,17 @@ func dismiss(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 	if _, err := tx.Exec(ctx, `UPDATE moderation_cases SET retain_until = now() WHERE id = $1 AND detached_at IS NOT NULL`, c.ID); err != nil {
 		return fmt.Errorf("end retention: %w", err)
 	}
+	p, err := s.policy.Lock(ctx, tx)
+	if err != nil {
+		return err
+	}
 	released, err := tx.Exec(ctx, `
-		UPDATE objects SET moderation_state = 'clean', moderation_notice = NULL
-		WHERE storage_key = $1 AND moderation_state IN ('flagged', 'quarantined')`, c.File.storageKey)
+		UPDATE objects o SET moderation_notice = NULL,
+			moderation_state = CASE WHEN NOT c.content_changed THEN 'clean'
+				WHEN $3 OR ($4 AND b.visibility = 'public') THEN 'pending' ELSE 'unscanned' END
+		FROM moderation_cases c, buckets b
+		WHERE o.storage_key = $1 AND c.id = $2 AND b.id = o.bucket_id AND o.moderation_state IN ('flagged', 'quarantined')`,
+		c.File.storageKey, c.ID, p.ScanPrivate, p.ScanPublic)
 	if err != nil {
 		return fmt.Errorf("release object: %w", err)
 	}
@@ -187,6 +199,9 @@ func remove(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 	if c.Content != contentInBucket && c.Content != contentRetained {
 		return objectGone()
 	}
+	if c.File.Attached {
+		return notKeptHere()
+	}
 	if c.Content == contentInBucket {
 		if _, err := tx.Exec(ctx, `DELETE FROM objects WHERE storage_key = $1`, c.File.storageKey); err != nil {
 			return fmt.Errorf("remove object: %w", err)
@@ -210,6 +225,8 @@ func placeHold(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 		return problem.Conflict("case_on_hold", "This case already has a legal hold.")
 	case c.Content != contentInBucket && c.Content != contentRetained:
 		return objectGone()
+	case c.File.Attached:
+		return notKeptHere()
 	}
 	return setHold(ctx, tx, c.ID, true)
 }

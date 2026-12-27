@@ -548,7 +548,10 @@ func TestAStoppedSignedURLGivesNoReason(t *testing.T) {
 	in.firstAccount()
 	owner, visitor := in.tenant("olive"), in.visitor()
 	owner.put("a.txt", "content")
-	read, write, preview := owner.presign(object{"key": "a.txt"}).str("url"), owner.presign(object{"key": "a.txt", "method": "PUT"}).str("url"), owner.preview("a.txt")
+	signed := func(method string) string {
+		return owner.presign(object{"method": method, "expires_in_seconds": 7200}).str("url")
+	}
+	read, write, preview := signed("GET"), signed("PUT"), owner.preview("a.txt")
 	var first string
 	stopped := func(code string) {
 		t.Helper()
@@ -573,15 +576,17 @@ func TestAStoppedSignedURLGivesNoReason(t *testing.T) {
 		owner.want(200, "GET", preview, nil, browser)
 	}
 	for code, change := range map[string]object{
-		"presigned_links_off":   {"require_revocable_links": true},
-		"unprotected_links_off": {"require_password": true},
+		"presigned_links_off":    {"require_revocable_links": true},
+		"unprotected_links_off":  {"require_password": true},
+		"share_policy_violation": {"max_expires_in_seconds": 3600},
 	} {
 		owner.set(false, change)
 		stopped(code)
-		if code == "presigned_links_off" {
+		if code != "unprotected_links_off" {
 			visitor.refused(403, code, "PUT", write, "planted", browser)
 		}
-		owner.set(false, object{"require_revocable_links": nil, "require_password": nil})
+		owner.set(false, object{"require_revocable_links": nil, "require_password": nil, "max_expires_in_seconds": nil})
+		visitor.want(200, "GET", read, nil, browser)
 	}
 	owner.link("a.txt", object{"password": secret})
 	stopped("object_password_protected")

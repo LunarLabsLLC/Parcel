@@ -62,6 +62,8 @@ func ActorFrom(ctx context.Context) Actor {
 	switch {
 	case !ok:
 		return Actor{Type: "system", Name: "Parcel"}
+	case p.APIKey != nil && p.APIKey.S3:
+		return Actor{Type: "s3_key", ID: &p.APIKey.ID, Name: p.APIKey.Name}
 	case p.APIKey != nil:
 		return Actor{Type: "api_key", ID: &p.APIKey.ID, Name: p.APIKey.Name}
 	default:

@@ -8,6 +8,7 @@ import (
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
@@ -18,6 +19,9 @@ import (
 var singleRange = regexp.MustCompile(`^bytes=\d+-(\d+)$`)
 
 func OpenObject(w http.ResponseWriter, r *http.Request, files *objects.Service, object objects.Object, audience policy.Audience) (*storage.SeekableObject, error) {
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r.Header.Del("Range")
+	}
 	var readEnd int64
 	if match := singleRange.FindStringSubmatch(r.Header.Get("Range")); match != nil {
 		if last, err := strconv.ParseInt(match[1], 10, 64); err == nil {

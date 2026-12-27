@@ -241,6 +241,7 @@ const resources: Record<string, string> = {
   object: "Object",
   bucket: "Bucket",
   api_key: "API key",
+  s3_key: "S3 access key",
   project: "Project",
   organization: "Organization",
   member: "Member",

@@ -348,7 +348,7 @@ func (s *Server) sentFile(rq *transport.Request, plan settings.Effective) (objec
 	if err != nil {
 		return objects.Upload{}, err
 	}
-	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), CreateOnly: true, SHA256: sha}
+	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), Condition: objects.Condition{CreateOnly: true}, SHA256: sha}
 	name := rq.URL.Query().Get("filename")
 	mediaType, _, _ := mime.ParseMediaType(upload.ContentType)
 	if mediaType == "multipart/form-data" {
@@ -434,6 +434,9 @@ func (s *Server) createShareXConfig(rq *transport.Request) error {
 	}
 	loc, err := s.locate(rq)
 	if err != nil {
+		return err
+	}
+	if err := loc.CheckWritable(); err != nil {
 		return err
 	}
 	if _, err := in.Upload.plan(rules, loc, asked == settings.Password); err != nil {

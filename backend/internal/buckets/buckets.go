@@ -38,18 +38,46 @@ type Bucket struct {
 	PublicBaseURL *string    `json:"public_base_url"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+
+	Attachment *Attachment `json:"attachment"`
 }
 
-const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at`
+type Attachment struct {
+	Endpoint       string     `json:"endpoint"`
+	Region         string     `json:"region"`
+	Bucket         string     `json:"bucket"`
+	Prefix         string     `json:"prefix"`
+	PathStyle      bool       `json:"path_style"`
+	AccessKeyHint  string     `json:"access_key_hint"`
+	Trusted        bool       `json:"trusted"`
+	Shareable      bool       `json:"shareable"`
+	SyncState      string     `json:"sync_state"`
+	LastError      *string    `json:"last_error"`
+	SyncedAt       *time.Time `json:"synced_at"`
+	LastAttemptAt  *time.Time `json:"last_attempt_at"`
+	FoundObjects   int64      `json:"found_objects"`
+	SkippedObjects int64      `json:"skipped_objects"`
+}
+
+const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at, (
+	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
+		'access_key_hint', a.access_key_hint, 'trusted', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
+		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
+	FROM bucket_attachments a WHERE a.bucket_id = buckets.id)`
 
 type Service struct {
+	LinkPolicy
 	pool       *pgxpool.Pool
 	policy     *policy.Store
 	contentURL string
 }
 
-func New(pool *pgxpool.Pool, policyStore *policy.Store, contentURL string) *Service {
-	return &Service{pool: pool, policy: policyStore, contentURL: contentURL}
+func New(pool *pgxpool.Pool, policyStore *policy.Store, links LinkPolicy, contentURL string) *Service {
+	return &Service{LinkPolicy: links, pool: pool, policy: policyStore, contentURL: contentURL}
+}
+
+func (s *Service) ClosedAttachments(ctx context.Context) ([]string, error) {
+	return ClosedAttachments(ctx, s.pool, s.LinkPolicy)
 }
 
 func PublicBaseURL(contentURL, bucketID string) string {
@@ -58,12 +86,15 @@ func PublicBaseURL(contentURL, bucketID string) string {
 
 func scan(row pgx.CollectableRow) (Bucket, error) {
 	var b Bucket
-	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.QuotaBytes, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.CreatedAt, &b.UpdatedAt)
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.QuotaBytes, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
 	return b, err
 }
 
-func (s *Service) linked(b Bucket, p policy.Policy) Bucket {
-	if b.Visibility == Public && p.Exposure.PublicLinks {
+func (s *Service) linked(b Bucket, p policy.Policy, rules LinkRules) Bucket {
+	if b.Attachment != nil {
+		b.Attachment.Shareable = rules.CheckAttached(b.Attachment.Trusted) == nil
+	}
+	if b.Visibility == Public && p.Exposure.PublicLinks && (b.Attachment == nil || b.Attachment.Shareable) {
 		base := PublicBaseURL(s.contentURL, b.ID)
 		b.PublicBaseURL = &base
 	}
@@ -103,11 +134,45 @@ func (s *Service) List(ctx context.Context, grant authz.Grant, page paging.Page)
 		return paging.List[Bucket]{}, fmt.Errorf("read buckets: %w", err)
 	}
 	for i := range found {
-		found[i] = s.linked(found[i], p)
+		var rules LinkRules
+		if found[i].Attachment != nil {
+			if rules, err = s.LinkRules(ctx, grant.OrgID, grant.ProjectID, found[i].ID); err != nil {
+				return paging.List[Bucket]{}, err
+			}
+		}
+		found[i] = s.linked(found[i], p, rules)
 	}
 	return paging.Cut(found, page.Limit, func(b Bucket) paging.TimeCursor {
 		return paging.TimeCursor{At: b.CreatedAt, ID: b.ID}
 	}), nil
+}
+
+func (s *Service) Reachable(ctx context.Context, grant authz.Grant) ([]Bucket, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+columns+` FROM buckets
+		WHERE organization_id = $1 AND ($2 = '' OR project_id = nullif($2, '')::uuid) AND ($3 = '' OR id = nullif($3, '')::uuid)
+		ORDER BY name`, grant.OrgID, grant.ProjectID, grant.BucketID)
+	if err != nil {
+		return nil, fmt.Errorf("list reachable buckets: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return nil, fmt.Errorf("read reachable buckets: %w", err)
+	}
+	return found, nil
+}
+
+func (s *Service) Named(ctx context.Context, orgID, name string) (authz.Target, error) {
+	target := authz.Target{Org: orgID}
+	err := s.pool.QueryRow(ctx, `SELECT project_id::text, id::text FROM buckets WHERE organization_id = $1 AND name = $2`, orgID, name).
+		Scan(&target.Project, &target.Bucket)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authz.Target{}, problem.NotFound("bucket")
+	}
+	if err != nil {
+		return authz.Target{}, fmt.Errorf("find bucket by name: %w", err)
+	}
+	return target, nil
 }
 
 func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
@@ -115,11 +180,46 @@ func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
 	if err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID, grant.BucketID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	bucket, err := one(s.pool.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, grant.BucketID))
-	return s.linked(bucket, p), err
+	return s.linked(bucket, p, rules), err
+}
+
+type Dependents struct {
+	S3Keys     int64 `json:"s3_keys"`
+	APIKeys    int64 `json:"api_keys"`
+	ShareLinks int64 `json:"share_links"`
+}
+
+func (s *Service) Dependents(ctx context.Context, grant authz.Grant) (Dependents, error) {
+	var d Dependents
+	err := s.pool.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM s3_access_keys
+				WHERE organization_id = $1 AND bucket_id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())),
+			(SELECT count(*) FROM api_keys
+				WHERE organization_id = $1 AND bucket_id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())),
+			(SELECT count(*) FROM share_links
+				WHERE organization_id = $1 AND bucket_id = $2 AND revoked_at IS NULL AND object_id IS NOT NULL
+					AND (expires_at IS NULL OR expires_at > now()) AND (max_downloads IS NULL OR downloads < max_downloads))`,
+		grant.OrgID, grant.BucketID).Scan(&d.S3Keys, &d.APIKeys, &d.ShareLinks)
+	if err != nil {
+		return Dependents{}, fmt.Errorf("count what depends on the bucket: %w", err)
+	}
+	return d, nil
 }
 
 func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64) (Bucket, error) {
+	return s.create(ctx, grant, userID, name, visibility, quota, nil)
+}
+
+func (s *Service) CreateAttached(ctx context.Context, grant authz.Grant, userID, name string, attach func(ctx context.Context, tx pgx.Tx, bucketID string) error) (Bucket, error) {
+	return s.create(ctx, grant, userID, name, Private, nil, attach)
+}
+
+func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64, attach func(context.Context, pgx.Tx, string) error) (Bucket, error) {
 	if visibility == "" {
 		visibility = Private
 	}
@@ -130,8 +230,12 @@ func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name st
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID, grant.BucketID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	var bucket Bucket
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		p, err := s.policy.Lock(ctx, tx)
 		if err != nil {
 			return err
@@ -145,8 +249,18 @@ func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name st
 		if err != nil {
 			return err
 		}
-		bucket = s.linked(bucket, p)
-		return record(ctx, tx, "bucket.create", grant, bucket)
+		action := "bucket.create"
+		if attach != nil {
+			action = "bucket.attach"
+			if err := attach(ctx, tx, bucket.ID); err != nil {
+				return err
+			}
+			if bucket, err = one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE id = $1`, bucket.ID)); err != nil {
+				return err
+			}
+		}
+		bucket = s.linked(bucket, p, rules)
+		return record(ctx, tx, action, grant, bucket)
 	})
 	if _, taken := database.UniqueViolation(err); taken {
 		return Bucket{}, problem.Conflict("bucket_name_taken", "This organization already has a bucket with this name.")
@@ -172,11 +286,23 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID, grant.BucketID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	var bucket Bucket
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, grant.OrgID, grant.BucketID))
 		if err != nil {
 			return err
+		}
+		if before.Attachment != nil && change.QuotaBytes != nil {
+			return problem.InvalidField("quota_bytes", "does not apply to an attached bucket")
+		}
+		if before.Attachment != nil && change.Visibility != nil && *change.Visibility == Public {
+			if err := rules.CheckAttached(before.Attachment.Trusted); err != nil {
+				return err
+			}
 		}
 		p, err := s.policy.Lock(ctx, tx)
 		if err != nil {
@@ -192,7 +318,7 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		if err != nil {
 			return err
 		}
-		bucket = s.linked(bucket, p)
+		bucket = s.linked(bucket, p, rules)
 		if change.Visibility != nil {
 			if err := policy.Queue(ctx, tx, p, bucket.ID); err != nil {
 				return err
@@ -206,13 +332,23 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 	return bucket, err
 }
 
-func (s *Service) Delete(ctx context.Context, grant authz.Grant) error {
+func ReadOnly() error {
+	return problem.Conflict("bucket_read_only", "This bucket shows files from attached storage. Change them there.")
+}
+
+func (s *Service) Delete(ctx context.Context, grant authz.Grant, detach func(ctx context.Context, tx pgx.Tx, bucketID string) error) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		bucket, err := one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, grant.OrgID, grant.BucketID))
 		if err != nil {
 			return err
 		}
-		if bucket.ObjectCount > 0 {
+		action := "bucket.delete"
+		if bucket.Attachment != nil {
+			action = "bucket.detach"
+			if err := detach(ctx, tx, bucket.ID); err != nil {
+				return err
+			}
+		} else if bucket.ObjectCount > 0 {
 			return problem.Conflict("bucket_not_empty", "Delete the objects in this bucket first.")
 		}
 		if _, err := tx.Exec(ctx, `
@@ -225,7 +361,7 @@ func (s *Service) Delete(ctx context.Context, grant authz.Grant) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM buckets WHERE id = $1`, grant.BucketID); err != nil {
 			return fmt.Errorf("delete bucket: %w", err)
 		}
-		return record(ctx, tx, "bucket.delete", grant, bucket)
+		return record(ctx, tx, action, grant, bucket)
 	})
 }
 
@@ -293,11 +429,15 @@ func checkQuota(fields *validate.Fields, quota *int64) {
 }
 
 func record(ctx context.Context, tx pgx.Tx, action string, grant authz.Grant, bucket Bucket) error {
+	metadata := map[string]any{"visibility": bucket.Visibility, "quota_bytes": bucket.QuotaBytes}
+	if a := bucket.Attachment; a != nil {
+		metadata = map[string]any{"visibility": bucket.Visibility, "endpoint": a.Endpoint, "remote_bucket": a.Bucket, "prefix": a.Prefix}
+	}
 	return audit.Record(ctx, tx, audit.Entry{
 		Action:    action,
 		OrgID:     grant.OrgID,
 		ProjectID: bucket.ProjectID,
 		Resource:  audit.Resource{Type: "bucket", ID: &bucket.ID, Name: bucket.Name},
-		Metadata:  map[string]any{"visibility": bucket.Visibility, "quota_bytes": bucket.QuotaBytes},
+		Metadata:  metadata,
 	})
 }

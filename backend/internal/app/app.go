@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
@@ -29,7 +30,9 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/telemetry"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
@@ -51,10 +54,11 @@ type App struct {
 	objects     *objects.Service
 	policy      *policy.Store
 	scans       *worker.Worker
+	attachments *attached.Service
 	idempotency *idempotency.Store
 }
 
-func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
+func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, links buckets.LinkPolicy, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
 	applied, err := database.Migrate(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -69,6 +73,19 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
+	vault, err := sealing.New(cfg.SecretKey.Reveal(), cfg.PreviousSecretKey.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, attached.SealedCredentials} {
+		resealed, err := vault.Reseal(ctx, pool, column)
+		if err != nil {
+			return nil, err
+		}
+		if resealed > 0 {
+			log.InfoContext(ctx, "resealed stored credentials with the current secret key", "table", column.Table, "count", resealed)
+		}
+	}
 	scanners, err := openScanners(ctx, cfg.Moderation)
 	if err != nil {
 		return nil, err
@@ -77,13 +94,18 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err := policyStore.Start(ctx, cfg.Moderation.PublicExposure, cfg.Moderation.AttestationPermitted); err != nil {
 		return nil, err
 	}
+	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
+	contentURL := cfg.ContentURL.String()
+	bucketService := buckets.New(pool, policyStore, links, contentURL)
+	attachments, err := attached.New(ctx, pool, bucketService, policyStore, vault, cfg.Attachments, log)
+	if err != nil {
+		return nil, err
+	}
+	driver = attached.Driver{Driver: driver, Attached: attachments}
 	scans, err := worker.New(pool, driver, policyStore, scanners, log, reg)
 	if err != nil {
 		return nil, err
 	}
-	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
-	contentURL := cfg.ContentURL.String()
-	bucketService := buckets.New(pool, policyStore, contentURL)
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
@@ -91,8 +113,11 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
+		attachments: attachments,
 		idempotency: idempotency.New(pool),
 	}
+	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
+	shareService := shares.New(pool, signer, policyStore, links, contentURL, cfg.SecureContent())
 	files, err := webapp.Bundle()
 	if err != nil {
 		return nil, err
@@ -103,20 +128,24 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	}
 	a.API, err = httpapi.New(cfg, httpapi.Services{
 		Pool:          pool,
-		Authorizer:    authz.New(pool),
+		Authorizer:    authorizer,
 		Accounts:      a.accounts,
 		Tenancy:       tenancy.New(pool),
-		APIKeys:       apikeys.New(pool),
+		APIKeys:       keys,
 		Buckets:       bucketService,
 		Objects:       a.objects,
-		Shares:        shares.New(pool, signer, policyStore, contentURL, cfg.SecureContent()),
+		Attached:      attachments,
+		Shares:        shareService,
 		ShareSettings: settings.NewStore(pool),
 		Policy:        policyStore,
-		Cases:         cases.New(pool, policyStore),
+		Cases:         cases.New(pool, policyStore, links),
 		Scans:         scans,
 		Signer:        signer,
 		Idempotency:   a.idempotency,
-		Web:           web,
+		S3: &s3api.API{
+			Keys: keys, Authorizer: authorizer, Buckets: bucketService, Objects: a.objects, Shares: shareService, Hosts: cfg.S3Hosts(), Log: log,
+		},
+		Web: web,
 		Ready: func(ctx context.Context) error {
 			return errors.Join(pool.Ping(ctx), driver.Check(ctx))
 		},
@@ -147,6 +176,10 @@ func openScanners(ctx context.Context, cfg config.Moderation) ([]scan.Scanner, e
 
 func (a *App) Scan(ctx context.Context) {
 	a.scans.Drain(ctx)
+}
+
+func (a *App) SyncAttached(ctx context.Context) {
+	a.attachments.Sync(ctx)
 }
 
 func (a *App) Maintain(ctx context.Context) {
@@ -198,7 +231,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return fmt.Errorf("storage is not usable: %w", err)
 	}
 	reg := telemetry.NewRegistry(pool, version)
-	a, err := Build(ctx, cfg, pool, instrumented.Wrap(driver, string(cfg.Storage.Driver), reg), log, reg)
+	a, err := Build(ctx, cfg, pool, instrumented.Wrap(driver, string(cfg.Storage.Driver), reg), settings.NewStore(pool), log, reg)
 	if err != nil {
 		return err
 	}
@@ -274,6 +307,10 @@ func (a *App) serve(ctx context.Context, cfg config.Config, metrics *http.Server
 	}
 	group.Go(func() error {
 		a.scans.Run(ctx)
+		return nil
+	})
+	group.Go(func() error {
+		a.attachments.Run(ctx)
 		return nil
 	})
 	group.Go(func() error {

@@ -10,7 +10,7 @@ Parcel stores files, packages and software releases, and delivers them everywher
 | --- | --- | --- |
 | 0. Foundations | Decisions, threat model, design system | Written, being refined |
 | 1. Core platform | Accounts, tenants, buckets, uploads, signed URLs, API | Server done and tested, not security-reviewed |
-| 2. Storage product | Web app, moderation, S3-compatible endpoint, attached buckets, sharing, sign-on | Web app in progress. Moderation done and tested. Share links with their settings done and tested in the API, pages of the web app in progress |
+| 2. Storage product | Web app, moderation, S3-compatible endpoint, attached buckets, sharing, sign-on | Web app in progress. Moderation done and tested. Share links with their settings, the S3 endpoint and attached buckets done and tested in the API, pages of the web app in progress |
 | 3. Registries | OCI, npm, Maven, generic; then Cargo, PyPI, NuGet, APT, RPM; import from Shipyard | Planned |
 | 4. Releases | Immutable releases, channels, signatures, Tauri and Electron updates | Planned |
 | 5. Edge | CDN nodes, custom domains, certificates, invalidation | Planned |
