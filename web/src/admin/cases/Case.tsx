@@ -54,7 +54,7 @@ function Fact({ name, value, children }: { name: string; value?: string | null; 
     <div className={s.fact}>
       <dt>{name}</dt>
       <dd className="row">
-        <div className="grow">{children ?? (value && <code>{visibleName(value)}</code>)}</div>
+        <div className="grow">{children ?? <code>{visibleName(value ?? "–")}</code>}</div>
         {value != null && <Copy label={"Copy " + name} value={value} />}
       </dd>
     </div>
@@ -118,7 +118,7 @@ function Facts({ c }: { c: Detail }) {
               <Fact name="Declared type" value={f.content_type} />
               <Fact
                 name={f.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"}
-                value={f.checksum_sha256 ?? "–"}
+                value={f.checksum_sha256}
               />
             </>
           )}

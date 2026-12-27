@@ -104,7 +104,7 @@ function decision(live = item, answer = item) {
     casePath(item.id),
   );
 }
-test("attached cases explain the storage limit and offer only supported decisions", async () => {
+async function mountFileCase(checksum: string | null) {
   const file = {
     id: "a6bd1",
     bucket_name: "media",
@@ -113,21 +113,43 @@ test("attached cases explain the storage limit and offer only supported decision
     size: 37,
     visibility: "private",
     state: "clean",
-    attached: true,
+    checksum_sha256: checksum,
+    checksum_type: checksum === null ? "unknown" : "full",
+    attached: checksum === null,
   } as const;
   const c = {
     ...item,
-    file: file as Case["file"],
+    file,
     opened_at: version,
     events: [],
     reports: [],
     category: "known_hash",
   } as const;
-  expect(available(c)).toEqual(["dismiss", "quarantine"]);
   const path = casePath(c.id);
   client.setQueryData([path], c);
   answers.push(Response.json({ data: [c], next_cursor: null }));
   await mount(<CasePage id={c.id} />, path);
+  await shows("SHA-256");
+  return c;
+}
+
+test("a missing checksum is shown as a dash without a copy button", async () => {
+  await mountFileCase(null);
+  const field = Array.from(document.querySelectorAll("dt")).find((dt) => dt.textContent === "SHA-256");
+  expect(field?.nextElementSibling?.textContent).toBe("–");
+  expect(field?.nextElementSibling?.querySelectorAll("button").length).toBe(0);
+});
+
+test("a stored checksum can be copied", async () => {
+  const checksum = "a".repeat(64);
+  await mountFileCase(checksum);
+  expect(document.body.textContent).toContain(checksum);
+  expect(document.querySelector('button[aria-label="Copy SHA-256"]')).not.toBeNull();
+});
+
+test("attached cases explain the storage limit and offer only supported decisions", async () => {
+  const c = await mountFileCase(null);
+  expect(available(c)).toEqual(["dismiss", "quarantine"]);
   await shows(
     "This object is in attached storage. Parcel can quarantine it, but cannot delete it or keep its bytes.",
   );
