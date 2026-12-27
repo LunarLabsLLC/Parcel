@@ -3,6 +3,8 @@ package filesystem
 import (
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,6 +88,99 @@ func TestOneCompletionWins(t *testing.T) {
 		if size, err := d.Size(t.Context(), key); err != nil || size != int64(len(contents[winner])) {
 			t.Fatalf("round %d: %d bytes stored, completion %d won: %v", round, size, winner, err)
 		}
+	}
+}
+
+func (d *Driver) leftovers(t *testing.T) []string {
+	t.Helper()
+	var left []string
+	for _, dir := range []string{multipartDir, tempDir} {
+		entries, err := fs.ReadDir(d.root.FS(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			left = append(left, entry.Name())
+		}
+	}
+	return left
+}
+
+type atTheEnd func()
+
+func (f atTheEnd) Read([]byte) (int, error) {
+	f()
+	return 0, io.EOF
+}
+
+func TestALatePartIsRefused(t *testing.T) {
+	d := open(t, t.TempDir())
+	for name, end := range map[string]func(id string, part storage.Part) error{
+		"complete": func(id string, part storage.Part) error {
+			return d.CompleteMultipart(t.Context(), "object", id, []storage.Part{part})
+		},
+		"abort": func(id string, _ storage.Part) error { return d.AbortMultipart(t.Context(), "object", id) },
+	} {
+		id, err := d.CreateMultipart(t.Context(), "object")
+		if err != nil {
+			t.Fatal(err)
+		}
+		part, _, err := d.PutPart(t.Context(), "object", id, 1, strings.NewReader("first"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		late := io.MultiReader(strings.NewReader("late"), atTheEnd(func() {
+			if err := end(id, part); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}))
+		if _, _, err := d.PutPart(t.Context(), "object", id, 2, late); !errors.Is(err, storage.ErrInvalidUpload) {
+			t.Errorf("%s: a late part = %v, want ErrInvalidUpload", name, err)
+		}
+		if left := d.leftovers(t); len(left) != 0 {
+			t.Errorf("%s: %q stays on the disk", name, left)
+		}
+	}
+}
+
+func TestARepeatedCompletionRemovesTheParts(t *testing.T) {
+	d := open(t, t.TempDir())
+	id, err := d.CreateMultipart(t.Context(), "object")
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, _, err := d.PutPart(t.Context(), "object", id, 1, strings.NewReader("content"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Put(t.Context(), "object", strings.NewReader("content")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.CompleteMultipart(t.Context(), "object", id, []storage.Part{part}); !errors.Is(err, storage.ErrInvalidUpload) {
+		t.Errorf("a repeated completion = %v, want ErrInvalidUpload", err)
+	}
+	if left := d.leftovers(t); len(left) != 0 {
+		t.Errorf("%q stays on the disk", left)
+	}
+}
+
+func TestAnInterruptedRemovalIsFinishedLater(t *testing.T) {
+	d := open(t, t.TempDir())
+	id, err := d.CreateMultipart(t.Context(), "object")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.PutPart(t.Context(), "object", id, 1, strings.NewReader("content")); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.endUpload(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AbortMultipart(t.Context(), "object", id); err != nil {
+		t.Error(err)
+	}
+	if left := d.leftovers(t); len(left) != 0 {
+		t.Errorf("%q stays on the disk", left)
 	}
 }
 

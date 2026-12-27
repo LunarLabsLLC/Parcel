@@ -448,7 +448,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
 		condition: condition, storageKey: upload.storageKey, size: size, checksum: composite.Sum(nil), checksumType: checksumComposite,
 		etag: fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)), clientChecksum: clientChecksum, completedFrom: receipt(upload.ID, listed),
-		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseUpload(ctx, tx, loc, uploadID) },
+		settle: func(ctx context.Context, tx pgx.Tx) error { return endUpload(ctx, tx, loc, uploadID) },
 	})
 	return object, err
 }
@@ -519,26 +519,27 @@ func selectParts(available []UploadedPart, refs []PartRef) ([]UploadedPart, erro
 	return selected, nil
 }
 
-func releaseUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) error {
-	if _, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE"); err != nil {
+func endUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) error {
+	upload, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE")
+	if err != nil {
 		return err
 	}
-	return dropUpload(ctx, tx, loc.BucketID, uploadID)
+	return dropUpload(ctx, tx, loc.BucketID, upload)
 }
 
-func dropUpload(ctx context.Context, tx pgx.Tx, bucketID, uploadID string) error {
+func dropUpload(ctx context.Context, tx pgx.Tx, bucketID string, upload MultipartUpload) error {
 	var reserved int64
 	if err := tx.QueryRow(ctx, `
-		SELECT pending_bytes + (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1) FROM multipart_uploads WHERE id = $1`, uploadID).Scan(&reserved); err != nil {
+		SELECT pending_bytes + (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1) FROM multipart_uploads WHERE id = $1`, upload.ID).Scan(&reserved); err != nil {
 		return fmt.Errorf("sum parts: %w", err)
 	}
 	if err := buckets.AdjustUsage(ctx, tx, bucketID, buckets.Usage{Reserved: -reserved}); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, uploadID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, upload.ID); err != nil {
 		return fmt.Errorf("delete upload: %w", err)
 	}
-	return nil
+	return enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
 }
 
 func (s *Service) AbortMultipart(ctx context.Context, loc Location, uploadID string) error {
@@ -547,9 +548,6 @@ func (s *Service) AbortMultipart(ctx context.Context, loc Location, uploadID str
 		if err != nil {
 			return err
 		}
-		if err := dropUpload(ctx, tx, loc.BucketID, uploadID); err != nil {
-			return err
-		}
-		return enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
+		return dropUpload(ctx, tx, loc.BucketID, upload)
 	})
 }

@@ -18,7 +18,8 @@ const cleanupBatch = 100
 func enqueueCleanup(ctx context.Context, tx pgx.Tx, storageKey string, storageUploadID *string, notBefore time.Time) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before) VALUES ($1, $2, $3)
-		ON CONFLICT (storage_key) DO UPDATE SET storage_upload_id = EXCLUDED.storage_upload_id, not_before = EXCLUDED.not_before`,
+		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before,
+			storage_upload_id = coalesce(EXCLUDED.storage_upload_id, storage_cleanup.storage_upload_id)`,
 		storageKey, storageUploadID, notBefore)
 	if err != nil {
 		return fmt.Errorf("queue storage cleanup: %w", err)
@@ -61,13 +62,14 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 			SELECT storage_key FROM storage_cleanup WHERE not_before <= now()
 			ORDER BY not_before LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
-		RETURNING storage_key, storage_upload_id`, cleanupBatch)
+		RETURNING storage_key, storage_upload_id, not_before`, cleanupBatch)
 	if err != nil {
 		return 0, fmt.Errorf("claim storage cleanup: %w", err)
 	}
 	type item struct {
 		StorageKey string
 		UploadID   *string
+		NotBefore  time.Time
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[item])
 	if err != nil {
@@ -81,7 +83,7 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 			}
 			continue
 		}
-		if _, err := s.pool.Exec(ctx, `DELETE FROM storage_cleanup WHERE storage_key = $1`, it.StorageKey); err != nil {
+		if _, err := s.pool.Exec(ctx, `DELETE FROM storage_cleanup WHERE storage_key = $1 AND not_before = $2`, it.StorageKey, it.NotBefore); err != nil {
 			return 0, fmt.Errorf("finish storage cleanup: %w", err)
 		}
 	}
@@ -89,19 +91,22 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 }
 
 func (s *Service) erase(ctx context.Context, storageKey string, uploadID *string) error {
+	if uploadID != nil {
+		if err := s.driver.AbortMultipart(ctx, storageKey, *uploadID); err != nil {
+			return err
+		}
+	}
 	var referenced bool
 	if err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS (SELECT 1 FROM objects WHERE storage_key = $1)
 			OR EXISTS (SELECT 1 FROM moderation_cases WHERE storage_key = $1 AND detached_at IS NOT NULL AND content_deleted_at IS NULL)`, storageKey).Scan(&referenced); err != nil {
 		return fmt.Errorf("check references: %w", err)
 	}
+	if referenced && uploadID != nil {
+		return nil
+	}
 	if referenced {
 		return errors.New("stored object is still referenced")
-	}
-	if uploadID != nil {
-		if err := s.driver.AbortMultipart(ctx, storageKey, *uploadID); err != nil {
-			return err
-		}
 	}
 	return s.driver.Delete(ctx, storageKey)
 }
@@ -148,10 +153,7 @@ func (s *Service) ExpireMultipart(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if err := dropUpload(ctx, tx, e.BucketID, e.ID); err != nil {
-				return err
-			}
-			return enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
+			return dropUpload(ctx, tx, e.BucketID, upload)
 		})
 		if err != nil {
 			s.log.WarnContext(ctx, "could not expire multipart upload", "upload_id", e.ID, "error", err)

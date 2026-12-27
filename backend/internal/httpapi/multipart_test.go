@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
 const partSize = 5 << 20
@@ -342,5 +345,146 @@ func TestParallelPartsStayWithinTheQuota(t *testing.T) {
 		for _, number := range owner.want(200, "GET", upload, nil).value("parts").([]any) {
 			owner.part(upload, int(number.(map[string]any)["number"].(float64)), []byte("1"))
 		}
+	}
+}
+
+func (in *instance) leaveParts(content string) {
+	in.t.Helper()
+	uploads, err := filepath.Glob(filepath.Join(in.files, "multipart", "*"))
+	if err != nil || len(uploads) != 0 {
+		in.t.Fatalf("uploads on the disk: %q %v", uploads, err)
+	}
+	id := in.text(`SELECT coalesce((SELECT storage_upload_id FROM multipart_uploads), (SELECT storage_upload_id FROM storage_cleanup WHERE storage_upload_id IS NOT NULL), '')`)
+	dir := filepath.Join(in.files, "multipart", id)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		in.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "1-"+sum(content)), []byte(content), 0o640); err != nil {
+		in.t.Fatal(err)
+	}
+}
+
+func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	const rounds, size = 60, 1 << 20
+	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 4 * size})
+	for round := range rounds {
+		upload := owner.begin("big.bin")
+		kept := owner.part(upload, 4, []byte("x"))
+		late := make([]sending, 3)
+		for i := range late {
+			late[i] = owner.startPart(upload, i+1, size)
+			if _, err := io.WriteString(late[i].body, strings.Repeat("x", size-2)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var group sync.WaitGroup
+		for _, part := range late {
+			group.Go(func() {
+				_, _ = io.WriteString(part.body, "x")
+				part.body.Close()
+				if r := <-part.answer; r.StatusCode != 200 && r.StatusCode != 404 {
+					t.Errorf("round %d: a late part = %d %s", round, r.StatusCode, r.body)
+				}
+			})
+		}
+		if r := owner.send("POST", upload+"/complete", object{"parts": []object{kept}}); r.StatusCode != 200 {
+			t.Errorf("round %d: complete = %d %s", round, r.StatusCode, r.body)
+		}
+		group.Wait()
+	}
+	in.sweep()
+	if left := in.storedBytes(); left > rounds || owner.reserved() != 0 {
+		t.Errorf("%d KiB stay on the disk, %v bytes reserved", left>>10, owner.reserved())
+	}
+}
+
+func TestACrashWhileCompletingLeavesNoParts(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	upload := owner.begin("big.bin")
+	parts := object{"parts": []object{owner.part(upload, 1, []byte("content"))}}
+	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (key <> 'big.bin') NOT VALID`)
+	owner.refused(500, "internal_error", "POST", upload+"/complete", parts)
+	in.exec(`ALTER TABLE objects DROP CONSTRAINT outage`)
+	in.leaveParts("content")
+	owner.want(200, "POST", upload+"/complete", parts)
+	if left := in.storedBytes(); left != 7 {
+		t.Errorf("assembled before the crash: %d bytes on the disk", left)
+	}
+
+	in.leaveParts("content")
+	in.sweep()
+	if left, waiting := in.storedBytes(), in.count(`SELECT count(*) FROM storage_cleanup`); left != 7 || waiting != 0 {
+		t.Errorf("committed before the crash: %d bytes on the disk, %d cleanups wait", left, waiting)
+	}
+
+	upload = owner.begin("big.bin")
+	owner.want(200, "POST", upload+"/complete", object{"parts": []object{owner.part(upload, 1, []byte("content"))}})
+	in.leaveParts("content")
+	owner.put("big.bin", "new")
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	in.sweep()
+	if left, waiting := in.storedBytes(), in.count(`SELECT count(*) FROM storage_cleanup`); left != 3 || waiting != 0 {
+		t.Errorf("replaced before the cleanup: %d bytes on the disk, %d cleanups wait", left, waiting)
+	}
+}
+
+type whileAborting struct {
+	storage.Driver
+	meanwhile func()
+}
+
+func (d *whileAborting) AbortMultipart(ctx context.Context, key, uploadID string) error {
+	if meanwhile := d.meanwhile; meanwhile != nil {
+		d.meanwhile = nil
+		meanwhile()
+	}
+	return d.Driver.AbortMultipart(ctx, key, uploadID)
+}
+
+func TestAReplacementDuringTheCleanupIsCleanedUpToo(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	replaced := make(chan error, 1)
+	during := &whileAborting{meanwhile: func() {
+		tx, err := in.pool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(t.Context(), `WITH gone AS (DELETE FROM objects) UPDATE storage_cleanup SET not_before = now() + interval '5 minutes'`); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for range 200 {
+				if in.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			replaced <- tx.Commit(t.Context())
+		}()
+	}}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		during.Driver = d
+		return during
+	}
+	in.boot()
+	upload := owner.begin("big.bin")
+	owner.want(200, "POST", upload+"/complete", object{"parts": []object{owner.part(upload, 1, []byte("content"))}})
+	in.sweep()
+	if err := <-replaced; err != nil {
+		t.Fatal(err)
+	}
+	in.sweep()
+	if left := in.storedBytes(); left != 0 {
+		t.Errorf("%d bytes of the replaced file stay on the disk", left)
 	}
 }

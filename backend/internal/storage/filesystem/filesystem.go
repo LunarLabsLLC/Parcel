@@ -20,6 +20,9 @@ const (
 	objectsDir   = "objects"
 	multipartDir = "multipart"
 	tempDir      = "tmp"
+	endedSuffix  = ".ended"
+
+	removeAttempts = 10
 )
 
 var uploadIDPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
@@ -58,7 +61,7 @@ func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Writ
 	if err := storage.ValidateKey(key); err != nil {
 		return storage.Written{}, err
 	}
-	return d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
+	return d.writeObject(key, func(w io.Writer) (storage.Written, error) {
 		return storage.CopyHashed(ctx, w, r)
 	})
 }
@@ -129,6 +132,9 @@ func (d *Driver) PutPart(ctx context.Context, _, uploadID string, number int, r 
 	written, err := d.writeAtomic(partPath(uploadID, part), func(w io.Writer) (storage.Written, error) {
 		return storage.CopyHashed(ctx, w, r)
 	})
+	if errors.Is(err, storage.ErrNotFound) {
+		err = storage.ErrInvalidUpload
+	}
 	return part, written, err
 }
 
@@ -151,10 +157,14 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 		return err
 	}
 	defer release()
-	if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
-		return errors.Join(err, storage.ErrInvalidUpload)
+	_, err = d.Size(ctx, key)
+	if err == nil {
+		return errors.Join(storage.ErrInvalidUpload, d.dropParts(uploadID))
 	}
-	_, err = d.writeAtomic(path.Join(objectsDir, key), func(w io.Writer) (storage.Written, error) {
+	if !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	_, err = d.writeObject(key, func(w io.Writer) (storage.Written, error) {
 		for _, part := range parts {
 			if err := d.appendPart(ctx, w, uploadID, part); err != nil {
 				return storage.Written{}, err
@@ -165,19 +175,47 @@ func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, pa
 	if err != nil {
 		return err
 	}
-	return d.root.RemoveAll(path.Join(multipartDir, uploadID))
+	if err := d.endUpload(uploadID); err != nil {
+		return err
+	}
+	_ = d.removeEnded(uploadID)
+	return nil
 }
 
 func (d *Driver) AbortMultipart(_ context.Context, _, uploadID string) error {
 	release, err := d.claim(uploadID)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return d.dropParts(uploadID)
 	}
 	if err != nil {
 		return err
 	}
 	defer release()
-	return d.root.RemoveAll(path.Join(multipartDir, uploadID))
+	return d.dropParts(uploadID)
+}
+
+func (d *Driver) dropParts(uploadID string) error {
+	if err := d.endUpload(uploadID); err != nil {
+		return err
+	}
+	return d.removeEnded(uploadID)
+}
+
+func (d *Driver) endUpload(uploadID string) error {
+	uploadDir := path.Join(multipartDir, uploadID)
+	if err := d.root.Rename(uploadDir, uploadDir+endedSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("end upload: %w", err)
+	}
+	return nil
+}
+
+func (d *Driver) removeEnded(uploadID string) (err error) {
+	for range removeAttempts {
+		if err = d.root.RemoveAll(path.Join(multipartDir, uploadID+endedSuffix)); !errors.Is(err, syscall.ENOTEMPTY) {
+			return err
+		}
+	}
+	return err
 }
 
 func (d *Driver) claim(uploadID string) (release func(), err error) {
@@ -219,6 +257,14 @@ func (d *Driver) appendPart(ctx context.Context, w io.Writer, uploadID string, p
 	return err
 }
 
+func (d *Driver) writeObject(key string, write func(io.Writer) (storage.Written, error)) (storage.Written, error) {
+	name := path.Join(objectsDir, key)
+	if err := d.makeParents(path.Dir(name)); err != nil {
+		return storage.Written{}, translate(err)
+	}
+	return d.writeAtomic(name, write)
+}
+
 func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written, error)) (written storage.Written, err error) {
 	temp := path.Join(tempDir, rand.Text())
 	f, err := d.root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
@@ -240,13 +286,10 @@ func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written
 	if err = f.Close(); err != nil {
 		return written, translate(err)
 	}
-	if err = d.makeParents(path.Dir(name)); err != nil {
-		return written, translate(err)
-	}
 	if err = d.root.Rename(temp, name); err != nil {
 		return written, translate(err)
 	}
-	return written, d.syncDir(path.Dir(name))
+	return written, translate(d.syncDir(path.Dir(name)))
 }
 
 func (d *Driver) makeParents(dir string) error {

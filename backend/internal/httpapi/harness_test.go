@@ -30,6 +30,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database/databasetest"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/packages/contracts"
 )
 
@@ -50,6 +51,7 @@ type instance struct {
 	files  string
 	logs   *syncBuffer
 	links  linkPolicy
+	wrap   func(storage.Driver) storage.Driver
 	people atomic.Int64
 }
 
@@ -129,6 +131,9 @@ func (in *instance) boot(overrides ...string) {
 	driver, err := app.OpenStorage(t.Context(), cfg.Storage)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if in.wrap != nil {
+		driver = in.wrap(driver)
 	}
 	log := slog.New(slog.NewJSONHandler(in.logs, nil))
 	if in.app, err = app.Build(t.Context(), cfg, in.pool, driver, &in.links, log, prometheus.NewRegistry()); err != nil {
