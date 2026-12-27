@@ -190,7 +190,11 @@ func (s *Server) dryRunModerationPolicy(rq *transport.Request) error {
 	if wait, ok := s.dryRuns.Allow(rq.Principal.ID(), time.Now()); !ok {
 		return tooManyRequests(rq.W, wait)
 	}
-	result, err := s.Policy.DryRun(rq.Context(), change)
+	closed, err := s.Buckets.ClosedAttachments(rq.Context())
+	if err != nil {
+		return err
+	}
+	result, err := s.Policy.DryRun(rq.Context(), change, closed)
 	if err != nil {
 		return err
 	}

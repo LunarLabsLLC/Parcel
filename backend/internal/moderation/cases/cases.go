@@ -506,6 +506,10 @@ type Summary struct {
 }
 
 func (s *Service) Summary(ctx context.Context) (Summary, error) {
+	closed, err := buckets.ClosedAttachments(ctx, s.pool, s.links)
+	if err != nil {
+		return Summary{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		WITH shared AS (`+policy.SharedBuckets+`)
 		SELECT (SELECT count(*) FROM moderation_cases WHERE status = 'open'),
@@ -516,7 +520,7 @@ func (s *Service) Summary(ctx context.Context) (Summary, error) {
 			(SELECT count(*) FROM organization_suspensions),
 			(SELECT count(*) FROM shared),
 			(SELECT count(DISTINCT organization_id) FROM shared)
-		FROM objects WHERE moderation_state IN ('pending', 'error')`)
+		FROM objects WHERE moderation_state IN ('pending', 'error')`, closed)
 	if err != nil {
 		return Summary{}, fmt.Errorf("summarize moderation: %w", err)
 	}

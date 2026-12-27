@@ -2977,8 +2977,8 @@ components:
         public_buckets:
           type: integer
           description: |
-            Buckets set to public, whether or not public sharing is open. Without those of suspended organizations,
-            which are closed anyway.
+            Buckets set to public, whether or not public sharing is open. Without those of suspended organizations and
+            attached buckets that the sharing policy keeps to members, which are closed anyway.
         public_bucket_organizations: { type: integer, description: Organizations that own these buckets. }
     ModerationPolicy:
       type: object
@@ -3063,7 +3063,8 @@ components:
           additionalProperties: false
           required: [before, after, buckets, organizations, files_opening, files_closing]
           description: |
-            Files in public buckets. Those of suspended organizations are not counted, because they are closed anyway.
+            Files in public buckets. Those of suspended organizations, and of attached buckets that the sharing policy
+            keeps to members, are not counted, because they are closed anyway.
           properties:
             before: { $ref: "#/components/schemas/SharingState" }
             after: { $ref: "#/components/schemas/SharingState" }

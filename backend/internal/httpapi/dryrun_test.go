@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -152,6 +153,38 @@ func TestPolicyDryRunMatchesTheRealChange(t *testing.T) {
 	}
 }
 
+func TestOnlyBucketsThatCanBeSharedCountAsPublic(t *testing.T) {
+	t.Parallel()
+	_, source := newShelf(t, harmless, "a.txt", "b.txt")
+	in := start(t, trusting(source["endpoint"]))
+	admin := in.firstAccount()
+	in.rule(buckets.LinkRules{AttachedFiles: true})
+	olive := in.tenant("olive")
+	olive.publish()
+	olive.put("c.txt", harmless)
+	attached := in.tenant("bob").attachTo(source)
+	attached.synced("ready", 2)
+	attached.publish()
+	visitor := in.visitor()
+	for _, tc := range []struct {
+		open                          bool
+		status                        int
+		buckets, organizations, files float64
+	}{{true, 200, 2, 2, 3}, {false, 404, 1, 1, 1}} {
+		in.rule(buckets.LinkRules{AttachedFiles: tc.open})
+		if r := visitor.send("GET", attached.publicURL("a.txt"), nil); r.StatusCode != tc.status {
+			t.Errorf("open %v: a visitor gets %d", tc.open, r.StatusCode)
+		}
+		told := admin.want(200, "POST", dryRun, admin.policyChange(object{"public_exposure": "disabled"}))
+		if told.value("public_buckets.buckets") != tc.buckets || told.value("public_buckets.organizations") != tc.organizations || told.value("public_buckets.files_closing") != tc.files {
+			t.Errorf("open %v: dry run = %s", tc.open, told.body)
+		}
+		if r := admin.want(200, "GET", moderated+"/summary", nil); r.value("public_buckets") != tc.buckets || r.value("public_bucket_organizations") != tc.organizations {
+			t.Errorf("open %v: summary = %s", tc.open, r.body)
+		}
+	}
+}
+
 func TestPolicyDryRunNeverPersists(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -177,7 +210,7 @@ func TestPolicyDryRunNeverPersists(t *testing.T) {
 				var result policy.DryRun
 				seen, err := in.app.API.Policy.Current(ctx)
 				if err == nil {
-					result, err = in.app.API.Policy.DryRun(ctx, policy.Change{ExpectedUpdatedAt: &seen.UpdatedAt, PublicExposure: &disabled, RetentionDays: &oneDay})
+					result, err = in.app.API.Policy.DryRun(ctx, policy.Change{ExpectedUpdatedAt: &seen.UpdatedAt, PublicExposure: &disabled, RetentionDays: &oneDay}, nil)
 				}
 				switch {
 				case errors.Is(err, problem.Conflict("policy_changed", "")):

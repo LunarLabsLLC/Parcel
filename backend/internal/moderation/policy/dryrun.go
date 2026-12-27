@@ -9,7 +9,7 @@ import (
 )
 
 const SharedBuckets = `
-	SELECT b.id, b.organization_id FROM buckets b WHERE b.visibility = 'public'
+	SELECT b.id, b.organization_id FROM buckets b WHERE b.visibility = 'public' AND b.id <> ALL (coalesce($1::text[], '{}')::uuid[])
 		AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)
 		AND NOT EXISTS (SELECT 1 FROM bucket_attachments a WHERE a.bucket_id = b.id AND NOT a.trusted)`
 
@@ -34,7 +34,7 @@ type DryRun struct {
 	Attestation   Effect        `json:"attestation"`
 }
 
-func (s *Store) DryRun(ctx context.Context, c Change) (DryRun, error) {
+func (s *Store) DryRun(ctx context.Context, c Change, closedBuckets []string) (DryRun, error) {
 	before, after, err := s.rehearse(ctx, c)
 	if err != nil {
 		return DryRun{}, err
@@ -43,7 +43,7 @@ func (s *Store) DryRun(ctx context.Context, c Change) (DryRun, error) {
 	compare := func(audience Audience) Effect {
 		return Effect{Before: before.sharing(audience), After: after.sharing(audience)}
 	}
-	buckets, err := s.countShared(ctx, before, after)
+	buckets, err := s.countShared(ctx, before, after, closedBuckets)
 	if err != nil {
 		return DryRun{}, err
 	}
@@ -69,14 +69,14 @@ func (s *Store) rehearse(ctx context.Context, c Change) (before, after Policy, e
 	return before, after, nil
 }
 
-func (s *Store) countShared(ctx context.Context, before, after Policy) (BucketsEffect, error) {
+func (s *Store) countShared(ctx context.Context, before, after Policy, closedBuckets []string) (BucketsEffect, error) {
 	var total BucketsEffect
 	rows, err := s.pool.Query(ctx, `
 		WITH shared AS (`+SharedBuckets+`)
 		SELECT (SELECT count(*) FROM shared), (SELECT count(DISTINCT organization_id) FROM shared),
 			coalesce(o.moderation_state, 'unscanned'), coalesce(o.hash_checked, false), count(o.id)
 		FROM shared LEFT JOIN objects o ON o.bucket_id = shared.id
-		GROUP BY o.moderation_state, o.hash_checked`)
+		GROUP BY o.moderation_state, o.hash_checked`, closedBuckets)
 	if err != nil {
 		return total, fmt.Errorf("count shared files: %w", err)
 	}

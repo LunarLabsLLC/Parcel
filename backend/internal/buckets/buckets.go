@@ -76,6 +76,10 @@ func New(pool *pgxpool.Pool, policyStore *policy.Store, links LinkPolicy, conten
 	return &Service{LinkPolicy: links, pool: pool, policy: policyStore, contentURL: contentURL}
 }
 
+func (s *Service) ClosedAttachments(ctx context.Context) ([]string, error) {
+	return ClosedAttachments(ctx, s.pool, s.LinkPolicy)
+}
+
 func PublicBaseURL(contentURL, bucketID string) string {
 	return contentURL + "/c/" + bucketID + "/"
 }
