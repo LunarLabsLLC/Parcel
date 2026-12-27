@@ -102,6 +102,23 @@ function decision(live = item, answer = item) {
     casePath(item.id),
   );
 }
+test("dismissal uses the refreshed file state when the source changed after a finding", async () => {
+  const live = { ...item, file: { state: "quarantined" } as Case["file"] };
+  const changed = { ...live, updated_at: updated, content_changed: true };
+  await decision(live, changed);
+  await press("Dismiss case");
+  await shows("The file changed after the finding.");
+  expect(dialog()?.textContent).toContain("awaits a new scan or stays unscanned");
+  expect(dialog()?.textContent).not.toContain("work as before");
+});
+
+test("dismissal still explains release when a flagged file has no change marker", async () => {
+  const flagged = { ...item, file: { state: "flagged" } as Case["file"] };
+  await decision(flagged, flagged);
+  await press("Dismiss case");
+  await shows("its public and signed links work as before.");
+});
+
 test("a decision refreshes on open and sends the reviewed version even if the case changes again", async () => {
   await decision(item, { ...item, report_count: 2, updated_at: updated });
   await press("Dismiss case");

@@ -31,7 +31,6 @@ type Detail = Schema["ModerationCaseDetail"];
 const names: Record<string, string> = {
   "moderation.case_open": "Opened case",
   "moderation.report": "Received report",
-  "moderation.file_changed": "Object changed at its source",
   "moderation.dismiss": "Dismissed case",
   "moderation.quarantine": "Quarantined object",
   "moderation.remove": "Removed object",
@@ -39,6 +38,7 @@ const names: Record<string, string> = {
   "moderation.place_hold": "Placed legal hold",
   "moderation.release_hold": "Released legal hold",
   "moderation.lift_suspension": "Lifted suspension",
+  "moderation.file_changed": "Object changed at its source",
 };
 function breakable(value: string, parts: RegExp) {
   return Array.from(visibleName(value).matchAll(parts), (part) => (

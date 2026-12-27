@@ -160,11 +160,11 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
     const first =
       key === "default_bucket_id"
         ? "None"
-        : (!project ||
-          key === "share_attached_files" ||
-          (savedValue == null && view.sources[key] === "default")
-            ? "Parcel's default"
-            : org.name + "'s value") + (savedValue === null ? ": " + display(key, applied, items) : "");
+        : key === "share_attached_files"
+          ? "Parcel's default: Members only"
+          : (!project || (savedValue == null && view.sources[key] === "default")
+              ? "Parcel's default"
+              : org.name + "'s value") + (savedValue === null ? ": " + display(key, applied, items) : "");
     const problem = issue?.errors?.find((e) => e.field === key)?.detail;
     const list = choices(key, view, parent, draft, items);
     const longest = parent?.effective.max_expires_in_seconds;
@@ -194,7 +194,11 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
         ) : key === "default_bucket_id" && !items.length ? (
           <div className="row wrap">
             This project has no bucket.{" "}
-            {w?.can("bucket:create") && <Link to={w.root + "/storage?create"}>Create bucket</Link>}
+            {w?.can("bucket:create") && (
+              <Link to={w.root + "/storage"} search={{ create: "1" }}>
+                Create bucket
+              </Link>
+            )}
           </div>
         ) : (
           <Choose
@@ -240,7 +244,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
           </small>
         )}
         {key === "date_pattern" && <small>Dates are in UTC.</small>}
-        {key === "require_revocable_links" && !restrictive && (
+        {key === "require_revocable_links" && !restrictive && (!w || !(value ?? applied)) && (
           <small>
             A signed URL cannot be revoked one by one. It lives as long as a share link may, and seven days at
             most.

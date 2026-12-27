@@ -33,6 +33,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await role(p, "table", "Sharing policy").waitFor();
   assert.ok(await save.isDisabled());
   await check("policy");
+  await check("policy-signed");
   await choose("max_expires_in_seconds", "90 days");
   await choose("require_password", "Required");
   await choose("require_revocable_links", "Not allowed");
@@ -52,6 +53,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await text(p, "Required by Acme.").waitFor();
   await text(p, "Not allowed by Acme.").waitFor();
   await check("settings");
+  await check("settings-signed");
   await choose("max_expires_in_seconds", "7 days");
   await choose("share_attached_files", "May be shared");
   await choose("members_may_override", "No");

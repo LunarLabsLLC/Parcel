@@ -15,6 +15,16 @@ const sizes = [
 mkdirSync(directory, { recursive: true });
 
 async function frame(page, name) {
+  if (["settings-signed", "settings-locked", "policy-signed"].includes(name))
+    await page
+      .locator("[data-rule=require_revocable_links]")
+      .evaluate((el) => el.scrollIntoView({ block: "center" }));
+  if (name === "settings-no-bucket")
+    await page
+      .locator("[data-rule=default_bucket_id]")
+      .evaluate((el) => el.scrollIntoView({ block: "center" }));
+  if (name === "settings-invalid")
+    await page.locator("[data-rule=folder]").evaluate((el) => el.scrollIntoView({ block: "center" }));
   if (name === "tools-error")
     await page.getByRole("button", { name: "Try again" }).first().scrollIntoViewIfNeeded();
   if (name === "tools-keys") await page.getByRole("grid", { name: "Upload keys" }).scrollIntoViewIfNeeded();
@@ -131,6 +141,8 @@ export async function capture(page, name) {
         const snap = (label) =>
           page.screenshot({
             path: join(directory, label + "-" + width + "-" + colorScheme + ".png"),
+            mask: name === "signed-url-created" ? [page.getByRole("dialog").locator(".well code")] : [],
+            maskColor: "#746675",
             animations: "disabled",
             caret: "hide",
           });

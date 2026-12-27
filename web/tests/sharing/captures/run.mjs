@@ -4,7 +4,7 @@ import { settingsFlow } from "../settings.mjs";
 import { chromium, request } from "playwright-core";
 import { workspace, button, heading, role, signedRefusals, text } from "../fixture.mjs";
 const group = process.argv[2] ?? "links";
-assert.ok(["links", "quick", "tools", "settings"].includes(group));
+assert.ok(["links", "quick", "tools", "settings", "signed"].includes(group));
 const origin = process.env.PARCEL_TEST_URL;
 assert.equal(new URL(origin).hostname, "localhost");
 const credentials = { password: process.env.PARCEL_TEST_PASSWORD, setup: process.env.PARCEL_TEST_SETUP };
@@ -267,7 +267,10 @@ try {
     await store(archive, key);
     await open(await share(archive, key, { visibility: "password", password: credentials.password }));
     await capture("detail-long-bucket");
+  }
+  if (group === "signed") {
     const object = "build-241.zip";
+    await store(b, object);
     await signedRefusals(
       p,
       origin + root + "/storage/" + b.name + "?object=" + object,
@@ -278,6 +281,36 @@ try {
       },
       capture,
     );
+    const issue = async (method) => {
+      const sent = p.waitForResponse((r) => new URL(r.url()).pathname.endsWith("/presign"));
+      await button(dialog, "Create signed URL").click();
+      const result = await sent;
+      assert.ok(result.ok());
+      const signed = await result.json();
+      assert.equal(signed.method, method);
+      await button(dialog, "Copy signed URL").waitFor();
+      return signed;
+    };
+    await dialog.getByRole("button", { name: /Expires in/ }).click();
+    await role(p, "option", "15 minutes").click();
+    const download = await issue("GET");
+    await capture("signed-url-created");
+    const publicClient = await request.newContext();
+    try {
+      assert.ok((await publicClient.get(download.url)).ok());
+      await button(dialog, "Done").click();
+      await p.goto(origin + root + "/storage/" + b.name + "?object=" + object);
+      await button(p, "Signed URL").click();
+      await role(dialog, "radio", "Download").press("ArrowRight");
+      assert.ok(await role(dialog, "radio", "Upload").isChecked());
+      await capture("signed-url-upload");
+      const upload = await issue("PUT");
+      const data = Buffer.from("build 241");
+      assert.ok((await publicClient.put(upload.url, { headers: upload.headers, data })).ok());
+      assert.equal((await publicClient.get(download.url).then((r) => r.body())).equals(data), true);
+    } finally {
+      await publicClient.dispose();
+    }
   }
   if (group === "quick") {
     await p.goto(path + "?create=paste");

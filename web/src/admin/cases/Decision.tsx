@@ -16,6 +16,7 @@ import { State } from "../queue/Labels";
 import { type Case, casePath } from "../queue/model";
 import {
   available,
+  changedAtSource,
   differences,
   confirmation,
   matches,
@@ -52,9 +53,11 @@ function questions(c: Case, days?: number) {
           ? "The owner already deleted this object. Dismissing ends the keeping of the reported copy, and Parcel deletes it."
           : c.content !== "in_bucket"
             ? "The case closes. There is no object to release."
-            : confirmed || c.file?.state === "flagged"
-              ? "The object becomes available again. Members can download it, and its public and signed links work as before."
-              : "The object was not blocked and stays as it is. The case closes.",
+            : changedAtSource(c)
+              ? "The object changed at its source. Dismissing closes the case. The current file awaits a new scan or stays unscanned if scanning is off. Public and signed links may remain unavailable."
+              : confirmed || c.file?.state === "flagged"
+                ? "The object becomes available again. Members can download it, and its public and signed links work as before."
+                : "The object was not blocked and stays as it is. The case closes.",
     },
     quarantine: {
       label: confirmed ? "Confirm quarantine" : "Quarantine object",

@@ -241,14 +241,18 @@ function Method({
       <div className="stack tight">
         <Choose
           label="Expires in"
-          value={invalid ? "" : String(selected)}
+          value={String(selected)}
           onChange={(v) => {
             mutation.reset();
             time(Number(v));
           }}
-          options={[...new Set([900, 3600, 86400, longest])]
-            .filter((v) => v <= longest)
-            .map((v) => ({ id: String(v), label: v === 86400 ? "24 hours" : period(v)! }))}
+          options={[...new Set([900, 3600, 86400, longest, selected])]
+            .filter((v) => v <= longest || v === selected)
+            .map((v) => ({
+              id: String(v),
+              label: v === 86400 ? "24 hours" : period(v)!,
+              disabled: v > longest,
+            }))}
         />
         {rejected || invalid ? (
           <Notice tone="caution">

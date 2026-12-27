@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type Schema } from "../api/client";
-import { policyPath, type Workspace } from "../shell/location";
-import { projectPath } from "./model";
+import { policyPath, projectPath, type Workspace } from "../shell/location";
 
 export function resolve(w: Workspace, { effective: e, sources }: Schema["ShareSettings"]) {
   const locked = !e.members_may_override;
@@ -27,7 +26,6 @@ export function resolve(w: Workspace, { effective: e, sources }: Schema["ShareSe
     level: source(locked ? "default_expires_in_seconds" : "max_expires_in_seconds"),
     off: locked && e.visibility === "members",
     required: e.require_password || (locked && e.visibility === "password"),
-    passwordLevel: source(e.require_password ? "require_password" : "visibility"),
   };
 }
 export type Rules = ReturnType<typeof resolve>;

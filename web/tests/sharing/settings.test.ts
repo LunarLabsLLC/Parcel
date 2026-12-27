@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { sharingChanges } from "../../src/activity/sharing";
+import { actionLabel } from "../../src/api/audit";
+import type { Schema } from "../../src/api/client";
 import type { Workspace } from "../../src/shell/location";
 import { signMethods } from "../../src/sharing/model";
 import { choices, delta, display, groups, locked, review, type View } from "../../src/sharing/settings/model";
@@ -86,4 +89,32 @@ test("a signed download needs read and create, and an upload needs write alone",
   expect(methods("object:write")).toEqual({ download: false, upload: true });
   expect(methods("shares.create", "object:read")).toEqual({ download: true, upload: false });
   expect(methods("shares.create", "object:write", "object:read")).toEqual({ download: true, upload: true });
+});
+
+test("Activity names administrative actions and reports only the rules that changed", () => {
+  const policy = {
+    action: "share_settings.update",
+    resource: { type: "organization" },
+    metadata: {
+      before: { folder: "desk", require_revocable_links: null },
+      after: { folder: "desk", require_revocable_links: true },
+    },
+  } as unknown as Schema["AuditEvent"];
+  expect(actionLabel(policy.action, policy)).toBe("Changed sharing policy");
+  expect(sharingChanges(policy)).toEqual({ "Signed URLs": "Not set here → Not allowed" });
+  const event = {
+    ...policy,
+    action: "share.update",
+    resource: { ...policy.resource, type: "share" },
+    metadata: {
+      administrative: true,
+      owner: { name: "Jon" },
+      bucket: "design",
+      password_changed: true,
+      before: { password_protected: true },
+      after: { password_protected: true },
+    },
+  };
+  expect(actionLabel(event.action, event)).toBe("Edited someone else's share link");
+  expect(sharingChanges(event)).toEqual({ Owner: "Jon", Bucket: "design", Password: "Changed" });
 });

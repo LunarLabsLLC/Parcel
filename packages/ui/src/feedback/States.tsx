@@ -85,19 +85,21 @@ export function Empty({
 export function Loading({ layout }: { layout?: "case" | "form" | "table" | "rules" }) {
   return (
     <div role="status" aria-label="Loading" className={s.loading} data-layout={layout}>
-      {Array.from({ length: layout === "rules" ? 10 : 8 }, (_, line) => (
-        <div key={line}>
-          {(layout === "table" || layout === "rules") && (
-            <>
-              <span />
-              <span />
-              <span />
-              <span />
-              <span />
-            </>
-          )}
-        </div>
-      ))}
+      {["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+        .slice(0, layout === "rules" ? 10 : 8)
+        .map((line) => (
+          <div key={line}>
+            {(layout === "table" || layout === "rules") && (
+              <>
+                <span />
+                <span />
+                <span />
+                <span />
+                <span />
+              </>
+            )}
+          </div>
+        ))}
     </div>
   );
 }

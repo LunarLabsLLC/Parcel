@@ -1,9 +1,10 @@
 import type { Schema } from "../api/client";
-import type { Workspace } from "../shell/location";
+import { projectPath, type Workspace } from "../shell/location";
 import { states } from "../storage/object/State";
 
 export type Share = Schema["Share"];
 export type UploadOptions = NonNullable<Schema["CreateShareXConfigRequest"]["upload"]>;
+export { projectPath };
 export const shares = "/orgs/{org}/projects/{project}/shares";
 export const closedReason = "The operator of this instance does not allow share links at the moment.";
 export const restoreExpired =
@@ -13,7 +14,6 @@ export const signMethods = (w: Workspace) => ({
   download: w.can("object:read") && w.can("shares.create"),
   upload: w.can("object:write"),
 });
-export const projectPath = (w: Workspace) => ({ org: w.org, project: w.project.id });
 export const linkPath = (w: Workspace, link: Share) => ({ ...projectPath(w), share_id: link.id });
 export const details = (w: Workspace, link: Share) => w.root + "/sharing/links/" + link.id;
 export const objectPath = (w: Workspace, link: Share) =>

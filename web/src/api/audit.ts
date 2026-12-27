@@ -1,10 +1,11 @@
 export const actions: Record<string, string> = {
+  "share_settings.update": "Changed sharing settings",
   "share.create": "Created share link",
   "share.update": "Edited share link",
   "share.revoke": "Revoked share link",
   "share.restore": "Restored share link",
   "share.limit_reached": "Download limit reached",
-  "share.password_limit_reached": "Password attempt limit reached",
+  "share.password_limit_reached": "Too many wrong passwords",
   "object.upload": "Uploaded object",
   "object.update": "Edited object metadata",
   "object.flag": "Object held for review",
@@ -26,7 +27,7 @@ export const actions: Record<string, string> = {
   "bucket.sync": "Requested sync of attached bucket",
   "bucket.detach": "Detached bucket",
   "api_key.create": "Created API key",
-  "api_key.update": "Changed API key link expiry",
+  "api_key.update": "Changed link expiry of API key",
   "api_key.rotate": "Rotated API key",
   "api_key.revoke": "Revoked API key",
   "s3_key.create": "Created S3 access key",
@@ -43,6 +44,18 @@ export const actions: Record<string, string> = {
   "invitation.create": "Invited member",
   "invitation.revoke": "Revoked invitation",
 };
-export function actionLabel(action: string) {
+export function actionLabel(
+  action: string,
+  event?: { resource: { type: string }; metadata: Record<string, unknown> },
+) {
+  if (action === "share_settings.update") {
+    if (event?.resource.type === "organization") return "Changed sharing policy";
+    if (event?.resource.type === "bucket") return "Changed sharing of attached files";
+  }
+  if (
+    event?.metadata.administrative === true &&
+    ["share.update", "share.revoke", "share.restore"].includes(action)
+  )
+    return actions[action].replace("share link", "someone else's share link");
   return actions[action] ?? action.replaceAll(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
 }

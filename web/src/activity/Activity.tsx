@@ -22,6 +22,7 @@ import { keys, members, projectList, useCollection, usePages, type Schema } from
 import { OperatorMessage, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
 import { actionLabel, actions } from "../api/audit";
+import { sharingChanges } from "./sharing";
 import { actor } from "./Actor";
 import s from "./Activity.module.css";
 
@@ -37,6 +38,7 @@ function EventRow({
   recent?: boolean;
   current?: boolean;
 }) {
+  const owner = e.metadata.administrative === true ? (e.metadata.owner as { name: string } | null) : null;
   return (
     <Button className={s.event} aria-current={current || undefined} variant="quiet" onPress={open}>
       {recent ? (
@@ -50,8 +52,11 @@ function EventRow({
         {actor(e)}
         <b className="truncate">{visibleName(e.actor.name)}</b>
       </span>
-      <span>{actionLabel(e.action)}</span>
-      <Name code={e.resource.type === "object"} value={e.resource.name || e.resource.type} />
+      <span>{actionLabel(e.action, e)}</span>
+      <Name
+        code={e.resource.type === "object" || e.resource.type === "share"}
+        value={(e.resource.name || e.resource.type) + (owner ? " · " + owner.name + "’s link" : "")}
+      />
       {!recent && (
         <small className="truncate" title={e.ip ?? undefined}>
           {e.ip}
@@ -106,6 +111,11 @@ export function Activity({ w }: { w: Workspace }) {
   const q = usePages(w.org, org ? params : { ...params, project_id: w.project.id });
   const events = q.data?.pages.flatMap((p) => p.data) ?? [];
   const current = events.find((e) => e.id === search.get("event"));
+  const changes = current && sharingChanges(current);
+  const linked =
+    current?.resource.type === "share" && current.resource.id
+      ? projects.data?.find((item) => item.id === current.project_id)
+      : undefined;
   const { notice, ...metadata } = current?.metadata ?? {};
   return (
     <div className={s.layout}>
@@ -208,17 +218,31 @@ export function Activity({ w }: { w: Workspace }) {
                 <Link to={w.root.slice(0, w.root.lastIndexOf("/")) + "/" + project.slug}>{project.name}</Link>
               </div>
             ))}
+          {linked && (
+            <Link
+              to={
+                w.root.slice(0, w.root.lastIndexOf("/")) +
+                "/" +
+                linked.slug +
+                "/sharing/links/" +
+                current.resource.id
+              }
+            >
+              {visibleName(current.resource.name)}
+            </Link>
+          )}
           {Object.entries({
             Action: current.action,
             Time: current.created_at,
             Actor: current.actor.name,
             "Actor ID": current.actor.id,
-            Resource: current.resource.name,
+            Resource: linked ? undefined : current.resource.name,
+            ...changes,
             "Resource ID": current.resource.id,
             Address: current.ip,
             Client: current.user_agent,
             "Request ID": current.request_id,
-            Details: Object.keys(metadata).length ? JSON.stringify(metadata, null, 2) : null,
+            Details: !changes && Object.keys(metadata).length ? JSON.stringify(metadata, null, 2) : null,
           }).map(
             ([key, value]) =>
               value && (
@@ -238,6 +262,7 @@ export function Activity({ w }: { w: Workspace }) {
 }
 
 const resources: Record<string, string> = {
+  share: "Share link",
   object: "Object",
   bucket: "Bucket",
   api_key: "API key",
