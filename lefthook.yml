@@ -46,5 +46,5 @@ commit-msg:
   jobs:
     - name: commitlint
       run: |
-        npx --yes -p @commitlint/cli@21.2.4 -p @commitlint/config-conventional@21.2.4 commitlint --edit {1}
+        npx --yes -p @commitlint/cli@21.2.4 -p @commitlint/config-conventional@21.2.4 commitlint < "$(git rev-parse --git-path COMMIT_EDITMSG)"
 
