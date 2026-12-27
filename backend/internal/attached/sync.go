@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -13,6 +12,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/background"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
@@ -20,7 +20,7 @@ import (
 const (
 	syncInterval  = 15 * time.Minute
 	syncLease     = 5 * time.Minute
-	pollInterval  = 15 * time.Second
+	maxRunTime    = 4 * time.Minute
 	parallelSyncs = 4
 	sliceTime     = time.Minute
 	maxSyncTime   = 20 * time.Minute
@@ -29,7 +29,7 @@ const (
 	maxObjects    = 1_000_000
 	maxPages      = 20_000
 
-	claimLock = 7230418853
+	syncWork = "sync"
 )
 
 var (
@@ -45,41 +45,30 @@ func (s *Service) wake() {
 }
 
 func (s *Service) Run(ctx context.Context) {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	for {
-		s.Sync(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.due:
-		case <-ticker.C:
-		}
-	}
+	background.Loop(ctx, parallelSyncs, s.due, func(int) { s.drain(ctx) })
 }
 
 func (s *Service) Sync(ctx context.Context) {
-	var group sync.WaitGroup
-	for range parallelSyncs {
-		group.Go(func() {
-			for ctx.Err() == nil {
-				j, found, err := s.claim(ctx)
-				if err == nil && !found {
-					return
-				}
-				if err == nil {
-					err = s.run(ctx, j)
-				}
-				if err != nil {
-					if ctx.Err() == nil {
-						s.log.ErrorContext(ctx, "sync of an attached bucket failed", "error", err)
-					}
-					return
-				}
+	background.Once(parallelSyncs, func(int) { s.drain(ctx) })
+}
+
+func (s *Service) drain(ctx context.Context) {
+	for ctx.Err() == nil {
+		j, found, err := s.claim(ctx)
+		if err == nil && !found {
+			return
+		}
+		if err == nil {
+			s.wake()
+			err = s.run(ctx, j)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log.ErrorContext(ctx, "sync of an attached bucket failed", "error", err)
 			}
-		})
+			return
+		}
 	}
-	group.Wait()
 }
 
 type position struct {
@@ -93,32 +82,37 @@ type position struct {
 
 type job struct {
 	BucketID string
+	OrgID    string
 	Run      string
 	Source
 	Sealed []byte
 	At     position
+	Turn   background.Turn
 }
 
 func (s *Service) claim(ctx context.Context) (j job, found bool, err error) {
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, claimLock); err != nil {
+		if err := background.LockTurns(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			UPDATE bucket_attachments SET sync_state = 'syncing', sync_run = gen_random_uuid(), last_error = NULL, sync_not_before = now() + $1::interval,
 				found_objects = CASE WHEN sync_state = 'syncing' THEN found_objects ELSE 0 END,
 				sync_position = CASE WHEN sync_state = 'syncing' THEN sync_position ELSE '{}' END
 			WHERE bucket_id = (
-				SELECT bucket_id FROM bucket_attachments due
-				WHERE sync_not_before <= now()
-					AND NOT EXISTS (
-						SELECT 1 FROM bucket_attachments busy
-						WHERE busy.organization_id = due.organization_id AND busy.sync_state = 'syncing' AND busy.sync_not_before > now())
+				SELECT due.bucket_id FROM bucket_attachments due
+				LEFT JOIN organization_turns turn ON turn.organization_id = due.organization_id AND turn.work = $2
+				WHERE due.sync_not_before <= now() AND coalesce(turn.ends_at <= now(), true)
 					AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = due.organization_id)
-				ORDER BY sync_not_before LIMIT 1 FOR UPDATE SKIP LOCKED
+				ORDER BY turn.ends_at NULLS FIRST, due.sync_not_before LIMIT 1 FOR UPDATE OF due SKIP LOCKED
 			)
-			RETURNING bucket_id::text, sync_run::text, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, sync_position`, syncLease).
-			Scan(&j.BucketID, &j.Run, &j.Endpoint, &j.Region, &j.Bucket, &j.Prefix, &j.PathStyle, &j.Sealed, &j.At)
+			RETURNING bucket_id::text, organization_id::text, sync_run::text, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, sync_position`,
+			syncLease, syncWork).
+			Scan(&j.BucketID, &j.OrgID, &j.Run, &j.Endpoint, &j.Region, &j.Bucket, &j.Prefix, &j.PathStyle, &j.Sealed, &j.At); err != nil {
+			return err
+		}
+		j.Turn, err = background.TakeTurn(ctx, tx, j.OrgID, syncWork, syncLease)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return job{}, false, nil
@@ -129,7 +123,10 @@ func (s *Service) claim(ctx context.Context) (j job, found bool, err error) {
 	return j, true, nil
 }
 
-func (s *Service) run(ctx context.Context, j job) error {
+func (s *Service) run(ctx context.Context, j job) (err error) {
+	defer func() { err = errors.Join(err, j.Turn.End(ctx, s.pool)) }()
+	ctx, cancel := context.WithTimeout(ctx, maxRunTime)
+	defer cancel()
 	skipped, err := s.walk(ctx, j)
 	if ctx.Err() != nil {
 		return ctx.Err()

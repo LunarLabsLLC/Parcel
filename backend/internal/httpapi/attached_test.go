@@ -852,11 +852,14 @@ func TestOneOrganizationSyncsOneBucketAtATime(t *testing.T) {
 	first := in.tenant("olive").attachTo(source)
 	source["name"] = "another"
 	second := first.attachTo(source)
-	in.exec(`UPDATE bucket_attachments SET sync_state = 'syncing', sync_not_before = now() + interval '1 minute' WHERE bucket_id = $1`, first.bucket)
+	in.exec(`INSERT INTO organization_turns (organization_id, work, holder, ends_at) VALUES ($1, 'sync', gen_random_uuid(), now() + interval '1 minute')`, first.org)
 	in.app.SyncAttached(t.Context())
-	if r := second.want(200, "GET", second.at(""), nil); r.str("attachment.sync_state") != "pending" {
-		t.Errorf("a second bucket is synced at the same time: %s", r.body)
+	for _, tn := range []tenant{first, second} {
+		if r := tn.want(200, "GET", tn.at(""), nil); r.str("attachment.sync_state") != "pending" {
+			t.Errorf("a bucket is synced while another run has the turn: %s", r.body)
+		}
 	}
+	in.exec(`UPDATE organization_turns SET ends_at = now()`)
 	second.synced("ready", 1)
 	first.synced("ready", 1)
 }

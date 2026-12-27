@@ -2,6 +2,7 @@ package attached
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -41,33 +43,40 @@ func attachments(t *testing.T, each int, endpoint string) *Service {
 	}
 	s := &Service{
 		pool: pool, vault: vault, policy: policy.NewStore(pool, nil), anyAddress: egress.NewClient(true), cfg: config.Attachments{TrustedEndpoints: []string{endpoint}},
-		log: slog.New(slog.DiscardHandler), slice: sliceTime,
+		log: slog.New(slog.DiscardHandler), slice: sliceTime, due: make(chan struct{}, 1),
 	}
 	if err := s.policy.Start(t.Context(), "", false); err != nil {
 		t.Fatal(err)
 	}
-	var id, project string
-	err = pool.QueryRow(t.Context(), `
+	s.organization(t, "olive", each, endpoint)
+	return s
+}
+
+func (s *Service) organization(t *testing.T, slug string, each int, endpoint string) {
+	t.Helper()
+	execute(t, s.pool, `
 		WITH org AS (INSERT INTO organizations (name, slug, kind) VALUES ($1, $1, 'team') RETURNING id)
-		INSERT INTO projects (organization_id, name, slug) SELECT id, 'App', 'app' FROM org RETURNING organization_id::text, id::text`, "olive").Scan(&id, &project)
+		INSERT INTO projects (organization_id, name, slug) SELECT id, 'App', 'app' FROM org`, slug)
+	for bucket := range each {
+		s.bucket(t, slug, fmt.Sprintf("bucket-%d", bucket), endpoint)
+	}
+}
+
+func (s *Service) bucket(t *testing.T, slug, name, endpoint string) {
+	t.Helper()
+	var bucketID, id string
+	if err := s.pool.QueryRow(t.Context(), `
+		INSERT INTO buckets (organization_id, project_id, name) SELECT o.id, p.id, $2 FROM organizations o JOIN projects p ON p.organization_id = o.id WHERE o.slug = $1
+		RETURNING id::text, organization_id::text`, slug, name).Scan(&bucketID, &id); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := s.seal(bucketID, Credentials{"x", "x"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for bucket := range each {
-		name := fmt.Sprintf("bucket-%d", bucket)
-		var bucketID string
-		if err := pool.QueryRow(t.Context(), `INSERT INTO buckets (organization_id, project_id, name) VALUES ($1, $2, $3) RETURNING id::text`, id, project, name).Scan(&bucketID); err != nil {
-			t.Fatal(err)
-		}
-		sealed, err := s.seal(bucketID, Credentials{"x", "x"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		execute(t, pool, `
-			INSERT INTO bucket_attachments (bucket_id, organization_id, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, access_key_hint, trusted)
-			VALUES ($1, $2, $3, 'us-east-1', $4, 'in/', true, $5, '', true)`, bucketID, id, endpoint, name, sealed)
-	}
-	return s
+	execute(t, s.pool, `
+		INSERT INTO bucket_attachments (bucket_id, organization_id, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials, access_key_hint, trusted)
+		VALUES ($1, $2, $3, 'us-east-1', $4, 'in/', true, $5, '', true)`, bucketID, id, endpoint, name, sealed)
 }
 
 func TestClaimsOfOneOrganizationDoNotOverlap(t *testing.T) {
@@ -75,6 +84,7 @@ func TestClaimsOfOneOrganizationDoNotOverlap(t *testing.T) {
 	s := attachments(t, 6, "https://s3.example.com")
 	for round := range 60 {
 		execute(t, s.pool, `UPDATE bucket_attachments SET sync_state = 'pending', sync_run = NULL, sync_not_before = now()`)
+		execute(t, s.pool, `UPDATE organization_turns SET ends_at = now()`)
 		var group sync.WaitGroup
 		claimed := make([]bool, parallelSyncs)
 		for i := range claimed {
@@ -110,6 +120,96 @@ func TestSyncsOfSuspendedOrganizationsWait(t *testing.T) {
 	execute(t, s.pool, `DELETE FROM organization_suspensions`)
 	if _, found, err := s.claim(t.Context()); !found || err != nil {
 		t.Errorf("after the suspension: %t %v", found, err)
+	}
+}
+
+type held struct {
+	pages
+	arrived chan string
+	release chan struct{}
+}
+
+func holding() *held {
+	return &held{pages: pages{keys: []string{"a"}}, arrived: make(chan string, 100), release: make(chan struct{})}
+}
+
+func (h *held) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.arrived <- r.URL.Path[1:]
+	<-h.release
+	h.pages.ServeHTTP(w, r)
+}
+
+func TestASlowBucketDoesNotStopTheOthers(t *testing.T) {
+	t.Parallel()
+	slow, quick := holding(), &pages{keys: []string{"a"}}
+	server := httptest.NewServer(slow)
+	defer server.Close()
+	defer close(slow.release)
+	s := attachments(t, 2, server.URL)
+	other := quick.serve(t)
+	s.cfg.TrustedEndpoints = append(s.cfg.TrustedEndpoints, other)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go s.Run(ctx)
+	<-slow.arrived
+	s.organization(t, "nora", 3, other)
+	s.wake()
+	for range 100 {
+		if s.text(t, `SELECT count(*)::text FROM bucket_attachments WHERE sync_state = 'ready'`) == "3" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if now := s.progress(t); strings.Count(now, "ready 1 0 1") != 3 || strings.Count(now, "syncing 0") != 1 || len(slow.arrived) != 0 {
+		t.Errorf("while one bucket is slow: %s", now)
+	}
+}
+
+func TestAReplacedSyncKeepsItsTurn(t *testing.T) {
+	t.Parallel()
+	for name, replace := range map[string]string{
+		"new credentials": `UPDATE bucket_attachments SET sync_state = 'pending', sync_run = NULL, sync_not_before = now()`,
+		"detached":        `DELETE FROM buckets`,
+	} {
+		slow := holding()
+		server := httptest.NewServer(slow)
+		s := attachments(t, 1, server.URL)
+		j, found, err := s.claim(t.Context())
+		if !found || err != nil {
+			t.Fatalf("%s: claim = %t %v", name, found, err)
+		}
+		done := make(chan error)
+		go func() { done <- s.run(t.Context(), j) }()
+		<-slow.arrived
+		execute(t, s.pool, replace)
+		s.bucket(t, "olive", "again", server.URL)
+		if _, found, err := s.claim(t.Context()); found || err != nil {
+			t.Errorf("%s: a second sync of the organization starts: %t %v", name, found, err)
+		}
+		close(slow.release)
+		if err := <-done; err != nil {
+			t.Errorf("%s: the replaced sync = %v", name, err)
+		}
+		if _, found, err := s.claim(t.Context()); !found || err != nil {
+			t.Errorf("%s: after the replaced sync: %t %v", name, found, err)
+		}
+		server.Close()
+	}
+}
+
+func TestOrganizationsTakeTurns(t *testing.T) {
+	t.Parallel()
+	source := &pages{keys: []string{"a", "b"}}
+	endpoint := source.serve(t)
+	s := attachments(t, 3, endpoint)
+	s.organization(t, "nora", 1, endpoint)
+	execute(t, s.pool, `UPDATE buckets SET name = 'nora' WHERE organization_id = (SELECT id FROM organizations WHERE slug = 'nora')`)
+	execute(t, s.pool, `UPDATE bucket_attachments SET remote_bucket = 'nora', sync_not_before = now() - interval '1 second' FROM buckets b WHERE b.id = bucket_id AND b.name = 'nora'`)
+	execute(t, s.pool, `UPDATE bucket_attachments SET sync_not_before = now() - interval '1 hour' WHERE remote_bucket <> 'nora'`)
+	s.step(t)
+	s.step(t)
+	if last := source.asked[2]; last != "nora>" {
+		t.Errorf("asked %q; an organization with many buckets goes first every time", source.asked)
 	}
 }
 

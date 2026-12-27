@@ -24,6 +24,21 @@ CREATE TABLE bucket_attachments (
 );
 CREATE INDEX bucket_attachments_due_idx ON bucket_attachments (sync_not_before);
 
+CREATE TABLE organization_turns (
+    organization_id uuid NOT NULL REFERENCES organizations (id) ON DELETE CASCADE,
+    work text NOT NULL,
+    holder uuid NOT NULL,
+    ends_at timestamptz NOT NULL,
+    PRIMARY KEY (organization_id, work),
+    CONSTRAINT organization_turns_work CHECK (work IN ('sync', 'scan'))
+);
+
+DROP INDEX objects_scan_due_idx;
+CREATE INDEX objects_scan_due_idx ON objects (scan_not_before)
+    WHERE moderation_state IN ('pending', 'error') AND storage_key NOT LIKE 'attached/%';
+CREATE INDEX objects_attached_scan_due_idx ON objects (organization_id, scan_not_before)
+    WHERE moderation_state IN ('pending', 'error') AND storage_key LIKE 'attached/%';
+
 ALTER TABLE objects
     ALTER COLUMN checksum_sha256 DROP NOT NULL,
     DROP CONSTRAINT objects_checksum_type,

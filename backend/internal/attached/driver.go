@@ -18,10 +18,10 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
-const keyPrefix = "attached/"
+const KeyPrefix = "attached/"
 
 func newStorageKey(bucketID string) string {
-	return path.Join(keyPrefix, bucketID, strings.ToLower(rand.Text()))
+	return path.Join(KeyPrefix, bucketID, strings.ToLower(rand.Text()))
 }
 
 type Driver struct {
@@ -30,21 +30,21 @@ type Driver struct {
 }
 
 func (d Driver) Open(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error) {
-	if !strings.HasPrefix(key, keyPrefix) {
+	if !strings.HasPrefix(key, KeyPrefix) {
 		return d.Driver.Open(ctx, key, offset, length)
 	}
 	return d.Attached.open(ctx, key, offset, length)
 }
 
 func (d Driver) Size(ctx context.Context, key string) (int64, error) {
-	if !strings.HasPrefix(key, keyPrefix) {
+	if !strings.HasPrefix(key, KeyPrefix) {
 		return d.Driver.Size(ctx, key)
 	}
 	return d.Attached.size(ctx, key)
 }
 
 func (d Driver) Delete(ctx context.Context, key string) error {
-	if !strings.HasPrefix(key, keyPrefix) {
+	if !strings.HasPrefix(key, KeyPrefix) {
 		return d.Driver.Delete(ctx, key)
 	}
 	return nil
