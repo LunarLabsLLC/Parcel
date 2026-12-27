@@ -14,7 +14,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
@@ -116,7 +115,7 @@ func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, userID string
 	if in.BucketID != nil && !validate.UUID(*in.BucketID) {
 		return S3Key{}, "", problem.InvalidField("bucket_id", "must be a bucket ID")
 	}
-	secret := token.New()
+	secret := (rand.Text() + rand.Text())[:40]
 	var key S3Key
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := checkProject(ctx, tx, grant.OrgID, in.ProjectID); err != nil {

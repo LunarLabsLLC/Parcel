@@ -54,6 +54,16 @@ func getObject(c *call) error {
 	return nil
 }
 
+func getObjectTagging(c *call) error {
+	if _, err := c.api.Objects.Get(c.Context(), c.loc, c.key); err != nil {
+		return err
+	}
+	return c.reply(struct {
+		XMLName xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ Tagging"`
+		TagSet  struct{} `xml:"TagSet"`
+	}{})
+}
+
 func (c *call) writeCondition() (objects.Condition, error) {
 	condition := objects.Condition{Match: c.Header.Get("If-Match")}
 	if raw := c.Header.Get("If-None-Match"); raw != "" {
@@ -135,6 +145,9 @@ func (c *call) source() (objects.Location, objects.Object, error) {
 	object, err := c.api.Objects.Get(c.Context(), loc, key)
 	if errors.Is(err, problem.NotFound("object")) {
 		err = fault.New(http.StatusNotFound, "NoSuchKey", "The source of the copy does not exist.")
+	}
+	if match := c.Header.Get(copySourceIfMatch); err == nil && match != "" && match != "*" && strings.Trim(match, `"`) != strings.Trim(object.ETag, `"`) {
+		err = fault.New(http.StatusPreconditionFailed, "PreconditionFailed", "The source of the copy has changed.")
 	}
 	return loc, object, err
 }

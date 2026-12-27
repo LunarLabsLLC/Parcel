@@ -22,6 +22,9 @@ const (
 const (
 	copySource = "X-Amz-Copy-Source"
 	metadata   = "X-Amz-Meta-"
+	objectLock = "X-Amz-Bucket-Object-Lock-Enabled"
+
+	copySourceIfMatch = "X-Amz-Copy-Source-If-Match"
 )
 
 type operation struct {
@@ -64,8 +67,10 @@ func operations() []operation {
 		{name: "ListBuckets", method: http.MethodGet, level: onService, needs: authz.Set{authz.BucketRead}, handle: listBuckets},
 
 		{name: "HeadBucket", method: http.MethodHead, level: onBucket, needs: anyAccess, handle: headBucket},
-		{name: "CreateBucket", method: http.MethodPut, level: onBucket, needs: anyAccess, headers: bodyHeaders, handle: createBucket},
+		{name: "CreateBucket", method: http.MethodPut, level: onBucket, needs: anyAccess,
+			headers: append([]string{objectLock}, bodyHeaders...), handle: createBucket},
 		{name: "GetBucketLocation", method: http.MethodGet, level: onBucket, selectors: []string{"location"}, needs: anyAccess, handle: getBucketLocation},
+		{name: "GetBucketVersioning", method: http.MethodGet, level: onBucket, selectors: []string{"versioning"}, needs: anyAccess, handle: getBucketVersioning},
 		{name: "ListObjects", method: http.MethodGet, level: onBucket, needs: readObject, handle: listObjects,
 			queries: []string{"prefix", "delimiter", "marker", "max-keys", "encoding-type"}},
 		{name: "ListObjectsV2", method: http.MethodGet, level: onBucket, selectors: []string{"list-type"}, needs: readObject, handle: listObjectsV2,
@@ -77,10 +82,11 @@ func operations() []operation {
 
 		{name: "GetObject", method: http.MethodGet, level: onObject, needs: readObject, headers: []string{"X-Amz-Checksum-Mode"}, conditions: readConditions, handle: getObject},
 		{name: "HeadObject", method: http.MethodHead, level: onObject, needs: readObject, headers: []string{"X-Amz-Checksum-Mode"}, conditions: readConditions, handle: getObject},
+		{name: "GetObjectTagging", method: http.MethodGet, level: onObject, selectors: []string{"tagging"}, needs: readObject, handle: getObjectTagging},
 		{name: "PutObject", method: http.MethodPut, level: onObject, needs: writeObject, headers: slices.Concat(bodyHeaders, createHeaders),
 			conditions: writeConditions, handle: putObject},
 		{name: "CopyObject", method: http.MethodPut, level: onObject, copies: true, needs: writeObject,
-			headers: append([]string{copySource, "X-Amz-Metadata-Directive"}, createHeaders...), conditions: writeConditions, handle: copyObject},
+			headers: append([]string{copySource, copySourceIfMatch, "X-Amz-Metadata-Directive"}, createHeaders...), conditions: writeConditions, handle: copyObject},
 		{name: "DeleteObject", method: http.MethodDelete, level: onObject, needs: authz.Set{authz.ObjectDelete}, handle: deleteObject},
 
 		{name: "CreateMultipartUpload", method: http.MethodPost, level: onObject, selectors: []string{"uploads"}, needs: writeObject,
@@ -88,7 +94,7 @@ func operations() []operation {
 		{name: "UploadPart", method: http.MethodPut, level: onObject, selectors: []string{"uploadId", "partNumber"}, needs: writeObject,
 			headers: bodyHeaders, handle: uploadPart},
 		{name: "UploadPartCopy", method: http.MethodPut, level: onObject, copies: true, selectors: []string{"uploadId", "partNumber"}, needs: writeObject,
-			headers: []string{copySource, "X-Amz-Copy-Source-Range"}, handle: uploadPartCopy},
+			headers: []string{copySource, copySourceIfMatch, "X-Amz-Copy-Source-Range"}, handle: uploadPartCopy},
 		{name: "ListParts", method: http.MethodGet, level: onObject, selectors: []string{"uploadId"}, needs: writeObject,
 			queries: []string{"max-parts", "part-number-marker"}, handle: listParts},
 		{name: "CompleteMultipartUpload", method: http.MethodPost, level: onObject, selectors: []string{"uploadId"}, needs: writeObject,
@@ -166,6 +172,9 @@ func (c *call) checkStorageOptions() error {
 	}
 	if class := c.Header.Get("X-Amz-Storage-Class"); class != "" && class != "STANDARD" {
 		return fault.New(http.StatusBadRequest, "InvalidStorageClass", "Parcel has one storage class, STANDARD.")
+	}
+	if lock := c.Header.Get(objectLock); lock != "" && !strings.EqualFold(lock, "false") {
+		return fault.NotImplemented("Parcel has no object lock.")
 	}
 	for encoding := range strings.SplitSeq(c.Header.Get("Content-Encoding"), ",") {
 		if encoding = strings.TrimSpace(encoding); encoding != "" && encoding != "aws-chunked" && encoding != "identity" {

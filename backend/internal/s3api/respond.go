@@ -164,7 +164,7 @@ func (c *call) translate(p *problem.Error) *fault.Fault {
 			return fault.Denied("The creator of this access key no longer has access to the organization.")
 		case c.op.level == onBucket:
 			return fault.New(p.Status, "NoSuchBucket", "The specified bucket does not exist.")
-		case len(c.op.selectors) > 0:
+		case slices.Contains(c.op.selectors, "uploadId"):
 			return fault.New(p.Status, "NoSuchUpload", "This upload does not exist. It may have been completed, aborted or expired.")
 		}
 		return fault.New(p.Status, "NoSuchKey", "The specified key does not exist.")
