@@ -133,4 +133,4 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | A video with three jumps on a share page | Counted as one download. MP4 and WebM in Chromium, WebM in Firefox |
 | Shell commands of the [ShareX guide](self-hosting/sharex.md) against a running server | Pass, with a stand-in for Flameshot |
 
-The phases are explained in the [roadmap](../ROADMAP.md).
+Phases and their order are tracked in the team's project tracker.
