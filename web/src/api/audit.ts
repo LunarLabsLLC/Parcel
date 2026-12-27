@@ -15,6 +15,8 @@ export const actions: Record<string, string> = {
   "api_key.create": "Created API key",
   "api_key.rotate": "Rotated API key",
   "api_key.revoke": "Revoked API key",
+  "s3_key.create": "Created S3 access key",
+  "s3_key.revoke": "Revoked S3 access key",
   "project.create": "Created project",
   "project.update": "Changed project settings",
   "project.delete": "Deleted project",

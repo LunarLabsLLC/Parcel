@@ -343,6 +343,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/s3-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listS3Keys"];
+        put?: never;
+        post: operations["createS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/s3-keys/{s3_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeS3Key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/audit-events": {
         parameters: {
             query?: never;
@@ -1011,6 +1048,43 @@ export interface components {
             api_key: components["schemas"]["ApiKey"];
             token: string;
         };
+        S3Scope: "bucket:read" | "object:read" | "object:write" | "object:delete";
+        CreateS3KeyRequest: {
+            name: components["schemas"]["DisplayName"];
+            scopes: components["schemas"]["S3Scope"][];
+            project_id?: string | null;
+            bucket_id?: string | null;
+            expires_at: string | null;
+        };
+        S3Key: {
+            id: string;
+            name: string;
+            access_key_id: string;
+            scopes: components["schemas"]["S3Scope"][];
+            project_id: string | null;
+            bucket_id: string | null;
+            created_by: {
+                id: string;
+                name: string;
+            };
+            created_at: string;
+            expires_at: string | null;
+            last_used_at: string | null;
+            revoked_at: string | null;
+        };
+        S3Endpoint: string | null;
+        S3KeyList: {
+            data: components["schemas"]["S3Key"][];
+            next_cursor: components["schemas"]["NextCursor"];
+            endpoint: components["schemas"]["S3Endpoint"];
+            region: string;
+        };
+        CreatedS3Key: {
+            s3_key: components["schemas"]["S3Key"];
+            secret_access_key: string;
+            endpoint: components["schemas"]["S3Endpoint"];
+            region: string;
+        };
         CreateProjectRequest: {
             name: components["schemas"]["DisplayName"];
             slug: components["schemas"]["Slug"];
@@ -1157,7 +1231,7 @@ export interface components {
             }[];
         };
         AuditActor: {
-            type: "user" | "api_key" | "signed_url" | "system";
+            type: "user" | "api_key" | "s3_key" | "signed_url" | "system";
             id: string | null;
             name: string;
         };
@@ -1432,6 +1506,7 @@ export interface components {
         Bucket: string;
         UserId: string;
         ApiKeyId: string;
+        S3KeyId: string;
         UploadId: string;
         CaseId: string;
         OrganizationId: string;
@@ -2079,6 +2154,80 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CreatedApiKey"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listS3Keys: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["S3KeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateS3KeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeS3Key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

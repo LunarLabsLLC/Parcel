@@ -7,7 +7,13 @@ export function actor(e: Pick<Schema["AuditEvent"], "actor">) {
     <span className="avatar">{e.actor.name[0]?.toUpperCase()}</span>
   ) : (
     <Icon
-      name={e.actor.type === "api_key" ? "key" : e.actor.type === "signed_url" ? "link-2" : "setting-2"}
+      name={
+        e.actor.type === "api_key" || e.actor.type === "s3_key"
+          ? "key"
+          : e.actor.type === "signed_url"
+            ? "link-2"
+            : "setting-2"
+      }
     />
   );
 }
