@@ -1,0 +1,89 @@
+{
+  "name": "Parcel Berry",
+  "space": "sRGB",
+  "palette": {
+    "50": "#FFF2F8",
+    "100": "#FFE0F0",
+    "200": "#FFC4DF",
+    "300": "#FF95C6",
+    "400": "#F9589D",
+    "500": "#EA3884",
+    "600": "#BA1D64",
+    "700": "#94134F",
+    "800": "#730A48",
+    "900": "#5A073C",
+    "950": "#42092C"
+  },
+  "neutral": {
+    "0": "#FFFFFF",
+    "50": "#FFFAFC",
+    "100": "#FAF5F8",
+    "200": "#EDE4EA",
+    "300": "#D7C9D3",
+    "400": "#BAABB7",
+    "500": "#897A87",
+    "600": "#68596A",
+    "700": "#514255",
+    "800": "#3C2F40",
+    "900": "#302333",
+    "950": "#241B28"
+  },
+  "gradients": {
+    "offsets": [
+      0,
+      0.32,
+      0.63,
+      1
+    ],
+    "mark": [
+      "#FFA8CC",
+      "#F9589D",
+      "#C71E6E",
+      "#730A48"
+    ],
+    "reverse": [
+      "#FFE0F0",
+      "#FF95C6",
+      "#F9589D",
+      "#C71E6E"
+    ],
+    "tile": [
+      "#FF8CBB",
+      "#EA3884",
+      "#B11460",
+      "#5A073C"
+    ]
+  },
+  "light": {
+    "canvas": "#FFFFFF",
+    "surface": "#FAF5F8",
+    "ink": "#241B28",
+    "muted": "#68596A",
+    "border": "#EDE4EA",
+    "accent": "#BA1D64",
+    "on-accent": "#FFFFFF",
+    "link": "#BA1D64",
+    "focus": "#94134F",
+    "danger": "#681D0D",
+    "on-danger": "#FFFFFF"
+  },
+  "dark": {
+    "canvas": "#302333",
+    "surface": "#352638",
+    "ink": "#FFFAFC",
+    "muted": "#D7C9D3",
+    "border": "#59445B",
+    "accent": "#D3327C",
+    "on-accent": "#FFFFFF",
+    "link": "#FF95C6",
+    "focus": "#FF95C6",
+    "danger": "#FFB264",
+    "on-danger": "#381B09"
+  },
+  "typography": {
+    "heading": "Archivo 700",
+    "tagline": "Archivo 500",
+    "body": "Inter 400",
+    "label": "Inter 600"
+  }
+}

@@ -1,0 +1,68 @@
+@font-face {
+  font-family: "Archivo";
+  src: url("./fonts/Archivo-Latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/Inter-Latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --parcel-display: "Archivo", sans-serif;
+  --parcel-body: "Inter", system-ui, sans-serif;
+  --parcel-berry-50: #FFF2F8;
+  --parcel-berry-100: #FFE0F0;
+  --parcel-berry-200: #FFC4DF;
+  --parcel-berry-300: #FF95C6;
+  --parcel-berry-400: #F9589D;
+  --parcel-berry-500: #EA3884;
+  --parcel-berry-600: #BA1D64;
+  --parcel-berry-700: #94134F;
+  --parcel-berry-800: #730A48;
+  --parcel-berry-900: #5A073C;
+  --parcel-berry-950: #42092C;
+  --parcel-neutral-0: #FFFFFF;
+  --parcel-neutral-50: #FFFAFC;
+  --parcel-neutral-100: #FAF5F8;
+  --parcel-neutral-200: #EDE4EA;
+  --parcel-neutral-300: #D7C9D3;
+  --parcel-neutral-400: #BAABB7;
+  --parcel-neutral-500: #897A87;
+  --parcel-neutral-600: #68596A;
+  --parcel-neutral-700: #514255;
+  --parcel-neutral-800: #3C2F40;
+  --parcel-neutral-900: #302333;
+  --parcel-neutral-950: #241B28;
+  --parcel-canvas: #FFFFFF;
+  --parcel-surface: #FAF5F8;
+  --parcel-ink: #241B28;
+  --parcel-muted: #68596A;
+  --parcel-border: #EDE4EA;
+  --parcel-accent: #BA1D64;
+  --parcel-on-accent: #FFFFFF;
+  --parcel-link: #BA1D64;
+  --parcel-focus: #94134F;
+  --parcel-danger: #681D0D;
+  --parcel-on-danger: #FFFFFF;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --parcel-canvas: #302333;
+    --parcel-surface: #352638;
+    --parcel-ink: #FFFAFC;
+    --parcel-muted: #D7C9D3;
+    --parcel-border: #59445B;
+    --parcel-accent: #D3327C;
+    --parcel-on-accent: #FFFFFF;
+    --parcel-link: #FF95C6;
+    --parcel-focus: #FF95C6;
+    --parcel-danger: #FFB264;
+    --parcel-on-danger: #381B09;
+  }
+}
