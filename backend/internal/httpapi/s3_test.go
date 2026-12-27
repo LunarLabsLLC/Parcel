@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
@@ -26,6 +27,7 @@ import (
 	"github.com/aws/smithy-go"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api/checksum"
 )
 
 type s3Client struct {
@@ -182,9 +184,8 @@ func TestS3Objects(t *testing.T) {
 		get := &s3.GetObjectInput{Bucket: bucket, Key: &key, ChecksumMode: types.ChecksumModeEnabled}
 		got := must[*s3.GetObjectOutput](t)(client.GetObject(ctx, get))
 		body := must[[]byte](t)(io.ReadAll(got.Body))
-		sum := sha256.Sum256([]byte(content))
 		if string(body) != content || *got.ETag != *stored.ETag || *got.ContentType != "text/plain; charset=utf-8" || *got.CacheControl != "max-age=60" ||
-			got.Metadata["origin"] != "test" || *got.ChecksumSHA256 != base64.StdEncoding.EncodeToString(sum[:]) || *got.ContentLength != int64(len(content)) {
+			got.Metadata["origin"] != "test" || aws.ToString(got.ChecksumCRC32) != sumOf(checksum.CRC32, content) || *got.ContentLength != int64(len(content)) {
 			t.Errorf("object = %q %+v", body, got)
 		}
 		viaREST := alice.want(200, "GET", alice.at("/objects/metadata?key="+url.QueryEscape(key)), nil)
@@ -410,18 +411,21 @@ func TestS3Multipart(t *testing.T) {
 				i.MpuObjectSize = aws.Int64(int64(len(whole)))
 				switch tc.algorithm {
 				case types.ChecksumAlgorithmCrc32c:
-					i.ChecksumType, i.ChecksumCRC32C = tc.kind, aws.String(crc32cOf(whole))
+					i.ChecksumType, i.ChecksumCRC32C = tc.kind, aws.String(sumOf(checksum.CRC32C, string(whole)))
 				case types.ChecksumAlgorithmCrc64nvme:
-					i.ChecksumType, i.ChecksumCRC64NVME = tc.kind, aws.String(crc64nvmeOf(whole))
+					i.ChecksumType, i.ChecksumCRC64NVME = tc.kind, aws.String(sumOf(checksum.CRC64NVME, string(whole)))
 				}
 			}))
 			if *done.ETag != want {
 				t.Errorf("%s: etag = %s, want %s", tc.algorithm, *done.ETag, want)
 			}
 		}
-		got := must[*s3.GetObjectOutput](t)(client.GetObject(ctx, &s3.GetObjectInput{Bucket: bucket, Key: name}))
+		got := must[*s3.GetObjectOutput](t)(client.GetObject(ctx, &s3.GetObjectInput{Bucket: bucket, Key: name, ChecksumMode: types.ChecksumModeEnabled}))
 		if body := must[[]byte](t)(io.ReadAll(got.Body)); !bytes.Equal(body, whole) || *got.ContentType != "application/x-test" || got.Metadata["k"] != "v" {
 			t.Errorf("%s: read %d bytes, %+v", tc.algorithm, len(body), got)
+		}
+		if want := cmp.Or(tc.kind, types.ChecksumTypeComposite); tc.algorithm != "" && got.ChecksumType != want {
+			t.Errorf("%s: checksum type = %s, want %s", tc.algorithm, got.ChecksumType, want)
 		}
 	}
 

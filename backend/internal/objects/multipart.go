@@ -1,6 +1,7 @@
 package objects
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"crypto/sha256"
@@ -366,7 +367,33 @@ type PartRef struct {
 	ChecksumSHA256 string `json:"checksum_sha256"`
 }
 
-func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID string, refs []PartRef, condition Condition) (Object, error) {
+func (p UploadedPart) ETag() string {
+	return `"` + hex.EncodeToString(p.MD5) + `"`
+}
+
+type PartETag struct {
+	Number int
+	ETag   string
+}
+
+func receipt(uploadID string, parts []PartETag) []byte {
+	h := sha256.New()
+	fmt.Fprintf(h, "%q", uploadID)
+	for _, part := range parts {
+		fmt.Fprintf(h, " %d %q", part.Number, part.ETag)
+	}
+	return h.Sum(nil)
+}
+
+func (s *Service) Completed(ctx context.Context, loc Location, key, uploadID string, parts []PartETag) (Object, error) {
+	object, err := s.Get(ctx, loc, key)
+	if errors.Is(err, problem.NotFound("object")) || err == nil && !bytes.Equal(object.completedFrom, receipt(uploadID, parts)) {
+		return Object{}, problem.NotFound("upload")
+	}
+	return object, err
+}
+
+func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID string, refs []PartRef, condition Condition, clientChecksum *ClientChecksum) (Object, error) {
 	detail, err := s.GetMultipart(ctx, loc, uploadID)
 	if err != nil {
 		return Object{}, err
@@ -377,7 +404,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	}
 	upload := detail.Upload
 	composite, etag := sha256.New(), md5.New()
-	stored := make([]storage.Part, len(parts))
+	stored, listed := make([]storage.Part, len(parts)), make([]PartETag, len(parts))
 	var size int64
 	for i, part := range parts {
 		digest, err := hex.DecodeString(part.ChecksumSHA256)
@@ -387,6 +414,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 		composite.Write(digest)
 		etag.Write(part.MD5)
 		stored[i] = storage.Part{Number: part.Number, ETag: part.storageETag}
+		listed[i] = PartETag{Number: part.Number, ETag: part.ETag()}
 		size += part.Size
 	}
 	p, err := s.policy.Current(ctx)
@@ -419,7 +447,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	object, _, err := s.commit(ctx, loc, commit{
 		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
 		condition: condition, storageKey: upload.storageKey, size: size, checksum: composite.Sum(nil), checksumType: checksumComposite,
-		etag:   fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)),
+		etag: fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)), clientChecksum: clientChecksum, completedFrom: receipt(upload.ID, listed),
 		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseUpload(ctx, tx, loc, uploadID) },
 	})
 	return object, err

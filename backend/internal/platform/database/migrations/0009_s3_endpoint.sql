@@ -33,6 +33,10 @@ ALTER TABLE multipart_uploads
     ADD CONSTRAINT multipart_uploads_pending_bytes CHECK (pending_bytes >= 0);
 CREATE INDEX multipart_uploads_key_idx ON multipart_uploads (bucket_id, key, id);
 
+ALTER TABLE objects
+    ADD COLUMN client_checksum jsonb,
+    ADD COLUMN completed_from bytea;
+
 ALTER TABLE multipart_parts
     ADD COLUMN checksum_md5 bytea,
     ADD COLUMN client_checksum bytea;

@@ -313,7 +313,7 @@ func (s *Server) completeMultipartUpload(rq *transport.Request) error {
 		return err
 	}
 	rq.AllowLongResponse()
-	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, objects.Condition{})
+	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, objects.Condition{}, nil)
 	if err != nil {
 		return err
 	}

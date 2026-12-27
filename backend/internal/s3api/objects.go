@@ -46,9 +46,14 @@ func getObject(c *call) error {
 		h.Set("Cache-Control", "private, no-store")
 		h.Set("Content-Disposition", transport.ContentDisposition("attachment", object.Key))
 	}
-	if sum := object.RawChecksum(); sum != nil && c.Header.Get("X-Amz-Checksum-Mode") == "ENABLED" && c.Header.Get("Range") == "" {
-		h.Set(checksum.SHA256.Header(), base64.StdEncoding.EncodeToString(sum))
-		h.Set("X-Amz-Checksum-Type", fullObject)
+	if c.Header.Get("X-Amz-Checksum-Mode") == "ENABLED" && c.Header.Get("Range") == "" {
+		if sum := object.ClientChecksum; sum != nil {
+			h.Set(checksum.Algorithm(sum.Algorithm).Header(), sum.Value)
+			h.Set("X-Amz-Checksum-Type", sum.Type)
+		} else if sum := object.RawChecksum(); sum != nil {
+			h.Set(checksum.SHA256.Header(), base64.StdEncoding.EncodeToString(sum))
+			h.Set("X-Amz-Checksum-Type", fullObject)
+		}
 	}
 	transport.SendObject(&statusWriter{ResponseWriter: c.W, call: c}, c.Request.Request, object, body, c.api.Log)
 	return nil
@@ -97,9 +102,16 @@ func (c *call) attributes() attributes {
 	return a
 }
 
+func (p payload) checksum() *objects.ClientChecksum {
+	if p.algorithm == "" {
+		return nil
+	}
+	return &objects.ClientChecksum{Algorithm: string(p.algorithm), Type: fullObject, Value: base64.StdEncoding.EncodeToString(p.sum())}
+}
+
 func (c *call) confirmChecksum(p payload) {
-	if p.algorithm != "" {
-		c.W.Header().Set(p.algorithm.Header(), base64.StdEncoding.EncodeToString(p.sum()))
+	if sum := p.checksum(); sum != nil {
+		c.W.Header().Set(p.algorithm.Header(), sum.Value)
 	}
 }
 
@@ -115,6 +127,7 @@ func putObject(c *call) error {
 	a := c.attributes()
 	object, _, err := c.api.Objects.Put(c.Context(), c.loc, objects.Upload{
 		Key: c.key, Body: body, Length: body.length, ContentType: a.contentType, CacheControl: a.cacheControl, Metadata: a.metadata, Condition: condition,
+		ClientChecksum: body.checksum,
 	})
 	if errors.Is(err, problem.NotFound("object")) && condition.Match == "" {
 		return noSuchBucket(err)

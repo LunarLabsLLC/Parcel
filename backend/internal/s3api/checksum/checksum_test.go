@@ -14,6 +14,12 @@ func TestKnownValues(t *testing.T) {
 		CRC64NVME: "ae8b14860a799888",
 		SHA1:      "f7c3bc1d808e04732adf679965ccc34ca7ae3441",
 		SHA256:    "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225",
+		SHA512: "d9e6762dd1c8eaf6d61b3c6192fc408d4d6d5f1176d0c29169bc24e71c3f274a" +
+			"d27fcd5811b313d681f7e55ec02d73d499c95455b6b5bb503acf574fba8ffe85",
+		MD5:       "25f9e794323b453885f5181f1b624d0b",
+		XXHASH64:  "8cb841db40e6ae83",
+		XXHASH3:   "72dcb18b67a17dff",
+		XXHASH128: "33119477ede5dcd5e9716427681d5860",
 	} {
 		h := algorithm.New()
 		h.Write([]byte("123456789"))
@@ -45,8 +51,10 @@ func TestFullObjectChecksumOfPartsEqualsTheChecksumOfTheWhole(t *testing.T) {
 			}
 		}
 	}
-	if _, ok := SHA256.FullObject(nil); ok {
-		t.Error("SHA256 parts cannot be combined")
+	for _, algorithm := range []Algorithm{SHA1, SHA256, SHA512, MD5, XXHASH64, XXHASH3, XXHASH128} {
+		if _, ok := algorithm.FullObject(nil); ok {
+			t.Errorf("%s parts cannot be combined", algorithm)
+		}
 	}
 }
 
@@ -59,7 +67,7 @@ func TestDecode(t *testing.T) {
 	if _, known := Parse("crc64nvme"); !known {
 		t.Error("algorithm names are case-insensitive")
 	}
-	if _, known := Parse("XXHASH64"); known {
+	if _, known := Parse("CRC16"); known {
 		t.Error("unknown algorithm accepted")
 	}
 }

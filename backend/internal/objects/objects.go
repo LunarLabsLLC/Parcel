@@ -61,10 +61,19 @@ type Object struct {
 	CreatedAt      time.Time         `json:"created_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
 
-	storageKey  string
-	hashChecked bool
-	scanDue     time.Time
-	attachment  `json:"-"`
+	ClientChecksum *ClientChecksum `json:"-"`
+
+	storageKey    string
+	hashChecked   bool
+	scanDue       time.Time
+	completedFrom []byte
+	attachment    `json:"-"`
+}
+
+type ClientChecksum struct {
+	Algorithm string `json:"algorithm"`
+	Type      string `json:"type"`
+	Value     string `json:"value"`
 }
 
 type attachment struct {
@@ -132,11 +141,13 @@ func New(pool *pgxpool.Pool, bucketService *buckets.Service, policyStore *policy
 }
 
 const columns = `o.id::text, o.key, o.size, o.content_type, o.etag, encode(o.checksum_sha256, 'hex'), o.checksum_type,
-	o.cache_control, o.metadata, o.moderation_state, o.moderation_notice, o.created_at, o.updated_at, o.storage_key, o.hash_checked, o.scan_not_before`
+	o.cache_control, o.metadata, o.moderation_state, o.moderation_notice, o.created_at, o.updated_at, o.storage_key, o.hash_checked, o.scan_not_before,
+	o.client_checksum, o.completed_from`
 
 func (o *Object) targets() []any {
 	return []any{&o.ID, &o.Key, &o.Size, &o.ContentType, &o.ETag, &o.ChecksumSHA256, &o.ChecksumType,
-		&o.CacheControl, &o.Metadata, &o.Moderation, &o.Notice, &o.CreatedAt, &o.UpdatedAt, &o.storageKey, &o.hashChecked, &o.scanDue}
+		&o.CacheControl, &o.Metadata, &o.Moderation, &o.Notice, &o.CreatedAt, &o.UpdatedAt, &o.storageKey, &o.hashChecked, &o.scanDue,
+		&o.ClientChecksum, &o.completedFrom}
 }
 
 func (s *Service) scanner(loc Location) pgx.RowToFunc[Object] {
@@ -369,6 +380,7 @@ type Upload struct {
 	SHA256       []byte
 	MaxSize      int64
 	Condition
+	ClientChecksum func() *ClientChecksum
 }
 
 func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Object, created bool, err error) {
@@ -434,10 +446,15 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err != nil {
 		return Object{}, false, uploadFailure(err)
 	}
+	var clientChecksum *ClientChecksum
+	if u.ClientChecksum != nil {
+		clientChecksum = u.ClientChecksum()
+	}
 	return s.commit(ctx, loc, commit{
 		key: u.Key, contentType: contentType, cacheControl: u.CacheControl, metadata: u.Metadata, condition: u.Condition, storageKey: storageKey,
 		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + hex.EncodeToString(digest.Sum(nil)) + `"`,
-		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseLease(ctx, tx, storageKey) },
+		clientChecksum: clientChecksum,
+		settle:         func(ctx context.Context, tx pgx.Tx) error { return releaseLease(ctx, tx, storageKey) },
 	})
 }
 
@@ -446,7 +463,8 @@ type commit struct {
 	cacheControl                                     *string
 	metadata                                         map[string]string
 	size                                             int64
-	checksum                                         []byte
+	checksum, completedFrom                          []byte
+	clientChecksum                                   *ClientChecksum
 	condition                                        Condition
 	settle                                           func(context.Context, pgx.Tx) error
 }
@@ -492,17 +510,19 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 			return err
 		}
 		rows, err := tx.Query(ctx, `
-			INSERT INTO objects AS o (organization_id, bucket_id, key, size, content_type, checksum_sha256, checksum_type, etag, cache_control, metadata, storage_key, moderation_state)
-			SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, CASE WHEN $12 OR ($13 AND visibility = 'public') THEN 'pending' ELSE 'unscanned' END
+			INSERT INTO objects AS o (organization_id, bucket_id, key, size, content_type, checksum_sha256, checksum_type, etag, cache_control, metadata, storage_key,
+				client_checksum, completed_from, moderation_state)
+			SELECT $1, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $14, $15, CASE WHEN $12 OR ($13 AND visibility = 'public') THEN 'pending' ELSE 'unscanned' END
 			FROM buckets WHERE id = $2
 			ON CONFLICT (bucket_id, key) DO UPDATE SET
 				size = EXCLUDED.size, content_type = EXCLUDED.content_type, checksum_sha256 = EXCLUDED.checksum_sha256,
 				checksum_type = EXCLUDED.checksum_type, etag = EXCLUDED.etag, cache_control = EXCLUDED.cache_control,
 				metadata = EXCLUDED.metadata, storage_key = EXCLUDED.storage_key, updated_at = now(),
+				client_checksum = EXCLUDED.client_checksum, completed_from = EXCLUDED.completed_from,
 				moderation_state = EXCLUDED.moderation_state, hash_checked = false, moderation_notice = NULL, scan_attempts = 0, scan_not_before = now()
 			RETURNING `+columns,
 			loc.OrgID, loc.BucketID, c.key, c.size, c.contentType, c.checksum, c.checksumType, c.etag, c.cacheControl, c.metadata, c.storageKey,
-			p.ScanPrivate, p.ScanPublic)
+			p.ScanPrivate, p.ScanPublic, c.clientChecksum, c.completedFrom)
 		if object, err = s.one(loc, rows, err); err != nil {
 			return err
 		}

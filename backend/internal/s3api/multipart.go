@@ -1,10 +1,7 @@
 package s3api
 
 import (
-	"bytes"
-	"crypto/md5"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -80,8 +77,8 @@ func (c *call) partNumber() (int, error) {
 	return number, nil
 }
 
-func quoted(sum []byte) string {
-	return `"` + hex.EncodeToString(sum) + `"`
+func quoted(etag string) string {
+	return `"` + strings.Trim(etag, `"`) + `"`
 }
 
 func uploadPart(c *call) error {
@@ -109,7 +106,7 @@ func uploadPart(c *call) error {
 		return err
 	}
 	c.confirmChecksum(body)
-	c.W.Header().Set("ETag", quoted(stored.MD5))
+	c.W.Header().Set("ETag", stored.ETag())
 	c.W.WriteHeader(http.StatusOK)
 	return nil
 }
@@ -156,45 +153,33 @@ func uploadPartCopy(c *call) error {
 	}
 	return c.replyWhenDone(func() (any, error) {
 		stored, err := c.api.Objects.PutPart(c.Context(), c.loc, detail.Upload.ID, part)
-		return copyResult{XMLName: xml.Name{Space: namespace, Local: "CopyPartResult"}, LastModified: stamp(stored.UploadedAt), ETag: quoted(stored.MD5)}, err
+		return copyResult{XMLName: xml.Name{Space: namespace, Local: "CopyPartResult"}, LastModified: stamp(stored.UploadedAt), ETag: stored.ETag()}, err
 	})
 }
 
-type partSums struct {
-	CRC32     string `xml:"ChecksumCRC32,omitempty"`
-	CRC32C    string `xml:"ChecksumCRC32C,omitempty"`
-	CRC64NVME string `xml:"ChecksumCRC64NVME,omitempty"`
-	SHA1      string `xml:"ChecksumSHA1,omitempty"`
-	SHA256    string `xml:"ChecksumSHA256,omitempty"`
+const sumElement = "Checksum"
+
+type partSum struct {
+	XMLName xml.Name
+	Value   string `xml:",chardata"`
 }
 
-func (s *partSums) of(algorithm checksum.Algorithm) *string {
-	switch algorithm {
-	case checksum.CRC32:
-		return &s.CRC32
-	case checksum.CRC32C:
-		return &s.CRC32C
-	case checksum.CRC64NVME:
-		return &s.CRC64NVME
-	case checksum.SHA1:
-		return &s.SHA1
-	default:
-		return &s.SHA256
-	}
+func (s partSum) MarshalXML(e *xml.Encoder, _ xml.StartElement) error {
+	return e.EncodeElement(s.Value, xml.StartElement{Name: s.XMLName})
+}
+
+type partSums struct {
+	Sums []partSum `xml:",any"`
+}
+
+func sumsOf(algorithm, value string) partSums {
+	return partSums{Sums: []partSum{{XMLName: xml.Name{Local: sumElement + algorithm}, Value: value}}}
 }
 
 type completedPart struct {
 	Number int    `xml:"PartNumber"`
 	ETag   string `xml:"ETag"`
 	partSums
-}
-
-func (p completedPart) md5() []byte {
-	sum, err := hex.DecodeString(strings.Trim(p.ETag, `"`))
-	if err != nil || len(sum) != md5.Size {
-		return nil
-	}
-	return sum
 }
 
 func completeMultipartUpload(c *call) error {
@@ -223,21 +208,13 @@ func completeMultipartUpload(c *call) error {
 	if len(in.Parts) == 0 || len(in.Parts) > objects.MaxParts {
 		return malformedXML()
 	}
-	result := func(o objects.Object, err error) (any, error) {
-		return struct {
-			XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CompleteMultipartUploadResult"`
-			Location string   `xml:"Location"`
-			Bucket   string   `xml:"Bucket"`
-			Key      string   `xml:"Key"`
-			ETag     string   `xml:"ETag"`
-		}{Location: "/" + c.bucket + "/" + objects.EscapeKey(c.key), Bucket: c.bucket, Key: c.key, ETag: o.ETag}, err
-	}
 	detail, err := c.detail()
 	if errors.Is(err, problem.NotFound("upload")) {
-		if done, found := c.alreadyCompleted(in.Parts); found {
-			out, _ := result(done, nil)
-			return c.reply(out)
+		done, err := c.completed(in.Parts)
+		if err != nil {
+			return err
 		}
+		return c.reply(c.completeResult(done))
 	}
 	if err != nil {
 		return err
@@ -246,21 +223,41 @@ func completeMultipartUpload(c *call) error {
 	if err != nil {
 		return err
 	}
-	if err := c.checkWhole(detail.Upload, parts, sums); err != nil {
+	whole, err := c.checkWhole(detail.Upload, parts, sums)
+	if err != nil {
 		return err
 	}
 	return c.replyWhenDone(func() (any, error) {
-		return result(c.api.Objects.CompleteMultipart(c.Context(), c.loc, detail.Upload.ID, refs, condition))
+		object, err := c.api.Objects.CompleteMultipart(c.Context(), c.loc, detail.Upload.ID, refs, condition, whole)
+		if errors.Is(err, problem.NotFound("upload")) {
+			object, err = c.completed(in.Parts)
+		}
+		return c.completeResult(object), err
 	})
 }
 
-func (c *call) alreadyCompleted(parts []completedPart) (objects.Object, bool) {
-	whole := md5.New()
-	for _, part := range parts {
-		whole.Write(part.md5())
+func (c *call) completeResult(o objects.Object) any {
+	out := struct {
+		XMLName  xml.Name `xml:"http://s3.amazonaws.com/doc/2006-03-01/ CompleteMultipartUploadResult"`
+		Location string   `xml:"Location"`
+		Bucket   string   `xml:"Bucket"`
+		Key      string   `xml:"Key"`
+		ETag     string   `xml:"ETag"`
+		SumType  string   `xml:"ChecksumType,omitempty"`
+		partSums
+	}{Location: "/" + c.bucket + "/" + objects.EscapeKey(c.key), Bucket: c.bucket, Key: c.key, ETag: o.ETag}
+	if sum := o.ClientChecksum; sum != nil {
+		out.SumType, out.partSums = sum.Type, sumsOf(sum.Algorithm, sum.Value)
 	}
-	object, err := c.api.Objects.Get(c.Context(), c.loc, c.key)
-	return object, err == nil && object.ETag == fmt.Sprintf(`"%x-%d"`, whole.Sum(nil), len(parts))
+	return out
+}
+
+func (c *call) completed(listed []completedPart) (objects.Object, error) {
+	parts := make([]objects.PartETag, len(listed))
+	for i, p := range listed {
+		parts[i] = objects.PartETag{Number: p.Number, ETag: quoted(p.ETag)}
+	}
+	return c.api.Objects.Completed(c.Context(), c.loc, c.key, c.claim.Query().Get("uploadId"), parts)
 }
 
 func matchParts(detail objects.MultipartDetail, listed []completedPart) ([]objects.PartRef, []checksum.Part, error) {
@@ -274,18 +271,15 @@ func matchParts(detail objects.MultipartDetail, listed []completedPart) ([]objec
 		if i < len(listed)-1 && p.Number >= listed[i+1].Number {
 			return nil, nil, fault.New(http.StatusBadRequest, "InvalidPartOrder", "The list of parts was not in ascending order.")
 		}
-		if !found || !bytes.Equal(p.md5(), stored.MD5) {
+		if !found || quoted(p.ETag) != stored.ETag() {
 			return nil, nil, invalidPart(p.Number)
 		}
 		if i < len(listed)-1 && stored.Size < minPartBytes {
 			return nil, nil, fault.New(http.StatusBadRequest, "EntityTooSmall", "Every part except the last needs at least 5 MiB.")
 		}
-		for _, algorithm := range checksum.All {
-			claimed := *p.of(algorithm)
-			if claimed == "" {
-				continue
-			}
-			if string(algorithm) != detail.Upload.ChecksumAlgorithm || claimed != base64.StdEncoding.EncodeToString(stored.ClientChecksum) {
+		for _, sum := range p.Sums {
+			algorithm, isSum := strings.CutPrefix(sum.XMLName.Local, sumElement)
+			if isSum && sum.Value != "" && (algorithm != detail.Upload.ChecksumAlgorithm || sum.Value != base64.StdEncoding.EncodeToString(stored.ClientChecksum)) {
 				return nil, nil, invalidPart(p.Number)
 			}
 		}
@@ -299,9 +293,9 @@ func invalidPart(number int) error {
 	return fault.New(http.StatusBadRequest, "InvalidPart", fmt.Sprintf("Part %d was not uploaded, or its ETag or checksum does not match.", number))
 }
 
-func (c *call) checkWhole(upload objects.MultipartUpload, parts []checksum.Part, sums map[checksum.Algorithm]string) error {
+func (c *call) checkWhole(upload objects.MultipartUpload, parts []checksum.Part, sums map[checksum.Algorithm]string) (*objects.ClientChecksum, error) {
 	if kind := c.Header.Get("X-Amz-Checksum-Type"); kind != "" && kind != upload.ChecksumType {
-		return fault.BadRequest("The checksum type is not the one this upload was created with.")
+		return nil, fault.BadRequest("The checksum type is not the one this upload was created with.")
 	}
 	if raw := c.Header.Get("X-Amz-Mp-Object-Size"); raw != "" {
 		var total int64
@@ -309,23 +303,34 @@ func (c *call) checkWhole(upload objects.MultipartUpload, parts []checksum.Part,
 			total += part.Size
 		}
 		if raw != strconv.FormatInt(total, 10) {
-			return fault.BadRequest("X-Amz-Mp-Object-Size does not match the uploaded parts.")
+			return nil, fault.BadRequest("X-Amz-Mp-Object-Size does not match the uploaded parts.")
 		}
 	}
+	whole := wholeChecksum(upload, parts)
 	for algorithm, claimed := range sums {
-		if string(algorithm) != upload.ChecksumAlgorithm {
-			return fault.BadRequest("The checksum algorithm is not the one this upload was created with.")
+		if whole == nil || string(algorithm) != whole.Algorithm {
+			return nil, fault.BadRequest("The checksum algorithm is not the one this upload was created with.")
 		}
-		expected := fmt.Sprintf("%s-%d", base64.StdEncoding.EncodeToString(algorithm.Composite(parts)), len(parts))
-		if upload.ChecksumType == fullObject {
-			sum, _ := algorithm.FullObject(parts)
-			expected = base64.StdEncoding.EncodeToString(sum)
-		}
-		if claimed != expected {
-			return errBadDigest
+		if claimed != whole.Value {
+			return nil, errBadDigest
 		}
 	}
-	return nil
+	return whole, nil
+}
+
+func wholeChecksum(upload objects.MultipartUpload, parts []checksum.Part) *objects.ClientChecksum {
+	algorithm := checksum.Algorithm(upload.ChecksumAlgorithm)
+	if algorithm == "" {
+		return nil
+	}
+	whole := &objects.ClientChecksum{Algorithm: upload.ChecksumAlgorithm, Type: upload.ChecksumType}
+	if whole.Type == fullObject {
+		sum, _ := algorithm.FullObject(parts)
+		whole.Value = base64.StdEncoding.EncodeToString(sum)
+	} else {
+		whole.Value = fmt.Sprintf("%s-%d", base64.StdEncoding.EncodeToString(algorithm.Composite(parts)), len(parts))
+	}
+	return whole
 }
 
 func abortMultipartUpload(c *call) error {
@@ -385,9 +390,9 @@ func listParts(c *call) error {
 			out.IsTruncated = true
 			break
 		}
-		listed := part{Number: p.Number, LastModified: stamp(p.UploadedAt), ETag: quoted(p.MD5), Size: p.Size}
+		listed := part{Number: p.Number, LastModified: stamp(p.UploadedAt), ETag: p.ETag(), Size: p.Size}
 		if p.ClientChecksum != nil {
-			*listed.of(checksum.Algorithm(detail.Upload.ChecksumAlgorithm)) = base64.StdEncoding.EncodeToString(p.ClientChecksum)
+			listed.partSums = sumsOf(detail.Upload.ChecksumAlgorithm, base64.StdEncoding.EncodeToString(p.ClientChecksum))
 		}
 		out.Parts = append(out.Parts, listed)
 		out.NextPartNumberMarker = p.Number
