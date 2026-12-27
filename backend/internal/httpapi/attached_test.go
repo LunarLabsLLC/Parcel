@@ -388,10 +388,15 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 		"https://169.254.169.254", "https://10.0.0.1", "https://192.168.0.1", "https://[fd00:ec2::254]",
 	} {
 		source["endpoint"], source["path_style"] = endpoint, true
-		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "unreachable" {
+		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "private_address" {
 			t.Errorf("%q = %s", endpoint, r.body)
 		}
 	}
+	source["endpoint"] = internal.URL
+	if r := owner.want(200, "POST", target+"/test", source); r.str("checks.0.reason") != "private_address" || r.str("checks.1.result") != "not_run" {
+		t.Errorf("connection test = %s", r.body)
+	}
+	owner.refused(429, "rate_limited", "POST", target+"/test", source)
 	if reached.Load() != 0 {
 		t.Error("Parcel connected to an internal address")
 	}
@@ -403,7 +408,9 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting(internal.URL))
 	source["endpoint"] = internal.URL
 	for range 10 {
-		owner.refused(422, "attachment_refused", "POST", target, source)
+		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "unreachable" {
+			t.Errorf("an endpoint without a valid certificate = %s", r.body)
+		}
 	}
 	owner.refused(429, "rate_limited", "POST", target, source)
 	if reached.Load() == 0 {
@@ -411,6 +418,121 @@ func TestAttachRefusesInternalEndpoints(t *testing.T) {
 	}
 	if left := in.count(`SELECT count(*) FROM bucket_attachments`); left != 0 {
 		t.Errorf("%d refused endpoints were stored", left)
+	}
+}
+
+func TestConnectionTestStoresNothing(t *testing.T) {
+	t.Parallel()
+	refuse := func(w http.ResponseWriter, status int, code string) {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, "<Error><Code>%s</Code><Message>internal words</Message></Error>", code)
+	}
+	var read atomic.Int64
+	source := pretender(t, func(w http.ResponseWriter, r *http.Request) {
+		bucket, listed := strings.Split(r.URL.Path, "/")[1], r.URL.Query().Has("list-type")
+		switch {
+		case bucket == "locked":
+			refuse(w, 403, "AccessDenied")
+		case bucket == "no-storage":
+			_, _ = io.WriteString(w, "internal words")
+		case bucket == "empty" && listed:
+			answerXML(w, listing{})
+		case listed:
+			answerXML(w, listed1("in/a b.txt"))
+		case r.URL.Path != "/"+bucket+"/in/a b.txt":
+			t.Errorf("Parcel reads %q", r.URL.Path)
+		case bucket == "unreadable":
+			refuse(w, 403, "AccessDenied")
+		case bucket == "archived":
+			refuse(w, 403, "InvalidObjectState")
+		case bucket == "vanished":
+			refuse(w, 404, "NoSuchKey")
+		default:
+			read.Add(1)
+			_, _ = io.WriteString(w, "content")
+		}
+	})
+	in := start(t, trusting(source["endpoint"]))
+	in.firstAccount()
+	owner := in.tenant("olive")
+	known := in.fingerprint(owner.org)
+	target := "/orgs/" + owner.org + "/projects/" + owner.project + "/attached-buckets"
+	for bucket, want := range map[string]string{
+		"working":    "passed passed passed",
+		"empty":      "passed passed not_run",
+		"archived":   "passed passed not_run",
+		"vanished":   "passed passed not_run",
+		"locked":     "passed failed:access_denied not_run",
+		"unreadable": "passed passed failed:read_refused",
+		"no-storage": "failed:unexpected_answer not_run not_run",
+	} {
+		source["bucket"], source["prefix"] = bucket, "in/"
+		r := owner.want(200, "POST", target+"/test", source)
+		var got []string
+		for i := range r.items("checks", "name") {
+			check := fmt.Sprintf("checks.%d.", i)
+			result := r.str(check + "result")
+			if (result == "failed") != (r.value(check+"reason") != nil && r.value(check+"detail") != nil) {
+				t.Errorf("%s: a reason belongs to a failed check: %s", bucket, r.body)
+			}
+			if reason := r.value(check + "reason"); reason != nil {
+				result += ":" + reason.(string)
+			}
+			got = append(got, result)
+		}
+		if strings.Join(got, " ") != want || strings.Contains(string(r.body), "internal words") {
+			t.Errorf("%s = %s, want %s", bucket, r.body, want)
+		}
+	}
+	if read.Load() != 1 {
+		t.Errorf("Parcel read %d files", read.Load())
+	}
+	source["bucket"] = "unreadable"
+	if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "read_refused" {
+		t.Errorf("attaching without the right to read = %s", r.body)
+	}
+	source["region"] = "not a region"
+	owner.refused(422, "validation_failed", "POST", target+"/test", source)
+	if after := in.fingerprint(owner.org); !maps.Equal(known, after) {
+		t.Errorf("a connection test left traces:\n%v\n%v", known, after)
+	}
+}
+
+func TestSyncReportsItsProgress(t *testing.T) {
+	t.Parallel()
+	var owner tenant
+	var broken atomic.Bool
+	source := pretender(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case broken.Load():
+			w.WriteHeader(403)
+		case r.URL.Query().Get("max-keys") == "1":
+			answerXML(w, listing{})
+		case !r.URL.Query().Has("continuation-token"):
+			first := listed1("a.txt", "b.txt")
+			first.IsTruncated, first.NextContinuationToken = true, "next"
+			answerXML(w, first)
+		default:
+			if now := owner.want(200, "GET", owner.at(""), nil); now.str("attachment.sync_state") != "syncing" || now.value("attachment.found_objects") != 2.0 {
+				t.Errorf("during the sync: %s", now.body)
+			}
+			answerXML(w, listed1("c.txt"))
+		}
+	})
+	in := start(t, trusting(source["endpoint"]))
+	in.firstAccount()
+	owner = in.tenant("olive").attachTo(source)
+	if fresh := owner.want(200, "GET", owner.at(""), nil); fresh.value("attachment.last_attempt_at") != nil || fresh.value("attachment.found_objects") != 0.0 {
+		t.Errorf("before the sync: %s", fresh.body)
+	}
+	for range 2 {
+		if done := owner.synced("ready", 3); done.value("attachment.found_objects") != 3.0 || done.str("attachment.last_attempt_at") != done.str("attachment.synced_at") {
+			t.Errorf("after the sync: %s", done.body)
+		}
+	}
+	broken.Store(true)
+	if failed := owner.synced("failed", 3); failed.str("attachment.last_attempt_at") <= failed.str("attachment.synced_at") {
+		t.Errorf("after a failed sync: %s", failed.body)
 	}
 }
 

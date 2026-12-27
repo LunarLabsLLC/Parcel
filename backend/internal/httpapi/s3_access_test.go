@@ -230,6 +230,14 @@ func TestS3KeyLifecycle(t *testing.T) {
 
 	viewer := tenant{client: alice.join("vic", "viewer"), org: alice.org, project: alice.project, bucket: alice.bucket}
 	viewer.refused(403, "permission_denied", "POST", route, object{"name": "x", "scopes": []string{"object:read"}, "expires_at": nil})
+	viewer.refused(403, "permission_denied", "GET", viewer.at("/dependents"), nil)
+	revoked := alice.s3(authz.S3Scopes, nil, alice.bucket)
+	expired := alice.s3(authz.S3Scopes, nil, alice.bucket)
+	alice.want(204, "DELETE", route+"/"+revoked.keyID, nil)
+	in.exec(`UPDATE s3_access_keys SET expires_at = now() - interval '1 second' WHERE id = $1`, expired.keyID)
+	if r := alice.want(200, "GET", alice.at("/dependents"), nil); r.value("s3_keys") != 1.0 {
+		t.Errorf("dependents = %s, want the one working key of this bucket", r.body)
+	}
 	developer := tenant{client: alice.join("dan", "developer"), org: alice.org, project: alice.project, bucket: alice.bucket}
 	dans := developer.s3(authz.S3Scopes, nil, nil)
 	dans.okS3("PUT", "/files/dan.txt", "x")

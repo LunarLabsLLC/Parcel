@@ -86,7 +86,7 @@ type job struct {
 func (s *Service) claim(ctx context.Context) (job, bool, error) {
 	var j job
 	err := s.pool.QueryRow(ctx, `
-		UPDATE bucket_attachments SET sync_state = 'syncing', sync_run = gen_random_uuid(), last_error = NULL, sync_not_before = now() + $1::interval
+		UPDATE bucket_attachments SET sync_state = 'syncing', sync_run = gen_random_uuid(), last_error = NULL, found_objects = 0, sync_not_before = now() + $1::interval
 		WHERE bucket_id = (
 			SELECT bucket_id FROM bucket_attachments due
 			WHERE sync_not_before <= now() AND NOT EXISTS (
@@ -139,7 +139,7 @@ func (s *Service) run(ctx context.Context, j job) error {
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE bucket_attachments SET sync_state = $3, last_error = $4, skipped_objects = CASE WHEN $3 = 'ready' THEN $5 ELSE skipped_objects END,
-				synced_at = CASE WHEN $3 = 'ready' THEN now() ELSE synced_at END, sync_not_before = now() + $6::interval
+				synced_at = CASE WHEN $3 = 'ready' THEN now() ELSE synced_at END, last_attempt_at = now(), sync_not_before = now() + $6::interval
 			WHERE bucket_id = $1 AND sync_run = $2`, j.BucketID, j.Run, state, why, skipped, syncInterval); err != nil {
 			return fmt.Errorf("finish sync: %w", err)
 		}
@@ -225,7 +225,9 @@ func (s *Service) apply(ctx context.Context, bucketID string, within span, files
 			return err
 		}
 		if within.run != "" {
-			owned, err := tx.Exec(ctx, `UPDATE bucket_attachments SET sync_not_before = now() + $3::interval WHERE bucket_id = $1 AND sync_run = $2`, bucketID, within.run, syncLease)
+			owned, err := tx.Exec(ctx, `
+				UPDATE bucket_attachments SET sync_not_before = now() + $3::interval, found_objects = found_objects + $4 WHERE bucket_id = $1 AND sync_run = $2`,
+				bucketID, within.run, syncLease, len(files))
 			if err != nil {
 				return fmt.Errorf("extend sync: %w", err)
 			}

@@ -55,7 +55,8 @@ info:
     objects answer `409` `bucket_read_only`. A file that changed in the storage since the last sync answers `503`
     `object_changed` once, then the new version is served. Storage that does not answer gives `502`
     `attachment_unavailable`. When `attachment.shareable` is false, only members can read the files: making the bucket
-    public and creating a `GET` URL answer `403` `attachment_not_trusted`.
+    public and creating a `GET` URL answer `403` `attachment_not_trusted`. Scans, quarantine, reports and previews work as
+    for other files. Quotas do not apply, because Parcel stores nothing.
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
@@ -805,15 +806,14 @@ paths:
       summary: Attach a bucket in other storage
       description: |
         Creates a private bucket that shows the files of an existing bucket in S3-compatible storage. Nothing is copied
-        and Parcel never writes to that storage. Parcel lists the bucket once before it answers. When that fails, the
-        answer is `422` `attachment_refused`, and `errors` names the field and one of `unreachable`, `endpoint_refused`,
-        `access_denied`, `bucket_not_found`, `wrong_region` or `unexpected_answer`. The files appear when the first sync
-        is done.
+        and Parcel never writes to that storage. Parcel first runs the checks of `testAttachment`. When one fails, the
+        answer is `422` `attachment_refused` and nothing is stored. `errors` then has the field and, as `detail`, an
+        `AttachmentRefusal`. The files appear when the first sync is done.
 
         The endpoint must use HTTPS on a public address, unless the operator listed it in
         `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. Only files from such a trusted endpoint can be shared outside the organization.
 
-        At most 10 attach, reconnect and sync requests per minute and organization.
+        At most 10 test, attach, reconnect and sync requests per minute and organization.
       x-parcel-permission: bucket:create
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -831,6 +831,31 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Bucket" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/attached-buckets/test:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    post:
+      operationId: testAttachment
+      tags: [buckets]
+      summary: Try a connection to other storage
+      description: |
+        Takes the body of `attachBucket` and stores nothing, neither here nor there. `name` is not checked. Parcel lists
+        one file and starts to read it. It never writes, so there is no write check. Fields that are not valid answer
+        `422` `validation_failed`, as they do for `attachBucket`.
+      x-parcel-permission: bucket:create
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttachBucketRequest" }
+      responses:
+        "200":
+          description: The checks in the order they ran, also when one failed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AttachmentTest" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets/{bucket}/attachment:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -842,7 +867,7 @@ paths:
       summary: Replace the credentials of an attached bucket
       description: |
         Parcel tries the new credentials before it stores them, and answers `422` `attachment_refused` when they do not
-        work. A bucket that is not attached answers `409` `bucket_not_attached`.
+        work, as `attachBucket` does. A bucket that is not attached answers `409` `bucket_not_attached`.
       x-parcel-permission: bucket:update
       requestBody:
         required: true
@@ -919,9 +944,32 @@ paths:
 
         An attached bucket is detached, with or without objects. Parcel forgets the index and the credentials. Nothing
         changes in the attached storage.
+
+        S3 access keys that are limited to the bucket are deleted with it. `getBucketDependents` counts them.
       x-parcel-permission: bucket:delete
       responses:
         "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/dependents:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    get:
+      operationId: getBucketDependents
+      tags: [buckets]
+      summary: Count what stops working without this bucket
+      description: |
+        For the confirmation before a bucket is deleted or detached. The number of files is `object_count` of the bucket.
+        Public links exist when its `public_base_url` is not null. Signed URLs also stop, but Parcel does not store them
+        and cannot count them.
+      x-parcel-permission: bucket:delete
+      responses:
+        "200":
+          description: The counts right now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BucketDependents" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets/{bucket}/objects:
     parameters:
@@ -2281,11 +2329,52 @@ components:
           description: False puts the bucket name in the host name, the style that AWS recommends.
         access_key_id: { type: string, minLength: 1, maxLength: 256 }
         secret_access_key: { type: string, minLength: 1, maxLength: 256 }
+    AttachmentRefusal:
+      type: string
+      description: |
+        `private_address`: the endpoint is on a private, loopback, link-local or other special address, and only the
+        operator can allow that. `endpoint_refused`: the operator allows other endpoints only. `access_denied`: the
+        credentials cannot list the bucket. `read_refused`: they can list it but not read a file.
+      enum:
+        [unreachable, private_address, endpoint_refused, unexpected_answer, access_denied, bucket_not_found, wrong_region, read_refused]
+    AttachmentTest:
+      type: object
+      additionalProperties: false
+      required: [checks]
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, result, reason, detail]
+            properties:
+              name: { type: string, enum: [reach_endpoint, list_bucket, read_object] }
+              result:
+                type: string
+                enum: [passed, failed, not_run]
+                description: |
+                  `not_run` after a failed check, and for `read_object` when there is no file that can be read right now.
+              reason:
+                description: Only when the check failed.
+                oneOf:
+                  - $ref: "#/components/schemas/AttachmentRefusal"
+                  - type: "null"
+              detail:
+                type: [string, "null"]
+                description: A sentence that explains `reason`. Never text from the endpoint.
+    BucketDependents:
+      type: object
+      additionalProperties: false
+      required: [s3_keys]
+      properties:
+        s3_keys: { type: integer, format: int64, description: Working S3 access keys that are limited to this bucket. }
     BucketAttachment:
       type: object
       additionalProperties: false
       required:
-        [endpoint, region, bucket, prefix, path_style, access_key_hint, shareable, sync_state, last_error, synced_at, skipped_objects]
+        [endpoint, region, bucket, prefix, path_style, access_key_hint, shareable, sync_state, last_error, synced_at, last_attempt_at,
+         found_objects, skipped_objects]
       properties:
         endpoint: { type: string }
         region: { type: string }
@@ -2298,14 +2387,27 @@ components:
           description: |
             Whether files can leave the organization through public and signed URLs. True when the operator trusts the
             endpoint. A public bucket stops being served when the operator withdraws that trust.
-        sync_state: { type: string, enum: [pending, syncing, ready, failed] }
+        sync_state:
+          type: string
+          enum: [pending, syncing, ready, failed]
+          description: |
+            `pending` waits for its turn. While `syncing`, files that were found can already be used, and `found_objects`
+            grows. `object_count` and `used_bytes` of the bucket change at the end.
         last_error:
           type: [string, "null"]
           enum:
-            [unreachable, endpoint_refused, access_denied, bucket_not_found, wrong_region, unexpected_answer, too_many_objects,
-             too_slow, credentials_unreadable, null]
+            [unreachable, private_address, endpoint_refused, unexpected_answer, access_denied, bucket_not_found, wrong_region,
+             too_many_objects, too_slow, credentials_unreadable, null]
           description: Why the last sync failed. The files found before stay listed.
         synced_at: { type: [string, "null"], format: date-time, description: End of the last complete sync. }
+        last_attempt_at:
+          type: [string, "null"]
+          format: date-time
+          description: End of the last sync, complete or not. With `last_error`, the time of the failure.
+        found_objects:
+          type: integer
+          format: int64
+          description: Files that the running sync has found so far, or that the last one found.
         skipped_objects:
           type: integer
           format: int64

@@ -85,6 +85,13 @@ var (
 	credentialPattern = regexp.MustCompile(`^[\x21-\x7e]{1,256}$`)
 )
 
+func (s *Service) checkInput(source *Source, credentials Credentials) error {
+	var fields validate.Fields
+	s.checkSource(&fields, source)
+	checkCredentials(&fields, credentials)
+	return fields.Err()
+}
+
 func (s *Service) checkSource(fields *validate.Fields, in *Source) {
 	if in.Region == "" {
 		in.Region = "us-east-1"
@@ -139,10 +146,7 @@ func (s *Service) seal(bucketID string, c Credentials) ([]byte, error) {
 }
 
 func (s *Service) Attach(ctx context.Context, grant authz.Grant, userID, name string, source Source, credentials Credentials) (buckets.Bucket, error) {
-	var fields validate.Fields
-	s.checkSource(&fields, &source)
-	checkCredentials(&fields, credentials)
-	if err := fields.Err(); err != nil {
+	if err := s.checkInput(&source, credentials); err != nil {
 		return buckets.Bucket{}, err
 	}
 	if err := s.probe(ctx, source, credentials); err != nil {
@@ -169,17 +173,12 @@ func (s *Service) Attach(ctx context.Context, grant authz.Grant, userID, name st
 }
 
 func (s *Service) probe(ctx context.Context, source Source, credentials Credentials) error {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	remote, err := s.connect(source, credentials)
-	if err == nil {
-		_, err = remote.list(ctx, nil, 1)
-	}
-	if err == nil {
+	_, refusal := s.try(ctx, source, credentials)
+	if refusal == "" {
 		return nil
 	}
-	answer := problem.New(http.StatusUnprocessableEntity, "attachment_refused", explanations[reasonOf(err)])
-	answer.Fields = []problem.Field{{Field: fieldOf[reasonOf(err)], Detail: string(reasonOf(err))}}
+	answer := problem.New(http.StatusUnprocessableEntity, "attachment_refused", explanations[refusal])
+	answer.Fields = []problem.Field{{Field: fieldOf[refusal], Detail: string(refusal)}}
 	return answer
 }
 

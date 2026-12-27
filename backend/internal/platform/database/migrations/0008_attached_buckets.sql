@@ -14,6 +14,8 @@ CREATE TABLE bucket_attachments (
     sync_not_before timestamptz NOT NULL DEFAULT now(),
     last_error text,
     synced_at timestamptz,
+    last_attempt_at timestamptz,
+    found_objects bigint NOT NULL DEFAULT 0,
     skipped_objects bigint NOT NULL DEFAULT 0,
     CONSTRAINT bucket_attachments_sync_state CHECK (sync_state IN ('pending', 'syncing', 'ready', 'failed')),
     CONSTRAINT bucket_attachments_last_error CHECK ((sync_state = 'failed') = (last_error IS NOT NULL)),

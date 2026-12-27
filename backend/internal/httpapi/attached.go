@@ -17,26 +17,47 @@ func (s *Server) slowAttachments(rq *transport.Request) error {
 	return nil
 }
 
+type attachRequest struct {
+	Name      string `json:"name"`
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix"`
+	PathStyle *bool  `json:"path_style"`
+	attached.Credentials
+}
+
+func (in attachRequest) source() attached.Source {
+	return attached.Source{Endpoint: in.Endpoint, Region: in.Region, Bucket: in.Bucket, Prefix: in.Prefix, PathStyle: in.PathStyle == nil || *in.PathStyle}
+}
+
 func (s *Server) attachBucket(rq *transport.Request) error {
-	in, err := transport.Decode[struct {
-		Name      string `json:"name"`
-		Endpoint  string `json:"endpoint"`
-		Region    string `json:"region"`
-		Bucket    string `json:"bucket"`
-		Prefix    string `json:"prefix"`
-		PathStyle *bool  `json:"path_style"`
-		attached.Credentials
-	}](rq)
+	in, err := transport.Decode[attachRequest](rq)
 	if err != nil {
 		return err
 	}
 	if err := s.slowAttachments(rq); err != nil {
 		return err
 	}
-	bucket, err := s.Attached.Attach(rq.Context(), rq.Grant, rq.Principal.UserID, in.Name, attached.Source{
-		Endpoint: in.Endpoint, Region: in.Region, Bucket: in.Bucket, Prefix: in.Prefix, PathStyle: in.PathStyle == nil || *in.PathStyle,
-	}, in.Credentials)
+	bucket, err := s.Attached.Attach(rq.Context(), rq.Grant, rq.Principal.UserID, in.Name, in.source(), in.Credentials)
 	return answerBucket(rq, http.StatusCreated, bucket, err)
+}
+
+func (s *Server) testAttachment(rq *transport.Request) error {
+	in, err := transport.Decode[attachRequest](rq)
+	if err != nil {
+		return err
+	}
+	if err := s.slowAttachments(rq); err != nil {
+		return err
+	}
+	checks, err := s.Attached.Test(rq.Context(), in.source(), in.Credentials)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, struct {
+		Checks []attached.Check `json:"checks"`
+	}{checks})
 }
 
 func (s *Server) reconnectBucket(rq *transport.Request) error {

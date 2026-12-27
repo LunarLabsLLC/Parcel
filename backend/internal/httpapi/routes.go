@@ -238,10 +238,12 @@ func (s *Server) register() {
 	s.handle("GET "+project+"/buckets", can(authz.BucketRead), s.listBuckets)
 	s.handle("POST "+project+"/buckets", can(authz.BucketCreate), s.createBucket, idempotent)
 	s.handle("POST "+project+"/attached-buckets", can(authz.BucketCreate), s.attachBucket, idempotent)
+	s.handle("POST "+project+"/attached-buckets/test", can(authz.BucketCreate), s.testAttachment)
 	s.handle("GET "+project+"/restricted-objects", can(authz.ObjectRead), s.listRestrictedObjects)
 
 	const bucket = project + "/buckets/{bucket}"
 	s.handle("GET "+bucket, can(authz.BucketRead), s.getBucket)
+	s.handle("GET "+bucket+"/dependents", can(authz.BucketDelete), s.getBucketDependents)
 	s.handle("PATCH "+bucket, can(authz.BucketUpdate), s.updateBucket)
 	s.handle("DELETE "+bucket, can(authz.BucketDelete), s.deleteBucket)
 	s.handle("PATCH "+bucket+"/attachment", can(authz.BucketUpdate), s.reconnectBucket)

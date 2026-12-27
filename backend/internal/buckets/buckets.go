@@ -53,13 +53,15 @@ type Attachment struct {
 	SyncState      string     `json:"sync_state"`
 	LastError      *string    `json:"last_error"`
 	SyncedAt       *time.Time `json:"synced_at"`
+	LastAttemptAt  *time.Time `json:"last_attempt_at"`
+	FoundObjects   int64      `json:"found_objects"`
 	SkippedObjects int64      `json:"skipped_objects"`
 }
 
 const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at, (
 	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
 		'access_key_hint', a.access_key_hint, 'shareable', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
-		'skipped_objects', a.skipped_objects)
+		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
 	FROM bucket_attachments a WHERE a.bucket_id = buckets.id)`
 
 type Service struct {
@@ -165,6 +167,22 @@ func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
 	}
 	bucket, err := one(s.pool.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, grant.BucketID))
 	return s.linked(bucket, p), err
+}
+
+type Dependents struct {
+	S3Keys int64 `json:"s3_keys"`
+}
+
+func (s *Service) Dependents(ctx context.Context, grant authz.Grant) (Dependents, error) {
+	var d Dependents
+	err := s.pool.QueryRow(ctx, `
+		SELECT count(*) FROM s3_access_keys
+		WHERE organization_id = $1 AND bucket_id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`,
+		grant.OrgID, grant.BucketID).Scan(&d.S3Keys)
+	if err != nil {
+		return Dependents{}, fmt.Errorf("count what depends on the bucket: %w", err)
+	}
+	return d, nil
 }
 
 func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64) (Bucket, error) {

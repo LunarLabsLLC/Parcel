@@ -492,6 +492,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/projects/{project}/attached-buckets/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["testAttachment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/projects/{project}/buckets/{bucket}/attachment": {
         parameters: {
             query?: never;
@@ -550,6 +569,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateBucket"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/dependents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get: operations["getBucketDependents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/orgs/{org}/projects/{project}/buckets/{bucket}/objects": {
@@ -1192,6 +1231,18 @@ export interface components {
             access_key_id: string;
             secret_access_key: string;
         };
+        AttachmentRefusal: "unreachable" | "private_address" | "endpoint_refused" | "unexpected_answer" | "access_denied" | "bucket_not_found" | "wrong_region" | "read_refused";
+        AttachmentTest: {
+            checks: {
+                name: "reach_endpoint" | "list_bucket" | "read_object";
+                result: "passed" | "failed" | "not_run";
+                reason: components["schemas"]["AttachmentRefusal"] | null;
+                detail: string | null;
+            }[];
+        };
+        BucketDependents: {
+            s3_keys: number;
+        };
         BucketAttachment: {
             endpoint: string;
             region: string;
@@ -1201,8 +1252,10 @@ export interface components {
             access_key_hint: string;
             shareable: boolean;
             sync_state: "pending" | "syncing" | "ready" | "failed";
-            last_error: "unreachable" | "endpoint_refused" | "access_denied" | "bucket_not_found" | "wrong_region" | "unexpected_answer" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
+            last_error: "unreachable" | "private_address" | "endpoint_refused" | "unexpected_answer" | "access_denied" | "bucket_not_found" | "wrong_region" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
             synced_at: string | null;
+            last_attempt_at: string | null;
+            found_objects: number;
             skipped_objects: number;
         };
         Bucket: {
@@ -2591,6 +2644,33 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    testAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachBucketRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentTest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     reconnectAttachedBucket: {
         parameters: {
             query?: never;
@@ -2712,6 +2792,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBucketDependents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BucketDependents"];
                 };
             };
             default: components["responses"]["Problem"];
