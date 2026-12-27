@@ -198,7 +198,11 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
           : undefined
       : undefined;
     return (
-      <div className="stack tight">
+      <div
+        className={
+          key === "date_pattern" && value && value !== "none" ? "stack tight " + s.pattern : "stack tight"
+        }
+      >
         {restrictive ? (
           <span className={"row " + s.lock}>
             <Icon name="lock" />
@@ -247,13 +251,16 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
         {key === "max_expires_in_seconds" &&
           (!w ? (
             <small>
-              Nobody in {org.name} can make a link that lives longer. Public buckets and CDN zones are not
-              share links and do not expire.
+              {org.kind === "personal"
+                ? "No link of yours can live longer."
+                : "Nobody in " + org.name + " can make a link that lives longer."}{" "}
+              Public buckets and CDN zones are not share links and do not expire.
             </small>
           ) : (
             !!longest && (
               <small>
-                {org.name} allows at most {display(key, longest)}.
+                {parent?.sources[key] === "organization" ? org.name : "This instance"} allows at most{" "}
+                {display(key, longest)}.
               </small>
             )
           ))}
@@ -298,7 +305,17 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
           {changed ? (
             <Notice tone="caution">These settings changed while this page was open.</Notice>
           ) : (
-            <Failure error={job.error} permission={manage} />
+            <Failure
+              error={job.error}
+              permission={manage}
+              failure={
+                issue && issue.status >= 500
+                  ? w
+                    ? "The sharing settings were not saved. Your choices are kept."
+                    : "The sharing policy was not saved. Your choices are kept."
+                  : undefined
+              }
+            />
           )}
         </div>
       )}
@@ -334,7 +351,13 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
                   <th scope="row">{labels[key]}</th>
                   {w && (
                     <>
-                      <td>{display(key, view.effective[key], items)}</td>
+                      <td
+                        className={
+                          key === "date_pattern" && view.effective[key] !== "none" ? s.pattern : undefined
+                        }
+                      >
+                        {display(key, view.effective[key], items)}
+                      </td>
                       <td className={s.source}>
                         {key in patch ? (
                           <span className="muted">Not saved</span>
@@ -344,7 +367,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
                             {org.name}
                           </span>
                         ) : from === "project" ? (
-                          "This project"
+                          <span className={s.project}>This project</span>
                         ) : (
                           "Parcel's default"
                         )}

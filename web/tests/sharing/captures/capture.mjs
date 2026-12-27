@@ -23,7 +23,7 @@ async function frame(page, name) {
     await page
       .locator("[data-rule=default_bucket_id]")
       .evaluate((el) => el.scrollIntoView({ block: "center" }));
-  if (name === "settings-invalid")
+  if (name === "settings-invalid" || name === "settings-offline-folder")
     await page.locator("[data-rule=folder]").evaluate((el) => el.scrollIntoView({ block: "center" }));
   if (name === "tools-error")
     await page.getByRole("button", { name: "Try again" }).first().scrollIntoViewIfNeeded();
@@ -85,6 +85,22 @@ async function verify(page, name, width) {
         .map((h) => h.textContent),
     );
     assert.deepEqual(wrapped, [], "Wrapped rule at " + width);
+    const project = page.locator("table[data-project]");
+    if (await project.count()) {
+      const sizes = await project.evaluate((table) => {
+        const expiry = table.querySelector("[data-rule=default_expires_in_seconds] button .truncate");
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        return {
+          first: table.querySelector("thead th").getBoundingClientRect().width / rem,
+          readOnly: table.querySelectorAll("thead th").length === 3,
+          table: table.getBoundingClientRect().width / rem,
+          clipped: expiry && expiry.scrollWidth > expiry.clientWidth,
+        };
+      });
+      assert.ok(sizes.first <= 11, name + " Rule width at " + width);
+      if (sizes.readOnly) assert.ok(sizes.table <= 48, name + " read-only width at " + width);
+      assert.ok(!sizes.clipped, name + " clipped lifetime at " + width);
+    }
   }
   if (name.startsWith("key-"))
     assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), name);
@@ -154,10 +170,17 @@ async function mouse(page, snap) {
 
 export async function capture(page, name) {
   const session = await page.context().newCDPSession(page);
+  const expanded = page.locator('tr[data-rule]:has(button[aria-expanded="true"])');
+  const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
+  const trigger = field ? page.locator('[data-rule="' + field + '"] button') : null;
   try {
     for (const [width, height] of sizes) {
       const touch = width === 390;
       if (name === "links-menu" && !touch) continue;
+      if (trigger) {
+        await page.keyboard.press("Escape");
+        await page.getByRole("listbox").waitFor({ state: "hidden" });
+      }
       await session.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
       await page.setViewportSize({ width, height });
       await page.waitForFunction(
@@ -165,6 +188,10 @@ export async function capture(page, name) {
         touch,
       );
       if (!touch) await page.mouse.move(0, 0);
+      if (trigger) {
+        await trigger.click();
+        await page.getByRole("listbox").waitFor();
+      }
       for (const colorScheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
         if (name === "closed-link-stopped")
@@ -179,6 +206,14 @@ export async function capture(page, name) {
           );
         if (name !== "closed-link-stopped") await frame(page, name);
         await verify(page, name, width);
+        if (trigger) {
+          const control = await trigger.boundingBox();
+          const menu = await page.locator(".popup:has([role=listbox])").boundingBox();
+          assert.ok(
+            Math.abs(control.x - menu.x) <= Math.max(1, menu.width - control.width),
+            name + " list position at " + width,
+          );
+        }
         const snap = (label) =>
           page.screenshot({
             path: join(directory, label + "-" + width + "-" + colorScheme + ".png"),

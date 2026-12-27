@@ -411,7 +411,7 @@ function Create({ w }: { w: Workspace }) {
         </div>
         {share && (
           <div className="stack tight">
-            <h3>Links this key creates</h3>
+            <h3 style={{ marginBottom: "var(--pc-space-3)" }}>Links this key creates</h3>
             <Result query={rules} inline permission="shares.create">
               {(rules) => (
                 <Expires

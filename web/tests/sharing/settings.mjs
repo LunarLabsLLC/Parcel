@@ -51,9 +51,16 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   assert.ok((await get(upper)).effective.require_revocable_links);
   await p.goto(project);
   await text(p, "Required by Acme.").waitFor();
+  await text(p, "Acme allows at most 90 days.").waitFor();
   await text(p, "Not allowed by Acme.").waitFor();
   await check("settings");
   await check("settings-signed");
+  await row("visibility").getByRole("button").click();
+  const inherited = p.getByRole("option").first();
+  await inherited.waitFor();
+  assert.equal(await inherited.textContent(), "Acme's value: Anyone with the link and the password");
+  await check("settings-visibility-inherited");
+  await p.keyboard.press("Escape");
   await choose("max_expires_in_seconds", "7 days");
   await choose("share_attached_files", "May be shared");
   await choose("members_may_override", "No");
@@ -111,6 +118,33 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   assert.ok(await row("max_expires_in_seconds").getByRole("button").isDisabled());
   await check("settings-offline");
   await p.context().setOffline(false);
+  const checkOptions = async (level) => {
+    for (const [key, state, label, message] of [
+      ["default_expires_in_seconds", "periods", "30 days", "Longer than the longest lifetime."],
+      ["visibility", "visibility", "Anyone with the link", "A password is required."],
+    ]) {
+      await row(key).getByRole("button").click();
+      const option = role(p, "option", label);
+      await option.waitFor();
+      assert.ok(await option.isDisabled());
+      await text(p.locator(".popup"), message).waitFor();
+      await check(level + "-" + state);
+      await p.keyboard.press("Escape");
+    }
+  };
+  const personal = (await get("/me")).organizations.find(
+    (m) => m.organization.kind === "personal",
+  ).organization;
+  await p.goto(origin + "/" + personal.slug + "/-/sharing");
+  await p.getByText(/No link of yours can live longer/).waitFor();
+  assert.equal(await row("members_may_override").count(), 0);
+  await check("policy-personal");
+  await api("PATCH", upper, { max_expires_in_seconds: 604800 });
+  await p.goto(policy);
+  await text(p, "Shortened to the longest lifetime, 7 days.").waitFor();
+  await text(p, "Anyone with the link and the password, because a password is required.").waitFor();
+  await check("policy-set");
+  await checkOptions("policy");
   await api("PATCH", upper, {
     projects_may_override: null,
     members_may_override: null,
@@ -119,7 +153,20 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
     max_expires_in_seconds: null,
     folder: null,
   });
+  await api("PATCH", lower, { require_password: true });
+  await p.goto(project);
+  await text(p, "This instance allows at most 30 days.").waitFor();
+  await text(p, "This project requires a password.").waitFor();
+  await text(p, "Shortened to this project's longest lifetime, 7 days.").waitFor();
+  await check("settings-stricter");
+  await checkOptions("settings");
+  await p.context().setOffline(true);
+  await p.getByText(/Your choices are kept. You can save them when Parcel is connected again/).waitFor();
+  assert.ok(await row("folder").getByRole("textbox").isDisabled());
+  await check("settings-offline-folder");
+  await p.context().setOffline(false);
   await api("PATCH", lower, {
+    require_password: null,
     default_bucket_id: b.id,
     folder: null,
     members_may_override: null,

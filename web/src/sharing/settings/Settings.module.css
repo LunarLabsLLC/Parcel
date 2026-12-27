@@ -18,7 +18,7 @@
 .rules {
   max-width: 48rem;
 }
-.rules[data-project] {
+.rules[data-project]:has(thead th:nth-child(4)) {
   max-width: 72rem;
 }
 .rules th,
@@ -37,12 +37,12 @@
   font-weight: var(--pc-weight-semibold);
 }
 .rules[data-project] thead th:first-child {
-  width: max(19%, 9.75rem);
+  width: 10.5rem;
 }
 .rules[data-project] thead th:nth-child(2) {
   width: 25%;
 }
-.rules[data-project] thead th:nth-child(3) {
+.rules[data-project] thead th:nth-child(3):not(:last-child) {
   width: 18%;
 }
 .rules thead th,
@@ -60,7 +60,8 @@
 .rules[data-project] [data-rule] td:nth-child(-n + 3) {
   padding-top: var(--pc-space-5);
 }
-.rules [data-rule="date_pattern"] :is(button, td:nth-child(2):not(:last-child)) {
+td.pattern,
+.pattern button {
   font: var(--pc-text-code-small);
 }
 .rules button {
@@ -75,6 +76,7 @@
   padding-block: var(--pc-space-2);
 }
 .lock svg {
+  align-self: start;
   color: var(--pc-text-secondary);
   flex: none;
 }
@@ -99,7 +101,7 @@
   .rules[data-project] thead th:nth-child(2) {
     width: 22%;
   }
-  .rules[data-project] thead th:nth-child(3) {
+  .rules[data-project] thead th:nth-child(3):not(:last-child) {
     width: 17%;
   }
 }
@@ -153,11 +155,17 @@
   .rules .source:not(:has(:global(.muted)))::before {
     content: "From";
   }
+  .source .project {
+    text-transform: lowercase;
+  }
   .source :global(.row) {
     display: inline-flex;
   }
   .page footer {
     padding-inline: var(--pc-gutter);
+  }
+  .review thead th:first-child {
+    width: 40%;
   }
   .review th,
   .review td {

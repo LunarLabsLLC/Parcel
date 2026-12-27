@@ -181,7 +181,7 @@ function Method({
           <Notice tone="caution">Not created. Signed URLs are not allowed in {w.project.name} now.</Notice>
         )}
         {off ? (
-          <div className="row small">
+          <div className="row small" style={{ alignItems: "start" }}>
             <Icon name="lock" />
             <p>
               Signed URLs are not allowed in {w.project.name}. A signed URL cannot be revoked one by one.{" "}
