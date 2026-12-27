@@ -133,9 +133,6 @@ func TestAttachedBucketServesWithoutCopying(t *testing.T) {
 	if part := owner.want(206, "GET", content, nil, "Range: bytes=6-9"); string(part.body) != "from" {
 		t.Errorf("range = %q", part.body)
 	}
-	if ends := owner.want(206, "GET", content, nil, "Range: bytes=0-4,-9"); !strings.Contains(string(ends.body), "hello") || !strings.Contains(string(ends.body), "elsewhere") {
-		t.Errorf("ranges = %q", ends.body)
-	}
 	if empty := owner.want(200, "GET", owner.at("/objects/content?key=empty.bin"), nil); len(empty.body) != 0 {
 		t.Errorf("empty file = %q", empty.body)
 	}

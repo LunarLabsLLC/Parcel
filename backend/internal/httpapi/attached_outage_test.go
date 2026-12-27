@@ -336,3 +336,34 @@ func TestSizesThatNoStorageHasAreSkipped(t *testing.T) {
 		t.Errorf("bucket = %s", r.body)
 	}
 }
+
+func TestSeveralRangesGetTheWholeFile(t *testing.T) {
+	t.Parallel()
+	files, source := newShelf(t, "0123456789", "a.txt")
+	in := start(t, trusting(source["endpoint"]))
+	in.firstAccount()
+	home := in.tenant("olive")
+	home.put("a.txt", "0123456789")
+	owner := home.attachTo(source)
+	owner.synced("ready", 1)
+	var reads atomic.Int64
+	files.breakDown(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && !r.URL.Query().Has("list-type") {
+			reads.Add(1)
+		}
+		w.Header().Set("ETag", `"first-a.txt"`)
+		http.ServeContent(w, r, "", modified, strings.NewReader("0123456789"))
+	})
+	many := "Range: bytes=0-0" + strings.Repeat(",2-3", 99)
+	for _, tn := range []tenant{home, owner} {
+		if r := tn.want(200, "GET", tn.at("/objects/content?key=a.txt"), nil, many); string(r.body) != "0123456789" {
+			t.Errorf("body = %q", r.body)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("one request caused %d reads", n)
+	}
+	if r := owner.want(206, "GET", owner.at("/objects/content?key=a.txt"), nil, "Range: bytes=2-3"); string(r.body) != "23" {
+		t.Errorf("one range = %q", r.body)
+	}
+}
