@@ -1,0 +1,74 @@
+.toolbar {
+  padding-block: var(--pc-space-4);
+}
+.tools {
+  flex: 1 0 min-content;
+}
+.find {
+  flex: 1;
+  min-inline-size: 11rem;
+}
+.filters {
+  padding: var(--pc-space-2) var(--pc-gutter);
+  font: var(--pc-text-small);
+}
+.filters button {
+  max-inline-size: 100%;
+}
+.checks {
+  padding: var(--pc-space-2) var(--pc-space-3);
+  display: grid;
+  gap: var(--pc-space-2);
+}
+.nested {
+  padding-inline-start: var(--pc-space-6);
+}
+.grid table tr > :last-child {
+  width: 3.75rem;
+}
+.grid :global(.filename) {
+  font-weight: var(--pc-weight-semibold);
+}
+.grid table tbody tr {
+  cursor: pointer;
+}
+.toolbar > :not(.tools),
+.tools > :not(.find) {
+  flex-shrink: 0;
+  min-inline-size: max-content;
+}
+button.choice {
+  font: var(--pc-text-small);
+  justify-content: space-between;
+  text-align: start;
+}
+@media (max-width: 47.9375rem) {
+  .tools {
+    display: contents;
+  }
+  .toolbar {
+    padding: var(--pc-space-2);
+  }
+  .toolbar :is(button, input) {
+    min-height: var(--pc-control-lg);
+  }
+  .toolbar > div:not(.tools) > button,
+  .toolbar > button.choice {
+    gap: var(--pc-space-1);
+    padding-inline: var(--pc-space-2);
+  }
+  .toolbar > div:not(.tools) > button > span {
+    overflow: visible;
+  }
+  .grid table :is(td, th) {
+    min-height: var(--pc-space-10);
+  }
+  .grid table td:last-child button {
+    inline-size: var(--pc-space-10);
+    min-height: var(--pc-space-10);
+  }
+
+  .grid table tr > :last-child {
+    width: 3.25rem;
+  }
+}

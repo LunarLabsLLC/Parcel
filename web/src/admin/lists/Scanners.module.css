@@ -1,0 +1,53 @@
+.figures {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--pc-space-4);
+  flex-wrap: wrap;
+}
+.figures dl {
+  border: 0;
+  padding: 0;
+}
+.scanners {
+  font: var(--pc-text-small);
+  border-collapse: collapse;
+  width: 100%;
+}
+.scanners :is(th, td) {
+  padding: var(--pc-space-3) var(--pc-space-4) var(--pc-space-3) 0;
+  text-align: start;
+  border-bottom: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+.scanners thead th {
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+}
+.scanners tbody th {
+  width: 20%;
+}
+.scanners td:nth-child(2) {
+  width: 24%;
+}
+@media (max-width: 47.9375rem) {
+  .scanners thead {
+    display: none;
+  }
+  .scanners tr {
+    display: grid;
+    gap: var(--pc-space-2);
+    padding-block: var(--pc-space-4);
+    border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  }
+  .scanners tbody :is(th, td),
+  .scanners tbody td:nth-child(2) {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .scanners td:last-child {
+    color: var(--pc-text-secondary);
+  }
+}

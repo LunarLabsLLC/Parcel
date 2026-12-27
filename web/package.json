@@ -1,0 +1,35 @@
+{
+  "name": "@parcel/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --bun vite",
+    "generate": "bun scripts/generate.ts",
+    "test": "bun test",
+    "lint": "cd .. && biome lint --diagnostic-level=error web/src web/tests web/scripts packages/ui/src && stylelint 'web/src/**/*.css' 'packages/ui/src/**/*.css'",
+    "budget": "bun scripts/budget.ts",
+    "check": "tsc --noEmit",
+    "build": "bun run check && bun --bun vite build"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "6.0.0",
+    "@parcel/tokens": "workspace:*",
+    "@parcel/ui": "workspace:*",
+    "@tanstack/react-query": "5.108.10",
+    "@tanstack/react-router": "1.172.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "openapi-fetch": "0.17.0",
+    "@react-aria/optimize-locales-plugin": "2.1.1"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "21.0.4",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

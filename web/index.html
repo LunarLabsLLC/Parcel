@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="Manage projects, store objects and control access to files on your Parcel instance.">
+  <meta name="referrer" content="no-referrer">
+  <meta property="og:title" content="Parcel">
+  <meta property="og:image" content="../packages/brand/banners/og.png">
+  <link rel="icon" href="../packages/brand/web/favicon.ico">
+  <link rel="icon" type="image/svg+xml" href="../packages/brand/web/favicon.svg">
+  <link rel="apple-touch-icon" href="../packages/brand/web/apple-touch-icon.png">
+  <link rel="preload" href="../packages/brand/design/fonts/Inter-Latin.woff2" as="font" type="font/woff2" crossorigin>
+  <title>Parcel</title>
+  <script>
+    function applyAppearance(p) {
+      const root = document.documentElement
+      const night = matchMedia("(prefers-color-scheme: dark)").matches
+      const normal = night ? p.night || "dark" : p.day || "light"
+      const theme = !p.theme || p.theme === "system" ? matchMedia("(prefers-contrast: more)").matches ? night ? "contrast-dark" : "contrast-light" : normal : p.theme
+      root.dataset.theme = theme
+      root.dataset.density = p.density || "comfortable"
+      if (p.motion && p.motion !== "system") root.dataset.motion = p.motion
+      else delete root.dataset.motion
+      for (const key of ["solid", "on-solid", "solid-hover", "solid-active", "text", "subtle", "subtle-hover", "border", "focus"]) {
+        const value = p.tones?.[theme]?.[key]
+        root.style.setProperty(key === "focus" ? "--pc-focus" : "--pc-accent-" + key, /^#[0-9a-f]{6}$/i.test(value) ? value : "")
+      }
+    }
+    try { applyAppearance(JSON.parse(localStorage.getItem("parcel.preferences") || "{}")) } catch { applyAppearance({}) }
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

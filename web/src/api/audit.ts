@@ -1,0 +1,32 @@
+export const actions: Record<string, string> = {
+  "object.upload": "Uploaded object",
+  "object.update": "Edited object metadata",
+  "object.flag": "Object held for review",
+  "object.quarantine": "Object quarantined",
+  "object.release": "Object released",
+  "object.remove": "Object removed by the operator",
+  "organization.suspend": "Organization suspended",
+  "organization.unsuspend": "Suspension lifted",
+  "object.delete": "Deleted object",
+  "object.presign": "Created signed URL",
+  "bucket.create": "Created bucket",
+  "bucket.update": "Changed bucket settings",
+  "bucket.delete": "Deleted bucket",
+  "api_key.create": "Created API key",
+  "api_key.rotate": "Rotated API key",
+  "api_key.revoke": "Revoked API key",
+  "project.create": "Created project",
+  "project.update": "Changed project settings",
+  "project.delete": "Deleted project",
+  "organization.create": "Created organization",
+  "organization.update": "Changed organization settings",
+  "organization.delete": "Deleted organization",
+  "member.join": "Joined the organization",
+  "member.update": "Changed member role",
+  "member.remove": "Removed member",
+  "invitation.create": "Invited member",
+  "invitation.revoke": "Revoked invitation",
+};
+export function actionLabel(action: string) {
+  return actions[action] ?? action.replaceAll(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
+}

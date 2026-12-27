@@ -1,0 +1,138 @@
+import { Button, Field, Form, Panel } from "@parcel/ui";
+import { useMutation } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useOnline } from "../api/client";
+import { Failure } from "../api/Feedback";
+import { useKeys, usePage } from "./location";
+import { usePreferences } from "../account/preferences";
+export function Filter({
+  label,
+  param = "q",
+  debounce = false,
+}: {
+  label: string;
+  param?: string;
+  debounce?: boolean;
+}) {
+  const { search, update } = usePage();
+  const { shortcuts } = usePreferences();
+  const [draft, setDraft] = useState<string>();
+  const commit = (value: string) => update({ [param]: value, cursor: undefined, object: undefined });
+  const submit = useEffectEvent((value: string) => {
+    void commit(value).then(() => setDraft((current) => (current === value ? undefined : current)));
+  });
+  useEffect(() => {
+    if (draft === undefined) return;
+    const timer = setTimeout(() => submit(draft), 250);
+    return () => clearTimeout(timer);
+  }, [draft]);
+  useKeys({ "/": () => document.querySelector<HTMLInputElement>("#filter input")?.focus() }, !shortcuts);
+  return (
+    <div id="filter" className="grow" style={{ maxWidth: "var(--pc-layout-toast)" }}>
+      <Field
+        label={label}
+        hiddenLabel
+        icon="search-normal"
+        placeholder={label + "…"}
+        value={draft ?? search.get(param) ?? ""}
+        onChange={debounce ? setDraft : commit}
+      />
+    </div>
+  );
+}
+export function Clear({ noun, param = "q" }: { noun: string; param?: string }) {
+  const { update } = usePage();
+  return (
+    <div className="content">
+      <div className="row wrap">
+        No {noun} match.
+        <Button
+          variant="link"
+          onPress={() => update({ [param]: undefined, cursor: undefined, object: undefined })}
+        >
+          Clear filter
+        </Button>
+      </div>
+    </div>
+  );
+}
+export function Confirm({
+  title,
+  action,
+  run,
+  close,
+  children,
+  match,
+}: {
+  title: string;
+  action: string;
+  run: () => Promise<unknown>;
+  close: () => void;
+  children: ReactNode;
+  match?: string;
+}) {
+  const online = useOnline();
+  const [value, set] = useState("");
+  const job = useMutation({ mutationFn: run, onSuccess: close });
+  return (
+    <Panel title={title} close={close} locked={job.isPending}>
+      <Form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          job.mutate();
+        }}
+      >
+        {children}
+        {match && <Field label={"Type " + match + " to confirm"} value={value} onChange={set} isRequired />}
+        <Failure error={job.error} />
+        <div className="actions">
+          <Button onPress={close} isDisabled={job.isPending}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            variant="confirm"
+            icon="trash"
+            pending={job.isPending}
+            isDisabled={!online || (!!match && value !== match)}
+          >
+            {action}
+          </Button>
+        </div>
+      </Form>
+    </Panel>
+  );
+}
+export function ListStatus({
+  count,
+  query,
+  children,
+  end,
+}: {
+  count: number;
+  query: { hasNextPage: boolean; isFetching: boolean; fetchNextPage: () => unknown };
+  children?: ReactNode;
+  end?: ReactNode;
+}) {
+  const online = useOnline();
+  return (
+    <div className="status">
+      {children}
+      <span className="row">
+        {count.toLocaleString()} loaded
+        {query.hasNextPage && (
+          <Button
+            size="sm"
+            isDisabled={!online}
+            pending={query.isFetching}
+            onPress={() => void query.fetchNextPage()}
+          >
+            Load more
+          </Button>
+        )}
+      </span>
+      {end}
+    </div>
+  );
+}

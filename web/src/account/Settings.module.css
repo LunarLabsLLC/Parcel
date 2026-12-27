@@ -1,0 +1,78 @@
+.themes,
+.pair {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--pc-space-4);
+}
+.themes label,
+.accents label {
+  cursor: pointer;
+  font: var(--pc-text-caption);
+  display: flex;
+  gap: var(--pc-space-2);
+  flex-direction: column;
+}
+.themes label[data-selected],
+.accents label[data-selected] {
+  color: var(--pc-accent-text);
+  font-weight: var(--pc-weight-semibold);
+}
+.sample {
+  display: flex;
+  overflow: hidden;
+  block-size: var(--pc-space-20);
+  border: var(--pc-border-hairline) solid var(--pc-border-strong);
+  border-radius: var(--pc-radius-md);
+  background: var(--pc-bg-canvas);
+  color: var(--pc-text-primary);
+}
+.sample > span:first-child {
+  width: 30%;
+  background: var(--pc-bg-sunken);
+  border-inline-end: var(--pc-border-hairline) solid var(--pc-border-default);
+}
+.sample > span + span {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--pc-space-2);
+  padding: var(--pc-space-4);
+  font: var(--pc-text-title-2);
+}
+.sample i {
+  display: block;
+  width: var(--pc-space-10);
+  height: var(--pc-space-2);
+  border-radius: var(--pc-radius-xs);
+  background: var(--pc-accent-solid);
+}
+[data-selected] > .sample,
+.accents [data-selected] > span {
+  outline: var(--pc-border-focus) solid var(--pc-focus);
+  outline-offset: var(--pc-border-focus-offset);
+}
+.accents {
+  display: flex;
+  gap: var(--pc-space-4);
+  flex-wrap: wrap;
+}
+.accents label {
+  align-items: center;
+}
+.accents label span {
+  width: var(--pc-space-8);
+  aspect-ratio: 1;
+  border-radius: var(--pc-radius-md);
+  border: var(--pc-border-hairline) solid var(--pc-border-default);
+}
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 39.9375rem) {
+  .themes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pair {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,0 +1,47 @@
+.gallery {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.grid {
+  flex: 1;
+  overflow: auto;
+}
+.card :global(.filename) {
+  margin-block-start: var(--pc-space-2);
+}
+.card {
+  padding: var(--pc-space-1);
+  border-radius: var(--pc-radius-lg);
+  min-width: 0;
+  cursor: pointer;
+  font: var(--pc-text-small);
+  font-weight: var(--pc-weight-semibold);
+}
+.card[data-hovered] {
+  background: var(--pc-bg-hover);
+}
+.card[data-selected] {
+  background: var(--pc-accent-subtle);
+  color: var(--pc-accent-text);
+}
+.thumbnail {
+  height: 10rem;
+  background: var(--pc-bg-sunken);
+  border: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  border-radius: var(--pc-radius-lg);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.thumbnail img {
+  inline-size: 100%;
+  height: 10rem;
+  object-fit: cover;
+}
+@media (max-width: 26rem) {
+  .thumbnail,
+  .thumbnail img {
+    height: 8rem;
+  }
+}

@@ -1,0 +1,325 @@
+import { App } from "../../src/shell/App";
+import Suspensions from "../../src/admin/lists/Suspensions";
+import Policy from "../../src/admin/policy/Policy";
+import type { Policy as Saved } from "../../src/admin/policy/model";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { QueryClientProvider, onlineManager } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterContextProvider,
+} from "@tanstack/react-router";
+import { createRoot, type Root } from "react-dom/client";
+import type { ReactNode } from "react";
+import { client } from "../../src/api/client";
+import { Decisions } from "../../src/admin/cases/Decision";
+import { casePath, type Case } from "../../src/admin/queue/model";
+import { moderation } from "../../src/admin/access";
+
+const version = "2026-12-27T17:02:08.552189Z";
+const updated = "2026-12-27T17:02:08.552190Z";
+const item = {
+  id: "4f9c21d8",
+  updated_at: version,
+  key: "notes.txt",
+  content: "in_bucket",
+  status: "open",
+  category: "phishing",
+  severity: "high",
+  legal_hold: false,
+  findings: [],
+  report_count: 1,
+} as Case;
+const me = { user: { id: "admin", instance_admin: true }, organizations: [] };
+const original = fetch;
+const requests: Request[] = [];
+const answers: Response[] = [];
+let root: Root;
+let reads = 0;
+beforeEach(async () => {
+  await client.fetchQuery({ queryKey: ["/me"], queryFn: async () => me });
+  Object.assign(globalThis, {
+    fetch: async (request: Request) => {
+      requests.push(request);
+      return answers.shift()!;
+    },
+  });
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  reads = 0;
+});
+afterEach(() => {
+  root.unmount();
+  document.body.replaceChildren();
+  Object.assign(globalThis, { fetch: original });
+  client.clear();
+  onlineManager.setOnline(true);
+  requests.length = answers.length = 0;
+});
+async function mount(content: ReactNode, path = moderation) {
+  const router = createRouter({
+    routeTree: createRootRoute(),
+    history: createMemoryHistory({ initialEntries: [path] }),
+  });
+  await router.load();
+  root.render(
+    <QueryClientProvider client={client}>
+      <RouterContextProvider router={router}>{content}</RouterContextProvider>
+    </QueryClientProvider>,
+  );
+}
+async function until<T>(read: () => T | undefined | null | false) {
+  for (let i = 0; i < 100; i++) {
+    const found = read();
+    if (found) return found;
+    await Bun.sleep(10);
+  }
+  throw Error("Missing control in " + document.body.textContent?.slice(-400));
+}
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const button = (name: string, scope: ParentNode = document) =>
+  Array.from(scope.querySelectorAll("button")).find((b) => b.textContent === name);
+const press = async (name: string) => (await until(() => button(name, dialog() ?? document))).click();
+const shows = (text: string) => until(() => document.body.textContent?.includes(text));
+async function note() {
+  const field = await until(() => dialog()?.querySelector("textarea"));
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+    field,
+    "Checked the report",
+  );
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  await until(() => dialog()?.querySelector("button[type=submit]:not([disabled])"));
+}
+function decision(live = item, answer = item) {
+  return mount(
+    <Decisions
+      c={live}
+      reload={async () => {
+        reads++;
+        return { data: answer, error: null };
+      }}
+    />,
+    casePath(item.id),
+  );
+}
+test("a decision refreshes on open and sends the reviewed version even if the case changes again", async () => {
+  await decision(item, { ...item, report_count: 2, updated_at: updated });
+  await press("Dismiss case");
+  await shows("1 new report.");
+  expect(reads).toBe(1);
+  expect(dialog()?.textContent).not.toContain("Not saved.");
+  await note();
+  await decision({ ...item, updated_at: "2026-12-27T19:00:00Z" });
+  answers.push(Response.json({ ...item, status: "dismissed" }));
+  await press("Dismiss case");
+  await shows("Case dismissed");
+  expect(requests).toHaveLength(1);
+  expect(requests[0].headers.get("Idempotency-Key")).toBeTruthy();
+  expect(await requests[0].json()).toMatchObject({
+    action: "dismiss",
+    expected_updated_at: updated,
+    note: "Checked the report",
+  });
+});
+
+test("a refusal locks the reviewed case until the administrator reviews the new version", async () => {
+  await decision();
+  await press("Dismiss case");
+  await note();
+  answers.push(
+    Response.json(
+      { code: "case_changed", current_case: { ...item, report_count: 3, updated_at: updated } },
+      { status: 409 },
+    ),
+  );
+  await press("Dismiss case");
+  await shows("Review decision again");
+  expect(button("Dismiss case", dialog()!)?.disabled).toBe(true);
+  expect(dialog()?.textContent).toContain("2 new reports.");
+  expect(client.getQueryData([casePath(item.id)])).toMatchObject({ updated_at: updated });
+  expect(dialog()?.querySelector("textarea")?.value).toBe("Checked the report");
+  await press("Review decision again");
+  await until(() => !button("Review decision again"));
+  expect(dialog()?.textContent).toContain("2 new reports.");
+  answers.push(Response.json({ ...item, status: "dismissed" }));
+  await press("Dismiss case");
+  await shows("Case dismissed");
+  expect(requests).toHaveLength(2);
+  expect(requests[1].headers.get("Idempotency-Key")).not.toBe(requests[0].headers.get("Idempotency-Key"));
+  expect(await requests[1].json()).toMatchObject({ expected_updated_at: updated });
+});
+test("a lost decision answer keeps the draft and replays the same request on demand", async () => {
+  await decision();
+  await press("Quarantine object");
+  await note();
+  answers.push(
+    new Response("{"),
+    Response.json({ ...item, status: "quarantined" }, { headers: { "Idempotency-Replayed": "true" } }),
+  );
+  await press("Quarantine object");
+  await shows("Parcel got no answer. The decision may have been saved.");
+  expect(requests).toHaveLength(1);
+  await press("Quarantine object");
+  await shows("Object quarantined");
+  expect(requests[1].headers.get("Idempotency-Key")).toEqual(requests[0].headers.get("Idempotency-Key"));
+  expect(await requests[1].json()).toEqual(await requests[0].json());
+});
+test("same-tick submissions from the decision form send only one action", async () => {
+  await decision();
+  await press("Dismiss case");
+  await note();
+  answers.push(
+    Response.json({ ...item, status: "dismissed" }),
+    Response.json({ ...item, status: "dismissed" }),
+  );
+  const form = dialog()!.querySelector("form")!;
+  form.requestSubmit();
+  form.requestSubmit();
+  await shows("Case dismissed");
+  expect(requests).toHaveLength(1);
+});
+
+test("a dismissal that becomes impossible keeps its note read-only and cannot be confirmed", async () => {
+  await decision();
+  await press("Dismiss case");
+  await note();
+  answers.push(
+    Response.json(
+      { code: "case_changed", current_case: { ...item, legal_hold: true, updated_at: updated } },
+      { status: 409 },
+    ),
+  );
+  await press("Dismiss case");
+  await shows("Dismiss case no longer applies.");
+  expect(dialog()?.querySelector("textarea")?.readOnly).toBe(true);
+  expect(dialog()?.querySelector("button[type=submit]")).toBeNull();
+  expect(button("Review decision again")).toBeUndefined();
+});
+
+test("a lift retries the same key and exact suspension time, then stops on a new suspension", async () => {
+  const suspension = {
+    organization_name: "North Studios",
+    organization_slug: "north",
+    organization_id: "north-id",
+    created_at: version,
+    case_id: item.id,
+    disabled_accounts: [],
+    reason: "Review distribution",
+  };
+  answers.push(
+    Response.json({ data: [suspension] }),
+    new Response("{"),
+    Response.json(
+      { code: "suspension_changed", current_suspension: { ...suspension, created_at: updated } },
+      { status: 409 },
+    ),
+  );
+  await mount(<Suspensions />, moderation + "/suspensions");
+  await press("Lift suspension");
+  await shows("Members can open");
+  await press("Lift suspension");
+  await shows("Parcel got no answer. The suspension may have been lifted.");
+  await press("Lift suspension");
+  await shows("Not lifted.");
+  const writes = requests.filter((r) => r.method === "DELETE");
+  expect(writes).toHaveLength(2);
+  expect(new URL(writes[0].url).searchParams.get("expected_created_at")).toBe(version);
+  expect(writes[0].headers.get("Idempotency-Key")).toBeTruthy();
+  expect(writes[1].headers.get("Idempotency-Key")).toBe(writes[0].headers.get("Idempotency-Key"));
+  expect(button("Lift suspension", dialog()!)).toBeUndefined();
+});
+
+const policy = {
+  updated_at: version,
+  retention_days: 30,
+  public_exposure: "allowed",
+  allowed_content_types: [],
+  blocked_content_types: [],
+  max_object_bytes: null,
+  attestation_permitted: true,
+  exposure: { public_links: true, signed_links: true, reasons: [] },
+} as Saved;
+const noChange = { before: "open", after: "open" };
+const effect = {
+  policy,
+  public_buckets: noChange,
+  signed_links: noChange,
+  previews: noChange,
+  attestation: { before: "none", after: "none" },
+};
+async function lostSave() {
+  answers.push(Response.json(effect), Response.json(effect), new Response("{"));
+  await mount(<Policy saved={policy} />, moderation + "/policy");
+  const days = await until(() => document.querySelector<HTMLInputElement>('input[value="30"]'));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(days, "90");
+  days.dispatchEvent(new Event("input", { bubbles: true }));
+  await press("Review changes");
+  await press("Save policy");
+  await shows("Parcel got no answer. The change may have been saved.");
+  expect(requests.map((r) => r.method)).toEqual(["POST", "POST", "PATCH"]);
+}
+const saved = { ...policy, retention_days: 90, updated_at: updated };
+test("Save policy replays a lost PATCH before any further dry run", async () => {
+  await lostSave();
+  answers.push(Response.json(saved, { headers: { "Idempotency-Replayed": "true" } }));
+  await press("Save policy");
+  await shows("Policy saved");
+  expect(requests.map((r) => r.method)).toEqual(["POST", "POST", "PATCH", "PATCH"]);
+  const key = requests[2].headers.get("Idempotency-Key");
+  expect(key).toBeTruthy();
+  expect(requests[3].headers.get("Idempotency-Key")).toBe(key);
+  for (const r of requests)
+    expect(await r.json()).toEqual({ expected_updated_at: version, retention_days: 90 });
+});
+test("Reload policy reconciles a saved draft without issuing another write", async () => {
+  await lostSave();
+  answers.push(Response.json(saved));
+  await press("Reload policy");
+  await shows("Nothing is left to save.");
+  expect(dialog()?.textContent).toContain("The same as your change.");
+  expect(dialog()?.textContent).not.toContain("Not saved.");
+  expect(button("Save policy")).toBeUndefined();
+  expect(requests.map((r) => r.method)).toEqual(["POST", "POST", "PATCH", "GET"]);
+});
+test("focus checks /me in admin and a changed identity clears the session", async () => {
+  client.setQueryData(["/me"], { ...me, user: { id: "admin", instance_admin: false } });
+  answers.push(Response.json({ ...me, user: { id: "second", instance_admin: false } }));
+  await mount(<App />);
+  await shows("Permission required");
+  expect(requests).toHaveLength(0);
+  window.dispatchEvent(new Event("focus"));
+  await until(() => requests.length);
+  expect(new URL(requests[0].url).pathname).toBe("/api/v1/me");
+  await until(() => !client.getQueryData(["/me"]));
+});
+
+test("the 30-second deadline ends pending replays even when a retry hangs", async () => {
+  const timer = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(timer.signal);
+  try {
+    await decision();
+    await press("Dismiss case");
+    await note();
+    Object.assign(globalThis, {
+      fetch: async (request: Request, init: RequestInit) => {
+        requests.push(request);
+        if (requests.length === 1) return Response.json({ code: "idempotency_in_progress" }, { status: 409 });
+        return new Promise((_, reject) =>
+          init.signal!.addEventListener("abort", () => reject(init.signal!.reason)),
+        );
+      },
+    });
+    await press("Dismiss case");
+    await until(() => requests.length === 2);
+    expect(timeout.mock.calls[0][0]).toBeGreaterThan(29_000);
+    expect(timeout.mock.calls[0][0]).toBeLessThanOrEqual(30_000);
+    await until(() => button("Dismiss case", dialog()!)?.querySelector('[aria-label="Working"]'));
+    timer.abort();
+    await shows("Parcel got no answer. The decision may have been saved.");
+    expect(button("Dismiss case", dialog()!)?.disabled).toBe(false);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].headers.get("Idempotency-Key")).toBe(requests[0].headers.get("Idempotency-Key"));
+  } finally {
+    timeout.mockRestore();
+  }
+});

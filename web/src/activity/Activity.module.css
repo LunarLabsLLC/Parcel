@@ -1,0 +1,116 @@
+.end {
+  margin-inline-start: auto;
+  font: var(--pc-text-small);
+}
+.layout {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.body {
+  min-height: 0;
+  overflow: auto;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  container: audit / inline-size;
+}
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: end;
+  gap: var(--pc-space-3);
+}
+.filters input[type="datetime-local"] {
+  font: var(--pc-text-small);
+}
+.inline {
+  display: none;
+}
+@container audit (min-width: 73rem) {
+  .trigger.trigger {
+    display: none;
+  }
+  .inline {
+    display: block;
+  }
+  .inline .filters {
+    grid-template-columns: minmax(16rem, 2fr) minmax(8rem, 1fr) 8.5rem 13rem 13rem auto;
+    gap: var(--pc-space-2);
+  }
+}
+.day {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--pc-z-sticky);
+  background: var(--pc-bg-sunken);
+  padding: var(--pc-space-2) var(--pc-gutter);
+  font: var(--pc-text-caption);
+}
+.event.event {
+  white-space: normal;
+  height: auto;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 5.5rem minmax(9.5rem, 1fr) minmax(13rem, 1fr) minmax(0, 1.5fr) 6.5rem;
+  min-height: var(--pc-row);
+  text-align: start;
+  border-radius: 0;
+  padding: var(--pc-space-1) var(--pc-gutter);
+  font: var(--pc-text-small);
+  border-block-end: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  outline-offset: calc(-1 * var(--pc-border-focus));
+}
+.event.event[aria-current="true"] {
+  background: var(--pc-accent-subtle);
+  color: var(--pc-accent-text);
+}
+.event time {
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+}
+.event :global(.avatar) {
+  inline-size: var(--pc-tile-size-sm);
+}
+.actor > svg {
+  margin-inline: var(--pc-space-1);
+}
+.event small {
+  text-align: end;
+}
+@container audit (max-width: 45rem) {
+  .event.event {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: var(--pc-space-1) var(--pc-space-2);
+    padding-inline: var(--pc-space-4);
+  }
+  .event > span:nth-child(3),
+  .event > :global(.filename) {
+    align-self: start;
+  }
+  .event small {
+    display: none;
+  }
+}
+.recent {
+  container: audit / inline-size;
+}
+.recent h3 {
+  margin-block-end: var(--pc-space-3);
+}
+.recent .event {
+  padding-inline: 0;
+  grid-template-columns: 5rem minmax(9.5rem, 1fr) minmax(13rem, 1fr) minmax(0, 1.5fr);
+}
+@container audit (max-width: 45rem) {
+  .recent .event {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: start;
+  }
+  .recent .event time {
+    order: 1;
+    flex-basis: 100%;
+  }
+}

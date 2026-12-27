@@ -1,0 +1,51 @@
+.dock {
+  position: fixed;
+  inset-inline-end: var(--pc-space-4);
+  inset-block-end: calc(env(safe-area-inset-bottom) + var(--pc-row-header));
+  @supports (bottom: anchor(top)) {
+    inset-block-end: anchor(--parcel-status top, calc(env(safe-area-inset-bottom) + var(--pc-row-header)));
+  }
+  margin-block-end: var(--pc-space-2);
+  padding: var(--pc-space-3) var(--pc-space-4);
+  width: min(calc(100vw - var(--pc-space-8)), var(--pc-layout-dialog-sm));
+  max-height: 60dvh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pc-space-2);
+  background: var(--pc-bg-raised);
+  border: var(--pc-border-hairline) solid var(--pc-border-default);
+  border-radius: var(--pc-radius-lg);
+  box-shadow: var(--pc-shadow-2);
+  z-index: var(--pc-z-nav);
+  font: var(--pc-text-small);
+  animation: rise var(--pc-duration-spring) var(--pc-ease-spring);
+}
+@media (max-width: 47.9375rem) {
+  .dock {
+    inset-block-end: calc(env(safe-area-inset-bottom) + var(--pc-control-md) + var(--pc-space-1));
+    @supports (bottom: anchor(top)) {
+      inset-block-end: anchor(
+        --parcel-upload top,
+        anchor(--parcel-status top, calc(env(safe-area-inset-bottom) + var(--pc-row-header)))
+      );
+    }
+  }
+  :global(.status [data-upload]) {
+    anchor-name: --parcel-upload;
+  }
+}
+.dock > :global(.scroll) {
+  flex: auto;
+}
+.job {
+  display: grid;
+  gap: var(--pc-space-2);
+  padding-block: var(--pc-space-3);
+  border-block-start: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--pc-distance-md));
+  }
+}

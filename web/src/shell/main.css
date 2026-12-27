@@ -1,0 +1,31 @@
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+.refreshing {
+  block-size: var(--pc-space-half);
+  background: var(--pc-accent-border);
+}
+::view-transition-group(stage-heading),
+::view-transition-group(folio) {
+  animation-duration: var(--pc-duration-stage);
+  animation-timing-function: var(--pc-ease-spring);
+}
+::view-transition-old(folio),
+::view-transition-new(folio) {
+  animation-duration: var(--pc-duration-stage);
+}
+::view-transition-old(stage-heading),
+::view-transition-new(stage-heading),
+::view-transition-old(project-form),
+::view-transition-new(project-form),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--pc-duration-fade);
+}
+::view-transition-new(project-form) {
+  animation-delay: var(--pc-duration-quick);
+  animation-fill-mode: both;
+}

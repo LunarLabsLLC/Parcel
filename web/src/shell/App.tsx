@@ -1,0 +1,194 @@
+import { useRef, useEffect, useState, lazy, Suspense } from "react";
+import { flushSync } from "react-dom";
+import { CatchBoundary, Navigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Button, Loading, Notice } from "@parcel/ui/core";
+import {
+  client,
+  ApiError,
+  api,
+  projectList,
+  useCollection,
+  projects,
+  type Schema,
+  type Membership,
+} from "../api/client";
+import { AdminDenied, Failure, Offline, Result, PageFailure } from "../api/Feedback";
+import { Auth, Welcome } from "../auth/Stage";
+import { orgPath, usePage } from "./location";
+const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
+const Transfers = lazy(() => import("../transfers/Transfers").then((m) => ({ default: m.Transfers })));
+const Organizations = lazy(() => import("../auth/Session").then((m) => ({ default: m.Organizations })));
+const Expired = lazy(() => import("../auth/Session").then((m) => ({ default: m.Expired })));
+
+const Admin = lazy(() => import("../admin/Admin"));
+const Shell = lazy(() => import("./Shell").then((m) => ({ default: m.Shell })));
+export function App() {
+  const { path, search, org, project } = usePage();
+  const lastWorkspace = useRef("/");
+  const admin = path === "/admin" || path.startsWith("/admin/");
+  useEffect(() => {
+    if (!admin && !["/login", "/register", "/invite"].includes(path))
+      lastWorkspace.current = path + (search.size ? "?" + search : "");
+  }, [path, admin, search]);
+  const [leaving, leave] = useState(false);
+  function changeIdentity() {
+    window.dispatchEvent(new Event("parcel-forget"));
+    client.clear();
+    flushSync(() => leave(true));
+    location.replace("/");
+  }
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const show = () => setExpired(true);
+    window.addEventListener("parcel-expired", show);
+    return () => window.removeEventListener("parcel-expired", show);
+  }, []);
+  const auth = path === "/login" || path === "/register";
+  const session = useQuery<Schema["Me"] | null>({
+    queryKey: ["/me"],
+    queryFn: async ({ signal }) => {
+      try {
+        const me = (await api.GET("/me", { signal })).data!;
+        const previous = client.getQueryData<Schema["Me"]>(["/me"]);
+        if (previous && me.user.id !== previous.user.id) {
+          changeIdentity();
+          return null;
+        }
+        return me;
+      } catch (error) {
+        if (error instanceof ApiError && error.problem.status === 401 && !client.getQueryData(["/me"]))
+          return null;
+        throw error;
+      }
+    },
+    enabled: !auth && !leaving,
+    staleTime: Infinity,
+    refetchOnWindowFocus: admin ? "always" : false,
+  });
+  useEffect(() => {
+    if (!admin) return;
+    const verify = () => void session.refetch({ cancelRefetch: false });
+    window.addEventListener("focus", verify);
+    return () => window.removeEventListener("focus", verify);
+  }, [admin, session.refetch]);
+  if (leaving) return <Loading />;
+  if (path === "/invite")
+    return (
+      <Suspense fallback={<Loading />}>
+        <Invite session={session} />
+      </Suspense>
+    );
+  if (auth) return <Auth register={path === "/register"} />;
+  if (session.isPending) return <Loading />;
+  if (!session.data && session.error)
+    return (
+      <main className="content">
+        <Offline />
+        <Failure error={session.error} retry={session.refetch} />
+      </main>
+    );
+  if (!session.data)
+    return <Navigate to="/login" search={path === "/" ? {} : { next: path + location.search }} replace />;
+  const me = session.data;
+  const last = localStorage.getItem("parcel.last." + me.user.id)?.split("/");
+  const account = path === "/account/appearance";
+  const selected =
+    account || admin ? last?.[0] : (org ?? search.get("org") ?? ((path === "/" && last?.[0]) || undefined));
+  const member = selected
+    ? me.organizations.find((m) => m.organization.slug === selected || m.organization.id === selected)
+    : me.organizations.find((m) => m.organization.kind === "personal");
+  let body: React.ReactNode;
+  if (admin && (me.user.instance_admin || !member))
+    body = <Admin previous={lastWorkspace.current} me={me} changeIdentity={changeIdentity} />;
+  else if (!member || path === "/orgs" || (!selected && me.organizations.length > 1 && path === "/"))
+    body = <Organizations me={me} />;
+  else if (member.organization.suspended)
+    body = <Shell key={member.organization.id} workspace={{ me, member }} />;
+  else if (path === "/welcome") body = <Welcome member={member} />;
+  else
+    body = (
+      <WorkspaceEntry
+        me={me}
+        member={member}
+        project={account || admin ? undefined : project}
+        last={last?.[0] === selected ? last?.[1] : undefined}
+      />
+    );
+  return (
+    <Suspense fallback={<Loading />}>
+      <Transfers members={me.organizations} key={me.user.id} expired={expired}>
+        <CatchBoundary getResetKey={() => path} errorComponent={PageFailure}>
+          <Suspense fallback={<Loading />}>{body}</Suspense>
+        </CatchBoundary>
+        {expired && (
+          <Suspense fallback={<Loading />}>
+            <Expired me={me} changeIdentity={changeIdentity} close={() => setExpired(false)} />
+          </Suspense>
+        )}
+      </Transfers>
+    </Suspense>
+  );
+}
+
+function WorkspaceEntry({
+  me,
+  member,
+  project,
+  last,
+}: {
+  me: Schema["Me"];
+  member: Membership;
+  project?: string;
+  last?: string;
+}) {
+  const org = orgPath(member.organization);
+  const list = useCollection(projectList(member.organization.id));
+  const { go, path } = usePage();
+  return (
+    <Result query={list} permission="project:read">
+      {(items) => {
+        const current = project
+          ? items.find((p) => p.slug === project)
+          : (items.find((p) => p.slug === last) ?? items[0]);
+        const admin = path === "/admin" || path.startsWith("/admin/");
+        if (!current) {
+          if (admin)
+            return (
+              <main>
+                <AdminDenied to={() => go("/")} />
+              </main>
+            );
+          if (!project && member.permissions.includes("project:create"))
+            return <Navigate to="/welcome" search={{ org }} replace />;
+          return (
+            <main className="content">
+              <Notice>
+                {project ? "This project is unavailable." : "Ask an organization owner to create a project."}
+              </Notice>
+              <Button onPress={() => go("/orgs")}>Choose organization</Button>
+            </main>
+          );
+        }
+        const root = "/" + org + "/" + current.slug;
+        if (!admin && !project && path !== "/account/appearance") return <Navigate to={root} replace />;
+        return (
+          <Suspense fallback={<Loading />}>
+            <Shell
+              key={root}
+              workspace={{
+                root,
+                org: member.organization.id,
+                me,
+                member,
+                project: current,
+                base: projects(member.organization.id) + "/" + current.id,
+                can: (p) => member.permissions.includes(p),
+              }}
+            />
+          </Suspense>
+        );
+      }}
+    </Result>
+  );
+}

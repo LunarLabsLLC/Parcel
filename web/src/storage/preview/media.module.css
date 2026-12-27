@@ -1,0 +1,33 @@
+.media {
+  width: 100%;
+  max-height: 32vh;
+  object-fit: contain;
+  flex-shrink: 0;
+  border: none;
+}
+.pdf {
+  display: grid;
+  place-items: center;
+  height: 32vh;
+  flex: none;
+  overflow: hidden;
+  border: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  background: var(--pc-bg-sunken);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.pdf > * {
+  grid-area: 1 / 1;
+}
+.pdf[data-expanded] {
+  flex: 1;
+  height: auto;
+}
+.pdf iframe {
+  width: calc(100% + var(--pc-space-2));
+  height: calc(100% + var(--pc-space-2));
+  max-height: none;
+  transition: opacity var(--pc-duration-fade) var(--pc-duration-base);
+}
+.pdf[aria-busy="true"] iframe {
+  opacity: 0;
+}
