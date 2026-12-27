@@ -105,7 +105,7 @@ func (c Choice) Check(fields *validate.Fields) {
 		fields.Add("naming", "must be random or original")
 	}
 	if c.Folder != nil && *c.Folder != "" && (len(*c.Folder) > longestFolder || strings.HasSuffix(*c.Folder, "/") || objects.CheckKey(*c.Folder) != "") {
-		fields.Add("folder", "must be a path such as screenshots/desk without a slash at either end")
+		fields.Add("folder", "A folder is a path such as screenshots/desk, with no slash at either end.")
 	}
 	if c.DatePattern != nil {
 		if _, known := layouts[*c.DatePattern]; !known {
