@@ -158,6 +158,24 @@ This table applies while sharing is open. While it is [closed](#public-exposure)
 
 One function, `objects.Service.Content`, returns file bytes to a client, and it needs to know who is asking. The API, public links, signed links and previews all use it, so no path skips the check for quarantined files. Sharing, registries and the edge must use it too.
 
+### Attached buckets
+
+An [attached bucket](../storage/s3-compatibility.md#attached-buckets) shows files that Parcel does not store. The owner can change them at any time, without Parcel. The same rules apply as far as that allows:
+
+| Topic | Rule |
+| --- | --- |
+| Scans, states, quarantine, reports, suspension | Same as for stored files. The scanner reads the file from the attached storage |
+| Media type and size policy | Files that break it are left out of the index. The type is guessed from the file name, and the content is not compared with it |
+| What a result belongs to | One version: key, ETag, size and modification time. A changed file is a new file and needs a new scan |
+| Public and signed links | Only when the operator trusts the endpoint |
+| A quarantined file changes or disappears | It stays quarantined and listed until an administrator decides |
+| `remove`, `place_hold` | `409 file_not_stored_here`. Parcel cannot delete the file or keep evidence |
+| The bucket is detached or attached again | Open cases stay, with `content: deleted`. Files that are attached again are new files without earlier results |
+
+**Why sharing needs a trusted endpoint.** A scan result says something about the bytes that the scanner received. Whoever runs the storage can answer the scanner with one file and a visitor with another, with the same ETag and date. Parcel cannot notice that. For a service that the tenant runs, a scan therefore proves nothing. The operator lists the services that do not cooperate with a tenant in this way, such as their own MinIO or a large provider. All other attached buckets can be read by members only, as if they had opened the storage themselves.
+
+**An operator who must preserve evidence** has to secure an attached file at its source. The case shows the bucket and the key, and the audit log has the endpoint.
+
 ### Policy
 
 Instance administrators change it with `PATCH /admin/moderation/policy`. Every change is in the audit log with the old and the new policy.

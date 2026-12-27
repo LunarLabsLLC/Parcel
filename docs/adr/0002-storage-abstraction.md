@@ -1,6 +1,6 @@
 # ADR 0002: Storage abstraction
 
-- Status: accepted. The driver interface, the filesystem driver and the S3 driver are implemented. Attached buckets are designed here and not built yet.
+- Status: accepted. The driver interface, the filesystem driver, the S3 driver and read-only attached buckets are implemented.
 - Date: 2026-12-27
 
 ## Context
@@ -55,24 +55,30 @@ The SDK's automatic CRC checksums are switched to "when required", since older S
 
 ### Attaching existing buckets without migration
 
-A bucket will have a mode:
+A bucket is managed or attached:
 
-| | Managed (today) | Attached (planned) |
+| | Managed | Attached |
 | --- | --- | --- |
 | Backend key | Random, chosen by Parcel | The existing key |
 | Where | The instance's storage | An endpoint, bucket and prefix the user names |
-| Who may write there | Only Parcel | Parcel and anything else |
-| Checksums | SHA-256 always | Unknown until Parcel reads the object |
+| Who may write there | Only Parcel | Anything but Parcel |
+| Checksums | SHA-256 always | Unknown |
 | Overwrite | Atomic switch | Whatever the backend does |
 
 Rules for attached buckets:
 
 1. Attaching copies nothing. Parcel lists the backend with `ListObjectsV2` into the same `objects` table and repeats this on a schedule. The table is a cache in this mode, and the interface says when it was last refreshed.
-2. Every read sends `If-Match` with the ETag Parcel indexed. If the object changed behind its back, Parcel refreshes the row instead of serving new bytes with old headers.
-3. Read-only is the default. Writing needs a second, explicit choice.
+2. Every read sends `If-Match` with the ETag Parcel indexed, and compares ETag, size and modification time of the answer. If the object changed behind its back, Parcel refreshes the row instead of serving new bytes with old headers. The time matters because a multipart ETag, or a server that ignores `If-Match`, does not prove that the content is the same.
+3. Attached buckets are read-only. Writing would need a second, explicit choice and is not built.
 4. Detaching removes Parcel's rows and never touches the backend.
 5. Credentials are encrypted with a key derived from `PARCEL_SECRET_KEY`, are write-only in the API and never appear in logs.
-6. The endpoint is chosen by a tenant, so it is a server-side request forgery risk. Requests go through a dialer that refuses private, loopback and link-local addresses after DNS resolution. Only an instance administrator can allow a private endpoint. See the [threat model](../security/threat-model.md).
+6. The endpoint is chosen by a tenant, so it is a server-side request forgery risk. Requests go through a dialer that refuses private, loopback and link-local addresses after DNS resolution. Only the operator can allow a private endpoint, by listing it in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. See the [threat model](../security/threat-model.md#7-server-side-request-forgery).
+7. Each version of a file gets an internal key under `attached/`, so scan results, cases and previews treat it like a stored file. The storage driver sends such keys to the attached bucket and everything else to the instance's storage.
+8. [ADR 0007](0007-content-moderation.md#attached-buckets) decides how moderation applies.
+
+**Why an index and not a live view.** Permissions, search, paging, quarantine and cases need rows with stable IDs. A live listing would also let a slow or hostile endpoint hold up every page of the app. The cost is that new files appear up to 15 minutes late.
+
+**Why the trust setting is a variable and not a page for administrators.** A private endpoint opens the operator's network. Someone who steals an administrator's session must not be able to open it.
 
 ## Compatibility notes
 

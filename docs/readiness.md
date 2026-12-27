@@ -47,8 +47,8 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server and API. The web app does not send the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) yet, so it shows none. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
 | S3 driver | ✅ | ✅ | – | – | Four servers tested, see [S3 compatibility](storage/s3-compatibility.md) |
-| S3-compatible endpoint | – | – | – | – | Phase 2 |
-| Attached buckets | – | – | – | – | Phase 2 |
+| S3-compatible endpoint, S3 access keys | ✅ | ✅ | – | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL` |
+| Attached buckets, read-only | ✅ | ✅ | – | – | Tested with Versity S3 Gateway only. API only. Sharing needs an endpoint that the operator trusts |
 | ShareX uploads, short links | – | – | – | – | Phase 2 |
 
 ## Moderation
@@ -104,6 +104,8 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
 | The same tests on Postgres 16, without the race detector | Pass |
 | Storage suite on MinIO, RustFS and Garage | Pass |
+| Six S3 clients against the S3 endpoint over HTTP and HTTPS, and the AWS SDK for Go in process | Pass |
+| 37 checks in the S3 endpoint and attached buckets removed one at a time | A test failed for each |
 | golangci-lint, `go vet`, formatting, `go mod tidy -diff` | Clean |
 | Trivy on the repository, configuration and image | No high or critical findings |
 | Gitleaks | No findings |

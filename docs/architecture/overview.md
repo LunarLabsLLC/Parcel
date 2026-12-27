@@ -33,7 +33,7 @@ browser, CLI, CI ─────┐                    ┌───── anyone
 ```text
 organization
 ├── members with a role
-├── API keys
+├── API keys and S3 access keys
 ├── audit events
 └── project
     └── bucket
@@ -44,11 +44,11 @@ Package repositories, release channels and CDN zones will belong to a project as
 
 ## What happens in a request
 
-1. **Host.** Unknown hosts get `421`. The content host serves only `/c/…`, the app host everything else, including the report page at `/report`.
+1. **Host.** Unknown hosts get `421`. The content host serves only `/c/…`, the S3 host only the [S3 endpoint](../storage/s3-compatibility.md#parcel-as-a-server), the app host everything else, including the report page at `/report`.
 2. **Rate limit** for the client address.
 3. **Route.** Each API route names its access rule. The server refuses to start without one.
 4. **Origin check.** A request with a cookie that changes something must come from the app's own origin.
-5. **Identity.** A session cookie or an API key.
+5. **Identity.** A session cookie or an API key. On the S3 host, a request signed with an S3 access key.
 6. **Permission.** Routes under `/admin/` need an instance administrator who signed in within the last hour. For all others, one query resolves organization, project and bucket and returns verified IDs and permissions, or `404`.
 7. **Work.** The change and its audit event are saved in one transaction.
 
@@ -67,6 +67,7 @@ Readers see the old file or the new one, never a mix. Files above the single-req
 | Way | Who may read | Shown in the browser |
 | --- | --- | --- |
 | API `…/objects/content` | Members and keys with `object:read` | Never, always a download |
+| S3 `GetObject` | S3 access keys with `object:read` | Never, for presigned URLs always a download |
 | Public URL | Anyone, if the bucket is public | Images, audio, video, text and PDF |
 | Signed URL | Anyone with the link until it expires | Same |
 | Preview URL | Only the session that asked, in its own browser, for 15 minutes | Same |
@@ -87,11 +88,13 @@ Files are served from a separate origin, so a script in an uploaded file cannot 
 | `backend/internal/authz` | Permissions, roles and the one place that decides |
 | `backend/internal/identity`, `apikeys`, `tenancy` | Accounts, keys, organizations and projects |
 | `backend/internal/buckets`, `objects`, `signing` | Storage product |
+| `backend/internal/s3api` | S3-compatible endpoint: signatures, operations, XML |
+| `backend/internal/attached` | Buckets in other S3-compatible storage: index, reading, credentials |
 | `backend/internal/moderation` | Policy, scanners, scan worker, cases, reports and suspensions |
 | `backend/internal/storage` | Driver interface, filesystem, S3, shared test suite |
 | `backend/internal/webapp` | Serves the built web app with its security policy |
 | `backend/internal/audit` | Audit log |
-| `backend/internal/platform` | Configuration, database, limits, telemetry |
+| `backend/internal/platform` | Configuration, database, limits, telemetry, sealed secrets, outgoing connections |
 | `packages/contracts/openapi.yaml` | API contract, checked against the server by tests |
 | `web`, `packages/ui`, `packages/tokens` | Web app, components, design tokens |
 | `deploy` | Docker image and Compose files |
