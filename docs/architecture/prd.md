@@ -4,7 +4,7 @@
 
 - State of each feature: [readiness](../readiness.md)
 - Phases 2 to 6 are a proposal and can change until work on them starts.
-- License: pending.
+- License: LunarLabs Open Source License (LOSL) 1.0. See [`LICENSE`](../../LICENSE).
 
 ## Who it is for
 
