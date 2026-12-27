@@ -40,9 +40,11 @@ The cost: someone looking at the raw disk sees random names, and restoring needs
 
 An upload first inserts a row in `storage_cleanup` that says "delete this file in 24 hours". The transaction that publishes the object removes the row. If the process dies in between, the row stays and the worker deletes the file. Replaced and deleted files are queued with a five-minute delay so downloads already running can finish.
 
+The parts of a multipart upload end the same way. The transaction that completes, aborts or expires an upload also queues the removal of its parts, so a crash right after it leaves nothing behind. The driver ends an upload before it deletes the parts, and refuses a part that arrives later.
+
 ### Filesystem driver
 
-Files are opened through `os.Root`, which refuses paths and symbolic links that leave the storage directory. A write goes to a temporary file, is synced, is renamed into place, and then the directory is synced.
+Files are opened through `os.Root`, which refuses paths and symbolic links that leave the storage directory. A write goes to a temporary file, is synced, is renamed into place, and then the directory is synced. The parts of an upload share a directory. To end the upload, the directory is renamed first and deleted after that, so a late part finds no place to go.
 
 ### S3 driver
 

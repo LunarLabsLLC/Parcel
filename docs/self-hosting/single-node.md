@@ -154,6 +154,8 @@ This is also how you allow storage on your own network. Parcel refuses every pri
 
 List an endpoint only when you trust its operator not to help a member of your instance to cheat the scanner. [ADR 0007](../adr/0007-content-moderation.md#attached-buckets) explains why. Each entry has to match what members enter: scheme, host and port, without a path.
 
+An entry includes the names below it: Parcel also connects to `<bucket>.<host>`, and the member chooses the bucket name. For an entry on your own network, use a host name that serves only storage, such as `minio.internal`, and never a parent domain such as `internal` or `example.com`.
+
 If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading only with `PARCEL_ATTACH_ENDPOINTS=public`, and not when the address is private or plain HTTP.
 
 **Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. There is no page for this log yet:

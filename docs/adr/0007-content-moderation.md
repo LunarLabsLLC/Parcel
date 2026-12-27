@@ -170,7 +170,9 @@ An [attached bucket](../storage/s3-compatibility.md#attached-buckets) shows file
 | --- | --- |
 | Scans, states, quarantine, reports, suspension | Same as for stored files. The scanner reads the file from the attached storage |
 | Media type and size policy | Files that break it are left out of the index. The type is guessed from the file name, and the content is not compared with it |
-| What a result belongs to | One version: key, ETag, size and modification time. A changed file keeps its ID, cases and links, and needs a new scan. A flagged one stays flagged |
+| What a result belongs to | One version: key, ETag, size and modification time. A changed file keeps its ID, cases and links, and needs a new scan. A flagged one stays flagged, and the history of its case shows the change |
+| `dismiss` after the content changed | The finding was about the earlier content, so the new content is not released. It is scanned like any new version |
+| Slow or large files | Two of the four scans that run at once are only for stored files, and an organization has one attached file scanned at a time. The source must send 512 KiB per second and may pause for 30 seconds. Files above 5 GiB count as too large to scan |
 | Public and signed links | Only when the operator trusts the endpoint and the sharing policy allows sharing attached files. Private by default |
 | A quarantined file changes or disappears | It stays quarantined and listed until an administrator decides |
 | `remove`, `place_hold` | `409 file_not_stored_here`. Parcel cannot delete the file or keep evidence |
@@ -277,7 +279,7 @@ The most severe cases come first, and inside a severity the one that waits longe
 
 | Action | Effect |
 | --- | --- |
-| `dismiss` | Closes the case and releases the file |
+| `dismiss` | Closes the case and releases the file. Content of an attached file that [changed after the finding](#attached-buckets) is scanned first |
 | `quarantine` | Blocks the file, or confirms the scanner's quarantine |
 | `remove` | Takes the file out of the bucket and keeps the bytes for the retention time |
 | `suspend_owner` | Blocks the organization, its keys and all its links. Can also disable its owners' accounts |

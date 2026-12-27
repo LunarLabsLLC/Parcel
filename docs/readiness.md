@@ -42,16 +42,16 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | --- | --- | --- | --- | --- | --- |
 | Buckets, visibility, quotas | ✅ | ✅ | – | – | |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
-| Multipart upload | ✅ | ✅ | – | – | |
+| Multipart upload | ✅ | ✅ | – | – | An attack with 900 uploads and late parts left no parts behind. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
 | Signed URLs, separate content origin | ✅ | ✅ | – | – | |
 | Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server and API. The web app does not send the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) yet, so it shows none. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
 | S3 driver | ✅ | ✅ | – | – | Four servers tested, see [S3 compatibility](storage/s3-compatibility.md) |
-| S3-compatible endpoint, S3 access keys | ✅ | ✅ | – | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL`. A review found defects, which are fixed; the second look is open |
-| Attached buckets, read-only | ✅ | ✅ | – | – | Tested with Versity S3 Gateway only. API only. Only endpoints from the list of the operator. A review found defects, which are fixed; the second look is open |
+| S3-compatible endpoint, S3 access keys | ✅ | ✅ | – | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL`. Two reviews found defects. All are fixed, each with a test that failed before; the third look is open |
+| Attached buckets, read-only | ✅ | ✅ | – | – | Tested with Versity S3 Gateway only. API only. Only endpoints from the list of the operator. Two reviews found defects. All are fixed, each with a test that failed before; the third look is open. The four connection tests that can run at once are shared by all organizations |
 | Sharing files of attached buckets | ◐ | ◐ | – | – | The rules are built and tested with a stand-in policy. Until the sharing settings are connected, nothing allows it and the files stay private |
 | Lifetime limit for signed and presigned URLs | ◐ | ◐ | – | – | The same: built and tested, waiting for the sharing settings |
-| Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection |
+| Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection. A part that arrives after its upload ended is not counted until it stops |
 | Reading the audit log of the instance | – | – | – | – | Entries exist, without an API or page |
 | ShareX uploads, short links | – | – | – | – | Phase 2 |
 

@@ -118,7 +118,8 @@ A failed comparison keeps the files it found before. `attachment.last_error` say
 ### Limits
 
 - 1,000,000 files and 20 minutes of work for one comparison. Use `prefix` to split a larger bucket.
-- One comparison at a time for each organization. After a minute, another bucket gets its turn, and the first one goes on later where it stopped. The buckets of a suspended organization wait.
+- One comparison at a time for each organization, and four on the instance. After a minute, another bucket gets its turn, and the first one goes on later where it stopped. New credentials wait until the running comparison has ended. The buckets of a suspended organization wait.
+- One file at a time is scanned for each organization. The other storage has to send at least 512 KiB per second, without a pause of more than 30 seconds. A slower scan fails and is tried again later. Files above 5 GiB count as too large to scan, and the policy of the operator decides what happens to them.
 - 10 requests per minute and organization to test, attach, reconnect or sync, and four connections being tested at a time on the instance.
 - The media type is guessed from the file name, because a listing does not contain it. Metadata and cache headers of the other storage are not shown.
 - Files have no SHA-256: `checksum_type` is `unknown`. Their ETag is the one of the other storage, unchanged. It is not always an MD5 value, so Parcel only compares it.
