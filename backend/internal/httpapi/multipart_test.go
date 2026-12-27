@@ -309,6 +309,7 @@ func TestARefusedPartLeavesTheAcceptedOne(t *testing.T) {
 	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
 	upload := owner.begin("big.bin")
 	slow := owner.startPart(upload, 1, 60)
+	owner.settles(60, 1)
 	owner.part(upload, 1, []byte("ten bytes."))
 	owner.send("PUT", upload+"/parts/2", strings.Repeat("y", 45))
 	_, _ = io.WriteString(slow.body, strings.Repeat("x", 59))
