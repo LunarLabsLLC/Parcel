@@ -23,6 +23,8 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -buildvcs
 RUN mkdir -p /out/data/objects /out/data/spool
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+LABEL org.opencontainers.image.licenses="LicenseRef-LOSL-1.0"
+COPY LICENSE /usr/share/doc/parcel/LICENSE
 COPY --from=build /etc/mime.types /etc/mime.types
 COPY --from=build --chown=65532:65532 /out/data /var/lib/parcel
 COPY --from=build /out/parcel-server /usr/local/bin/parcel-server

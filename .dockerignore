@@ -1,6 +1,7 @@
 *
 !go.mod
 !go.sum
+!LICENSE
 !backend
 !package.json
 !bun.lock
