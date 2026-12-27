@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 )
@@ -118,7 +119,7 @@ func (s *Server) updateBucket(rq *transport.Request) error {
 }
 
 func (s *Server) deleteBucket(rq *transport.Request) error {
-	if err := s.Buckets.Delete(rq.Context(), rq.Grant); err != nil {
+	if err := s.Buckets.Delete(rq.Context(), rq.Grant, attached.Clear); err != nil {
 		return err
 	}
 	return rq.NoContent()

@@ -1,0 +1,736 @@
+package httpapi_test
+
+import (
+	"crypto/rand"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3/s3test"
+)
+
+type elsewhere struct {
+	t *testing.T
+	*s3.Client
+	bucket string
+	source object
+}
+
+func storageElsewhere(t *testing.T) elsewhere {
+	t.Helper()
+	cfg := s3test.Config(t)
+	return elsewhere{
+		t: t, bucket: cfg.Bucket,
+		Client: s3.New(s3.Options{
+			Region: cfg.Region, BaseEndpoint: &cfg.Endpoint, UsePathStyle: true,
+			Credentials: credentials.NewStaticCredentialsProvider(cfg.AccessKey, cfg.SecretKey, ""),
+		}),
+		source: object{
+			"name": "elsewhere", "endpoint": cfg.Endpoint, "region": cfg.Region, "bucket": cfg.Bucket, "prefix": "attached-" + rand.Text() + "/",
+			"access_key_id": cfg.AccessKey, "secret_access_key": cfg.SecretKey,
+		},
+	}
+}
+
+func (e elsewhere) key(key string) *string { return aws.String(e.source["prefix"].(string) + key) }
+
+func (e elsewhere) put(key, content string) {
+	e.t.Helper()
+	if _, err := e.PutObject(e.t.Context(), &s3.PutObjectInput{Bucket: &e.bucket, Key: e.key(key), Body: strings.NewReader(content)}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e elsewhere) contents() map[string]string {
+	e.t.Helper()
+	list, err := e.ListObjectsV2(e.t.Context(), &s3.ListObjectsV2Input{Bucket: &e.bucket, Prefix: e.key("")})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, file := range list.Contents {
+		found[*file.Key] = fmt.Sprint(*file.ETag, *file.Size, *file.LastModified)
+	}
+	return found
+}
+
+func trusting(endpoint any) string { return fmt.Sprint("PARCEL_ATTACH_TRUSTED_ENDPOINTS=", endpoint) }
+
+func (tn tenant) attachTo(source object) tenant {
+	tn.in.t.Helper()
+	tn.bucket = tn.want(201, "POST", "/orgs/"+tn.org+"/projects/"+tn.project+"/attached-buckets", source).str("id")
+	return tn
+}
+
+func (in *instance) sync() {
+	in.t.Helper()
+	in.exec(`UPDATE bucket_attachments SET sync_not_before = now()`)
+	in.app.SyncAttached(in.t.Context())
+}
+
+func (tn tenant) synced(state string, objects float64) response {
+	tn.in.t.Helper()
+	tn.in.sync()
+	r := tn.want(200, "GET", tn.at(""), nil)
+	if r.str("attachment.sync_state") != state || r.value("object_count") != objects {
+		tn.in.t.Fatalf("after the sync: %s, want %s with %v objects", r.body, state, objects)
+	}
+	return r
+}
+
+func TestAttachedBucketServesWithoutCopying(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	away.put("a file+ä.txt", "hello from elsewhere")
+	away.put("docs/page.html", "<p>page</p>")
+	away.put("empty.bin", "")
+	away.put("photo.png", "png")
+	away.put("tab\tname.txt", "not a Parcel key")
+	before := away.contents()
+	home := in.tenant("olive")
+	stored := in.storedFiles()
+	owner := home.attachTo(away.source)
+	if fresh := owner.want(200, "GET", owner.at(""), nil); fresh.str("attachment.sync_state") != "pending" || fresh.str("visibility") != "private" {
+		t.Errorf("before the sync: %s", fresh.body)
+	}
+	bucket := owner.synced("ready", 4)
+	if bucket.value("attachment.skipped_objects") != 1.0 || bucket.value("used_bytes") != 34.0 || bucket.value("attachment.shareable") != true || bucket.value("attachment.synced_at") == nil {
+		t.Errorf("bucket = %s", bucket.body)
+	}
+
+	list := owner.want(200, "GET", owner.at("/objects"), nil)
+	if keys := list.items("data", "key"); !slices.Equal(keys, []string{"a file+ä.txt", "docs/page.html", "empty.bin", "photo.png"}) {
+		t.Fatalf("keys = %q", keys)
+	}
+	if list.str("data.0.checksum_type") != "unknown" || list.value("data.0.checksum_sha256") != nil || list.str("data.1.content_type") != "text/html; charset=utf-8" {
+		t.Errorf("list = %s", list.body)
+	}
+	const file = "a%20file%2B%C3%A4.txt"
+	content := owner.at("/objects/content?key=" + file)
+	got := owner.want(200, "GET", content, nil)
+	if string(got.body) != "hello from elsewhere" || got.Header.Get("ETag") != md5Tag("hello from elsewhere") {
+		t.Errorf("content = %q %v", got.body, got.Header)
+	}
+	owner.want(304, "GET", content, nil, "If-None-Match: "+got.Header.Get("ETag"))
+	owner.want(200, "HEAD", content, nil)
+	if part := owner.want(206, "GET", content, nil, "Range: bytes=6-9"); string(part.body) != "from" {
+		t.Errorf("range = %q", part.body)
+	}
+	if ends := owner.want(206, "GET", content, nil, "Range: bytes=0-4,-9"); !strings.Contains(string(ends.body), "hello") || !strings.Contains(string(ends.body), "elsewhere") {
+		t.Errorf("ranges = %q", ends.body)
+	}
+	if empty := owner.want(200, "GET", owner.at("/objects/content?key=empty.bin"), nil); len(empty.body) != 0 {
+		t.Errorf("empty file = %q", empty.body)
+	}
+	if shown := owner.want(200, "GET", owner.preview("photo.png"), nil); string(shown.body) != "png" {
+		t.Errorf("preview = %q", shown.body)
+	}
+
+	visitor := in.visitor()
+	if signed := visitor.want(200, "GET", owner.presign(object{"key": "docs/page.html"}).str("url"), nil); string(signed.body) != "<p>page</p>" {
+		t.Errorf("signed = %q", signed.body)
+	}
+	visitor.refused(404, "not_found", "GET", owner.publicURL("docs/page.html"), nil)
+	owner.publish()
+	if public := visitor.want(200, "GET", owner.publicURL("docs/page.html"), nil); string(public.body) != "<p>page</p>" {
+		t.Errorf("public = %q", public.body)
+	}
+
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	if got := direct.okS3("GET", "/elsewhere/"+file, ""); string(got.body) != "hello from elsewhere" {
+		t.Errorf("S3 GET = %q", got.body)
+	}
+	if got := direct.sign(presigned, "GET", "/elsewhere/"+file, ""); string(got.body) != "hello from elsewhere" {
+		t.Errorf("presigned S3 GET = %d %q", got.StatusCode, got.body)
+	}
+	if got := direct.okS3("GET", "/elsewhere?list-type=2", ""); strings.Count(string(got.body), "<Contents>") != 4 {
+		t.Errorf("S3 list = %s", got.body)
+	}
+	direct.refusedS3(403, "AccessDenied", signing{}, "GET", "/elsewhere/"+file, "", "Parcel-Attached: 1")
+	direct.refusedS3(403, "AccessDenied", signing{}, "GET", "/elsewhere?list-type=2", "", "Parcel-Attached: 1")
+	if in.storedFiles() != stored {
+		t.Error("Parcel copied files of the attached bucket")
+	}
+	if copied := direct.sign(signing{}, "PUT", "/files/copy.txt", "", "X-Amz-Copy-Source: /elsewhere/"+file); copied.StatusCode != 200 {
+		t.Errorf("S3 copy = %d %s", copied.StatusCode, copied.body)
+	}
+	if got := home.want(200, "GET", home.at("/objects/content?key=copy.txt"), nil); string(got.body) != "hello from elsewhere" {
+		t.Errorf("copy = %q", got.body)
+	}
+	if after := away.contents(); !maps.Equal(before, after) {
+		t.Errorf("the attached storage changed:\n%v\n%v", before, after)
+	}
+}
+
+func TestAttachedBucketIsReadOnly(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	away.put("a.txt", "original")
+	before := away.contents()
+	home := in.tenant("olive")
+	home.put("mine.txt", "mine")
+	signedPut := func(tn tenant) string { return tn.presign(object{"key": "a.txt", "method": "PUT"}).str("url") }(home)
+	owner := home.attachTo(away.source)
+	owner.synced("ready", 1)
+	known := in.fingerprint(owner.org)
+
+	owner.refused(409, "bucket_read_only", "PUT", owner.at("/objects/content?key=a.txt"), "changed")
+	owner.refused(409, "bucket_read_only", "PUT", owner.at("/objects/content?key=new.txt"), "changed")
+	owner.refused(409, "bucket_read_only", "PATCH", owner.at("/objects/metadata?key=a.txt"), object{"content_type": "text/html"})
+	owner.refused(409, "bucket_read_only", "DELETE", owner.at("/objects?key=a.txt"), nil)
+	owner.refused(409, "bucket_read_only", "POST", owner.at("/multipart-uploads"), object{"key": "a.txt"})
+	owner.refused(409, "bucket_read_only", "POST", owner.at("/presign"), object{"method": "PUT", "key": "a.txt", "expires_in_seconds": 60})
+	owner.refused(422, "validation_failed", "PATCH", owner.at(""), object{"quota_bytes": 10})
+	in.visitor().refused(403, "signature_invalid", "PUT", strings.Replace(signedPut, home.bucket, owner.bucket, 1), "changed")
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	known["s3_access_keys"], known["audit_events"] = "", ""
+	const file = "/elsewhere/a.txt"
+	direct.refusedS3(403, "AccessDenied", signing{}, "PUT", file, "changed")
+	direct.refusedS3(403, "AccessDenied", signing{}, "PUT", file, "", "X-Amz-Copy-Source: /files/mine.txt")
+	direct.refusedS3(403, "AccessDenied", signing{}, "PUT", file, "", "X-Amz-Copy-Source: "+file, "X-Amz-Metadata-Directive: REPLACE")
+	direct.refusedS3(403, "AccessDenied", signing{}, "DELETE", file, "")
+	direct.refusedS3(403, "AccessDenied", signing{}, "POST", file+"?uploads", "")
+	if r := direct.okS3("POST", "/elsewhere?delete", "<Delete><Object><Key>a.txt</Key></Object></Delete>"); !strings.Contains(string(r.body), "<Code>AccessDenied</Code>") {
+		t.Errorf("multi-object delete = %s", r.body)
+	}
+	home.refused(409, "bucket_not_attached", "PATCH", home.at("/attachment"), object{"access_key_id": "x", "secret_access_key": "x"})
+	home.refused(409, "bucket_not_attached", "POST", home.at("/attachment/sync"), nil)
+
+	after := in.fingerprint(owner.org)
+	after["s3_access_keys"], after["audit_events"] = "", ""
+	if !maps.Equal(known, after) {
+		t.Errorf("a refused change left traces:\n%v\n%v", known, after)
+	}
+	if now := away.contents(); !maps.Equal(before, now) {
+		t.Errorf("the attached storage changed:\n%v\n%v", before, now)
+	}
+}
+
+func TestAttachedFileThatChangedIsNotServedAsTheOldOne(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	for _, key := range []string{"edited.txt", "gone.txt", "same.txt", "swept.txt"} {
+		away.put(key, "first version")
+	}
+	owner := in.tenant("olive").attachTo(away.source)
+	owner.synced("ready", 4)
+	read := func(key string) string { return owner.at("/objects/content?key=" + key) }
+	first := owner.want(200, "GET", owner.at("/objects/metadata?key=same.txt"), nil).str("id")
+	time.Sleep(1100 * time.Millisecond)
+
+	away.put("edited.txt", "other version")
+	away.put("same.txt", "first version")
+	for _, key := range []string{"gone.txt", "swept.txt"} {
+		if _, err := away.DeleteObject(t.Context(), &s3.DeleteObjectInput{Bucket: &away.bucket, Key: away.key(key)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	away.put("added.txt", "added")
+	owner.refused(503, "object_changed", "GET", read("edited.txt"), nil, "Range: bytes=0-4")
+	if now := owner.want(200, "GET", read("edited.txt"), nil); string(now.body) != "other version" || now.Header.Get("ETag") != md5Tag("other version") {
+		t.Errorf("edited file = %q", now.body)
+	}
+	owner.refused(503, "object_changed", "GET", read("same.txt"), nil, "If-None-Match: "+md5Tag("first version"))
+	if again := owner.want(200, "GET", owner.at("/objects/metadata?key=same.txt"), nil).str("id"); again == first {
+		t.Error("a file that was written again kept its verdict")
+	}
+	owner.refused(503, "object_changed", "GET", read("gone.txt"), nil)
+	owner.refused(404, "not_found", "GET", read("gone.txt"), nil)
+	owner.refused(404, "not_found", "GET", read("added.txt"), nil)
+
+	owner.want(202, "POST", owner.at("/attachment/sync"), nil)
+	owner.synced("ready", 3)
+	if keys := owner.want(200, "GET", owner.at("/objects"), nil).items("data", "key"); !slices.Equal(keys, []string{"added.txt", "edited.txt", "same.txt"}) {
+		t.Errorf("keys = %q", keys)
+	}
+}
+
+func TestDetachingChangesNothingInTheStorage(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	away.put("a.txt", "stays")
+	before := away.contents()
+	home := in.tenant("olive")
+	owner := home.attachTo(away.source)
+	owner.synced("ready", 1)
+	home.want(204, "DELETE", home.at(""), nil)
+	owner.refused(409, "project_not_empty", "DELETE", "/orgs/"+owner.org+"/projects/"+owner.project, nil)
+	owner.want(204, "DELETE", owner.at(""), nil)
+	owner.refused(404, "not_found", "GET", owner.at("/objects/content?key=a.txt"), nil)
+	in.sweep()
+	if left := in.count(`SELECT (SELECT count(*) FROM bucket_attachments) + (SELECT count(*) FROM objects) + (SELECT count(*) FROM storage_cleanup)`); left != 0 {
+		t.Errorf("%d rows are left", left)
+	}
+	if after := away.contents(); !maps.Equal(before, after) {
+		t.Errorf("detaching changed the storage:\n%v\n%v", before, after)
+	}
+	if in.events("bucket.attach") != 1 || in.events("bucket.detach") != 1 {
+		t.Error("attaching and detaching must be in the audit log")
+	}
+}
+
+func TestAttachedCredentialsStaySecret(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	away.put("a.txt", "content")
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	owner := in.tenant("olive")
+	accessKey, secretKey := away.source["access_key_id"].(string), away.source["secret_access_key"].(string)
+	const wrong = "a-secret-that-does-not-work"
+	target := "/orgs/" + owner.org + "/projects/" + owner.project + "/attached-buckets"
+	attempt := maps.Clone(away.source)
+	attempt["secret_access_key"] = wrong
+	refusal := owner.refused(422, "attachment_refused", "POST", target, attempt)
+	if refusal.str("errors.0.field") != "access_key_id" || refusal.str("errors.0.detail") != "access_denied" {
+		t.Errorf("refusal = %s", refusal.body)
+	}
+	attached := owner.want(201, "POST", target, away.source, "Idempotency-Key: attach-0001")
+	replayed := owner.want(201, "POST", target, away.source, "Idempotency-Key: attach-0001")
+	if replayed.str("id") != attached.str("id") {
+		t.Error("the repeated request attached the bucket twice")
+	}
+	owner.bucket = attached.str("id")
+	owner.synced("ready", 1)
+	content := owner.at("/objects/content?key=a.txt")
+	unusable := object{"access_key_id": accessKey, "secret_access_key": wrong}
+	refusal = owner.refused(422, "attachment_refused", "PATCH", owner.at("/attachment"), unusable)
+	owner.want(200, "GET", content, nil)
+	changed := owner.want(200, "PATCH", owner.at("/attachment"), object{"access_key_id": accessKey, "secret_access_key": secretKey})
+
+	seen := []string{string(refusal.body), string(attached.body), string(replayed.body), string(changed.body), in.logs.String()}
+	for _, path := range []string{owner.at(""), "/orgs/" + owner.org + "/projects/" + owner.project + "/buckets", "/orgs/" + owner.org + "/audit-events"} {
+		seen = append(seen, string(owner.want(200, "GET", path, nil).body))
+	}
+	for _, table := range []string{"bucket_attachments", "audit_events", "idempotency_keys", "buckets"} {
+		var dump string
+		if err := in.pool.QueryRow(t.Context(), `SELECT coalesce(string_agg(t::text, '|'), '') FROM `+table+` t`).Scan(&dump); err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, dump)
+	}
+	for _, text := range seen {
+		for _, value := range []string{secretKey, wrong, accessKey, fmt.Sprintf("%x", secretKey), fmt.Sprintf("%x", accessKey)} {
+			if strings.Contains(text, value) {
+				t.Errorf("%q is visible in %.300s", value, text)
+			}
+		}
+	}
+
+	old, next := strings.Repeat("k", 32), strings.Repeat("n", 32)
+	in.boot("PARCEL_SECRET_KEY="+next, "PARCEL_SECRET_KEY_PREVIOUS="+old)
+	owner.want(200, "GET", content, nil)
+	in.boot("PARCEL_SECRET_KEY_PREVIOUS=")
+	owner.want(200, "GET", content, nil)
+	in.boot("PARCEL_SECRET_KEY=" + strings.Repeat("z", 32))
+	in.sync()
+	if r := in.count(`SELECT count(*) FROM bucket_attachments WHERE sync_state = 'failed' AND last_error = 'credentials_unreadable'`); r != 1 {
+		t.Error("unreadable credentials must fail the sync")
+	}
+	if !strings.Contains(in.logs.String(), "credentials_unreadable") {
+		t.Error("the operator is not told that the credentials cannot be read")
+	}
+}
+
+func TestAttachRefusesInternalEndpoints(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int64
+	internal := httptest.NewUnstartedServer(http.NotFoundHandler())
+	internal.Config.ErrorLog = log.New(io.Discard, "", 0)
+	internal.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			reached.Add(1)
+		}
+	}
+	internal.StartTLS()
+	t.Cleanup(internal.Close)
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	target := "/orgs/" + owner.org + "/projects/" + owner.project + "/attached-buckets"
+	source := object{"name": "elsewhere", "bucket": "files", "access_key_id": "x", "secret_access_key": "x"}
+	for _, endpoint := range []string{
+		"http://s3.example.com", internal.URL + "/path", "https://user:pass@s3.example.com", "https://s3.example.com?x=1", "ftp://s3.example.com",
+		"file:///etc/passwd", "s3.example.com", "", "https://" + strings.Repeat("a", 300),
+	} {
+		source["endpoint"] = endpoint
+		if r := owner.refused(422, "validation_failed", "POST", target, source); r.str("errors.0.field") != "endpoint" {
+			t.Errorf("%q = %s", endpoint, r.body)
+		}
+	}
+	in.boot()
+	port := internal.URL[strings.LastIndex(internal.URL, ":"):]
+	for _, endpoint := range []string{
+		internal.URL, "https://localhost" + port, "https://[::1]" + port, "https://[::ffff:127.0.0.1]" + port, "https://0.0.0.0" + port,
+		"https://169.254.169.254", "https://10.0.0.1", "https://192.168.0.1", "https://[fd00:ec2::254]",
+	} {
+		source["endpoint"], source["path_style"] = endpoint, true
+		if r := owner.refused(422, "attachment_refused", "POST", target, source); r.str("errors.0.detail") != "unreachable" {
+			t.Errorf("%q = %s", endpoint, r.body)
+		}
+	}
+	if reached.Load() != 0 {
+		t.Error("Parcel connected to an internal address")
+	}
+	in.boot("PARCEL_ATTACH_ENDPOINTS=trusted", trusting("https://storage.internal"))
+	source["endpoint"] = "https://s3.example.com"
+	if r := owner.refused(422, "validation_failed", "POST", target, source); r.str("errors.0.field") != "endpoint" {
+		t.Errorf("an endpoint outside the list = %s", r.body)
+	}
+	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting(internal.URL))
+	source["endpoint"] = internal.URL
+	for range 10 {
+		owner.refused(422, "attachment_refused", "POST", target, source)
+	}
+	owner.refused(429, "rate_limited", "POST", target, source)
+	if reached.Load() == 0 {
+		t.Error("the operator allowed this address, but Parcel did not connect")
+	}
+	if left := in.count(`SELECT count(*) FROM bucket_attachments`); left != 0 {
+		t.Errorf("%d refused endpoints were stored", left)
+	}
+}
+
+func TestUntrustedAttachmentIsForMembersOnly(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, trusting(away.source["endpoint"]))
+	in.firstAccount()
+	away.put("a.txt", "members only")
+	away.put("photo.png", "members only")
+	owner := in.tenant("olive").attachTo(away.source)
+	owner.synced("ready", 2)
+	owner.publish()
+	visitor, direct := in.visitor(), owner.s3(authz.S3Scopes, nil, nil)
+	signed, preview, content := owner.presign(nil).str("url"), owner.preview("photo.png"), owner.at("/objects/content?key=a.txt")
+	for _, link := range []string{signed, owner.publicURL("a.txt")} {
+		visitor.want(200, "GET", link, nil)
+	}
+
+	in.exec(`UPDATE bucket_attachments SET trusted = false`)
+	for _, method := range []string{"GET", "HEAD"} {
+		for _, link := range []string{signed, owner.publicURL("a.txt")} {
+			if r := visitor.send(method, link, nil); r.StatusCode < 400 || strings.Contains(string(r.body), "members only") || r.Header.Get("ETag") != "" {
+				t.Errorf("%s %s = %d %q %v", method, link, r.StatusCode, r.body, r.Header)
+			}
+		}
+	}
+	if r := direct.sign(presigned, "GET", "/elsewhere/a.txt", ""); r.StatusCode != 403 || strings.Contains(string(r.body), "members only") {
+		t.Errorf("presigned S3 GET = %d %s", r.StatusCode, r.body)
+	}
+	owner.refused(403, "attachment_not_trusted", "POST", owner.at("/presign"), object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60})
+	if r := owner.want(200, "GET", owner.at(""), nil); r.value("public_base_url") != nil || r.value("attachment.shareable") != false {
+		t.Errorf("bucket = %s", r.body)
+	}
+	if r := owner.want(200, "GET", owner.at("/objects"), nil); r.value("data.0.public_url") != nil {
+		t.Errorf("objects = %s", r.body)
+	}
+	owner.want(200, "PATCH", owner.at(""), object{"visibility": "private"})
+	owner.refused(403, "attachment_not_trusted", "PATCH", owner.at(""), object{"visibility": "public"})
+	for _, read := range []response{owner.want(200, "GET", content, nil), owner.want(200, "GET", preview, nil), direct.okS3("GET", "/elsewhere/a.txt", "")} {
+		if string(read.body) != "members only" {
+			t.Errorf("a member reads %q", read.body)
+		}
+	}
+
+	in.boot()
+	if r := owner.want(200, "GET", owner.at(""), nil); r.value("attachment.shareable") != true {
+		t.Errorf("trust follows the configuration at the start: %s", r.body)
+	}
+	in.boot(trusting(""))
+	owner.refused(502, "attachment_unavailable", "GET", content, nil)
+	if r := owner.synced("failed", 2); r.value("attachment.shareable") != false || r.str("attachment.last_error") != "endpoint_refused" {
+		t.Errorf("without trust: %s", r.body)
+	}
+}
+
+func TestAttachedFilesAreModerated(t *testing.T) {
+	t.Parallel()
+	away := storageElsewhere(t)
+	in := start(t, withHashList(t, listed), trusting(away.source["endpoint"]))
+	admin := in.firstAccount()
+	away.put("bad.txt", listed)
+	away.put("good.txt", harmless)
+	away.put("page.html", "<p>blocked type</p>")
+	admin.setPolicy(object{"scan_private": true, "blocked_content_types": []string{"text/html"}})
+	owner := in.tenant("olive").attachTo(away.source)
+	if r := owner.synced("ready", 2); r.value("attachment.skipped_objects") != 1.0 {
+		t.Errorf("bucket = %s", r.body)
+	}
+	owner.publish()
+	visitor, direct := in.visitor(), owner.s3(authz.S3Scopes, nil, nil)
+	visitor.refused(503, "awaiting_scan", "GET", owner.publicURL("bad.txt"), nil)
+	in.scan()
+	visitor.want(200, "GET", owner.publicURL("good.txt"), nil)
+	if owner.state("good.txt") != "clean" || owner.state("bad.txt") != "quarantined" {
+		t.Fatalf("states = %s, %s", owner.state("good.txt"), owner.state("bad.txt"))
+	}
+	blocked := func() {
+		t.Helper()
+		visitor.refused(404, "not_found", "GET", owner.publicURL("bad.txt"), nil)
+		owner.refused(403, "object_quarantined", "GET", owner.at("/objects/content?key=bad.txt"), nil)
+		direct.refusedS3(403, "AccessDenied", signing{}, "GET", "/elsewhere/bad.txt", "")
+	}
+	blocked()
+	caseID := admin.onlyCase("")
+	if r := admin.want(200, "GET", moderated+"/cases/"+caseID, nil); r.value("file.attached") != true || r.value("file.checksum_sha256") != nil || r.str("content") != "in_bucket" {
+		t.Errorf("case = %s", r.body)
+	}
+	for _, action := range []string{"remove", "place_hold"} {
+		admin.refused(409, "file_not_stored_here", "POST", moderated+"/cases/"+caseID+"/actions", admin.decision(caseID, object{"action": action}))
+	}
+
+	away.put("bad.txt", harmless)
+	owner.synced("ready", 2)
+	blocked()
+	admin.act(caseID, object{"action": "dismiss"})
+	owner.synced("ready", 2)
+	if state := owner.state("bad.txt"); state != "pending" {
+		t.Errorf("after the dismissal the new version is %s, want pending", state)
+	}
+	in.scan()
+	visitor.want(200, "GET", owner.publicURL("bad.txt"), nil)
+
+	away.put("worse.txt", listed)
+	owner.synced("ready", 3)
+	in.scan()
+	second := admin.onlyCase("?status=open")
+	outdated := admin.decision(second, object{"action": "quarantine"})
+	owner.want(204, "DELETE", owner.at(""), nil)
+	admin.refused(409, "case_changed", "POST", moderated+"/cases/"+second+"/actions", outdated)
+	if r := admin.want(200, "GET", moderated+"/cases/"+second, nil); r.str("content") != "deleted" || r.value("file.state") != nil {
+		t.Errorf("case after detaching = %s", r.body)
+	}
+	admin.refused(409, "object_gone", "POST", moderated+"/cases/"+second+"/actions", admin.decision(second, object{"action": "quarantine"}))
+	if _, stays := away.contents()[*away.key("worse.txt")]; !stays {
+		t.Error("moderation deleted a file in the attached storage")
+	}
+}
+
+type entry struct {
+	Key          string
+	LastModified time.Time
+	ETag         string
+	Size         int64
+}
+
+type listing struct {
+	XMLName               xml.Name `xml:"ListBucketResult"`
+	Contents              []entry
+	IsTruncated           bool
+	NextContinuationToken string `xml:",omitempty"`
+}
+
+var modified = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+func listed1(keys ...string) listing {
+	var out listing
+	for _, key := range keys {
+		out.Contents = append(out.Contents, entry{Key: key, LastModified: modified, ETag: `"etag"`, Size: 4})
+	}
+	return out
+}
+
+func answerXML(w http.ResponseWriter, body any) {
+	w.Header().Set("Content-Type", "application/xml")
+	_ = xml.NewEncoder(w).Encode(body)
+}
+
+func pretender(t *testing.T, handle http.HandlerFunc) (source object) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Parcel-Attached") != "1" || r.Method != http.MethodGet && r.Method != http.MethodHead {
+			t.Errorf("unexpected request %s %s %v", r.Method, r.URL, r.Header)
+		}
+		handle(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return object{"name": "elsewhere", "endpoint": server.URL, "bucket": "files", "access_key_id": "x", "secret_access_key": "x"}
+}
+
+func TestStorageThatMisbehavesIsRefused(t *testing.T) {
+	t.Parallel()
+	page := func(more listing, token string) listing {
+		more.IsTruncated, more.NextContinuationToken = true, token
+		return more
+	}
+	for name, tc := range map[string]struct {
+		reason string
+		answer func(w http.ResponseWriter, call int64)
+	}{
+		"keys out of order": {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("b", "a")) }},
+		"a key twice":       {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, listed1("a", "a")) }},
+		"the same page":     {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "next")) }},
+		"no token":          {"unexpected_answer", func(w http.ResponseWriter, _ int64) { answerXML(w, page(listed1("a"), "")) }},
+		"no XML":            {"unexpected_answer", func(w http.ResponseWriter, _ int64) { _, _ = io.WriteString(w, "<html>") }},
+		"a server error":    {"unexpected_answer", func(w http.ResponseWriter, _ int64) { w.WriteHeader(500) }},
+		"a refusal":         {"access_denied", func(w http.ResponseWriter, _ int64) { w.WriteHeader(403) }},
+		"a missing bucket":  {"bucket_not_found", func(w http.ResponseWriter, _ int64) { w.WriteHeader(404) }},
+		"a redirect": {"wrong_region", func(w http.ResponseWriter, _ int64) {
+			w.Header().Set("Location", "http://169.254.169.254/")
+			w.WriteHeader(301)
+		}},
+		"an endless listing": {"unexpected_answer", func(w http.ResponseWriter, _ int64) {
+			_, _ = io.WriteString(w, "<ListBucketResult>")
+			for range 40 << 10 {
+				if _, err := io.WriteString(w, strings.Repeat("<x></x>", 150)); err != nil {
+					return
+				}
+			}
+			_, _ = io.WriteString(w, "</ListBucketResult>")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var broken atomic.Bool
+			var calls atomic.Int64
+			source := pretender(t, func(w http.ResponseWriter, _ *http.Request) {
+				if !broken.Load() {
+					answerXML(w, listed1("kept.txt"))
+					return
+				}
+				tc.answer(w, calls.Add(1))
+			})
+			in := start(t, trusting(source["endpoint"]))
+			in.firstAccount()
+			owner := in.tenant("olive").attachTo(source)
+			owner.synced("ready", 1)
+			broken.Store(true)
+			in.sync()
+			if r := owner.want(200, "GET", owner.at(""), nil); r.str("attachment.sync_state") != "failed" || r.str("attachment.last_error") != tc.reason {
+				t.Errorf("bucket = %s, want %s", r.body, tc.reason)
+			}
+			owner.want(200, "GET", owner.at("/objects/metadata?key=kept.txt"), nil)
+		})
+	}
+}
+
+func TestOnlyTheIndexedVersionIsServed(t *testing.T) {
+	t.Parallel()
+	served := func(w http.ResponseWriter, etag, body string, at time.Time) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", at.Format(http.TimeFormat))
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		_, _ = io.WriteString(w, body)
+	}
+	for name, get := range map[string]func(w http.ResponseWriter){
+		"another tag":  func(w http.ResponseWriter) { served(w, `"other"`, "evil", modified) },
+		"another date": func(w http.ResponseWriter) { served(w, `"etag"`, "evil", modified.Add(time.Hour)) },
+		"another size": func(w http.ResponseWriter) { served(w, `"etag"`, "evil and longer", modified) },
+		"no date":      func(w http.ResponseWriter) { w.Header().Set("ETag", `"etag"`); _, _ = io.WriteString(w, "evil") },
+		"part of another": func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 0-3/9000")
+			served(w, `"etag"`, "evil", modified)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			source := pretender(t, func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Query().Has("list-type"):
+					answerXML(w, listed1("a.txt"))
+				case r.Method == http.MethodHead:
+					served(w, `"etag"`, "good", modified)
+				default:
+					get(w)
+				}
+			})
+			in := start(t, trusting(source["endpoint"]))
+			in.firstAccount()
+			owner := in.tenant("olive").attachTo(source)
+			owner.synced("ready", 1)
+			req := owner.request("GET", owner.at("/objects/content?key=a.txt"), nil)
+			res, err := owner.http.Do(req)
+			if err != nil {
+				return
+			}
+			defer res.Body.Close()
+			if body, _ := io.ReadAll(res.Body); strings.Contains(string(body), "evil") {
+				t.Errorf("Parcel served %d %q", res.StatusCode, body)
+			}
+		})
+	}
+}
+
+func TestOneOrganizationSyncsOneBucketAtATime(t *testing.T) {
+	t.Parallel()
+	source := pretender(t, func(w http.ResponseWriter, _ *http.Request) { answerXML(w, listed1("a.txt")) })
+	in := start(t, trusting(source["endpoint"]))
+	in.firstAccount()
+	first := in.tenant("olive").attachTo(source)
+	source["name"] = "another"
+	second := first.attachTo(source)
+	in.exec(`UPDATE bucket_attachments SET sync_state = 'syncing', sync_not_before = now() + interval '1 minute' WHERE bucket_id = $1`, first.bucket)
+	in.app.SyncAttached(t.Context())
+	if r := second.want(200, "GET", second.at(""), nil); r.str("attachment.sync_state") != "pending" {
+		t.Errorf("a second bucket is synced at the same time: %s", r.body)
+	}
+	second.synced("ready", 1)
+	first.synced("ready", 1)
+}
+
+func TestSyncGivesWayToAChange(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change string
+		left   int
+	}{
+		"new credentials": {`UPDATE bucket_attachments SET sync_state = 'pending', sync_run = NULL, sync_not_before = now() + interval '1 hour'`, 1},
+		"detached":        {`WITH gone AS (DELETE FROM objects) DELETE FROM buckets WHERE name = 'elsewhere'`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var in *instance
+			var calls atomic.Int64
+			source := pretender(t, func(w http.ResponseWriter, _ *http.Request) {
+				switch calls.Add(1) {
+				case 1:
+					answerXML(w, listing{})
+				case 2:
+					first := listed1("a.txt")
+					first.IsTruncated, first.NextContinuationToken = true, "next"
+					answerXML(w, first)
+				default:
+					in.exec(tc.change)
+					answerXML(w, listed1("b.txt"))
+				}
+			})
+			in = start(t, trusting(source["endpoint"]))
+			in.firstAccount()
+			in.tenant("olive").attachTo(source)
+			in.app.SyncAttached(t.Context())
+			if left := in.count(`SELECT count(*) FROM objects`); left != tc.left {
+				t.Errorf("%d objects, want %d", left, tc.left)
+			}
+			if finished := in.count(`SELECT count(*) FROM bucket_attachments WHERE sync_state <> 'pending' OR synced_at IS NOT NULL`); finished != 0 {
+				t.Error("a run that lost its attachment reported a result")
+			}
+			if strings.Contains(in.logs.String(), `"level":"ERROR"`) {
+				t.Errorf("logs = %s", in.logs)
+			}
+		})
+	}
+}

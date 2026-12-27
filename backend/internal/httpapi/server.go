@@ -22,6 +22,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
@@ -49,6 +50,7 @@ type Services struct {
 	APIKeys     *apikeys.Service
 	Buckets     *buckets.Service
 	Objects     *objects.Service
+	Attached    *attached.Service
 	Policy      *policy.Store
 	Cases       *cases.Service
 	Scans       *worker.Worker
@@ -70,6 +72,7 @@ type Server struct {
 	credentials  *ratelimit.Limiter
 	reports      *ratelimit.Limiter
 	dryRuns      *ratelimit.Limiter
+	attachments  *ratelimit.Limiter
 	hosts        []string
 	requests     *prometheus.HistogramVec
 	loginResults *prometheus.CounterVec
@@ -86,6 +89,7 @@ func New(cfg config.Config, services Services, log *slog.Logger, reg prometheus.
 		credentials: ratelimit.New(10.0/60, 10),
 		reports:     ratelimit.New(1.0/120, 5),
 		dryRuns:     ratelimit.New(0.5, 10),
+		attachments: ratelimit.New(10.0/60, 10),
 		hosts:       cfg.Hosts(),
 		requests: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "parcel_http_request_duration_seconds",

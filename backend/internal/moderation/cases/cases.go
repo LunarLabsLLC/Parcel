@@ -77,14 +77,16 @@ type File struct {
 	ID             string        `json:"id"`
 	Size           int64         `json:"size"`
 	ContentType    string        `json:"content_type"`
-	ChecksumSHA256 string        `json:"checksum_sha256"`
+	ChecksumSHA256 *string       `json:"checksum_sha256"`
 	ChecksumType   string        `json:"checksum_type"`
 	BucketName     string        `json:"bucket_name"`
 	ProjectID      string        `json:"project_id"`
 	Visibility     *string       `json:"visibility"`
 	State          *policy.State `json:"state"`
+	Attached       bool          `json:"attached"`
 	storageKey     string
 	hashChecked    bool
+	membersOnly    bool
 }
 
 type Owner struct {
@@ -140,6 +142,9 @@ func (c Case) reach(p policy.Policy) *Reach {
 	reach := &Reach{Members: policy.Closed, PublicLink: policy.Closed, SignedLinks: policy.Closed}
 	if !c.Organization.Suspended {
 		access := func(audience policy.Audience) policy.Access {
+			if c.File.membersOnly && audience != policy.Members {
+				return policy.Closed
+			}
 			return p.Access(*c.File.State, c.File.hashChecked, audience)
 		}
 		reach = &Reach{Members: access(policy.Members), PublicLink: access(policy.PublicLink), SignedLinks: access(policy.SignedLink)}
@@ -163,12 +168,14 @@ const selectCases = `
 	SELECT c.id::text, c.status, c.category, c.source, c.bucket_id::text, c.object_key, c.findings, c.report_count, c.legal_hold,
 		c.retain_until, c.opened_at, c.updated_at, c.resolved_at, c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL,
 		coalesce(c.organization_id::text, ''), coalesce(org.name, c.organization_name, ''), org.slug, s.organization_id IS NOT NULL,
-		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), coalesce(encode(c.checksum_sha256, 'hex'), ''),
+		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), encode(c.checksum_sha256, 'hex'),
 		coalesce(c.checksum_type, ''), coalesce(c.bucket_name, ''), coalesce(c.project_id::text, ''), b.visibility, o.moderation_state,
-		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false)
+		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false),
+		c.storage_key LIKE 'attached/%', a.bucket_id IS NOT NULL AND NOT a.trusted
 	FROM moderation_cases c
 	LEFT JOIN objects o ON o.storage_key = c.storage_key
 	LEFT JOIN buckets b ON b.id = c.bucket_id
+	LEFT JOIN bucket_attachments a ON a.bucket_id = c.bucket_id
 	LEFT JOIN organizations org ON org.id = c.organization_id
 	LEFT JOIN organization_suspensions s ON s.organization_id = c.organization_id `
 
@@ -177,15 +184,17 @@ func scanCase(row pgx.CollectableRow) (Case, error) {
 	var file File
 	var owner Owner
 	var retained bool
+	var attached *bool
 	err := row.Scan(&c.ID, &c.Status, &c.Category, &c.Source, &c.BucketID, &c.Key, &c.Findings, &c.ReportCount, &c.LegalHold,
 		&c.RetainUntil, &c.OpenedAt, &c.UpdatedAt, &c.ResolvedAt, &retained, &owner.ID, &owner.Name, &owner.Slug, &owner.Suspended,
 		&file.ID, &file.Size, &file.ContentType, &file.ChecksumSHA256, &file.ChecksumType, &file.BucketName, &file.ProjectID,
-		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked)
+		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.membersOnly)
 	c.Severity = severities[rank(c.Category)]
 	if file.storageKey == "" {
 		c.Content = contentNotFound
 		return c, err
 	}
+	file.Attached = attached != nil && *attached
 	c.File, c.Organization = &file, &owner
 	switch {
 	case file.State != nil:
@@ -381,6 +390,17 @@ func Detach(ctx context.Context, tx pgx.Tx, storageKey string) (held bool, err e
 		return false, fmt.Errorf("keep file for moderation: %w", err)
 	}
 	return kept.RowsAffected() > 0, nil
+}
+
+func Lose(ctx context.Context, tx pgx.Tx, storageKeys []string) error {
+	if len(storageKeys) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE moderation_cases SET detached_at = now(), content_deleted_at = now() WHERE storage_key = ANY ($1) AND detached_at IS NULL`, storageKeys); err != nil {
+		return fmt.Errorf("mark files of cases as gone: %w", err)
+	}
+	return nil
 }
 
 func Expire(ctx context.Context, tx pgx.Tx) ([]string, error) {

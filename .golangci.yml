@@ -45,7 +45,7 @@ linters:
       - path: backend/internal/platform/sealing/sealing\.go
         linters: [gosec]
         text: G407
-      - path: backend/cmd/parcel-server/main\.go
+      - path: backend/(cmd/parcel-server/main|internal/attached/remote)\.go
         linters: [gosec]
         text: G704
 formatters:

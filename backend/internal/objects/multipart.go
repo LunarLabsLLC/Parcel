@@ -101,6 +101,9 @@ func findUpload(ctx context.Context, db database.Querier, loc Location, uploadID
 }
 
 func (s *Service) CreateMultipart(ctx context.Context, loc Location, in NewMultipart) (MultipartUpload, error) {
+	if err := loc.CheckWritable(); err != nil {
+		return MultipartUpload{}, err
+	}
 	if err := checkKey(in.Key); err != nil {
 		return MultipartUpload{}, err
 	}

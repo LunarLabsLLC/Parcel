@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
@@ -132,6 +133,9 @@ func (c *call) locate(bucket string, needs authz.Set) (objects.Location, authz.G
 		return objects.Location{}, authz.Grant{}, noSuchBucket(err)
 	}
 	loc, err := c.api.Objects.Locate(c.Context(), grant.BucketID)
+	if err == nil && loc.Attached && c.Header.Get(attached.Marker) != "" {
+		err = fault.Denied("An attached bucket cannot be attached again. Attach the storage behind it.")
+	}
 	return loc, grant, noSuchBucket(err)
 }
 

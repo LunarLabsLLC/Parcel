@@ -51,7 +51,7 @@ type Object struct {
 	Size           int64             `json:"size"`
 	ContentType    string            `json:"content_type"`
 	ETag           string            `json:"etag"`
-	ChecksumSHA256 string            `json:"checksum_sha256"`
+	ChecksumSHA256 *string           `json:"checksum_sha256"`
 	ChecksumType   string            `json:"checksum_type"`
 	CacheControl   *string           `json:"cache_control"`
 	Metadata       map[string]string `json:"metadata"`
@@ -64,6 +64,12 @@ type Object struct {
 	storageKey  string
 	hashChecked bool
 	scanDue     time.Time
+	attachment  `json:"-"`
+}
+
+type attachment struct {
+	Attached    bool
+	MembersOnly bool
 }
 
 func (o Object) ScanWait() time.Duration {
@@ -86,7 +92,7 @@ func (o Object) RawChecksum() []byte {
 	if o.ChecksumType != checksumFull {
 		return nil
 	}
-	raw, _ := hex.DecodeString(o.ChecksumSHA256)
+	raw, _ := hex.DecodeString(*o.ChecksumSHA256)
 	return raw
 }
 
@@ -97,6 +103,14 @@ type Location struct {
 	BucketName string
 	Public     bool
 	Linked     bool
+	attachment
+}
+
+func (l Location) CheckWritable() error {
+	if l.Attached {
+		return buckets.ReadOnly()
+	}
+	return nil
 }
 
 type Service struct {
@@ -123,7 +137,7 @@ func (o *Object) targets() []any {
 
 func (s *Service) scanner(loc Location) pgx.RowToFunc[Object] {
 	return func(row pgx.CollectableRow) (Object, error) {
-		var o Object
+		o := Object{attachment: loc.attachment}
 		err := row.Scan(o.targets()...)
 		if loc.Linked && o.Moderation.Linkable() {
 			public := buckets.PublicBaseURL(s.contentURL, loc.BucketID) + EscapeKey(o.Key)
@@ -158,9 +172,10 @@ func (s *Service) Locate(ctx context.Context, bucketID string) (Location, error)
 	}
 	loc := Location{BucketID: bucketID}
 	err := s.pool.QueryRow(ctx, `
-		SELECT organization_id::text, project_id::text, name, visibility = 'public' FROM buckets b
-		WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)`, bucketID).
-		Scan(&loc.OrgID, &loc.ProjectID, &loc.BucketName, &loc.Public)
+		SELECT b.organization_id::text, project_id::text, name, visibility = 'public' AND coalesce(a.trusted, true), a.bucket_id IS NOT NULL, NOT coalesce(a.trusted, true)
+		FROM buckets b LEFT JOIN bucket_attachments a ON a.bucket_id = b.id
+		WHERE b.id = $1 AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)`, bucketID).
+		Scan(&loc.OrgID, &loc.ProjectID, &loc.BucketName, &loc.Public, &loc.Attached, &loc.MembersOnly)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Location{}, problem.NotFound("bucket")
 	}
@@ -239,12 +254,20 @@ func (s *Service) Content(ctx context.Context, o Object, audience policy.Audienc
 	if err := s.permit(ctx, o, audience); err != nil {
 		return nil, err
 	}
+	if o.Attached {
+		if _, err := s.driver.Size(ctx, o.storageKey); err != nil {
+			return nil, err
+		}
+	}
 	return storage.NewSeekableObject(ctx, s.driver, o.storageKey, o.Size, readEnd), nil
 }
 
 func (s *Service) permit(ctx context.Context, o Object, audience policy.Audience) error {
 	var p policy.Policy
 	if audience == policy.PublicLink || audience == policy.SignedLink {
+		if o.MembersOnly {
+			return buckets.NotShareable()
+		}
 		var err error
 		if p, err = s.policy.Current(ctx); err != nil {
 			return err
@@ -290,6 +313,9 @@ func (s *Service) PrepareLink(ctx context.Context, loc Location, key string) err
 	if !p.Exposure.Serves(policy.SignedLink) {
 		return policy.ExposureBlocked()
 	}
+	if loc.MembersOnly {
+		return buckets.NotShareable()
+	}
 	object, err := s.Get(ctx, loc, key)
 	switch {
 	case errors.Is(err, problem.NotFound("object")):
@@ -334,6 +360,9 @@ type Upload struct {
 }
 
 func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Object, created bool, err error) {
+	if err := loc.CheckWritable(); err != nil {
+		return Object{}, false, err
+	}
 	if err := checkKey(u.Key); err != nil {
 		return Object{}, false, err
 	}
@@ -481,6 +510,9 @@ type Change struct {
 }
 
 func (s *Service) Update(ctx context.Context, loc Location, key string, c Change) (Object, error) {
+	if err := loc.CheckWritable(); err != nil {
+		return Object{}, err
+	}
 	if err := checkKey(key); err != nil {
 		return Object{}, err
 	}
@@ -524,6 +556,9 @@ func (s *Service) Update(ctx context.Context, loc Location, key string, c Change
 }
 
 func (s *Service) Delete(ctx context.Context, loc Location, key string) error {
+	if err := loc.CheckWritable(); err != nil {
+		return err
+	}
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -626,14 +661,18 @@ func uploadFailure(err error) error {
 	}
 }
 
+func ContentTypeOf(key string) string {
+	if guessed := mime.TypeByExtension(strings.ToLower(path.Ext(key))); guessed != "" {
+		return guessed
+	}
+	return "application/octet-stream"
+}
+
 func resolveContentType(given, key string) (string, error) {
 	base, _, _ := strings.Cut(given, ";")
 	switch strings.ToLower(strings.TrimSpace(base)) {
 	case "", "application/octet-stream", "application/x-www-form-urlencoded":
-		if guessed := mime.TypeByExtension(strings.ToLower(path.Ext(key))); guessed != "" {
-			return guessed, nil
-		}
-		return "application/octet-stream", nil
+		return ContentTypeOf(key), nil
 	}
 	if !validContentType(given) {
 		return "", problem.InvalidField("content_type", "must be a media type such as image/png")

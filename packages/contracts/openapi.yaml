@@ -50,6 +50,13 @@ info:
     the operator allows it. Members keep reading files through this API and seeing previews, and signed `PUT` URLs keep
     accepting uploads.
 
+    **Attached buckets.** A bucket can show the files of a bucket in other S3-compatible storage without copying them.
+    Parcel keeps an index and reads the files on demand. Such a bucket is read-only: uploads, changes and deletions of
+    objects answer `409` `bucket_read_only`. A file that changed in the storage since the last sync answers `503`
+    `object_changed` once, then the new version is served. Storage that does not answer gives `502`
+    `attachment_unavailable`. When `attachment.shareable` is false, only members can read the files: making the bucket
+    public and creating a `GET` URL answer `403` `attachment_not_trusted`.
+
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
     call `POST /auth/login` again. Other operations keep working with it.
@@ -786,6 +793,87 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Bucket" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/attached-buckets:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    post:
+      operationId: attachBucket
+      tags: [buckets]
+      summary: Attach a bucket in other storage
+      description: |
+        Creates a private bucket that shows the files of an existing bucket in S3-compatible storage. Nothing is copied
+        and Parcel never writes to that storage. Parcel lists the bucket once before it answers. When that fails, the
+        answer is `422` `attachment_refused`, and `errors` names the field and one of `unreachable`, `endpoint_refused`,
+        `access_denied`, `bucket_not_found`, `wrong_region` or `unexpected_answer`. The files appear when the first sync
+        is done.
+
+        The endpoint must use HTTPS on a public address, unless the operator listed it in
+        `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. Only files from such a trusted endpoint can be shared outside the organization.
+
+        At most 10 attach, reconnect and sync requests per minute and organization.
+      x-parcel-permission: bucket:create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AttachBucketRequest" }
+      responses:
+        "201":
+          description: Attached. The first sync is queued.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/attachment:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    patch:
+      operationId: reconnectAttachedBucket
+      tags: [buckets]
+      summary: Replace the credentials of an attached bucket
+      description: |
+        Parcel tries the new credentials before it stores them, and answers `422` `attachment_refused` when they do not
+        work. A bucket that is not attached answers `409` `bucket_not_attached`.
+      x-parcel-permission: bucket:update
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StorageCredentials" }
+      responses:
+        "200":
+          description: Stored. A sync is queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/buckets/{bucket}/attachment/sync:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/Bucket"
+    post:
+      operationId: syncAttachedBucket
+      tags: [buckets]
+      summary: Look for changes in the attached storage now
+      description: |
+        Parcel also does this every 15 minutes. Does nothing while a sync is queued or running. A bucket that is not
+        attached answers `409` `bucket_not_attached`.
+      x-parcel-permission: bucket:update
+      responses:
+        "202":
+          description: Queued. Read the bucket to follow `attachment.sync_state`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Bucket" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/buckets/{bucket}:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -823,8 +911,12 @@ paths:
     delete:
       operationId: deleteBucket
       tags: [buckets]
-      summary: Delete an empty bucket
-      description: Unfinished multipart uploads are aborted. A bucket with objects answers `409` `bucket_not_empty`.
+      summary: Delete an empty bucket or detach an attached one
+      description: |
+        Unfinished multipart uploads are aborted. A bucket with objects answers `409` `bucket_not_empty`.
+
+        An attached bucket is detached, with or without objects. Parcel forgets the index and the credentials. Nothing
+        changes in the attached storage.
       x-parcel-permission: bucket:delete
       responses:
         "204": { description: Deleted. }
@@ -1311,8 +1403,8 @@ paths:
         when the suspension of its organization is lifted. An older value answers `409` `case_changed` with `current_case`,
         and nothing is done.
 
-        Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `no_owner` or
-        `already_suspended`.
+        Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `file_not_stored_here`,
+        `no_owner` or `already_suspended`.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -2142,11 +2234,76 @@ components:
       properties:
         visibility: { $ref: "#/components/schemas/Visibility" }
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+    StorageCredentials:
+      type: object
+      additionalProperties: false
+      required: [access_key_id, secret_access_key]
+      description: |
+        Stored encrypted and never returned. The key needs permission to list the bucket and to read its files, and
+        nothing else.
+      properties:
+        access_key_id: { type: string, minLength: 1, maxLength: 256 }
+        secret_access_key: { type: string, minLength: 1, maxLength: 256 }
+    AttachBucketRequest:
+      type: object
+      additionalProperties: false
+      required: [name, endpoint, bucket, access_key_id, secret_access_key]
+      properties:
+        name: { $ref: "#/components/schemas/BucketName" }
+        endpoint:
+          type: string
+          maxLength: 300
+          description: Origin of the storage service, for example `https://s3.example.com`. Paths are not supported.
+        region: { type: string, maxLength: 64, default: us-east-1 }
+        bucket: { type: string, minLength: 3, maxLength: 255, description: Name of the bucket at the endpoint. }
+        prefix:
+          type: string
+          maxLength: 1024
+          default: ""
+          description: Show only keys that start with this prefix. The prefix is not part of the object keys in Parcel.
+        path_style:
+          type: boolean
+          default: true
+          description: False puts the bucket name in the host name. AWS needs that for new buckets.
+        access_key_id: { type: string, minLength: 1, maxLength: 256 }
+        secret_access_key: { type: string, minLength: 1, maxLength: 256 }
+    BucketAttachment:
+      type: object
+      additionalProperties: false
+      required:
+        [endpoint, region, bucket, prefix, path_style, access_key_hint, shareable, sync_state, last_error, synced_at, skipped_objects]
+      properties:
+        endpoint: { type: string }
+        region: { type: string }
+        bucket: { type: string }
+        prefix: { type: string }
+        path_style: { type: boolean }
+        access_key_hint: { type: string, description: The last characters of the access key ID. }
+        shareable:
+          type: boolean
+          description: |
+            Whether files can leave the organization through public and signed URLs. True when the operator trusts the
+            endpoint. A public bucket stops being served when the operator withdraws that trust.
+        sync_state: { type: string, enum: [pending, syncing, ready, failed] }
+        last_error:
+          type: [string, "null"]
+          enum:
+            [unreachable, endpoint_refused, access_denied, bucket_not_found, wrong_region, unexpected_answer, too_many_objects,
+             too_slow, credentials_unreadable, null]
+          description: Why the last sync failed. The files found before stay listed.
+        synced_at: { type: [string, "null"], format: date-time, description: End of the last complete sync. }
+        skipped_objects:
+          type: integer
+          format: int64
+          description: |
+            Files that the last complete sync left out, because their key is not valid in Parcel or because the operator
+            does not allow their type or size.
     Bucket:
       type: object
       additionalProperties: false
       required:
-        [id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, public_base_url, created_at, updated_at]
+        [id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, public_base_url, attachment, created_at,
+         updated_at]
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
@@ -2159,6 +2316,11 @@ components:
         public_base_url:
           type: [string, "null"]
           description: Append the percent-encoded key. Null for private buckets, and while the instance does not allow public links.
+        attachment:
+          description: Where the files are when Parcel does not store them. Null for a bucket that Parcel stores.
+          oneOf:
+            - $ref: "#/components/schemas/BucketAttachment"
+            - type: "null"
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     BucketList:
@@ -2180,11 +2342,11 @@ components:
         size: { type: integer, format: int64 }
         content_type: { type: string }
         etag: { type: string, description: Opaque and quoted. Changes whenever the content changes. }
-        checksum_sha256: { type: string, description: Lowercase hex. }
+        checksum_sha256: { type: [string, "null"], description: Lowercase hex. Null for a file in attached storage. }
         checksum_type:
           type: string
-          enum: [full, composite]
-          description: "`composite` is the SHA-256 of the concatenated part digests, used for multipart uploads."
+          enum: [full, composite, unknown]
+          description: "`composite` is the SHA-256 of the concatenated part digests, used for multipart uploads. `unknown` has no checksum."
         cache_control: { type: [string, "null"] }
         metadata: { $ref: "#/components/schemas/Metadata" }
         public_url:
@@ -2477,13 +2639,18 @@ components:
     CaseFile:
       type: object
       additionalProperties: false
-      required: [id, size, content_type, checksum_sha256, checksum_type, bucket_name, project_id, visibility, state]
+      required: [id, size, content_type, checksum_sha256, checksum_type, bucket_name, project_id, visibility, state, attached]
       properties:
         id: { type: string, format: uuid }
         size: { type: integer, format: int64 }
         content_type: { type: string }
-        checksum_sha256: { $ref: "#/components/schemas/Sha256" }
-        checksum_type: { type: string, enum: [full, composite] }
+        checksum_sha256: { type: [string, "null"], pattern: "^[0-9a-f]{64}$", description: Null for a file in attached storage. }
+        checksum_type: { type: string, enum: [full, composite, unknown] }
+        attached:
+          type: boolean
+          description: |
+            The file is in storage that its owner attached. Parcel can quarantine it, but cannot delete it or keep evidence:
+            `remove` and `place_hold` answer `409` `file_not_stored_here`.
         bucket_name: { type: string }
         project_id: { type: string, format: uuid }
         visibility:

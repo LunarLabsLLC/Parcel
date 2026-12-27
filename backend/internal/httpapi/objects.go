@@ -187,9 +187,12 @@ func (s *Server) presignObject(rq *transport.Request) error {
 		return err
 	}
 	if in.Method == http.MethodGet {
-		if err := s.Objects.PrepareLink(rq.Context(), loc, in.Key); err != nil {
-			return err
-		}
+		err = s.Objects.PrepareLink(rq.Context(), loc, in.Key)
+	} else {
+		err = loc.CheckWritable()
+	}
+	if err != nil {
+		return err
 	}
 	claims := signing.Claims{
 		Method: in.Method, BucketID: loc.BucketID, Key: in.Key, ContentType: in.ContentType, MaxSize: in.MaxSizeBytes,

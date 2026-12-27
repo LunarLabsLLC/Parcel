@@ -27,7 +27,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 38 {
+	if len(routes) < 41 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -72,6 +72,10 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "Planted", "slug": "planted"}
 	case "POST buckets":
 		return object{"name": "planted", "visibility": "public"}
+	case "POST attached-buckets":
+		return object{"name": "planted", "endpoint": "https://s3.example.com", "bucket": "planted", "access_key_id": "x", "secret_access_key": "x"}
+	case "PATCH attachment":
+		return object{"access_key_id": "x", "secret_access_key": "x"}
 	case "PATCH {org}", "PATCH {project}":
 		return object{"name": "Defaced"}
 	}
@@ -84,7 +88,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 	for table, filter := range map[string]string{
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
 		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "s3_access_keys": "organization_id = $1", "buckets": "organization_id = $1",
-		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
+		"bucket_attachments": "organization_id = $1", "objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
 		var sum string

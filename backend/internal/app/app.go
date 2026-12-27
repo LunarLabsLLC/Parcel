@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
@@ -51,6 +52,7 @@ type App struct {
 	objects     *objects.Service
 	policy      *policy.Store
 	scans       *worker.Worker
+	attachments *attached.Service
 	idempotency *idempotency.Store
 }
 
@@ -73,10 +75,14 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	if resealed, err := vault.Reseal(ctx, pool, apikeys.SealedS3Secrets); err != nil {
-		return nil, err
-	} else if resealed > 0 {
-		log.InfoContext(ctx, "resealed stored credentials with the current secret key", "count", resealed)
+	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, attached.SealedCredentials} {
+		resealed, err := vault.Reseal(ctx, pool, column)
+		if err != nil {
+			return nil, err
+		}
+		if resealed > 0 {
+			log.InfoContext(ctx, "resealed stored credentials with the current secret key", "table", column.Table, "count", resealed)
+		}
 	}
 	scanners, err := openScanners(ctx, cfg.Moderation)
 	if err != nil {
@@ -86,13 +92,18 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err := policyStore.Start(ctx, cfg.Moderation.PublicExposure, cfg.Moderation.AttestationPermitted); err != nil {
 		return nil, err
 	}
+	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
+	contentURL := cfg.ContentURL.String()
+	bucketService := buckets.New(pool, policyStore, contentURL)
+	attachments, err := attached.New(ctx, pool, bucketService, policyStore, vault, cfg.Attachments, log)
+	if err != nil {
+		return nil, err
+	}
+	driver = attached.Driver{Driver: driver, Attached: attachments}
 	scans, err := worker.New(pool, driver, policyStore, scanners, log, reg)
 	if err != nil {
 		return nil, err
 	}
-	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
-	contentURL := cfg.ContentURL.String()
-	bucketService := buckets.New(pool, policyStore, contentURL)
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
@@ -100,6 +111,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
+		attachments: attachments,
 		idempotency: idempotency.New(pool),
 	}
 	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
@@ -119,6 +131,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		APIKeys:     keys,
 		Buckets:     bucketService,
 		Objects:     a.objects,
+		Attached:    attachments,
 		Policy:      policyStore,
 		Cases:       cases.New(pool, policyStore),
 		Scans:       scans,
@@ -158,6 +171,10 @@ func openScanners(ctx context.Context, cfg config.Moderation) ([]scan.Scanner, e
 
 func (a *App) Scan(ctx context.Context) {
 	a.scans.Drain(ctx)
+}
+
+func (a *App) SyncAttached(ctx context.Context) {
+	a.attachments.Sync(ctx)
 }
 
 func (a *App) Maintain(ctx context.Context) {
@@ -285,6 +302,10 @@ func (a *App) serve(ctx context.Context, cfg config.Config, metrics *http.Server
 	}
 	group.Go(func() error {
 		a.scans.Run(ctx)
+		return nil
+	})
+	group.Go(func() error {
+		a.attachments.Run(ctx)
 		return nil
 	})
 	group.Go(func() error {

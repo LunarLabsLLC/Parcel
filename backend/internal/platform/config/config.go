@@ -56,6 +56,12 @@ type Config struct {
 	LogFormat         string
 	Storage           Storage
 	Moderation        Moderation
+	Attachments       Attachments
+}
+
+type Attachments struct {
+	TrustedEndpoints []string
+	OnlyTrusted      bool
 }
 
 type Moderation struct {
@@ -145,6 +151,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	c.Storage = l.storage()
 	c.Moderation = l.moderation()
+	c.Attachments = l.attachments()
 	return c, errors.Join(l.errs...)
 }
 
@@ -238,15 +245,35 @@ func (l *loader) level(name string) slog.Level {
 }
 
 func (l *loader) origin(name, fallback string) *url.URL {
-	raw := l.str(name, fallback)
-	u, err := url.Parse(raw)
-	valid := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
-		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && u.User == nil
+	u, valid := ParseOrigin(l.str(name, fallback))
 	if !valid {
 		l.fail(name, "must be an origin such as https://parcel.example.com, without a path")
 		return &url.URL{Scheme: "http", Host: "invalid"}
 	}
-	return &url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host)}
+	return u
+}
+
+func ParseOrigin(raw string) (*url.URL, bool) {
+	u, err := url.Parse(raw)
+	valid := err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" && u.User == nil
+	if !valid {
+		return nil, false
+	}
+	return &url.URL{Scheme: u.Scheme, Host: strings.ToLower(u.Host)}, true
+}
+
+func (l *loader) attachments() Attachments {
+	a := Attachments{OnlyTrusted: l.oneOf("PARCEL_ATTACH_ENDPOINTS", "public", "trusted") == "trusted"}
+	for _, item := range l.list("PARCEL_ATTACH_TRUSTED_ENDPOINTS") {
+		origin, valid := ParseOrigin(item)
+		if !valid {
+			l.fail("PARCEL_ATTACH_TRUSTED_ENDPOINTS", fmt.Sprintf("has %q, which is not an origin such as https://s3.example.com", item))
+			continue
+		}
+		a.TrustedEndpoints = append(a.TrustedEndpoints, origin.String())
+	}
+	return a
 }
 
 func (l *loader) list(name string) []string {

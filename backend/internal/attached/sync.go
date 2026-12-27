@@ -1,0 +1,296 @@
+package attached
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+)
+
+const (
+	syncInterval  = 15 * time.Minute
+	syncLease     = 5 * time.Minute
+	pollInterval  = 15 * time.Second
+	parallelSyncs = 4
+	syncTimeout   = 20 * time.Minute
+	pageSize      = 1000
+	maxObjects    = 1_000_000
+	maxPages      = 20_000
+	pageTimeout   = 2 * time.Minute
+)
+
+var errSuperseded = errors.New("this run no longer owns the attachment")
+
+func (s *Service) wake() {
+	select {
+	case s.due <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) Run(ctx context.Context) {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		s.Sync(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.due:
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) Sync(ctx context.Context) {
+	var group sync.WaitGroup
+	for range parallelSyncs {
+		group.Go(func() {
+			for ctx.Err() == nil {
+				j, found, err := s.claim(ctx)
+				if err == nil && !found {
+					return
+				}
+				if err == nil {
+					err = s.run(ctx, j)
+				}
+				if err != nil {
+					if ctx.Err() == nil {
+						s.log.ErrorContext(ctx, "sync of an attached bucket failed", "error", err)
+					}
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+}
+
+type job struct {
+	BucketID string
+	Run      string
+	Source
+	Sealed []byte
+}
+
+func (s *Service) claim(ctx context.Context) (job, bool, error) {
+	var j job
+	err := s.pool.QueryRow(ctx, `
+		UPDATE bucket_attachments SET sync_state = 'syncing', sync_run = gen_random_uuid(), last_error = NULL, sync_not_before = now() + $1::interval
+		WHERE bucket_id = (
+			SELECT bucket_id FROM bucket_attachments due
+			WHERE sync_not_before <= now() AND NOT EXISTS (
+				SELECT 1 FROM bucket_attachments busy
+				WHERE busy.organization_id = due.organization_id AND busy.sync_state = 'syncing' AND busy.sync_not_before > now())
+			ORDER BY sync_not_before LIMIT 1 FOR UPDATE SKIP LOCKED
+		)
+		RETURNING bucket_id::text, sync_run::text, endpoint, region, remote_bucket, prefix, path_style, sealed_credentials`, syncLease).
+		Scan(&j.BucketID, &j.Run, &j.Endpoint, &j.Region, &j.Bucket, &j.Prefix, &j.PathStyle, &j.Sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return job{}, false, nil
+	}
+	if err != nil {
+		return job{}, false, fmt.Errorf("claim attached bucket: %w", err)
+	}
+	return j, true, nil
+}
+
+func (s *Service) run(ctx context.Context, j job) error {
+	limited, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
+	skipped, err := s.walk(limited, j)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case limited.Err() != nil:
+		err = failure{tooSlow}
+	}
+	if errors.Is(err, errSuperseded) || errors.Is(err, problem.NotFound("bucket")) {
+		return nil
+	}
+	state, why := "ready", (*string)(nil)
+	if f, unreadable := errors.AsType[failure](err); unreadable {
+		text := string(f.reason)
+		state, why = "failed", &text
+		s.log.WarnContext(ctx, "an attached bucket could not be read", "bucket_id", j.BucketID, "reason", text)
+	} else if err != nil {
+		return err
+	}
+	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, j.BucketID); err != nil {
+			if errors.Is(err, problem.NotFound("bucket")) {
+				return nil
+			}
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE buckets SET (used_bytes, object_count) = (SELECT coalesce(sum(size), 0), count(*) FROM objects WHERE bucket_id = $1) WHERE id = $1`, j.BucketID); err != nil {
+			return fmt.Errorf("count attached files: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE bucket_attachments SET sync_state = $3, last_error = $4, skipped_objects = CASE WHEN $3 = 'ready' THEN $5 ELSE skipped_objects END,
+				synced_at = CASE WHEN $3 = 'ready' THEN now() ELSE synced_at END, sync_not_before = now() + $6::interval
+			WHERE bucket_id = $1 AND sync_run = $2`, j.BucketID, j.Run, state, why, skipped, syncInterval); err != nil {
+			return fmt.Errorf("finish sync: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Service) walk(ctx context.Context, j job) (skipped int64, err error) {
+	from, err := s.reconnect(j.BucketID, j.Source, j.Sealed)
+	if err != nil {
+		return 0, failure{reasonOf(err)}
+	}
+	after, previous, total := "", "", 0
+	var token *string
+	for range maxPages {
+		page, cancel := context.WithTimeout(ctx, pageTimeout)
+		out, err := from.list(page, token, pageSize)
+		cancel()
+		if err != nil {
+			return 0, failure{reasonOf(err)}
+		}
+		var files []file
+		for _, object := range out.Contents {
+			f, err := from.decode(out, object)
+			if err != nil {
+				return 0, err
+			}
+			if f.key == "" && previous == "" {
+				continue
+			}
+			if f.key <= previous {
+				return 0, failure{unexpected}
+			}
+			previous = f.key
+			if objects.CheckKey(f.key) != "" || !validETag(f.etag) || f.size < 0 {
+				skipped++
+				continue
+			}
+			files = append(files, f)
+		}
+		if total += len(files); total > maxObjects {
+			return 0, failure{tooManyObjects}
+		}
+		token = out.NextContinuationToken
+		last := !aws.ToBool(out.IsTruncated)
+		if !last && aws.ToString(token) == "" {
+			return 0, failure{unexpected}
+		}
+		to := ""
+		if !last {
+			if len(files) == 0 {
+				continue
+			}
+			to = files[len(files)-1].key
+		}
+		refused, err := s.apply(ctx, j.BucketID, span{after: after, to: to, run: j.Run}, files)
+		if err != nil {
+			return 0, err
+		}
+		skipped += refused
+		if last {
+			return skipped, nil
+		}
+		after = to
+	}
+	return 0, failure{unexpected}
+}
+
+type span struct {
+	after, to string
+	only      bool
+	run       string
+}
+
+func (s *Service) apply(ctx context.Context, bucketID string, within span, files []file) (refused int64, err error) {
+	queued := false
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, bucketID); err != nil {
+			return err
+		}
+		p, err := s.policy.Lock(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if within.run != "" {
+			owned, err := tx.Exec(ctx, `UPDATE bucket_attachments SET sync_not_before = now() + $3::interval WHERE bucket_id = $1 AND sync_run = $2`, bucketID, within.run, syncLease)
+			if err != nil {
+				return fmt.Errorf("extend sync: %w", err)
+			}
+			if owned.RowsAffected() == 0 {
+				return errSuperseded
+			}
+		}
+		count := len(files)
+		keys, sizes, etags, times := make([]string, 0, count), make([]int64, 0, count), make([]string, 0, count), make([]time.Time, 0, count)
+		types, storageKeys := make([]string, 0, count), make([]string, 0, count)
+		refused = 0
+		for _, f := range files {
+			contentType := objects.ContentTypeOf(f.key)
+			if p.CheckDeclaredType(contentType) != nil || p.CheckSize(f.size) != nil {
+				refused++
+				continue
+			}
+			keys, sizes, etags, times = append(keys, f.key), append(sizes, f.size), append(etags, f.etag), append(times, f.modified)
+			types, storageKeys = append(types, contentType), append(storageKeys, newStorageKey(bucketID))
+		}
+		rows, err := tx.Query(ctx, `
+			DELETE FROM objects o
+			WHERE o.bucket_id = $1 AND o.moderation_state <> 'quarantined'
+				AND CASE WHEN $4 THEN o.key = $3 ELSE o.key > $2 AND ($3 = '' OR o.key <= $3) END
+				AND NOT EXISTS (
+					SELECT 1 FROM unnest($5::text[], $6::bigint[], $7::text[], $8::timestamptz[]) AS f (key, size, etag, modified)
+					WHERE f.key = o.key AND f.size = o.size AND f.etag = o.etag AND f.modified = o.updated_at)
+			RETURNING o.storage_key`, bucketID, within.after, within.to, within.only, keys, sizes, etags, times)
+		if err != nil {
+			return fmt.Errorf("forget changed files: %w", err)
+		}
+		forgotten, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return fmt.Errorf("forget changed files: %w", err)
+		}
+		if err := cases.Lose(ctx, tx, forgotten); err != nil {
+			return err
+		}
+		added, err := tx.Exec(ctx, `
+			INSERT INTO objects (organization_id, bucket_id, key, size, content_type, checksum_type, etag, storage_key, updated_at, moderation_state)
+			SELECT b.organization_id, b.id, f.key, f.size, f.content_type, 'unknown', f.etag, f.storage_key, f.modified,
+				CASE WHEN $8 OR ($9 AND b.visibility = 'public') THEN 'pending' ELSE 'unscanned' END
+			FROM buckets b, unnest($2::text[], $3::bigint[], $4::text[], $5::timestamptz[], $6::text[], $7::text[]) AS f (key, size, etag, modified, content_type, storage_key)
+			WHERE b.id = $1
+			ON CONFLICT (bucket_id, key) DO NOTHING`, bucketID, keys, sizes, etags, times, types, storageKeys, p.ScanPrivate, p.ScanPublic)
+		if err != nil {
+			return fmt.Errorf("index attached files: %w", err)
+		}
+		queued = added.RowsAffected() > 0 && (p.ScanPrivate || p.ScanPublic)
+		return nil
+	})
+	if err == nil && queued {
+		s.policy.Wake()
+	}
+	return refused, err
+}
+
+func (s *Service) refresh(ctx context.Context, bucketID, key string, now *file) error {
+	var files []file
+	if now != nil && validETag(now.etag) && now.size >= 0 {
+		files = []file{*now}
+	}
+	_, err := s.apply(ctx, bucketID, span{to: key, only: true}, files)
+	if errors.Is(err, problem.NotFound("bucket")) {
+		return nil
+	}
+	return err
+}

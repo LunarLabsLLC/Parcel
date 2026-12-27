@@ -129,6 +129,8 @@ var faults = map[string]struct {
 	"etag_mismatch":            {http.StatusPreconditionFailed, "PreconditionFailed"},
 	"awaiting_scan":            {http.StatusServiceUnavailable, "ServiceUnavailable"},
 	"object_changed":           {http.StatusServiceUnavailable, "ServiceUnavailable"},
+	"attachment_unavailable":   {http.StatusServiceUnavailable, "ServiceUnavailable"},
+	"bucket_read_only":         {http.StatusForbidden, "AccessDenied"},
 	"quota_exceeded":           {http.StatusForbidden, "QuotaExceeded"},
 	"storage_full":             {http.StatusInsufficientStorage, "StorageFull"},
 	"upload_too_large":         {http.StatusBadRequest, "EntityTooLarge"},

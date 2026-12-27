@@ -10,7 +10,8 @@ import (
 
 const SharedBuckets = `
 	SELECT b.id, b.organization_id FROM buckets b WHERE b.visibility = 'public'
-		AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)`
+		AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)
+		AND NOT EXISTS (SELECT 1 FROM bucket_attachments a WHERE a.bucket_id = b.id AND NOT a.trusted)`
 
 type Effect struct {
 	Before string `json:"before"`

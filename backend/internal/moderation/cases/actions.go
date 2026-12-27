@@ -127,6 +127,10 @@ func objectGone() error {
 	return problem.Conflict("object_gone", "The file of this case is no longer in the bucket.")
 }
 
+func notKeptHere() error {
+	return problem.Conflict("file_not_stored_here", "This file is in storage that the owner attached. Parcel can quarantine it, but cannot delete or preserve it.")
+}
+
 func tellAboutFile(ctx context.Context, tx pgx.Tx, action string, c Case, notice *string) error {
 	return TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
 		map[string]any{"bucket": c.File.BucketName, "bucket_id": c.BucketID, "notice": notice})
@@ -187,6 +191,9 @@ func remove(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 	if c.Content != contentInBucket && c.Content != contentRetained {
 		return objectGone()
 	}
+	if c.File.Attached {
+		return notKeptHere()
+	}
 	if c.Content == contentInBucket {
 		if _, err := tx.Exec(ctx, `DELETE FROM objects WHERE storage_key = $1`, c.File.storageKey); err != nil {
 			return fmt.Errorf("remove object: %w", err)
@@ -210,6 +217,8 @@ func placeHold(ctx context.Context, tx pgx.Tx, c Case, _ Action) error {
 		return problem.Conflict("case_on_hold", "This case already has a legal hold.")
 	case c.Content != contentInBucket && c.Content != contentRetained:
 		return objectGone()
+	case c.File.Attached:
+		return notKeptHere()
 	}
 	return setHold(ctx, tx, c.ID, true)
 }
