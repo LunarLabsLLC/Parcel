@@ -26,6 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/app"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database/databasetest"
@@ -48,6 +49,7 @@ type instance struct {
 	server *httptest.Server
 	files  string
 	logs   *syncBuffer
+	links  linkPolicy
 	people atomic.Int64
 }
 
@@ -97,6 +99,19 @@ func start(t *testing.T, overrides ...string) *instance {
 	return in
 }
 
+type linkPolicy struct {
+	rules atomic.Pointer[buckets.LinkRules]
+}
+
+func (l *linkPolicy) LinkRules(ctx context.Context, orgID, projectID string) (buckets.LinkRules, error) {
+	if rules := l.rules.Load(); rules != nil {
+		return *rules, nil
+	}
+	return buckets.StandardLinks{}.LinkRules(ctx, orgID, projectID)
+}
+
+func (in *instance) rule(rules buckets.LinkRules) { in.links.rules.Store(&rules) }
+
 func (in *instance) boot(overrides ...string) {
 	t := in.t
 	t.Helper()
@@ -116,7 +131,7 @@ func (in *instance) boot(overrides ...string) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewJSONHandler(in.logs, nil))
-	if in.app, err = app.Build(t.Context(), cfg, in.pool, driver, log, prometheus.NewRegistry()); err != nil {
+	if in.app, err = app.Build(t.Context(), cfg, in.pool, driver, &in.links, log, prometheus.NewRegistry()); err != nil {
 		t.Fatal(err)
 	}
 	in.server = httptest.NewServer(in.app.API.Handler())

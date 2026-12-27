@@ -86,6 +86,7 @@ type File struct {
 	Attached       bool          `json:"attached"`
 	storageKey     string
 	hashChecked    bool
+	trusted        *bool
 	membersOnly    bool
 }
 
@@ -158,10 +159,31 @@ func (c Case) reach(p policy.Policy) *Reach {
 type Service struct {
 	pool   *pgxpool.Pool
 	policy *policy.Store
+	links  buckets.LinkPolicy
 }
 
-func New(pool *pgxpool.Pool, policyStore *policy.Store) *Service {
-	return &Service{pool: pool, policy: policyStore}
+func New(pool *pgxpool.Pool, policyStore *policy.Store, links buckets.LinkPolicy) *Service {
+	return &Service{pool: pool, policy: policyStore, links: links}
+}
+
+func (s *Service) addReach(ctx context.Context, p policy.Policy, found []Case) error {
+	rules := map[string]buckets.LinkRules{}
+	for i := range found {
+		c := &found[i]
+		if c.File != nil && c.File.trusted != nil {
+			current, known := rules[c.File.ProjectID]
+			if !known {
+				var err error
+				if current, err = s.links.LinkRules(ctx, c.Organization.ID, c.File.ProjectID); err != nil {
+					return err
+				}
+				rules[c.File.ProjectID] = current
+			}
+			c.File.membersOnly = current.CheckAttached(*c.File.trusted) != nil
+		}
+		c.Reach = c.reach(p)
+	}
+	return nil
 }
 
 const selectCases = `
@@ -171,7 +193,7 @@ const selectCases = `
 		coalesce(c.object_id::text, ''), coalesce(c.size, 0), coalesce(c.content_type, ''), encode(c.checksum_sha256, 'hex'),
 		coalesce(c.checksum_type, ''), coalesce(c.bucket_name, ''), coalesce(c.project_id::text, ''), b.visibility, o.moderation_state,
 		coalesce(c.storage_key, ''), coalesce(o.hash_checked, false),
-		c.storage_key LIKE 'attached/%', a.bucket_id IS NOT NULL AND NOT a.trusted
+		c.storage_key LIKE 'attached/%', a.trusted
 	FROM moderation_cases c
 	LEFT JOIN objects o ON o.storage_key = c.storage_key
 	LEFT JOIN buckets b ON b.id = c.bucket_id
@@ -188,7 +210,7 @@ func scanCase(row pgx.CollectableRow) (Case, error) {
 	err := row.Scan(&c.ID, &c.Status, &c.Category, &c.Source, &c.BucketID, &c.Key, &c.Findings, &c.ReportCount, &c.LegalHold,
 		&c.RetainUntil, &c.OpenedAt, &c.UpdatedAt, &c.ResolvedAt, &retained, &owner.ID, &owner.Name, &owner.Slug, &owner.Suspended,
 		&file.ID, &file.Size, &file.ContentType, &file.ChecksumSHA256, &file.ChecksumType, &file.BucketName, &file.ProjectID,
-		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.membersOnly)
+		&file.Visibility, &file.State, &file.storageKey, &file.hashChecked, &attached, &file.trusted)
 	c.Severity = severities[rank(c.Category)]
 	if file.storageKey == "" {
 		c.Content = contentNotFound
@@ -284,8 +306,8 @@ func (s *Service) List(ctx context.Context, f Filter, page paging.Page) (paging.
 	if err != nil {
 		return paging.List[Case]{}, fmt.Errorf("read moderation cases: %w", err)
 	}
-	for i := range found {
-		found[i].Reach = found[i].reach(current)
+	if err := s.addReach(ctx, current, found); err != nil {
+		return paging.List[Case]{}, err
 	}
 	return paging.Cut(found, page.Limit, f.position), nil
 }
@@ -314,8 +336,11 @@ func (s *Service) Get(ctx context.Context, caseID string) (Detail, error) {
 	if err != nil {
 		return Detail{}, err
 	}
-	c.Reach = c.reach(current)
-	detail := Detail{Case: c}
+	reached := []Case{c}
+	if err := s.addReach(ctx, current, reached); err != nil {
+		return Detail{}, err
+	}
+	detail := Detail{Case: reached[0]}
 	if detail.Reports, err = s.reports(ctx, c.ID); err != nil {
 		return Detail{}, err
 	}

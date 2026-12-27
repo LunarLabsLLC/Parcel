@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3/s3test"
 )
 
@@ -104,6 +105,7 @@ func TestAttachedBucketServesWithoutCopying(t *testing.T) {
 	away.put("photo.png", "png")
 	away.put("tab\tname.txt", "not a Parcel key")
 	before := away.contents()
+	in.rule(buckets.LinkRules{AttachedFiles: true})
 	home := in.tenant("olive")
 	stored := in.storedFiles()
 	owner := home.attachTo(away.source)
@@ -569,6 +571,7 @@ func TestUntrustedAttachmentIsForMembersOnly(t *testing.T) {
 	in.firstAccount()
 	away.put("a.txt", "members only")
 	away.put("photo.png", "members only")
+	in.rule(buckets.LinkRules{AttachedFiles: true})
 	owner := in.tenant("olive").attachTo(away.source)
 	owner.synced("ready", 2)
 	owner.publish()
@@ -624,6 +627,7 @@ func TestAttachedFilesAreModerated(t *testing.T) {
 	away.put("good.txt", harmless)
 	away.put("page.html", "<p>blocked type</p>")
 	admin.setPolicy(object{"scan_private": true, "blocked_content_types": []string{"text/html"}})
+	in.rule(buckets.LinkRules{AttachedFiles: true})
 	owner := in.tenant("olive").attachTo(away.source)
 	if r := owner.synced("ready", 2); r.value("attachment.skipped_objects") != 1.0 {
 		t.Errorf("bucket = %s", r.body)
@@ -894,4 +898,114 @@ func TestSyncGivesWayToAChange(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAttachedFilesStayPrivateWithoutASharingPolicy(t *testing.T) {
+	t.Parallel()
+	_, source := newShelf(t, "members only", "a.txt", "photo.png")
+	in := start(t, trusting(source["endpoint"]))
+	admin := in.firstAccount()
+	home := in.tenant("olive")
+	home.put("mine.txt", "mine")
+	owner := home.attachTo(source)
+	owner.synced("ready", 2)
+	visitor, direct := in.visitor(), owner.s3(authz.S3Scopes, nil, nil)
+	sign := object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60}
+	if r := owner.want(200, "GET", owner.at(""), nil); r.value("attachment.trusted") != true || r.value("attachment.shareable") != false {
+		t.Errorf("bucket = %s", r.body)
+	}
+	owner.refused(403, "attachment_sharing_off", "PATCH", owner.at(""), object{"visibility": "public"})
+	owner.refused(403, "attachment_sharing_off", "POST", owner.at("/presign"), sign)
+
+	in.rule(buckets.LinkRules{AttachedFiles: true})
+	owner.publish()
+	signed := owner.presign(nil).str("url")
+	for _, link := range []string{signed, owner.publicURL("a.txt")} {
+		visitor.want(200, "GET", link, nil)
+	}
+	if r := direct.sign(presigned, "GET", "/elsewhere?list-type=2", ""); r.StatusCode != 200 {
+		t.Errorf("presigned list = %d %s", r.StatusCode, r.body)
+	}
+	in.report(owner.publicURL("a.txt"), "copyright")
+	caseID := admin.onlyCase("")
+	if r := admin.want(200, "GET", moderated+"/cases/"+caseID, nil); r.str("reach.signed_links") == "blocked" {
+		t.Errorf("reach while shared = %s", r.body)
+	}
+
+	in.rule(buckets.LinkRules{})
+	for _, link := range []string{signed, owner.publicURL("a.txt")} {
+		if r := visitor.send("GET", link, nil); r.StatusCode < 400 || strings.Contains(string(r.body), "members only") || r.Header.Get("ETag") != "" {
+			t.Errorf("GET %s = %d %q", link, r.StatusCode, r.body)
+		}
+	}
+	for _, path := range []string{"/elsewhere/a.txt", "/elsewhere?list-type=2", "/elsewhere"} {
+		if r := direct.sign(presigned, "GET", path, ""); r.StatusCode != 403 || strings.Contains(string(r.body), "a.txt</Key>") {
+			t.Errorf("presigned %s = %d %s", path, r.StatusCode, r.body)
+		}
+	}
+	for _, where := range []string{moderated + "/cases/" + caseID, moderated + "/cases"} {
+		if r := admin.want(200, "GET", where, nil); !strings.Contains(string(r.body), `"signed_links":"blocked"`) {
+			t.Errorf("reach after the policy changed = %s", r.body)
+		}
+	}
+	bucket := owner.want(200, "GET", owner.at(""), nil)
+	list := owner.want(200, "GET", "/orgs/"+owner.org+"/projects/"+owner.project+"/buckets", nil)
+	if bucket.value("public_base_url") != nil || !strings.Contains(string(list.body), `"shareable":false`) || strings.Contains(string(list.body), `"shareable":true`) {
+		t.Errorf("bucket = %s, list = %s", bucket.body, list.body)
+	}
+	for _, read := range []response{
+		owner.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil), owner.want(200, "GET", owner.preview("photo.png"), nil), direct.okS3("GET", "/elsewhere/a.txt", ""),
+	} {
+		if string(read.body) != "members only" {
+			t.Errorf("a member reads %q", read.body)
+		}
+	}
+	if r := visitor.want(200, "GET", home.presign(object{"key": "mine.txt"}).str("url"), nil); string(r.body) != "mine" {
+		t.Errorf("files that Parcel stores = %q", r.body)
+	}
+}
+
+func TestPresignedURLsFollowTheSharingPolicy(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", "content")
+	key := owner.s3(authz.S3Scopes, nil, nil)
+	visitor := in.visitor()
+	ask := func(method string, seconds int) object {
+		return object{"method": method, "key": "a.txt", "expires_in_seconds": seconds}
+	}
+
+	in.rule(buckets.LinkRules{Longest: time.Hour})
+	for _, method := range []string{"GET", "PUT"} {
+		owner.want(200, "POST", owner.at("/presign"), ask(method, 3600))
+		if r := owner.refused(422, "share_policy_violation", "POST", owner.at("/presign"), ask(method, 3601)); r.str("errors.0.field") != "expires_in_seconds" {
+			t.Errorf("%s = %s", method, r.body)
+		}
+	}
+	if r := key.sign(signing{expires: time.Hour}, "GET", "/files/a.txt", ""); r.StatusCode != 200 {
+		t.Errorf("within the limit = %d %s", r.StatusCode, r.body)
+	}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		if r := key.sign(signing{expires: time.Hour + time.Second}, method, "/files/a.txt", ""); r.StatusCode != 403 || !strings.Contains(string(r.body), "<Code>AccessDenied</Code>") || !strings.Contains(string(r.body), "at most 3600") {
+			t.Errorf("%s beyond the limit = %d %s", method, r.StatusCode, r.body)
+		}
+	}
+	earlier := owner.presign(nil).str("url")
+	visitor.want(200, "GET", earlier, nil)
+
+	in.rule(buckets.LinkRules{RevocableOnly: true})
+	for _, method := range []string{"GET", "PUT"} {
+		owner.refused(403, "presigned_links_off", "POST", owner.at("/presign"), ask(method, 60))
+	}
+	if r := key.sign(presigned, "GET", "/files/a.txt", ""); r.StatusCode != 403 || !strings.Contains(string(r.body), "revoked one by one") {
+		t.Errorf("presigned S3 GET = %d %s", r.StatusCode, r.body)
+	}
+	if r := visitor.send("GET", earlier, nil); r.StatusCode != 403 || r.str("code") != "presigned_links_off" {
+		t.Errorf("a URL from before the policy = %d %s", r.StatusCode, r.body)
+	}
+	key.okS3("GET", "/files/a.txt", "")
+	owner.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
+	owner.want(200, "GET", owner.preview("a.txt"), nil)
 }

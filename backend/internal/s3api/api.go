@@ -112,15 +112,27 @@ func (c *call) serve(known bool) error {
 	if c.bucket == "" {
 		key := principal.APIKey
 		c.Grant, err = c.api.Authorizer.Authorize(c.Context(), principal, authz.Target{Org: key.OrgID, Project: key.ProjectID, Bucket: key.BucketID}, c.op.needs...)
-		if err != nil {
-			return err
-		}
-		return c.op.handle(c)
+	} else {
+		c.loc, c.Grant, err = c.locate(c.bucket, c.op.needs)
 	}
-	if c.loc, c.Grant, err = c.locate(c.bucket, c.op.needs); err != nil {
+	if err == nil && claim.Presigned {
+		err = c.checkPresigned()
+	}
+	if err != nil {
 		return err
 	}
 	return c.op.handle(c)
+}
+
+func (c *call) checkPresigned() error {
+	rules, err := c.api.Buckets.LinkRules(c.Context(), c.Grant.OrgID, c.Grant.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := rules.CheckPresigned(c.claim.Lifetime); err != nil {
+		return err
+	}
+	return c.loc.CheckShareable()
 }
 
 func (c *call) locate(bucket string, needs authz.Set) (objects.Location, authz.Grant, error) {

@@ -56,7 +56,7 @@ type App struct {
 	idempotency *idempotency.Store
 }
 
-func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
+func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, links buckets.LinkPolicy, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
 	applied, err := database.Migrate(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	}
 	setupToken := identity.SetupToken(cfg.SetupToken.Reveal())
 	contentURL := cfg.ContentURL.String()
-	bucketService := buckets.New(pool, policyStore, contentURL)
+	bucketService := buckets.New(pool, policyStore, links, contentURL)
 	attachments, err := attached.New(ctx, pool, bucketService, policyStore, vault, cfg.Attachments, log)
 	if err != nil {
 		return nil, err
@@ -133,7 +133,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Objects:     a.objects,
 		Attached:    attachments,
 		Policy:      policyStore,
-		Cases:       cases.New(pool, policyStore),
+		Cases:       cases.New(pool, policyStore, links),
 		Scans:       scans,
 		Signer:      signer,
 		Idempotency: a.idempotency,
@@ -226,7 +226,7 @@ func Run(ctx context.Context, cfg config.Config, log *slog.Logger, version strin
 		return fmt.Errorf("storage is not usable: %w", err)
 	}
 	reg := telemetry.NewRegistry(pool, version)
-	a, err := Build(ctx, cfg, pool, instrumented.Wrap(driver, string(cfg.Storage.Driver), reg), log, reg)
+	a, err := Build(ctx, cfg, pool, instrumented.Wrap(driver, string(cfg.Storage.Driver), reg), buckets.StandardLinks{}, log, reg)
 	if err != nil {
 		return err
 	}

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/hex"
 	"net/http"
 	"strconv"
@@ -186,6 +187,10 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	lifetime := time.Duration(in.ExpiresInSeconds) * time.Second
+	if err := s.checkPresigned(rq.Context(), loc, lifetime); err != nil {
+		return err
+	}
 	if in.Method == http.MethodGet {
 		err = s.Objects.PrepareLink(rq.Context(), loc, in.Key)
 	} else {
@@ -196,7 +201,7 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	}
 	claims := signing.Claims{
 		Method: in.Method, BucketID: loc.BucketID, Key: in.Key, ContentType: in.ContentType, MaxSize: in.MaxSizeBytes,
-		ExpiresAt: time.Now().Add(time.Duration(in.ExpiresInSeconds) * time.Second).Truncate(time.Second),
+		ExpiresAt: time.Now().Add(lifetime).Truncate(time.Second),
 	}
 	if err := s.Objects.RecordPresign(rq.Context(), loc, in.Method, in.Key, claims.ExpiresAt); err != nil {
 		return err
@@ -209,6 +214,14 @@ func (s *Server) presignObject(rq *transport.Request) error {
 		out.Headers["Content-Type"] = in.ContentType
 	}
 	return rq.JSON(http.StatusOK, out)
+}
+
+func (s *Server) checkPresigned(ctx context.Context, loc objects.Location, lifetime time.Duration) error {
+	rules, err := s.Buckets.LinkRules(ctx, loc.OrgID, loc.ProjectID)
+	if err != nil {
+		return err
+	}
+	return rules.CheckPresigned(lifetime)
 }
 
 func (s *Server) signedURL(c signing.Claims) string {

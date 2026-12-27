@@ -140,6 +140,7 @@ var faults = map[string]struct {
 	"content_type_not_allowed": {http.StatusBadRequest, "InvalidArgument"},
 	"validation_failed":        {http.StatusBadRequest, "InvalidArgument"},
 	"invalid_text":             {http.StatusBadRequest, "InvalidArgument"},
+	"share_policy_violation":   {http.StatusForbidden, "AccessDenied"},
 	"parts_changed":            {http.StatusConflict, "OperationAborted"},
 }
 

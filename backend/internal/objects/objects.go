@@ -68,8 +68,12 @@ type Object struct {
 }
 
 type attachment struct {
-	Attached    bool
-	MembersOnly bool
+	Attached bool
+	private  error
+}
+
+func (a attachment) CheckShareable() error {
+	return a.private
 }
 
 func (o Object) ScanWait() time.Duration {
@@ -170,12 +174,12 @@ func (s *Service) Locate(ctx context.Context, bucketID string) (Location, error)
 	if !validate.UUID(bucketID) {
 		return Location{}, problem.NotFound("bucket")
 	}
-	loc := Location{BucketID: bucketID}
+	loc, trusted := Location{BucketID: bucketID}, false
 	err := s.pool.QueryRow(ctx, `
-		SELECT b.organization_id::text, project_id::text, name, visibility = 'public' AND coalesce(a.trusted, true), a.bucket_id IS NOT NULL, NOT coalesce(a.trusted, true)
+		SELECT b.organization_id::text, project_id::text, name, visibility = 'public', a.bucket_id IS NOT NULL, coalesce(a.trusted, false)
 		FROM buckets b LEFT JOIN bucket_attachments a ON a.bucket_id = b.id
 		WHERE b.id = $1 AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = b.organization_id)`, bucketID).
-		Scan(&loc.OrgID, &loc.ProjectID, &loc.BucketName, &loc.Public, &loc.Attached, &loc.MembersOnly)
+		Scan(&loc.OrgID, &loc.ProjectID, &loc.BucketName, &loc.Public, &loc.Attached, &trusted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Location{}, problem.NotFound("bucket")
 	}
@@ -185,6 +189,14 @@ func (s *Service) Locate(ctx context.Context, bucketID string) (Location, error)
 	p, err := s.policy.Current(ctx)
 	if err != nil {
 		return Location{}, err
+	}
+	if loc.Attached {
+		rules, err := s.buckets.LinkRules(ctx, loc.OrgID, loc.ProjectID)
+		if err != nil {
+			return Location{}, err
+		}
+		loc.private = rules.CheckAttached(trusted)
+		loc.Public = loc.Public && loc.private == nil
 	}
 	loc.Linked = loc.Public && p.Exposure.PublicLinks
 	return loc, nil
@@ -265,8 +277,8 @@ func (s *Service) Content(ctx context.Context, o Object, audience policy.Audienc
 func (s *Service) permit(ctx context.Context, o Object, audience policy.Audience) error {
 	var p policy.Policy
 	if audience == policy.PublicLink || audience == policy.SignedLink {
-		if o.MembersOnly {
-			return buckets.NotShareable()
+		if o.private != nil {
+			return o.private
 		}
 		var err error
 		if p, err = s.policy.Current(ctx); err != nil {
@@ -313,8 +325,8 @@ func (s *Service) PrepareLink(ctx context.Context, loc Location, key string) err
 	if !p.Exposure.Serves(policy.SignedLink) {
 		return policy.ExposureBlocked()
 	}
-	if loc.MembersOnly {
-		return buckets.NotShareable()
+	if loc.private != nil {
+		return loc.private
 	}
 	object, err := s.Get(ctx, loc, key)
 	switch {

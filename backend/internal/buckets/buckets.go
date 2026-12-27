@@ -49,6 +49,7 @@ type Attachment struct {
 	Prefix         string     `json:"prefix"`
 	PathStyle      bool       `json:"path_style"`
 	AccessKeyHint  string     `json:"access_key_hint"`
+	Trusted        bool       `json:"trusted"`
 	Shareable      bool       `json:"shareable"`
 	SyncState      string     `json:"sync_state"`
 	LastError      *string    `json:"last_error"`
@@ -60,18 +61,19 @@ type Attachment struct {
 
 const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at, (
 	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
-		'access_key_hint', a.access_key_hint, 'shareable', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
+		'access_key_hint', a.access_key_hint, 'trusted', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
 		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
 	FROM bucket_attachments a WHERE a.bucket_id = buckets.id)`
 
 type Service struct {
+	LinkPolicy
 	pool       *pgxpool.Pool
 	policy     *policy.Store
 	contentURL string
 }
 
-func New(pool *pgxpool.Pool, policyStore *policy.Store, contentURL string) *Service {
-	return &Service{pool: pool, policy: policyStore, contentURL: contentURL}
+func New(pool *pgxpool.Pool, policyStore *policy.Store, links LinkPolicy, contentURL string) *Service {
+	return &Service{LinkPolicy: links, pool: pool, policy: policyStore, contentURL: contentURL}
 }
 
 func PublicBaseURL(contentURL, bucketID string) string {
@@ -84,7 +86,10 @@ func scan(row pgx.CollectableRow) (Bucket, error) {
 	return b, err
 }
 
-func (s *Service) linked(b Bucket, p policy.Policy) Bucket {
+func (s *Service) linked(b Bucket, p policy.Policy, rules LinkRules) Bucket {
+	if b.Attachment != nil {
+		b.Attachment.Shareable = rules.CheckAttached(b.Attachment.Trusted) == nil
+	}
 	if b.Visibility == Public && p.Exposure.PublicLinks && (b.Attachment == nil || b.Attachment.Shareable) {
 		base := PublicBaseURL(s.contentURL, b.ID)
 		b.PublicBaseURL = &base
@@ -112,6 +117,10 @@ func (s *Service) List(ctx context.Context, grant authz.Grant, page paging.Page)
 	if err != nil {
 		return paging.List[Bucket]{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID)
+	if err != nil {
+		return paging.List[Bucket]{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+columns+` FROM buckets
 		WHERE organization_id = $1 AND project_id = $2 AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
@@ -125,7 +134,7 @@ func (s *Service) List(ctx context.Context, grant authz.Grant, page paging.Page)
 		return paging.List[Bucket]{}, fmt.Errorf("read buckets: %w", err)
 	}
 	for i := range found {
-		found[i] = s.linked(found[i], p)
+		found[i] = s.linked(found[i], p, rules)
 	}
 	return paging.Cut(found, page.Limit, func(b Bucket) paging.TimeCursor {
 		return paging.TimeCursor{At: b.CreatedAt, ID: b.ID}
@@ -165,8 +174,12 @@ func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
 	if err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	bucket, err := one(s.pool.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, grant.BucketID))
-	return s.linked(bucket, p), err
+	return s.linked(bucket, p, rules), err
 }
 
 type Dependents struct {
@@ -204,8 +217,12 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	var bucket Bucket
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		p, err := s.policy.Lock(ctx, tx)
 		if err != nil {
 			return err
@@ -229,7 +246,7 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 				return err
 			}
 		}
-		bucket = s.linked(bucket, p)
+		bucket = s.linked(bucket, p, rules)
 		return record(ctx, tx, action, grant, bucket)
 	})
 	if _, taken := database.UniqueViolation(err); taken {
@@ -256,8 +273,12 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
+	rules, err := s.LinkRules(ctx, grant.OrgID, grant.ProjectID)
+	if err != nil {
+		return Bucket{}, err
+	}
 	var bucket Bucket
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		before, err := one(tx.Query(ctx, `SELECT `+columns+` FROM buckets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, grant.OrgID, grant.BucketID))
 		if err != nil {
 			return err
@@ -265,8 +286,10 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		if before.Attachment != nil && change.QuotaBytes != nil {
 			return problem.InvalidField("quota_bytes", "does not apply to an attached bucket")
 		}
-		if before.Attachment != nil && !before.Attachment.Shareable && change.Visibility != nil && *change.Visibility == Public {
-			return NotShareable()
+		if before.Attachment != nil && change.Visibility != nil && *change.Visibility == Public {
+			if err := rules.CheckAttached(before.Attachment.Trusted); err != nil {
+				return err
+			}
 		}
 		p, err := s.policy.Lock(ctx, tx)
 		if err != nil {
@@ -282,7 +305,7 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		if err != nil {
 			return err
 		}
-		bucket = s.linked(bucket, p)
+		bucket = s.linked(bucket, p, rules)
 		if change.Visibility != nil {
 			if err := policy.Queue(ctx, tx, p, bucket.ID); err != nil {
 				return err
@@ -294,10 +317,6 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		s.policy.Wake()
 	}
 	return bucket, err
-}
-
-func NotShareable() error {
-	return problem.Forbidden("attachment_not_trusted", "Files of this attached bucket can only be read by members, because the operator of this instance has not listed its endpoint as trusted.")
 }
 
 func ReadOnly() error {

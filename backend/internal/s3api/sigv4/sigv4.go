@@ -54,6 +54,7 @@ var (
 type Claim struct {
 	KeyID     string
 	Presigned bool
+	Lifetime  time.Duration
 
 	at        string
 	scope     string
@@ -142,7 +143,8 @@ func (c *Claim) fromQuery(query url.Values, now time.Time) error {
 	if at.Sub(now) > maxSkew {
 		return ErrNotYetValid
 	}
-	if !now.Before(at.Add(time.Duration(seconds) * time.Second)) {
+	c.Lifetime = time.Duration(seconds) * time.Second
+	if !now.Before(at.Add(c.Lifetime)) {
 		return ErrExpired
 	}
 	return c.readFields(query.Get("X-Amz-Credential"), query.Get("X-Amz-SignedHeaders"), query.Get("X-Amz-Signature"), ErrQuery)

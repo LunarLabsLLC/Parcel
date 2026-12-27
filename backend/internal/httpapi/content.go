@@ -117,6 +117,11 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if signed {
+		if err := s.checkPresigned(r.Context(), loc, 0); err != nil {
+			return err
+		}
+	}
 	if method == http.MethodPut {
 		if !signed {
 			return problem.Forbidden("signature_required", "Uploads to a content URL need a signature.")

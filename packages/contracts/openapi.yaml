@@ -55,8 +55,13 @@ info:
     objects answer `409` `bucket_read_only`. A file that changed in the storage since the last sync answers `503`
     `object_changed` once, then the new version is served. Storage that does not answer gives `502`
     `attachment_unavailable`. When `attachment.shareable` is false, only members can read the files: making the bucket
-    public and creating a `GET` URL answer `403` `attachment_not_trusted`. Scans, quarantine, reports and previews work as
-    for other files. Quotas do not apply, because Parcel stores nothing.
+    public and creating a `GET` URL answer `403`, with `attachment_not_trusted` when the operator does not list the
+    endpoint, and with `attachment_sharing_off` when the sharing policy does not allow it. Scans, quarantine, reports and
+    previews work as for other files. Quotas do not apply, because Parcel stores nothing.
+
+    **Presigned URLs.** They are not share links: nobody can revoke one of them alone. The sharing policy limits them. A
+    lifetime beyond its limit answers `422` `share_policy_violation`. When the policy allows only links that can be
+    revoked one by one, creating or using a presigned URL answers `403` `presigned_links_off`.
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
@@ -2374,7 +2379,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [endpoint, region, bucket, prefix, path_style, access_key_hint, shareable, sync_state, last_error, synced_at, last_attempt_at,
+        [endpoint, region, bucket, prefix, path_style, access_key_hint, trusted, shareable, sync_state, last_error, synced_at, last_attempt_at,
          found_objects, skipped_objects]
       properties:
         endpoint: { type: string }
@@ -2383,11 +2388,15 @@ components:
         prefix: { type: string }
         path_style: { type: boolean }
         access_key_hint: { type: string, description: The last characters of the access key ID. }
+        trusted:
+          type: boolean
+          description: Whether the operator lists the endpoint in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`.
         shareable:
           type: boolean
           description: |
-            Whether files can leave the organization through public and signed URLs. True when the operator trusts the
-            endpoint. A public bucket stops being served when the operator withdraws that trust.
+            Whether files can leave the organization through public and signed URLs. True when the endpoint is trusted and
+            the sharing policy allows sharing files of attached storage. A public bucket stops being served when either
+            ends.
         sync_state:
           type: string
           enum: [pending, syncing, ready, failed]
