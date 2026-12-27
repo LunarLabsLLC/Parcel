@@ -1,0 +1,144 @@
+{
+  "presets": {
+    "lunar": "#3F63F2",
+    "teal": "#0E7C93",
+    "green": "#0E8A55",
+    "amber": "#B45F06",
+    "ink": "#68596A"
+  },
+  "contexts": {
+    "light": {
+      "scheme": "light",
+      "grounds": [
+        "#FFFFFF",
+        "#FAF5F8",
+        "#F4F4F4",
+        "#EBEAEC",
+        "#EFEAEE",
+        "#E7E1E5"
+      ],
+      "canvas": "#FFFFFF",
+      "onSolid": "#FFFFFF",
+      "textRatio": 4.5,
+      "solidRatio": 4.5,
+      "borderRatio": 3
+    },
+    "dark": {
+      "scheme": "dark",
+      "grounds": [
+        "#302333",
+        "#241B28",
+        "#352638",
+        "#3C2F40",
+        "#3C303F",
+        "#453947",
+        "#312835",
+        "#3A313D",
+        "#413344",
+        "#493B4C",
+        "#483B4B",
+        "#504353"
+      ],
+      "canvas": "#302333",
+      "onSolid": "#FFFFFF",
+      "textRatio": 4.5,
+      "solidRatio": 4.5,
+      "borderRatio": 3
+    },
+    "oled": {
+      "scheme": "dark",
+      "grounds": [
+        "#000000",
+        "#170E18",
+        "#221724",
+        "#141414",
+        "#202020",
+        "#29202A",
+        "#342C35",
+        "#332935",
+        "#3E343F"
+      ],
+      "canvas": "#000000",
+      "onSolid": "#FFFFFF",
+      "textRatio": 4.5,
+      "solidRatio": 4.5,
+      "borderRatio": 3
+    },
+    "contrast-light": {
+      "scheme": "light",
+      "grounds": [
+        "#FFFFFF",
+        "#ECEBEC",
+        "#DDDCDE"
+      ],
+      "canvas": "#FFFFFF",
+      "onSolid": "#FFFFFF",
+      "textRatio": 7,
+      "solidRatio": 7,
+      "borderRatio": 4.5
+    },
+    "contrast-dark": {
+      "scheme": "dark",
+      "grounds": [
+        "#000000",
+        "#100C10",
+        "#19141A",
+        "#1A1A1A",
+        "#292929",
+        "#282428",
+        "#363336",
+        "#302C31",
+        "#3E3A3F"
+      ],
+      "canvas": "#000000",
+      "onSolid": "#000000",
+      "textRatio": 7,
+      "solidRatio": 7,
+      "borderRatio": 4.5
+    },
+    "lunar": {
+      "scheme": "dark",
+      "grounds": [
+        "#11163A",
+        "#0C1130",
+        "#161D46",
+        "#1D2553",
+        "#1F2346",
+        "#2A2F50",
+        "#1A1F3C",
+        "#252A47",
+        "#232A51",
+        "#2E355A",
+        "#2A325D",
+        "#353C66"
+      ],
+      "canvas": "#11163A",
+      "onSolid": "#FFFFFF",
+      "textRatio": 4.5,
+      "solidRatio": 4.5,
+      "borderRatio": 3
+    },
+    "lamplight": {
+      "scheme": "light",
+      "grounds": [
+        "#FEF9F1",
+        "#FAF1E4",
+        "#FFFDFA",
+        "#FFFEFC",
+        "#F4EEE6",
+        "#EBE6DD",
+        "#F0E7DA",
+        "#E8DFD1",
+        "#F5F2EE",
+        "#ECEAE5",
+        "#F5F3F0",
+        "#ECEAE7"
+      ],
+      "canvas": "#FEF9F1",
+      "onSolid": "#FFFFFF",
+      "textRatio": 4.5,
+      "solidRatio": 4.5,
+      "borderRatio": 3
+    }
+  }
+}
