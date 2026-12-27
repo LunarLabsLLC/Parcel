@@ -131,7 +131,7 @@ func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, key 
 	}
 	return s.Objects.Put(rq.Context(), loc, objects.Upload{
 		Key: key, Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"),
-		CreateOnly: condition == "*", SHA256: sha, MaxSize: maxSize,
+		Condition: objects.Condition{CreateOnly: condition == "*"}, SHA256: sha, MaxSize: maxSize,
 	})
 }
 
@@ -242,7 +242,9 @@ func (s *Server) createMultipartUpload(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart(in))
+	upload, err := s.Objects.CreateMultipart(rq.Context(), loc, objects.NewMultipart{
+		Key: in.Key, ContentType: in.ContentType, CacheControl: in.CacheControl, Metadata: in.Metadata,
+	})
 	if err != nil {
 		return err
 	}
@@ -274,7 +276,9 @@ func (s *Server) uploadPart(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), number, rq.Stream(), rq.ContentLength, sha)
+	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), objects.Part{
+		Number: number, Body: rq.Stream(), Length: rq.ContentLength, SHA256: sha,
+	})
 	if err != nil {
 		return err
 	}
@@ -293,7 +297,7 @@ func (s *Server) completeMultipartUpload(rq *transport.Request) error {
 		return err
 	}
 	rq.AllowLongResponse()
-	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts)
+	object, err := s.Objects.CompleteMultipart(rq.Context(), loc, rq.PathValue("upload_id"), in.Parts, objects.Condition{})
 	if err != nil {
 		return err
 	}

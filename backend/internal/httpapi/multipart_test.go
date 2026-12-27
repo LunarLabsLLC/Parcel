@@ -2,8 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"crypto/md5"
 	"fmt"
 	"strings"
 	"sync"
@@ -49,10 +48,10 @@ func TestMultipartUpload(t *testing.T) {
 	owner.refused(404, "not_found", "GET", owner.at("/objects/content?key=big.bin"), nil)
 
 	done := owner.want(200, "POST", upload+"/complete", object{"parts": parts})
-	composite := sha256.New()
-	for _, part := range parts {
-		digest, _ := hex.DecodeString(part["checksum_sha256"].(string))
-		composite.Write(digest)
+	composite := md5.New()
+	for _, content := range [][]byte{first, second, last} {
+		digest := md5.Sum(content)
+		composite.Write(digest[:])
 	}
 	if want := fmt.Sprintf(`"%x-3"`, composite.Sum(nil)); done.str("etag") != want || done.str("checksum_type") != "composite" || done.value("size") != size || done.str("metadata.build") != "7" {
 		t.Errorf("object = %s, want etag %s", done.body, want)

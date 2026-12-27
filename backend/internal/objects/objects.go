@@ -3,6 +3,7 @@ package objects
 import (
 	"bufio"
 	"context"
+	"crypto/md5"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -303,14 +304,33 @@ func (s *Service) PrepareLink(ctx context.Context, loc Location, key string) err
 	return s.queueScan(ctx, p, object)
 }
 
+type Condition struct {
+	CreateOnly bool
+	Match      string
+}
+
+func (c Condition) check(current Object, exists bool) error {
+	switch {
+	case c.CreateOnly && exists:
+		return problem.New(http.StatusPreconditionFailed, "object_exists", "An object with this key already exists.")
+	case c.Match != "" && !exists:
+		return problem.NotFound("object")
+	case c.Match != "" && c.Match != current.ETag:
+		return problem.New(http.StatusPreconditionFailed, "etag_mismatch", "The object changed; its ETag is not the one you sent.")
+	}
+	return nil
+}
+
 type Upload struct {
-	Key         string
-	Body        io.Reader
-	Length      int64
-	ContentType string
-	CreateOnly  bool
-	SHA256      []byte
-	MaxSize     int64
+	Key          string
+	Body         io.Reader
+	Length       int64
+	ContentType  string
+	CacheControl *string
+	Metadata     map[string]string
+	SHA256       []byte
+	MaxSize      int64
+	Condition
 }
 
 func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Object, created bool, err error) {
@@ -321,13 +341,18 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err != nil {
 		return Object{}, false, err
 	}
+	var fields validate.Fields
+	checkHeaders(&fields, u.CacheControl, u.Metadata)
+	if err := fields.Err(); err != nil {
+		return Object{}, false, err
+	}
 	existing, err := s.find(ctx, s.pool, loc, u.Key, "")
 	exists := err == nil
 	if err != nil && !errors.Is(err, problem.NotFound("object")) {
 		return Object{}, false, err
 	}
-	if exists && u.CreateOnly {
-		return Object{}, false, objectExists()
+	if err := u.check(existing, exists); err != nil {
+		return Object{}, false, err
 	}
 	if existing.Moderation == policy.Quarantined {
 		return Object{}, false, policy.Blocked()
@@ -363,14 +388,14 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 			s.discard(ctx, storageKey)
 		}
 	}()
-	written, err := s.driver.Put(ctx, storageKey, storage.VerifySHA256(source, u.SHA256))
+	digest := md5.New()
+	written, err := s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
 		return Object{}, false, uploadFailure(err)
 	}
-	digest := hex.EncodeToString(written.SHA256[:])
 	return s.commit(ctx, loc, commit{
-		key: u.Key, contentType: contentType, createOnly: u.CreateOnly, storageKey: storageKey,
-		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + digest + `"`,
+		key: u.Key, contentType: contentType, cacheControl: u.CacheControl, metadata: u.Metadata, condition: u.Condition, storageKey: storageKey,
+		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + hex.EncodeToString(digest.Sum(nil)) + `"`,
 		settle: func(ctx context.Context, tx pgx.Tx) error { return releaseLease(ctx, tx, storageKey) },
 	})
 }
@@ -381,7 +406,7 @@ type commit struct {
 	metadata                                         map[string]string
 	size                                             int64
 	checksum                                         []byte
-	createOnly                                       bool
+	condition                                        Condition
 	settle                                           func(context.Context, pgx.Tx) error
 }
 
@@ -408,13 +433,13 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err != nil && !created {
 			return err
 		}
+		if err := c.condition.check(previous, !created); err != nil {
+			return err
+		}
 		usage := buckets.Usage{Used: c.size - previous.Size}
 		if created {
 			usage.Objects = 1
 		} else {
-			if c.createOnly {
-				return objectExists()
-			}
 			if previous.Moderation == policy.Quarantined {
 				return policy.Blocked()
 			}
@@ -546,10 +571,6 @@ func record(ctx context.Context, tx pgx.Tx, action string, loc Location, o Objec
 func newStorageKey(loc Location) string {
 	id := strings.ToLower(rand.Text())
 	return path.Join("v1", loc.OrgID, loc.BucketID, id[:2], id)
-}
-
-func objectExists() error {
-	return problem.New(http.StatusPreconditionFailed, "object_exists", "An object with this key already exists.")
 }
 
 type byteLimit struct {

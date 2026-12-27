@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/md5"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -45,6 +46,10 @@ func (in *instance) sweep() {
 	in.app.Maintain(in.t.Context())
 }
 
+func md5Tag(content string) string {
+	return fmt.Sprintf(`"%x"`, md5.Sum([]byte(content)))
+}
+
 func TestObjectRoundTrip(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -54,7 +59,7 @@ func TestObjectRoundTrip(t *testing.T) {
 	at := func(route string) string { return owner.at(route + "?key=" + url.QueryEscape(key)) }
 
 	stored := owner.want(201, "PUT", at("/objects/content"), body, "X-Checksum-Sha256: "+sum(body))
-	if stored.str("checksum_sha256") != sum(body) || stored.str("etag") != `"`+sum(body)+`"` || !strings.HasPrefix(stored.str("content_type"), "text/plain") || stored.value("size") != float64(len(body)) {
+	if stored.str("checksum_sha256") != sum(body) || stored.str("etag") != md5Tag(body) || !strings.HasPrefix(stored.str("content_type"), "text/plain") || stored.value("size") != float64(len(body)) {
 		t.Errorf("stored = %s", stored.body)
 	}
 	got := owner.want(200, "GET", at("/objects/content"), nil)
