@@ -116,7 +116,7 @@ function Facts({ c }: { c: Detail }) {
               <Fact name="Declared type" value={f.content_type} />
               <Fact
                 name={f.checksum_type === "composite" ? "SHA-256, composite of parts" : "SHA-256"}
-                value={f.checksum_sha256}
+                value={f.checksum_sha256 ?? "–"}
               />
             </>
           )}

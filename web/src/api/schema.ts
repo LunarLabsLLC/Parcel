@@ -473,6 +473,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/projects/{project}/attached-buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["attachBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/attachment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["reconnectAttachedBucket"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/buckets/{bucket}/attachment/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncAttachedBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/projects/{project}/buckets/{bucket}": {
         parameters: {
             query?: never;
@@ -1117,6 +1176,33 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
         };
+        StorageCredentials: {
+            access_key_id: string;
+            secret_access_key: string;
+        };
+        AttachBucketRequest: {
+            name: components["schemas"]["BucketName"];
+            endpoint: string;
+            region: string;
+            bucket: string;
+            prefix: string;
+            path_style: boolean;
+            access_key_id: string;
+            secret_access_key: string;
+        };
+        BucketAttachment: {
+            endpoint: string;
+            region: string;
+            bucket: string;
+            prefix: string;
+            path_style: boolean;
+            access_key_hint: string;
+            shareable: boolean;
+            sync_state: "pending" | "syncing" | "ready" | "failed";
+            last_error: "unreachable" | "endpoint_refused" | "access_denied" | "bucket_not_found" | "wrong_region" | "unexpected_answer" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
+            synced_at: string | null;
+            skipped_objects: number;
+        };
         Bucket: {
             id: string;
             project_id: string;
@@ -1127,6 +1213,7 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             public_base_url: string | null;
+            attachment: components["schemas"]["BucketAttachment"] | null;
             created_at: string;
             updated_at: string;
         };
@@ -1140,8 +1227,8 @@ export interface components {
             size: number;
             content_type: string;
             etag: string;
-            checksum_sha256: string;
-            checksum_type: "full" | "composite";
+            checksum_sha256: string | null;
+            checksum_type: "full" | "composite" | "unknown";
             cache_control: string | null;
             metadata: components["schemas"]["Metadata"];
             public_url: string | null;
@@ -1291,8 +1378,9 @@ export interface components {
             id: string;
             size: number;
             content_type: string;
-            checksum_sha256: components["schemas"]["Sha256"];
-            checksum_type: "full" | "composite";
+            checksum_sha256: string | null;
+            checksum_type: "full" | "composite" | "unknown";
+            attached: boolean;
             bucket_name: string;
             project_id: string;
             visibility: components["schemas"]["Visibility"] | null;
@@ -2462,6 +2550,88 @@ export interface operations {
             201: {
                 headers: {
                     "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    attachBucket: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachBucketRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reconnectAttachedBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageCredentials"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Bucket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    syncAttachedBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                bucket: components["parameters"]["Bucket"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
