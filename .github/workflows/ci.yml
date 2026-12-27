@@ -1,0 +1,200 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMMITLINT_VERSION: 21.2.4
+  GITLEAKS_VERSION: 8.30.1
+  TRIVY_VERSION: 0.76.2
+  SYFT_VERSION: 1.57.2
+  GOLANGCI_LINT_VERSION: 2.16.0
+
+jobs:
+  conventional-commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: lts/*
+      - name: Check pull request title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: printf '%s\n' "$PR_TITLE" | npx --yes -p "@commitlint/cli@$COMMITLINT_VERSION" -p "@commitlint/config-conventional@$COMMITLINT_VERSION" commitlint
+      - name: Check commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx --yes -p "@commitlint/cli@$COMMITLINT_VERSION" -p "@commitlint/config-conventional@$COMMITLINT_VERSION" commitlint --from "$BASE_SHA" --to "$HEAD_SHA"
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
+          install -D -m 0755 gitleaks "$RUNNER_TEMP/bin/gitleaks"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan history for secrets
+        run: gitleaks git --redact --no-banner .
+
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install golangci-lint
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          name="golangci-lint-${GOLANGCI_LINT_VERSION}"
+          base="https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}"
+          curl -fsSLO "$base/$name-linux-amd64.tar.gz"
+          curl -fsSLO "$base/$name-checksums.txt"
+          grep " $name-linux-amd64.tar.gz\$" "$name-checksums.txt" | sha256sum -c -
+          tar -xzf "$name-linux-amd64.tar.gz"
+          install -D -m 0755 "$name-linux-amd64/golangci-lint" "$RUNNER_TEMP/bin/golangci-lint"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check formatting
+        run: test -z "$(gofmt -l backend packages/contracts packages/tokens | tee /dev/stderr)"
+      - name: Check go.mod
+        run: go mod tidy -diff
+      - name: Lint
+        run: golangci-lint run ./...
+      - name: Static analysis
+        run: go vet ./...
+      - name: Build
+        run: go build ./...
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Check generated API types
+        run: bun run --cwd web generate && git diff --exit-code web/src/api/schema.ts
+      - name: Lint web and UI
+        run: bun run --cwd web lint
+      - name: Test web
+        run: bun run --cwd web test
+      - name: Typecheck and build web
+        run: bun run --cwd web build
+      - name: Check JavaScript budgets
+        run: bun run --cwd web budget
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - postgres: "18"
+            image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+          - postgres: "16"
+            image: postgres:16@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+    name: test (Postgres ${{ matrix.postgres }})
+    env:
+      PARCEL_TEST_POSTGRES_IMAGE: ${{ matrix.image }}
+      PARCEL_TEST_DATABASE_URL: postgres://parcel:parcel@127.0.0.1:55432/parcel?sslmode=disable
+      PARCEL_TEST_S3_ENDPOINT: http://127.0.0.1:57070
+      PARCEL_TEST_S3_ACCESS_KEY_ID: parceltest
+      PARCEL_TEST_S3_SECRET_ACCESS_KEY: parceltest-secret
+      PARCEL_TEST_CLAMAV_ADDR: 127.0.0.1:53310
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start Postgres, S3 and ClamAV
+        run: docker compose -f deploy/compose/docker-compose.test.yml up --detach --wait
+      - name: Test
+        run: go test -race ./...
+
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+      - name: Install trivy and syft
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
+          curl -fsSLO "$base/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSLO "$base/trivy_${TRIVY_VERSION}_checksums.txt"
+          grep " trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz\$" "trivy_${TRIVY_VERSION}_checksums.txt" | sha256sum -c -
+          base="https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}"
+          curl -fsSLO "$base/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLO "$base/syft_${SYFT_VERSION}_checksums.txt"
+          grep " syft_${SYFT_VERSION}_linux_amd64.tar.gz\$" "syft_${SYFT_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" trivy
+          tar -xzf "syft_${SYFT_VERSION}_linux_amd64.tar.gz" syft
+          install -D -m 0755 trivy "$RUNNER_TEMP/bin/trivy"
+          install -D -m 0755 syft "$RUNNER_TEMP/bin/syft"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Trivy filesystem scan
+        run: trivy fs --config trivy.yaml .
+      - name: Trivy config scan
+        run: trivy config --config trivy.yaml .
+      - name: Build image
+        run: docker build --file deploy/docker/Dockerfile --tag parcel-server:ci .
+      - name: Trivy image scan
+        run: trivy image --config trivy.yaml parcel-server:ci
+      - name: Generate SBOM
+        run: syft scan dir:. -c .syft.yaml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            sbom.cdx.json
+            sbom.spdx.json
+          retention-days: 30
