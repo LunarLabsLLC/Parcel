@@ -1,0 +1,113 @@
+package egress
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestPublic(t *testing.T) {
+	t.Parallel()
+	for address, want := range map[string]bool{
+		"1.1.1.1": true, "52.216.0.1": true, "172.15.255.255": true, "172.32.0.1": true, "100.63.255.255": true, "100.128.0.1": true,
+		"2606:4700::1111": true, "2a00:1450::1": true, "::ffff:1.1.1.1": true,
+
+		"0.0.0.0": false, "0.1.2.3": false, "10.0.0.1": false, "127.0.0.1": false, "127.255.0.1": false, "169.254.169.254": false,
+		"172.16.0.1": false, "172.31.255.255": false, "192.168.1.1": false, "100.64.0.1": false, "100.100.100.200": false,
+		"168.63.129.16": false, "192.0.0.192": false, "192.0.2.1": false, "192.88.99.1": false, "198.18.0.1": false, "198.19.255.255": false,
+		"198.51.100.1": false, "203.0.113.1": false, "224.0.0.1": false, "239.1.1.1": false, "240.0.0.1": false, "255.255.255.255": false,
+
+		"::": false, "::1": false, "fe80::1": false, "fe80::1%eth0": false, "fc00::1": false, "fd00:ec2::254": false, "ff02::1": false,
+		"::ffff:127.0.0.1": false, "::ffff:169.254.169.254": false, "::ffff:10.0.0.1": false, "::127.0.0.1": false,
+		"64:ff9b::a9fe:a9fe": false, "64:ff9b:1::1": false, "2002:7f00:1::": false, "2001::1": false, "2001:db8::1": false, "3fff::1": false, "5f00::1": false,
+	} {
+		if got := Public(netip.MustParseAddr(address)); got != want {
+			t.Errorf("Public(%s) = %t, want %t", address, got, want)
+		}
+	}
+	if Public(netip.Addr{}) {
+		t.Error("an invalid address is public")
+	}
+}
+
+func fetch(t *testing.T, anyAddress bool, url string) (*http.Response, error) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewClient(anyAddress).Do(req)
+}
+
+func TestConnectionsToInternalAddressesAreRefused(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	reached := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/target", http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "internal")
+	}))
+	defer server.Close()
+	byName := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
+	mapped := strings.Replace(server.URL, "127.0.0.1", "[::ffff:127.0.0.1]", 1)
+	for _, url := range []string{server.URL, byName, mapped} {
+		res, err := fetch(t, false, url)
+		if err == nil {
+			res.Body.Close()
+		}
+		if !errors.Is(err, ErrRefused) {
+			t.Errorf("GET %s = %v", url, err)
+		}
+	}
+	if reached {
+		t.Fatal("a refused connection reached the server")
+	}
+	res, err := fetch(t, true, byName+"/redirect")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusFound {
+		t.Errorf("a redirect was followed: %d", res.StatusCode)
+	}
+}
+
+func TestNoOtherCodeOpensConnections(t *testing.T) {
+	t.Parallel()
+	opens := regexp.MustCompile(`http\.(DefaultClient|DefaultTransport|Client\{|Transport\{|Get\(|Head\(|Post\(|PostForm\()|net\.(Dial|Dialer\{)|tls\.Dial`)
+	allowed := map[string]bool{
+		"cmd/parcel-server/main.go":                 true,
+		"internal/moderation/scan/clamav/clamav.go": true,
+		"internal/platform/egress/egress.go":        true,
+	}
+	root := filepath.Join("..", "..", "..")
+	searched := 0
+	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		searched++
+		name, err := filepath.Rel(root, path)
+		if opens.Match(raw) != allowed[filepath.ToSlash(name)] {
+			t.Errorf("%s: only the listed files may open connections, and only to addresses from the configuration", name)
+		}
+		return err
+	})
+	if err != nil || searched < 50 {
+		t.Fatalf("searched %d files: %v", searched, err)
+	}
+}
