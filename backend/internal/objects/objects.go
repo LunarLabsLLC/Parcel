@@ -610,11 +610,26 @@ func (s *Service) Delete(ctx context.Context, loc Location, key string) error {
 	if err := refuseKey(CheckStoredKey(key)); err != nil {
 		return err
 	}
+	return s.remove(ctx, loc, key, nil)
+}
+
+func (s *Service) Withdraw(ctx context.Context, loc Location, o Object) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	if err := s.remove(ctx, loc, o.Key, &o.storageKey); err != nil {
+		s.log.WarnContext(ctx, "upload stays stored without its link", "object_id", o.ID, "error", err)
+	}
+}
+
+func (s *Service) remove(ctx context.Context, loc Location, key string, storageKey *string) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `DELETE FROM objects o WHERE organization_id = $1 AND bucket_id = $2 AND key = $3 RETURNING `+columns, loc.OrgID, loc.BucketID, key)
+		rows, err := tx.Query(ctx, `
+			DELETE FROM objects o
+			WHERE organization_id = $1 AND bucket_id = $2 AND key = $3 AND ($4::text IS NULL OR storage_key = $4) RETURNING `+columns,
+			loc.OrgID, loc.BucketID, key, storageKey)
 		object, err := s.one(loc, rows, err)
 		if err != nil {
 			return err

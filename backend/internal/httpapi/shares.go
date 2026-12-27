@@ -285,25 +285,36 @@ func (s *Server) uploadShare(rq *transport.Request) error {
 	if given := rq.Header.Get("X-Share-Password"); given != "" {
 		link.Password = &given
 	}
-	rules, err := s.shareRules(rq)
-	if err != nil {
-		return err
-	}
 	loc, err := s.locate(rq)
 	if err != nil {
 		return err
 	}
-	plan, err := options.plan(rules, loc, link.Password != nil)
-	if err != nil {
+	currentPlan := func() (settings.Effective, error) {
+		rules, err := s.shareRules(rq)
+		if err != nil {
+			return settings.Effective{}, err
+		}
+		return options.plan(rules, loc, link.Password != nil)
+	}
+	if _, err := currentPlan(); err != nil {
 		return err
 	}
 	if err := s.Shares.Check(&link); err != nil {
 		return err
 	}
-	upload, err := s.sentFile(rq, plan)
+	upload, err := s.sentFile(rq)
 	if err != nil {
 		return err
 	}
+	plan, err := currentPlan()
+	if err != nil {
+		return err
+	}
+	name := upload.Key
+	if plan.Naming == settings.Random {
+		name = strings.ToLower(rand.Text()[:12] + safeExtension.FindString(name))
+	}
+	upload.Key = path.Join(plan.Folder, plan.DatePattern.Folder(time.Now()), name)
 	linked := plan.Visibility != settings.Members
 	if linked {
 		if err := s.Policy.LinksOpen(rq.Context()); err != nil {
@@ -319,6 +330,7 @@ func (s *Server) uploadShare(rq *transport.Request) error {
 		link.ExpiresAt = plan.DefaultExpiry.From(time.Now())
 		share, err := s.share(rq, loc, object, link)
 		if err != nil {
+			s.Objects.Withdraw(rq.Context(), loc, object)
 			return err
 		}
 		out.URL, out.Share = share.URL, &share
@@ -343,7 +355,7 @@ func (s *Server) memberURL(rq *transport.Request, loc objects.Location, key stri
 	return s.cfg.PublicURL.String() + "/" + loc.OrgID + "/" + project.Slug + "/storage/" + loc.BucketName + "?" + url.Values{"object": {key}}.Encode(), nil
 }
 
-func (s *Server) sentFile(rq *transport.Request, plan settings.Effective) (objects.Upload, error) {
+func (s *Server) sentFile(rq *transport.Request) (objects.Upload, error) {
 	sha, err := expectedChecksum(rq)
 	if err != nil {
 		return objects.Upload{}, err
@@ -371,10 +383,7 @@ func (s *Server) sentFile(rq *transport.Request, plan settings.Effective) (objec
 	if reason := objects.CheckKey(name); reason != "" || strings.Contains(name, "/") {
 		return objects.Upload{}, problem.InvalidField("filename", "must be a plain file name without invisible characters")
 	}
-	if plan.Naming == settings.Random {
-		name = strings.ToLower(rand.Text()[:12] + safeExtension.FindString(name))
-	}
-	upload.Key = path.Join(plan.Folder, plan.DatePattern.Folder(time.Now()), name)
+	upload.Key = name
 	return upload, nil
 }
 

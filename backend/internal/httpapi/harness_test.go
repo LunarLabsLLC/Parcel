@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -167,7 +168,7 @@ func (in *instance) visitor() *client {
 	return &client{in: in, ip: fmt.Sprintf("203.0.%d.%d", number/250, number%250+1), http: &http.Client{
 		Jar:           jar,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     &http.Transport{DialContext: dial, DialTLSContext: dial},
+		Transport:     &http.Transport{DialContext: dial, DialTLSContext: dial, ExpectContinueTimeout: time.Minute},
 	}}
 }
 

@@ -1014,6 +1014,16 @@ func TestReportsFollowTheFileNotItsName(t *testing.T) {
 	}
 }
 
+func (in *instance) untilBlocked(statement string) {
+	in.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); in.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND strpos(query, $1) > 0`, statement) == 0; {
+		if time.Now().After(deadline) {
+			in.t.Fatalf("no %q waited for the lock", statement)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (in *instance) whileLocked(query string, args []any, request func(), then string, thenArgs ...any) {
 	t := in.t
 	t.Helper()
@@ -1027,12 +1037,7 @@ func (in *instance) whileLocked(query string, args []any, request func(), then s
 	}
 	var group sync.WaitGroup
 	group.Go(request)
-	for deadline := time.Now().Add(10 * time.Second); in.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0; {
-		if time.Now().After(deadline) {
-			t.Fatal("the request never waited for the lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	in.untilBlocked("")
 	if _, err := tx.Exec(t.Context(), then, thenArgs...); err != nil {
 		t.Errorf("the request holds what the other side needs next: %v", err)
 	}
