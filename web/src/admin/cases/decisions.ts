@@ -28,9 +28,10 @@ export function confirmation(c: Pick<Case, "content" | "id" | "organization">, a
 export function matches(expected: string | null | undefined, value: string) {
   return expected === undefined || (!!expected && expected.toLowerCase() === value.trim().toLowerCase());
 }
+export const isAttached = ({ file }: Case) => file != null && "attached" in file && file.attached === true;
 export function available(c: Case) {
   const live = c.content === "in_bucket";
-  const kept = live || c.content === "retained";
+  const kept = !isAttached(c) && (live || c.content === "retained");
   const active = c.status === "open" || c.status === "quarantined";
   const options: Decision[] = [];
   if (c.legal_hold) options.push("release_hold");

@@ -17,6 +17,7 @@ import { type Case, casePath } from "../queue/model";
 import {
   available,
   changedAtSource,
+  isAttached,
   differences,
   confirmation,
   matches,
@@ -68,7 +69,9 @@ function questions(c: Case, days?: number) {
       title: (confirmed ? "Confirm quarantine of " : "Quarantine object ") + name + "?",
       body: confirmed
         ? "A scanner already blocked this object. Confirming closes the review and keeps it blocked."
-        : "Nobody can download, replace, change or delete this object, its owner included. Its public and signed links answer 404. Parcel keeps the bytes. Dismissing the case later releases it.",
+        : isAttached(c)
+          ? "Nobody can download this object through Parcel, its owner included. Its public and signed links answer 404. Dismissing the case later releases it."
+          : "Nobody can download, replace, change or delete this object, its owner included. Its public and signed links answer 404. Parcel keeps the bytes. Dismissing the case later releases it.",
     },
     remove: {
       label: "Remove object",
