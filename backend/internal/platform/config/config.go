@@ -57,6 +57,7 @@ type Config struct {
 	Storage           Storage
 	Moderation        Moderation
 	Attachments       Attachments
+	OIDCPrivate       []string
 }
 
 type Attachments struct {
@@ -106,9 +107,13 @@ func (c Config) SecureCookies() bool {
 }
 
 func (c Config) SecureContent() bool {
-	host := c.ContentURL.Hostname()
+	return secure(c.ContentURL)
+}
+
+func secure(u *url.URL) bool {
+	host := u.Hostname()
 	ip, err := netip.ParseAddr(host)
-	return c.ContentURL.Scheme == "https" || host == "localhost" || err == nil && ip.IsLoopback()
+	return u.Scheme == "https" || host == "localhost" || err == nil && ip.IsLoopback()
 }
 
 const minSecretKeyLength = 32
@@ -158,6 +163,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c.Storage = l.storage()
 	c.Moderation = l.moderation()
 	c.Attachments = l.attachments()
+	c.OIDCPrivate = l.origins("PARCEL_OIDC_PRIVATE_ORIGINS", "https://id.example.internal")
+	for _, origin := range c.OIDCPrivate {
+		if u, _ := ParseOrigin(origin); !secure(u) {
+			l.fail("PARCEL_OIDC_PRIVATE_ORIGINS", "needs https, except on a loopback address")
+		}
+	}
 	return c, errors.Join(l.errs...)
 }
 
@@ -270,16 +281,23 @@ func ParseOrigin(raw string) (*url.URL, bool) {
 }
 
 func (l *loader) attachments() Attachments {
-	a := Attachments{OnlyTrusted: l.oneOf("PARCEL_ATTACH_ENDPOINTS", "trusted", "public") == "trusted"}
-	for i, item := range l.list("PARCEL_ATTACH_TRUSTED_ENDPOINTS") {
+	return Attachments{
+		OnlyTrusted:      l.oneOf("PARCEL_ATTACH_ENDPOINTS", "trusted", "public") == "trusted",
+		TrustedEndpoints: l.origins("PARCEL_ATTACH_TRUSTED_ENDPOINTS", "https://s3.example.com"),
+	}
+}
+
+func (l *loader) origins(name, example string) []string {
+	var out []string
+	for i, item := range l.list(name) {
 		origin, valid := ParseOrigin(item)
 		if !valid {
-			l.fail("PARCEL_ATTACH_TRUSTED_ENDPOINTS", fmt.Sprintf("has an entry, number %d, that is not an origin such as https://s3.example.com", i+1))
+			l.fail(name, fmt.Sprintf("has an entry, number %d, that is not an origin such as %s", i+1, example))
 			continue
 		}
-		a.TrustedEndpoints = append(a.TrustedEndpoints, origin.String())
+		out = append(out, origin.String())
 	}
-	return a
+	return out
 }
 
 func (l *loader) list(name string) []string {

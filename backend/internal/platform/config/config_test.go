@@ -56,6 +56,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 
 		"PARCEL_CLOUDFLARE_ATTESTATION":   "yes",
 		"PARCEL_ATTACH_TRUSTED_ENDPOINTS": "https://s3.example.com, https://key:hunter2@storage.internal",
+		"PARCEL_OIDC_PRIVATE_ORIGINS":     "https://id.example.com/realms/main",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
@@ -65,6 +66,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_REGISTRATION", "PARCEL_TRUSTED_PROXIES", "PARCEL_SECRET_KEY_PREVIOUS", "PARCEL_SESSION_TTL",
 		"PARCEL_CLAMAV_ADDR", "PARCEL_HASH_PROVIDER", "PARCEL_PUBLIC_EXPOSURE", "PARCEL_CLOUDFLARE_ATTESTATION",
 		"PARCEL_ATTACH_ENDPOINTS", "PARCEL_ATTACH_TRUSTED_ENDPOINTS has an entry, number 2,",
+		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,",
 	} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s:\n%v", name, err)
@@ -72,6 +74,20 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("the error shows a password:\n%v", err)
+	}
+}
+
+func TestPrivateProvidersNeedHTTPS(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"https://ID.internal, http://127.0.0.1:8080, http://localhost:9000": "https://id.internal http://127.0.0.1:8080 http://localhost:9000",
+		"http://id.internal": "",
+		"http://10.0.0.5":    "",
+	} {
+		c, err := Load(env(map[string]string{"PARCEL_OIDC_PRIVATE_ORIGINS": value}))
+		if got := strings.Join(c.OIDCPrivate, " "); err == nil && got != want || (err == nil) != (want != "") {
+			t.Errorf("%s = %q %v", value, got, err)
+		}
 	}
 }
 
