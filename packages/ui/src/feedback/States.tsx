@@ -1,0 +1,112 @@
+import type { ReactNode } from "react";
+import { Icon, Tile, type Glyph } from "../icons";
+import s from "./States.module.css";
+
+const symbols = {
+  danger: "danger",
+  success: "tick-circle",
+  caution: "warning",
+  info: "info-circle",
+  neutral: "minus-circle",
+} as const;
+type Tone = keyof typeof symbols;
+export function Notice({
+  tone = "danger",
+  icon,
+  children,
+}: {
+  tone?: Exclude<Tone, "neutral">;
+  icon?: Glyph;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={s.notice}
+      style={{ background: `var(--pc-${tone}-subtle)`, borderColor: `var(--pc-${tone}-border)` }}
+      role={tone === "danger" ? "alert" : "status"}
+    >
+      <span style={{ color: `var(--pc-${tone}-text)` }}>
+        <Icon name={icon ?? symbols[tone]} variant="bold" />
+      </span>
+      <div className="grow">{children}</div>
+    </div>
+  );
+}
+export function Status({
+  tone = "neutral",
+  icon,
+  children,
+}: {
+  tone?: Tone;
+  icon?: Glyph;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      data-tone={tone}
+      className={s.state}
+      style={{ color: tone === "neutral" ? "var(--pc-text-secondary)" : `var(--pc-${tone}-text)` }}
+    >
+      <Icon name={icon ?? symbols[tone]} variant="bold" />
+      {children}
+    </span>
+  );
+}
+export function Empty({
+  title,
+  icon,
+  children,
+  action,
+}: {
+  title: string;
+  icon: Glyph;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className={s.empty}>
+      <Tile icon={icon} tone={icon === "folder-2" ? "blue" : "neutral"} size="xl" />
+      <div className="stack tight">
+        <h3>{title}</h3>
+        <p className="muted small">{children}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+export function Loading({ layout }: { layout?: "case" | "form" | "table" }) {
+  return (
+    <div role="status" aria-label="Loading" className={s.loading} data-layout={layout}>
+      {["a", "b", "c", "d", "e", "f", "g", "h"].map((line) => (
+        <div key={line} />
+      ))}
+    </div>
+  );
+}
+export function Meter({
+  value,
+  max,
+  held = 0,
+  label,
+}: {
+  value: number;
+  max: number;
+  held?: number;
+  label: string;
+}) {
+  const pct = (n: number) =>
+    n ? `max(var(--pc-space-half), ${Math.min(100, (100 * n) / Math.max(1, max))}%)` : "0";
+  return (
+    <div
+      className={s.meter}
+      role="progressbar"
+      aria-label={label}
+      aria-valuenow={Math.min(value + held, max)}
+      aria-valuemax={max}
+      title={label}
+    >
+      <span style={{ width: pct(value) }} />
+      <span style={{ width: pct(held) }} />
+    </div>
+  );
+}

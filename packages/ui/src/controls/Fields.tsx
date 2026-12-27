@@ -1,0 +1,84 @@
+import {
+  FieldError,
+  Input,
+  Label,
+  Text,
+  TextField,
+  TextArea,
+  type TextFieldProps,
+} from "react-aria-components";
+import { useState, type ReactNode } from "react";
+import { Icon, type Glyph } from "../icons";
+import { Button } from "./Button";
+import s from "./Fields.module.css";
+
+export function Field({
+  label,
+  hint,
+  icon,
+  hiddenLabel,
+  mono,
+  rows,
+  error,
+  placeholder,
+  children,
+  ...props
+}: TextFieldProps & {
+  label: ReactNode;
+  hint?: string;
+  icon?: Glyph;
+  hiddenLabel?: boolean;
+  mono?: boolean;
+  rows?: number;
+  error?: string;
+  placeholder?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  const [caps, setCaps] = useState(false);
+  const secret = props.type === "password";
+  return (
+    <TextField
+      {...props}
+      isInvalid={error ? true : props.isInvalid}
+      type={visible ? "text" : props.type}
+      className={s.field}
+    >
+      <Label className={hiddenLabel ? "sr" : undefined}>{label}</Label>
+      <div className={s.input}>
+        {icon && <Icon name={icon} />}
+        {rows ? (
+          <TextArea rows={rows} placeholder={placeholder} />
+        ) : (
+          <Input
+            placeholder={placeholder}
+            className={mono ? "mono" : undefined}
+            onKeyUp={(event) => {
+              if (secret) setCaps(event.getModifierState("CapsLock"));
+            }}
+            onBlur={() => setCaps(false)}
+          />
+        )}
+        {secret && (
+          <Button
+            size="sm"
+            variant="quiet"
+            tip={visible ? "Hide password" : "Show password"}
+            icon={visible ? "eye-slash" : "eye"}
+            onPress={() => setVisible(!visible)}
+          />
+        )}
+        {children as ReactNode}
+      </div>
+      {hint && <Text slot="description">{hint}</Text>}
+      {caps && <Text role="status">Caps Lock is on.</Text>}
+      <FieldError className="error">
+        {({ validationErrors }) => (
+          <>
+            <Icon name="danger" variant="bold" />
+            {error || validationErrors.join(" ")}
+          </>
+        )}
+      </FieldError>
+    </TextField>
+  );
+}
