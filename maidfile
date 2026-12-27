@@ -1,0 +1,48 @@
+[tasks.web]
+info = "Build the web app and put it where parcel-server embeds it"
+script = "bun install --frozen-lockfile --ignore-scripts && bun run --cwd web build && rm -rf backend/internal/webapp/bundle/dist && cp -r web/dist backend/internal/webapp/bundle/dist"
+
+[tasks.build]
+info = "Build parcel-server into bin/, with the web app if the web task ran"
+script = "CGO_ENABLED=0 go build -trimpath -o bin/ ./backend/cmd/..."
+
+[tasks.format]
+info = "Format Go code"
+script = "gofmt -w backend packages/contracts packages/tokens"
+
+[tasks.format-check]
+info = "Fail when Go code is not formatted"
+script = "test -z \"$(gofmt -l backend packages/contracts packages/tokens | tee /dev/stderr)\""
+
+[tasks.lint]
+info = "Run golangci-lint"
+script = "golangci-lint run ./..."
+
+[tasks.vet]
+info = "Run go vet"
+script = "go vet ./..."
+
+[tasks.test]
+info = "Run unit tests, no services needed"
+script = "go test -short -race ./..."
+
+[tasks.services-up]
+info = "Start throwaway Postgres, S3 and ClamAV for integration tests"
+script = "docker compose -f deploy/compose/docker-compose.test.yml up --detach --wait"
+
+[tasks.services-down]
+info = "Remove the integration test services"
+script = "docker compose -f deploy/compose/docker-compose.test.yml down --volumes"
+
+[tasks.test-integration]
+info = "Run every test against the services from services-up"
+script = "PARCEL_TEST_DATABASE_URL='postgres://parcel:parcel@127.0.0.1:55432/parcel?sslmode=disable' PARCEL_TEST_S3_ENDPOINT=http://127.0.0.1:57070 PARCEL_TEST_S3_ACCESS_KEY_ID=parceltest PARCEL_TEST_S3_SECRET_ACCESS_KEY=parceltest-secret PARCEL_TEST_CLAMAV_ADDR=127.0.0.1:53310 go test -race ./..."
+
+[tasks.image]
+info = "Build the parcel-server container image"
+script = "docker build --file deploy/docker/Dockerfile --tag parcel-server:local ."
+
+[tasks.ci]
+info = "Run what CI runs; start services-up first"
+depends = { stdout = true, tasks = ["format-check", "lint", "vet", "build", "test-integration"] }
+script = "echo all checks passed"

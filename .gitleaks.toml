@@ -1,0 +1,10 @@
+title = "project gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "lockfiles carry integrity hashes, not credentials"
+paths = [
+  '''(^|/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|Cargo\.lock|go\.sum|uv\.lock|poetry\.lock|gradle\.lockfile)$''',
+]

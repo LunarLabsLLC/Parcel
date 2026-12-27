@@ -1,0 +1,14 @@
+*
+!go.mod
+!go.sum
+!backend
+!package.json
+!bun.lock
+!web
+!packages/brand
+!packages/contracts
+!packages/tokens
+!packages/ui
+**/*_test.go
+**/dist
+**/node_modules

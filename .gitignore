@@ -1,0 +1,11 @@
+node_modules/
+dist/
+bin/
+.env
+.env.*
+!.env.example
+*.local
+coverage/
+.parcel-data/
+sbom.*.json
+docs/design/reviews/screens/

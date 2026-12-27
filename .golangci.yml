@@ -1,0 +1,52 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+    - unparam
+    - wastedassign
+  settings:
+    gosec:
+      excludes:
+        - G104
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters: [gosec]
+      - path: backend/internal/authz/permission\.go
+        linters: [gosec]
+        text: G101
+      - path: backend/internal/httpapi/(accounts|previews)\.go
+        linters: [gosec]
+        text: G124
+      - path: backend/internal/platform/config/config\.go
+        linters: [gosec]
+        text: G115|G304
+      - path: backend/internal/moderation/scan/hashlist/hashlist\.go
+        linters: [gosec]
+        text: G304
+      - path: backend/internal/(storage/s3/s3|identity/password/password|moderation/scan/clamav/clamav)\.go
+        linters: [gosec]
+        text: G115
+      - path: backend/cmd/parcel-server/main\.go
+        linters: [gosec]
+        text: G704
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/LunarLabsLLC/Parcel
