@@ -37,6 +37,13 @@
 .dock > :global(.scroll) {
   flex: auto;
 }
+.job code {
+  font: var(--pc-text-code-small);
+}
+.job :global(.filename) > span {
+  flex-wrap: nowrap;
+  inline-size: 100%;
+}
 .job {
   display: grid;
   gap: var(--pc-space-2);

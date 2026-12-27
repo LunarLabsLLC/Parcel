@@ -24,10 +24,12 @@ export function Time({
   value,
   absolute = false,
   day = false,
+  inline,
 }: {
   value: string;
   absolute?: boolean;
   day?: boolean;
+  inline?: boolean;
 }) {
   const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 1000));
   const unit = seconds < 60 ? "s" : seconds < 3600 ? "min" : seconds < 86400 ? "h" : "d";
@@ -39,7 +41,9 @@ export function Time({
         : absolute
           ? date(value, true)
           : seconds < 10
-            ? "Just now"
+            ? inline
+              ? "just now"
+              : "Just now"
             : amount + " " + unit + " ago"}
     </time>
   );

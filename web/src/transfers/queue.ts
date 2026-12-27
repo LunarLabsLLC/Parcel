@@ -11,7 +11,7 @@ function refuse(j: Job, reason: string) {
   j.error = reason;
 }
 
-function create(dest: Destination, { file, path }: Source): Job {
+export function create(dest: Destination, { file, path }: Source): Job {
   return {
     ...dest,
     file,
@@ -56,12 +56,17 @@ export function createQueue() {
     j.state = "Uploading";
     j.error = undefined;
     try {
-      await upload(j, controller.signal, progress);
+      if (j.quick) {
+        const { quickUpload } = await import("../sharing/quick/upload");
+        await quickUpload(j, controller.signal, progress, jobs);
+        j.quick.password = undefined;
+      } else await upload(j, controller.signal, progress);
       j.state = "Done";
       j.loaded = j.file.size;
     } catch (error) {
       if (session.aborted || controller.signal.aborted) return;
       const code = error instanceof ApiError ? error.problem.code : undefined;
+      if (j.refused) return;
       if (code === "content_type_not_allowed") refuse(j, "This instance does not accept this type of file.");
       else if (code === "object_too_large")
         refuse(j, "Too large for this instance. " + (error as Error).message);
@@ -75,6 +80,7 @@ export function createQueue() {
       j.controller = undefined;
       if (!session.aborted) {
         dirty.add(j.buckets);
+        if (j.replace) dirty.add(j.buckets.replace(/\/buckets$/, "/shares"));
         flush();
         publish();
       }
@@ -172,6 +178,7 @@ export function createQueue() {
     stop,
     async cancel(j: Job) {
       j.state = "Cancelled";
+      if (j.quick) j.quick.password = undefined;
       j.controller?.abort();
       try {
         await abort(j);

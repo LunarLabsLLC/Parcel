@@ -103,7 +103,7 @@ export function App() {
     body = <Admin previous={lastWorkspace.current} me={me} changeIdentity={changeIdentity} />;
   else if (!member || path === "/orgs" || (!selected && me.organizations.length > 1 && path === "/"))
     body = <Organizations me={me} />;
-  else if (member.organization.suspended)
+  else if (member.organization.suspended || (project === "-" && path.endsWith("/-/sharing")))
     body = <Shell key={member.organization.id} workspace={{ me, member }} />;
   else if (path === "/welcome") body = <Welcome member={member} />;
   else

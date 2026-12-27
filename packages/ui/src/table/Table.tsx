@@ -176,7 +176,7 @@ export function Table<T>({
             {({ sortDirection }) => (
               <span>
                 {c.label === "Actions" ? <span className="sr">Actions</span> : c.label}
-                {sortDirection && <Icon name={sortDirection === "ascending" ? "arrow-up4" : "arrow-down4"} />}
+                {sortDirection && <Icon name={sortDirection === "ascending" ? "arrow-up3" : "arrow-down4"} />}
               </span>
             )}
           </Column>

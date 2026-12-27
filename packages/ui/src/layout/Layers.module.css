@@ -86,6 +86,9 @@
   }
 }
 @media (min-width: 48rem) {
+  .overlay[data-large] .modal {
+    width: min(var(--pc-layout-dialog-lg), calc(100vw - var(--pc-space-8)));
+  }
   .overlay[data-compact] .modal {
     width: var(--pc-layout-dialog-sm);
   }
@@ -98,6 +101,20 @@
   .modal {
     width: 100vw;
     border-radius: var(--pc-radius-xl) var(--pc-radius-xl) 0 0;
+  }
+  .modal {
+    scroll-padding-block-end: var(--pc-space-20);
+  }
+  .dialog[data-more] :global(.actions) {
+    box-shadow: inset 0 var(--pc-border-hairline) var(--pc-border-subtle);
+  }
+  .dialog :global(.actions) {
+    position: sticky;
+    bottom: 0;
+    z-index: var(--pc-z-sticky);
+    padding-block: var(--pc-space-2) max(var(--pc-space-4), env(safe-area-inset-bottom));
+    margin-block-end: calc(-1 * max(var(--pc-space-4), env(safe-area-inset-bottom)));
+    background: var(--pc-bg-raised);
   }
   .dialog {
     padding: var(--pc-space-4);

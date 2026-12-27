@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { fileTile, hasStatus, ObjectState } from "../object/State";
 import { Table } from "@parcel/ui/table";
-import { useEffect, useState, type DragEvent } from "react";
+import { lazy, Suspense, useEffect, useState, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Actions,
@@ -30,13 +30,18 @@ import { Clear, Filter } from "../../shell/List";
 import { usePreferences } from "../../account/preferences";
 import { dropped as readDrop } from "../../transfers/drop";
 import { useTransfers } from "../../transfers/Transfers";
-import { Details, Edit, Sign, download, restriction } from "../object/Details";
+import { shareScope } from "../../sharing/links/Count";
+import { signMethods } from "../../sharing/model";
+import { useRules } from "../../sharing/rules";
+import { Details, Edit, download, restriction } from "../object/Details";
 import { Visibility } from "../buckets/Buckets";
 import { Media } from "../preview/media";
 import { Deletion } from "./Deletion";
 import { Unfinished } from "./Unfinished";
 import s from "./Browser.module.css";
 import { Grid, type Row } from "./Grid";
+const Sign = lazy(() => import("../object/Sign"));
+const ShareEditor = lazy(() => import("../../sharing/links/Editor"));
 export function Browser({ w, name }: { w: Workspace; name: string }) {
   const query = useGet(w.base + "/buckets/" + encodeURIComponent(name), (signal) =>
     api.GET("/orgs/{org}/projects/{project}/buckets/{bucket}", {
@@ -90,8 +95,8 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   const object = search.get("object");
   const [editing, pathEdit] = useState(search.has("edit"));
   const [selected, select] = useState(new Set<string>());
-  const [mode, set] = useState<"edit" | "sign" | "uploads" | undefined>(
-    search.has("uploads") ? "uploads" : undefined,
+  const [mode, set] = useState<"edit" | "sign" | "share" | "uploads" | undefined>(
+    search.has("uploads") ? "uploads" : search.has("share") && w.can("shares.create") ? "share" : undefined,
   );
   const [targets, remove] = useState<Stored[]>();
   const [dropped, highlight] = useState<string>();
@@ -104,7 +109,9 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   const transfers = useTransfers();
   const online = useOnline();
   const full = !!b.quota_bytes && b.used_bytes + b.reserved_bytes >= b.quota_bytes;
-  const canUpload = w.can("object:write");
+  const { download: canSign, upload: canUpload } = signMethods(w);
+  const rules = useRules(w, false, canSign, b.id);
+  const signedOff = rules.data?.require_revocable_links;
   const canDelete = w.can("object:delete");
   const path = { org: w.org, project: w.project.id, bucket: b.id };
   const first = useQuery({
@@ -144,6 +151,7 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
     path,
     bucket: b.name,
     prefix,
+    shareScope: shareScope(w),
     maxBody: config.data?.max_upload_bytes ?? 16 * 1024 ** 2,
   };
   function move(next: string) {
@@ -236,9 +244,9 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   );
   const close = () => {
     set(undefined);
-    if (search.has("uploads")) void update({ uploads: undefined });
+    if (search.has("uploads") || search.has("share")) void update({ uploads: undefined, share: undefined });
   };
-  const action = (item: Stored, value: "sign" | "edit") => {
+  const action = (item: Stored, value: "sign" | "edit" | "share") => {
     inspect(item.key);
     set(value);
   };
@@ -278,12 +286,26 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
         reason: reason ?? (!item.public_url ? "No public link at the moment." : undefined),
         run: () => copy(item.public_url!),
       },
-      {
+      canSign && {
+        label: "Create share link",
+        icon: "link-2",
+        run: () => action(item, "share"),
+        disabled:
+          !online || !!reason || rules.data?.off || config.data?.public_sharing.signed_links === false,
+        reason:
+          reason ??
+          (config.data?.public_sharing.signed_links === false
+            ? "Share links are closed."
+            : rules.data?.off
+              ? "Share links are turned off in " + w.project.name + "."
+              : undefined),
+      },
+      (canSign || canUpload) && {
         label: "Create signed URL",
         icon: "link-2",
         run: () => action(item, "sign"),
-        disabled: !online || !!reason,
-        reason,
+        disabled: !online || !!reason || signedOff,
+        reason: reason ?? (signedOff ? "Signed URLs are not allowed in " + w.project.name + "." : undefined),
       },
       canUpload && {
         label: "Edit metadata",
@@ -645,13 +667,23 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
               inspect();
             }}
             edit={() => set("edit")}
+            createShare={() => set("share")}
             sign={() => set("sign")}
             remove={() => remove([current])}
           />
         )}
       </div>
+      {mode === "share" && target && (
+        <Suspense fallback={null}>
+          <ShareEditor w={w} fixed={{ bucket: b, object: target.item }} close={close} />
+        </Suspense>
+      )}
       {mode === "edit" && target && <Edit {...target} />}
-      {mode === "sign" && target && <Sign {...target} />}
+      {mode === "sign" && (canSign || canUpload) && target && (
+        <Suspense fallback={null}>
+          <Sign {...target} createShare={() => set("share")} />
+        </Suspense>
+      )}
       {mode === "uploads" && <Unfinished dest={destination} close={close} />}
       {targets && (
         <Deletion

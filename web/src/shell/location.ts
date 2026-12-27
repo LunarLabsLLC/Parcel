@@ -15,6 +15,7 @@ export type Workspace = {
 export function orgPath(org: Membership["organization"]) {
   return /^(admin|login|register|api|orgs|account|invite|welcome|setup)$/.test(org.slug) ? org.id : org.slug;
 }
+export const policyPath = (org: Membership["organization"]) => "/" + orgPath(org) + "/-/sharing";
 export function usePage() {
   const location = useLocation();
   const navigate = useNavigate();

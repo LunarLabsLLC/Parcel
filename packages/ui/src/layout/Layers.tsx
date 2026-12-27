@@ -21,6 +21,7 @@ type PanelProps = {
   eyebrow?: ReactNode;
   descriptionId?: string;
   compact?: boolean;
+  large?: boolean;
   side?: "left" | "right";
   silent?: boolean;
   logo?: ReactNode;
@@ -28,6 +29,21 @@ type PanelProps = {
   actions?: ReactNode;
   tile?: ReactNode;
 };
+function observeSheet(dialog: HTMLElement | null) {
+  const modal = dialog?.parentElement;
+  if (!dialog || !modal) return;
+  const update = () =>
+    dialog.toggleAttribute("data-more", modal.scrollHeight > modal.clientHeight + modal.scrollTop + 1);
+  const observer = new ResizeObserver(update);
+  observer.observe(dialog);
+  observer.observe(modal);
+  modal.addEventListener("scroll", update);
+  return () => {
+    observer.disconnect();
+    modal.removeEventListener("scroll", update);
+  };
+}
+
 export function Panel({
   title,
   close,
@@ -35,6 +51,7 @@ export function Panel({
   locked,
   eyebrow,
   compact,
+  large,
   descriptionId,
   side,
   silent,
@@ -64,15 +81,16 @@ export function Panel({
       data-scoped={!!eyebrow || undefined}
       data-side={side}
       data-compact={compact || undefined}
+      data-large={large || undefined}
       data-palette={palette || undefined}
       data-silent={silent || undefined}
     >
       <Modal className={s.modal}>
-        <Dialog className={s.dialog} aria-describedby={descriptionId}>
+        <Dialog ref={observeSheet} className={s.dialog} aria-describedby={descriptionId}>
           {eyebrow}
           <div className="row between">
             {side === "right" && (
-              <Button className="phone" variant="quiet" icon="arrow-left4" tip="Back" onPress={close} />
+              <Button className="phone" variant="quiet" icon="arrow-left3" tip="Back" onPress={close} />
             )}
             {tile}
             <Heading className={logo ? "sr" : "grow"} slot="title">

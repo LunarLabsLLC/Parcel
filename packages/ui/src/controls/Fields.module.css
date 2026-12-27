@@ -26,7 +26,7 @@
     border: none;
     background: none;
     color: inherit;
-    font: var(--pc-text-body);
+    font: var(--pc-text-small);
     padding: 0;
     outline: none;
   }
@@ -56,6 +56,7 @@
   display: none;
 }
 .check {
+  position: relative;
   display: flex;
   gap: var(--pc-space-2);
   align-items: center;
@@ -115,8 +116,12 @@
 }
 
 @media (pointer: coarse) {
-  .input input {
+  .input :is(input, textarea),
+  button.input {
     font-size: max(1rem, 16px);
+  }
+  .input :is(input, textarea)::placeholder {
+    font-size: inherit;
   }
 }
 .input button {

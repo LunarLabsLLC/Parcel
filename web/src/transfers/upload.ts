@@ -8,6 +8,7 @@ export type Destination = {
   bucket: string;
   prefix: string;
   maxBody: number;
+  shareScope?: "own" | "all";
 };
 export type Job = Destination & {
   id: string;
@@ -24,9 +25,22 @@ export type Job = Destination & {
   controller?: AbortController;
   uncertain?: boolean;
   partBytes?: number;
+  quick?: {
+    batch: symbol;
+    policy?: Schema["Problem"];
+    locked: boolean;
+    options: import("../sharing/model").UploadOptions;
+    password?: string;
+    root: string;
+  };
+  link?: Schema["Share"];
+  linkFailed?: boolean;
+  background?: boolean;
+  collision?: boolean;
+  seen?: boolean;
 };
-export function multipart(job: Pick<Job, "file" | "maxBody" | "upload">) {
-  return !!job.upload || job.file.size > Math.min(16 * MiB, job.maxBody);
+export function multipart(job: Pick<Job, "file" | "maxBody" | "upload" | "quick">) {
+  return !!job.upload || job.file.size > (job.quick ? job.maxBody : Math.min(16 * MiB, job.maxBody));
 }
 export function partSize(file: Pick<File, "size">, maxBody: number) {
   const size = Math.min(maxBody, Math.max(8, Math.ceil(file.size / 10000 / MiB)) * MiB);
@@ -51,7 +65,7 @@ export async function existing({ path }: Destination, key: string, signal?: Abor
     throw e;
   }
 }
-async function send<T>(
+export async function send<T>(
   j: Job,
   path: string,
   data: Blob,
@@ -59,7 +73,8 @@ async function send<T>(
   changed: () => void,
   signal: AbortSignal,
 ) {
-  const hash = crypto.subtle ? await digest(await data.arrayBuffer()) : undefined;
+  const quick = j.quick && !j.upload;
+  const hash = crypto.subtle && !quick ? await digest(await data.arrayBuffer()) : undefined;
   async function stored() {
     if (!hash || j.upload) return false;
     const current = await existing(j, j.key, signal);
@@ -73,10 +88,15 @@ async function send<T>(
     signal.throwIfAborted();
     const xhr = new XMLHttpRequest();
     const start = performance.now();
-    xhr.open("PUT", url(path));
+    xhr.open(quick ? "POST" : "PUT", url(path));
+    if (quick && j.quick?.password)
+      xhr.setRequestHeader(
+        "X-Share-Password",
+        String.fromCharCode(...new TextEncoder().encode(j.quick.password)),
+      );
     xhr.responseType = "json";
     if (hash) xhr.setRequestHeader("X-Checksum-Sha256", hash);
-    if (!j.replace && !j.upload) xhr.setRequestHeader("If-None-Match", "*");
+    if (!quick && !j.replace && !j.upload) xhr.setRequestHeader("If-None-Match", "*");
     xhr.setRequestHeader("Content-Type", data.type || "application/octet-stream");
     xhr.upload.onprogress = (e) => {
       j.loaded = offset + e.loaded;
@@ -153,8 +173,10 @@ export async function upload(j: Job, signal: AbortSignal, changed: () => void) {
   const size = j.partBytes ?? partSize(j.file, j.maxBody);
   const path = j.base + "/multipart-uploads";
   if (!j.upload) {
-    if (!j.replace && (await existing(j, j.key, signal)))
+    if (!j.replace && (await existing(j, j.key, signal))) {
+      j.collision = !!j.quick;
       throw new Error("This key already exists. Choose Replace to overwrite it.");
+    }
     signal.throwIfAborted();
     const { data } = await api.POST(uploads, {
       params: { path: j.path, header: { "Idempotency-Key": j.id } },
@@ -196,10 +218,12 @@ export async function upload(j: Job, signal: AbortSignal, changed: () => void) {
       );
       if ((await digest(hashes)) === current.checksum_sha256) return;
     }
-    if (current && !j.replace)
+    if (current && !j.replace) {
+      j.collision = !!j.quick;
       throw new Error(
         "Another upload used this name. Cancel this upload or retry after removing the conflict.",
       );
+    }
   }
   signal.throwIfAborted();
   j.uncertain = true;

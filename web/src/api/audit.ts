@@ -1,4 +1,10 @@
 export const actions: Record<string, string> = {
+  "share.create": "Created share link",
+  "share.update": "Edited share link",
+  "share.revoke": "Revoked share link",
+  "share.restore": "Restored share link",
+  "share.limit_reached": "Download limit reached",
+  "share.password_limit_reached": "Password attempt limit reached",
   "object.upload": "Uploaded object",
   "object.update": "Edited object metadata",
   "object.flag": "Object held for review",
@@ -13,6 +19,7 @@ export const actions: Record<string, string> = {
   "bucket.update": "Changed bucket settings",
   "bucket.delete": "Deleted bucket",
   "api_key.create": "Created API key",
+  "api_key.update": "Changed API key link expiry",
   "api_key.rotate": "Rotated API key",
   "api_key.revoke": "Revoked API key",
   "project.create": "Created project",

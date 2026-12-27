@@ -23,7 +23,7 @@ export function OperatorMessage({ notice, contest }: { notice?: string | null; c
   );
 }
 
-function Owners({ permission }: { permission: string }) {
+export function Owners({ permission }: { permission: string }) {
   const org = useLocation({ select: (location) => location.pathname.split("/")[1] });
   const list = useCollection(members(org), !!org);
   const owners = list.data
@@ -186,7 +186,7 @@ export function Result<T>({
     <>
       {query.error &&
         !waiting &&
-        (online || query.data == null) &&
+        online &&
         !(query.error instanceof ApiError && query.error.problem.status === 401) && (
           <div className={inline ? "stack" : "content"}>
             {!!query.dataUpdatedAt && (
@@ -200,21 +200,16 @@ export function Result<T>({
       {query.data != null &&
       (waiting || !(query.error instanceof ApiError && [403, 404].includes(query.error.problem.status)))
         ? children(query.data)
-        : (!query.error || waiting) && <Loading layout={layout} />}
+        : (!online || !query.error || waiting) && <Loading layout={layout} />}
     </>
   );
 }
 export function Offline() {
   const online = useOnline();
-  const last = online
+  const queries = online ? [] : client.getQueryCache().findAll({ type: "active" });
+  const last = queries.some((q) => q.state.error && !q.state.dataUpdatedAt)
     ? 0
-    : Math.max(
-        0,
-        ...client
-          .getQueryCache()
-          .findAll({ type: "active" })
-          .map((q) => q.state.dataUpdatedAt),
-      );
+    : Math.max(0, ...queries.map((q) => q.state.dataUpdatedAt));
   return !online ? (
     <div style={{ margin: "var(--pc-space-2) var(--pc-gutter)" }}>
       <Notice tone="caution">

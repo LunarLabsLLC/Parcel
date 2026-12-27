@@ -1,0 +1,163 @@
+.page {
+  position: relative;
+  padding: var(--pc-gutter);
+  overflow-wrap: anywhere;
+  font: var(--pc-text-small);
+}
+.page > div:not([role="status"]) {
+  margin-block-end: var(--pc-space-4);
+}
+.rules,
+.review {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: start;
+  font: var(--pc-text-small);
+}
+.rules {
+  max-width: 48rem;
+}
+.rules[data-project] {
+  max-width: 72rem;
+}
+.rules th,
+.rules td,
+.review th,
+.review td {
+  padding: var(--pc-space-3) var(--pc-space-3);
+  text-align: start;
+  vertical-align: top;
+  border-bottom: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.rules thead th:first-child {
+  width: 38%;
+}
+.rules th {
+  font-weight: var(--pc-weight-semibold);
+}
+.rules[data-project] thead th:first-child {
+  width: 19%;
+}
+.rules[data-project] thead th:nth-child(2) {
+  width: 25%;
+}
+.rules[data-project] thead th:nth-child(3) {
+  width: 18%;
+}
+.rules thead th,
+.rules .group th,
+.review thead th {
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+  padding-block: var(--pc-space-2);
+}
+.rules .group th {
+  background: var(--pc-bg-sunken);
+  font-weight: var(--pc-weight-semibold);
+}
+.rules [data-rule] > th,
+.rules[data-project] [data-rule] td:not(:last-child) {
+  padding-top: var(--pc-space-5);
+}
+.rules [data-rule="date_pattern"] :is(button, td:nth-child(2):not(:last-child)) {
+  font: var(--pc-text-code-small);
+}
+.rules button {
+  width: 100%;
+  text-align: start;
+}
+.rules .source :global(.tile) {
+  inline-size: var(--pc-tile-size-xs);
+  font: var(--pc-text-caption);
+}
+.lock {
+  padding-block: var(--pc-space-2);
+}
+.lock svg {
+  color: var(--pc-text-secondary);
+  flex: none;
+}
+.page footer {
+  padding: var(--pc-space-5) var(--pc-space-3);
+  color: var(--pc-text-secondary);
+  align-items: start;
+}
+.review th,
+.review td {
+  padding: var(--pc-space-2);
+  overflow-wrap: anywhere;
+}
+.review td:last-child [data-tone] {
+  display: flex;
+}
+@media (max-width: 63.9375rem) {
+  .rules[data-project] th,
+  .rules[data-project] td {
+    padding-inline: var(--pc-space-2);
+  }
+  .rules[data-project] thead th:nth-child(2) {
+    width: 22%;
+  }
+  .rules[data-project] thead th:nth-child(3) {
+    width: 17%;
+  }
+}
+@media (max-width: 47.9375rem) {
+  .page {
+    padding: var(--pc-space-4) 0;
+  }
+  .rules,
+  .rules tbody,
+  .rules tr,
+  .rules th,
+  .rules td {
+    display: block;
+    width: 100%;
+  }
+  .rules thead {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+  }
+  .rules tr {
+    padding: var(--pc-space-4) var(--pc-gutter);
+    border-bottom: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  }
+  .rules tr.group {
+    padding: 0;
+  }
+  .rules .group th {
+    padding-inline: var(--pc-gutter);
+  }
+  .rules tr[data-rule] > :is(th, td):nth-child(n),
+  .rules[data-project] [data-rule] td:not(:last-child) {
+    padding: 0;
+    border: 0;
+  }
+  .rules tr[data-rule] > td:nth-child(n) {
+    margin-block-start: var(--pc-space-2);
+  }
+  .rules .source {
+    color: var(--pc-text-secondary);
+    display: flex;
+    align-items: center;
+    gap: var(--pc-space-1);
+    font: var(--pc-text-caption);
+  }
+  .rules .source:not(:has(:global(.muted)))::before {
+    content: "From";
+  }
+  .source :global(.row) {
+    display: inline-flex;
+  }
+  .page footer {
+    padding-inline: var(--pc-gutter);
+  }
+  .review th,
+  .review td {
+    padding-inline: var(--pc-space-1);
+  }
+}

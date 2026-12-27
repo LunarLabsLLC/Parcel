@@ -121,7 +121,7 @@ export function BucketTable({
                 variant="quiet"
                 aria-expanded={expanded === b.id}
                 tip={"Object count for " + b.name}
-                icon={expanded === b.id ? "arrow-up4" : "arrow-down4"}
+                icon={expanded === b.id ? "arrow-up3" : "arrow-down4"}
                 onPress={() => expand(expanded === b.id ? undefined : b.id)}
               />
               {expanded === b.id && (
@@ -200,10 +200,15 @@ export function Buckets({ w }: { w: Workspace }) {
   const path = w.base + "/buckets";
   const query = useCollection(listBuckets(w.org, w.project.id));
   const { search, go } = usePage();
-  const [dialog, open] = useState<{ mode: "create" | "edit" | "delete"; b?: Bucket }>();
+  const [dialog, open] = useState<{ mode: "create" | "edit" | "delete"; b?: Bucket } | undefined>(
+    search.has("create") && w.can("bucket:create") ? { mode: "create" } : undefined,
+  );
   const online = useOnline();
   const q = search.get("q") ?? "";
-  const close = () => open(undefined);
+  const close = () => {
+    open(undefined);
+    if (search.has("create")) void go(w.root + "/storage", true);
+  };
   const b = dialog?.b;
   const create = w.can("bucket:create") ? (
     <Button

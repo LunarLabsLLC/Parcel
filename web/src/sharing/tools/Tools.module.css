@@ -1,0 +1,27 @@
+.form {
+  font: var(--pc-text-small);
+}
+.area {
+  position: relative;
+}
+.area > :global(.content) {
+  padding-bottom: var(--pc-space-3);
+}
+.prefix {
+  font: var(--pc-text-code-small);
+}
+.empty {
+  padding: 0 var(--pc-gutter) var(--pc-gutter);
+  color: var(--pc-text-secondary);
+}
+@container table (max-width: 68rem) {
+  .area tr > :nth-child(4) {
+    display: none;
+  }
+}
+.area table {
+  border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.area :global(.avatar) {
+  inline-size: var(--pc-tile-size-xs);
+}

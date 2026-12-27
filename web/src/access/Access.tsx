@@ -1,5 +1,8 @@
 import { Table } from "@parcel/ui/table";
-import { useBlocker } from "@tanstack/react-router";
+import { ChangeExpiry, Lifetime, mayChange, keyDuration } from "./LinkExpiry";
+import { period, useRules } from "../sharing/rules";
+import { Expires } from "../sharing/Fields";
+import { KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
 import { useMemo, useState } from "react";
 import {
   Button,
@@ -21,6 +24,7 @@ import {
 import {
   ApiError,
   api,
+  buckets,
   keys as keyList,
   useSingleMutation,
   useSubmission,
@@ -34,7 +38,7 @@ import { Denied, Failure, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
 import { actionLabel } from "../api/audit";
 import { Header } from "../shell/Header";
-import { Clear, Confirm, Filter } from "../shell/List";
+import { Clear, Filter } from "../shell/List";
 import s from "./Access.module.css";
 
 type Key = Schema["ApiKey"];
@@ -51,24 +55,22 @@ function Scopes({ item }: { item: Key }) {
     </div>
   );
 }
-function KeyStatus({ item: k }: { item: Key }) {
-  const remaining = k.expires_at ? (Date.parse(k.expires_at) - Date.now()) / day : Infinity;
-  if (k.revoked_at) return <Status>Revoked</Status>;
-  if (remaining <= 0) return <Status>Expired</Status>;
-  if (remaining <= 14) return <Status tone="caution">Expiring</Status>;
-  if (Date.now() - Date.parse(k.last_used_at ?? k.created_at) > 90 * day)
-    return <Status tone="caution">Unused</Status>;
-  return <Status tone="success">Active</Status>;
-}
 export function Access({ w }: { w: Workspace }) {
   const { go, path, search, update } = usePage();
   const creating = path.endsWith("/create");
-  const endpoint = "/orgs/" + w.org + "/api-keys";
+  const bucketList = useCollection(buckets(w.org, w.project.id), w.can("bucket:read") && !creating);
+  const limit = (k: Key) =>
+    k.bucket_id
+      ? (bucketList.data?.find((b) => b.id === k.bucket_id)?.name ??
+        (bucketList.isSuccess ? "No bucket" : "Bucket limited"))
+      : w.project.name;
   const query = useCollection(keyList(w.org), !creating);
   const [choice, select] = useState<Key>();
   const selected =
-    choice ??
+    query.data?.find((k) => k.id === choice?.id) ??
     query.data?.find((k) => k.id === search.get("key") && (!k.project_id || k.project_id === w.project.id));
+  const [changing, change] = useState(false);
+  const rules = useRules(w, !selected?.project_id, !!selected?.scopes.includes("shares.create"));
   const [revoking, revoke] = useState(false);
   const online = useOnline();
   const q = search.get("q")?.toLowerCase() ?? "";
@@ -76,6 +78,7 @@ export function Access({ w }: { w: Workspace }) {
     select(undefined);
     if (search.has("key")) void update({ key: undefined });
     revoke(false);
+    change(false);
   };
   const canRevoke = (key: Key) =>
     !key.revoked_at && (key.created_by.id === w.me.user.id || w.can("api_key:revoke"));
@@ -142,8 +145,8 @@ export function Access({ w }: { w: Workspace }) {
                         hide: "phone",
                         render: (k) =>
                           k.project_id ? (
-                            <div className="truncate" title={w.project.name}>
-                              {w.project.name}
+                            <div className="truncate" title={limit(k)}>
+                              {limit(k)}
                             </div>
                           ) : k.scopes.some((scope) => /:(write|delete)$/.test(scope)) ? (
                             <Status tone="caution">Whole organization</Status>
@@ -164,18 +167,28 @@ export function Access({ w }: { w: Workspace }) {
                         render: (k) => (k.expires_at ? <Time day value={k.expires_at} /> : "No expiry"),
                       },
                       { label: "Status", width: "6.25rem", render: (k) => <KeyStatus item={k} /> },
-                      {
-                        label: "Actions",
-                        width: "3.5rem",
-                        render: (k) => (
-                          <Button
-                            icon="3-dots-more"
-                            tip={"Details for " + visibleName(k.name)}
-                            variant="quiet"
-                            size="sm"
-                            onPress={() => select(k)}
-                          />
-                        ),
+                    ]}
+                    rowName={(k) => k.name}
+                    actions={(k) => [
+                      { label: "Open details", icon: "info-circle", run: () => select(k) },
+                      mayChange(w, k) && {
+                        label: "Change link expiry",
+                        icon: "edit-2",
+                        run: () => {
+                          select(k);
+                          change(true);
+                        },
+                        disabled: !online,
+                      },
+                      canRevoke(k) && {
+                        label: "Revoke key",
+                        icon: "slash",
+                        danger: true,
+                        run: () => {
+                          select(k);
+                          revoke(true);
+                        },
+                        disabled: !online,
                       },
                     ]}
                   />
@@ -191,25 +204,10 @@ export function Access({ w }: { w: Workspace }) {
         }}
       </Result>
       {selected &&
-        (revoking ? (
-          <Confirm
-            close={close}
-            title={`Revoke API key "${visibleName(selected.name)}"?`}
-            action="Revoke key"
-            run={async () => {
-              await api.DELETE("/orgs/{org}/api-keys/{api_key_id}", {
-                params: { path: { org: w.org, api_key_id: selected.id } },
-              });
-              await refresh(endpoint);
-            }}
-          >
-            <p>
-              Services using this key will lose access immediately.{" "}
-              {selected.last_used_at
-                ? "Last used " + date(selected.last_used_at, true) + "."
-                : "This key has never been used."}
-            </p>
-          </Confirm>
+        (changing && rules.data ? (
+          <ChangeExpiry rules={rules.data} w={w} item={selected} close={() => change(false)} />
+        ) : revoking ? (
+          <RevokeKey w={w} selected={selected} close={close} />
         ) : (
           <Panel title={visibleName(selected.name)} close={close}>
             <div className="row">
@@ -219,11 +217,23 @@ export function Access({ w }: { w: Workspace }) {
             </div>
             <dl className={s.facts}>
               {Object.entries({
-                "Limited to": selected.project_id ? w.project.name : "Whole organization",
+                "Limited to": selected.project_id ? limit(selected) : "Whole organization",
                 "Created by": selected.created_by.name,
                 Created: date(selected.created_at, true),
                 "Last used": selected.last_used_at ? date(selected.last_used_at, true) : "Never",
                 Expires: selected.expires_at ? date(selected.expires_at, true) : "No expiry",
+                ...(selected.scopes.includes("shares.create") && {
+                  "Links expire after": (
+                    <div className="row wrap">
+                      <Lifetime rules={rules.data} item={selected} />
+                      {mayChange(w, selected) && rules.data && (
+                        <Button variant="link" onPress={() => change(true)}>
+                          Change
+                        </Button>
+                      )}
+                    </div>
+                  ),
+                }),
                 Scopes: <Scopes item={selected} />,
               }).map(([label, value]) => (
                 <div key={label}>
@@ -277,18 +287,24 @@ const groups: Record<string, Scope[]> = {
   Projects: ["project:read", "project:create", "project:update", "project:delete"],
   Buckets: ["bucket:read", "bucket:create", "bucket:update", "bucket:delete"],
   Objects: ["object:read", "object:write", "object:delete"],
+  "Share links": [
+    "shares.create",
+    "shares.read.own",
+    "shares.read.all",
+    "shares.update.own",
+    "shares.update.all",
+    "shares.revoke.own",
+    "shares.revoke.all",
+  ],
 };
-const expiry = [
-  { id: "30", label: "30 days" },
-  { id: "90", label: "90 days" },
-  { id: "365", label: "One year" },
-  { id: "none", label: "No expiry" },
-];
 function Create({ w }: { w: Workspace }) {
   const [name, setName] = useState("");
   const [limit, setLimit] = useState("project");
   const [days, setDays] = useState("30");
   const [scopes, setScopes] = useState<Scope[]>([]);
+  const [lifetime, setLifetime] = useState("follow");
+  const share = scopes.includes("shares.create");
+  const rules = useRules(w, limit === "organization", share);
   const [token, reveal] = useState("");
   const { go } = usePage();
   const online = useOnline();
@@ -307,6 +323,7 @@ function Create({ w }: { w: Workspace }) {
         ...submit({
           name,
           scopes,
+          ...(share && { share_expires_in_seconds: keyDuration(lifetime) }),
           project_id: limit === "project" ? w.project.id : null,
           expires_at: expires,
         }),
@@ -321,6 +338,7 @@ function Create({ w }: { w: Workspace }) {
   const lost =
     job.error instanceof ApiError && job.error.problem.code === "idempotency_secret_not_replayable";
   const permissions = scopes.map((scope) => {
+    if (scope.startsWith("shares.")) return scope.slice(7).replaceAll(".", " ") + " links";
     const [kind, verb] = scope.split(":");
     const noun =
       ({ org: "organization", api_key: "API key", audit: "audit event" } as Record<string, string>)[kind] ??
@@ -352,6 +370,7 @@ function Create({ w }: { w: Workspace }) {
             value={limit}
             onChange={(v) => {
               setLimit(v);
+              setLifetime("follow");
               setScopes([]);
             }}
             options={[
@@ -359,7 +378,7 @@ function Create({ w }: { w: Workspace }) {
               { id: "organization", label: "Whole organization" },
             ]}
           />
-          <Choose label="Expiry" options={expiry} value={days} onChange={setDays} />
+          <Choose label="Key expires" options={expiry} value={days} onChange={setDays} />
         </div>
         <div className="stack">
           <h3>Permissions</h3>
@@ -367,12 +386,12 @@ function Create({ w }: { w: Workspace }) {
             const permissions = all.filter(
               (scope) =>
                 w.can(scope) &&
-                (limit === "organization" || /^(bucket|object):|^project:(?!create)/.test(scope)),
+                (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope)),
             );
             return permissions.length ? (
               <div key={area} className={s.group}>
                 <b>{area}</b>
-                <div className="row wrap">
+                <div className={area === "Share links" ? s.scopes : "row wrap"}>
                   {permissions.map((scope) => (
                     <Check
                       key={scope}
@@ -380,7 +399,9 @@ function Create({ w }: { w: Workspace }) {
                       isSelected={scopes.includes(scope)}
                       onChange={(v) => setScopes(v ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
                     >
-                      {scope.split(":")[1].replace(/^./, (c) => c.toUpperCase())}
+                      {(scope.split(":")[1] ?? scope.slice(7).replaceAll(".", " ")).replace(/^./, (c) =>
+                        c.toUpperCase(),
+                      )}
                     </Check>
                   ))}
                 </div>
@@ -388,6 +409,24 @@ function Create({ w }: { w: Workspace }) {
             ) : null;
           })}
         </div>
+        {share && (
+          <div className="stack tight">
+            <h3>Links this key creates</h3>
+            <Result query={rules} inline permission="shares.create">
+              {(rules) => (
+                <Expires
+                  label="Links from this key expire after"
+                  organization={limit === "organization"}
+                  rules={rules}
+                  tool
+                  value={lifetime}
+                  onChange={setLifetime}
+                />
+              )}
+            </Result>
+            <small>This is the end of each link. The key’s own end is Key expires.</small>
+          </div>
+        )}
         <div className="stack">
           <p className="small">
             {scopes.length
@@ -398,6 +437,14 @@ function Create({ w }: { w: Workspace }) {
               : expires
                 ? "It expires on " + date(expires) + ". "
                 : "It does not expire. "}
+            {share &&
+              (lifetime === "follow"
+                ? "Links it creates follow the sharing settings of " +
+                  (limit === "project" ? w.project.name : "each project") +
+                  ". "
+                : lifetime === "never"
+                  ? "Links it creates do not expire. "
+                  : "Links it creates expire after " + period(Number(lifetime)) + ". ")}
             This key can never exceed your own permissions.
           </p>
           {lost ? (
@@ -424,7 +471,7 @@ function Create({ w }: { w: Workspace }) {
               type="submit"
               variant="primary"
               pending={job.isPending}
-              isDisabled={lost || !online || !scopes.length || !days}
+              isDisabled={(share && !rules.data) || lost || !online || !scopes.length || !days}
             >
               Create API key
             </Button>
@@ -433,47 +480,5 @@ function Create({ w }: { w: Workspace }) {
       </Form>
       {token && <Reveal token={token} done={done} />}
     </div>
-  );
-}
-function Reveal({ token, done }: { token: string; done: () => void }) {
-  const [visible, show] = useState(false);
-  const [saved, set] = useState(false);
-  useBlocker({
-    disabled: saved,
-    shouldBlockFn: () =>
-      !window.confirm("Leave without storing this token? You won’t be able to see it again."),
-    enableBeforeUnload: !saved,
-  });
-  return (
-    <Panel silent locked title="Copy this token now" close={done}>
-      <Notice tone="caution">You won’t be able to see it again.</Notice>
-      <div className="row well wrap">
-        <code className="grow">{visible ? token : "••••••••••••••••"}</code>
-        <Button variant="quiet" onPress={() => show(!visible)}>
-          {visible ? "Hide" : "Show"}
-        </Button>
-        <Copy label="Copy token" value={token} />
-      </div>
-      <Button
-        icon="import-arrow"
-        onPress={() => {
-          const a = document.createElement("a");
-          a.href = URL.createObjectURL(new Blob(["PARCEL_API_KEY=" + token + "\n"], { type: "text/plain" }));
-          a.download = "parcel.env";
-          a.click();
-          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-        }}
-      >
-        Download as .env
-      </Button>
-      <Check isSelected={saved} onChange={set}>
-        I have stored the token.
-      </Check>
-      <div className="actions">
-        <Button isDisabled={!saved} variant="primary" onPress={done}>
-          Done
-        </Button>
-      </div>
-    </Panel>
   );
 }

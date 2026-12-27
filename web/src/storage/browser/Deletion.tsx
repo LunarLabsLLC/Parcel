@@ -1,3 +1,4 @@
+import Count, { shareScope } from "../../sharing/links/Count";
 import { useState } from "react";
 import { Button, Name, Panel, Status, bytes } from "@parcel/ui";
 import { ApiError, api, refresh, useOnline, type Bucket, type Stored } from "../../api/client";
@@ -52,7 +53,7 @@ export function Deletion({
       }
       report((previous) => ({ ...previous, [t.id]: message }));
     }
-    await refresh(w.base + "/buckets");
+    await refresh(w.base + "/buckets", w.base + "/shares");
     set(false);
     done();
     if (!many && success) close();
@@ -65,6 +66,16 @@ export function Deletion({
           cannot be undone.
         </p>
       )}
+      {!finished &&
+        shareScope(w) &&
+        deletable.map((t) => (
+          <Count
+            key={t.id}
+            scope={shareScope(w)}
+            path={{ org: w.org, project: w.project.id, bucket: bucket.id }}
+            object={t.key}
+          />
+        ))}
       <div aria-live="polite" className="stack tight">
         {targets.map((t) => (
           <div className="row between" key={t.id}>
