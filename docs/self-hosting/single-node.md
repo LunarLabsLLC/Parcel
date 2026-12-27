@@ -253,7 +253,8 @@ The database is changed automatically at startup. An older version refuses to st
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
 | A presigned S3 `GET` gets `AccessDenied` | The instance does not allow signed links. See [Share files publicly](#share-files-publicly) |
-| `422 attachment_refused` with `unreachable` | The endpoint does not answer, has no valid certificate, or is on a private address that is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
+| `422 attachment_refused` with `unreachable` | The endpoint does not answer or has no valid certificate |
+| `422 attachment_refused` with `private_address` | The endpoint is on a private address that is not in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` |
 | `403 attachment_not_trusted` | Files of this attached bucket are for members only. See [Attach existing buckets](#attach-existing-buckets) |
 | `403 account_disabled` | The account is disabled. If a suspension did it, the answer contains the notice |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |

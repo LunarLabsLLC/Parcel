@@ -77,10 +77,21 @@ POST /api/v1/orgs/acme/projects/web/attached-buckets
 }
 ```
 
-- Parcel lists the bucket once before it answers. If that fails, `422 attachment_refused` names the field and the reason.
+- Before it stores anything, Parcel lists one file and starts to read it. If that fails, `422 attachment_refused` names the field and the reason.
+- `POST …/attached-buckets/test` takes the same body, runs the same checks and stores nothing. It answers `200` with the result of `reach_endpoint`, `list_bucket` and `read_object`.
 - The credentials are encrypted in the database and never returned. The API shows the last characters of the access key ID.
 - Replace the credentials with `PATCH …/buckets/{bucket}/attachment`.
-- `DELETE …/buckets/{bucket}` detaches. Parcel forgets the index and the credentials. Nothing changes in the other storage.
+- `DELETE …/buckets/{bucket}` detaches. Parcel forgets the index and the credentials, and deletes S3 access keys that are limited to the bucket. Nothing changes in the other storage. `GET …/buckets/{bucket}/dependents` counts those keys beforehand.
+
+| Reason | Meaning |
+| --- | --- |
+| `unreachable` | The endpoint does not answer over HTTPS with a valid certificate |
+| `private_address` | The endpoint is on a private network. Only the [operator](../self-hosting/single-node.md#attach-existing-buckets) can allow that |
+| `endpoint_refused` | The operator allows other endpoints only |
+| `unexpected_answer` | Something answers, but not like an S3 service |
+| `access_denied` | The credentials cannot list the bucket |
+| `read_refused` | The credentials can list the bucket but not read a file |
+| `bucket_not_found`, `wrong_region` | As they say |
 
 ### What works
 
@@ -89,7 +100,8 @@ POST /api/v1/orgs/acme/projects/web/attached-buckets
 | List, read, ranges, previews, through the REST API and S3 endpoint | Yes |
 | Public bucket, signed links | Only when the operator [trusts the endpoint](../self-hosting/single-node.md#attach-existing-buckets) |
 | Copy a file out of it with S3 `CopyObject` | Yes |
-| Upload, change metadata, delete | `409 bucket_read_only` |
+| Scans, quarantine, reports | Yes, by [the rules for attached files](../adr/0007-content-moderation.md#attached-buckets) |
+| Upload, change metadata, delete | `409 bucket_read_only`. There is no mode for writing |
 | Quota | Not available. Parcel stores nothing |
 
 ### How fresh the index is
@@ -98,12 +110,12 @@ Parcel compares the bucket every 15 minutes, and at once with `POST …/buckets/
 
 Between two comparisons, Parcel never serves other bytes than the index describes. Before each read it checks ETag, size and modification time, and it reads with `If-Match`. When something differs, the request gets `503 object_changed`, Parcel updates that row, and the next request gets the new file. New files appear with the next comparison.
 
-A failed comparison keeps the files it found before. `attachment.last_error` says why it failed.
+A failed comparison keeps the files it found before. `attachment.last_error` says why it failed and `attachment.last_attempt_at` when. While a comparison runs, `attachment.found_objects` counts up.
 
 ### Limits
 
 - 1,000,000 files and 20 minutes for one comparison. Use `prefix` to split a larger bucket.
-- One comparison at a time for each organization, and 10 requests per minute to attach, reconnect or sync.
+- One comparison at a time for each organization, and 10 requests per minute to test, attach, reconnect or sync.
 - The media type is guessed from the file name, because a listing does not contain it. Metadata and cache headers of the other storage are not shown.
 - Files have no SHA-256: `checksum_type` is `unknown`.
 - `skipped_objects` counts files that Parcel left out, because the key is [not valid in Parcel](../../packages/contracts/openapi.yaml) or the operator does not allow the type or size.
@@ -129,7 +141,7 @@ POST /api/v1/orgs/acme/s3-keys
 
 | Setting | Value |
 | --- | --- |
-| Endpoint | The value of `PARCEL_S3_API_URL`, also in `GET /orgs/{org}/s3-keys` |
+| Endpoint | The value of `PARCEL_S3_API_URL`. `GET /auth/config` has it in `s3`, with region and addressing. `s3` is null while the endpoint is off |
 | Region | `us-east-1` |
 | Bucket | The name of the Parcel bucket |
 | Addressing | Path style, or virtual-hosted style when the operator has a wildcard name |

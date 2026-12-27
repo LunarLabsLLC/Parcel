@@ -190,11 +190,11 @@ A tenant makes Parcel call an internal address, such as a cloud metadata service
 - Endpoints must be `https` origins without path, query or credentials. The certificate is checked.
 - Only the operator can allow a private address or plain HTTP, by listing the endpoint in `PARCEL_ATTACH_TRUSTED_ENDPOINTS`. No API can. Attaching a bucket records the endpoint in the audit log. With `PARCEL_ATTACH_ENDPOINTS=trusted`, no other endpoint can be used at all. Both apply to every request, also to buckets attached earlier.
 - Limits: connection and answer time, one minute without data, 64 KiB of headers, 32 MiB for a listing, 20 minutes for a comparison, 10 attempts per minute and organization.
-- The tenant learns one of a few reasons, never the answer or an error text of the endpoint. A refused address looks the same as one that does not answer.
+- The tenant learns one of a few reasons, never the answer or an error text of the endpoint. A private address gets a reason of its own, `private_address`, because people who run their own storage could not tell what to change otherwise.
 
-**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestNoOtherCodeOpensConnections`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
+**Proof:** `platform/egress`: `TestPublic` (addresses in every notation), `TestConnectionsToInternalAddressesAreRefused` (also through names, with redirects), `TestNoOtherCodeOpensConnections`. `httpapi`: `TestAttachRefusesInternalEndpoints`, `TestConnectionTestStoresNothing`, `TestUntrustedAttachmentIsForMembersOnly`, `TestStorageThatMisbehavesIsRefused`.
 
-**Remaining risk:** the time until an answer can still tell a tenant whether a public address responds. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
+**Remaining risk:** `private_address` tells a member who may create buckets that a name exists in the DNS of the server and leads to a private address, with 10 attempts per minute and organization. They learn neither the address nor whether something answers there, because Parcel refuses before it connects. With `PARCEL_ATTACH_ENDPOINTS=trusted`, it refuses before it looks up a name. The time until an answer can still tell a tenant whether a public address responds. An address that the operator lists as trusted can be reached by every member who may create buckets, but only with S3 requests signed with their own credentials. If your network blocks outgoing traffic, use its firewall as well.
 
 **Required before pull zones, registry proxies and webhooks ship:** they use the same client, and their own hostile answers are tested.
 

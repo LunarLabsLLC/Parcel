@@ -105,7 +105,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same tests on Postgres 16, without the race detector | Pass |
 | Storage suite on MinIO, RustFS and Garage | Pass |
 | Six S3 clients against the S3 endpoint over HTTP and HTTPS, and the AWS SDK for Go in process | Pass |
-| 37 checks in the S3 endpoint and attached buckets removed one at a time | A test failed for each |
+| 53 checks in the S3 endpoint and attached buckets removed one at a time | A test failed for each |
 | golangci-lint, `go vet`, formatting, `go mod tidy -diff` | Clean |
 | Trivy on the repository, configuration and image | No high or critical findings |
 | Gitleaks | No findings |
