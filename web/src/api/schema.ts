@@ -1231,7 +1231,7 @@ export interface components {
             access_key_id: string;
             secret_access_key: string;
         };
-        AttachmentRefusal: "unreachable" | "private_address" | "endpoint_refused" | "unexpected_answer" | "access_denied" | "bucket_not_found" | "wrong_region" | "read_refused";
+        AttachmentRefusal: "endpoint_unavailable" | "access_denied" | "bucket_not_found" | "wrong_region" | "read_refused";
         AttachmentTest: {
             checks: {
                 name: "reach_endpoint" | "list_bucket" | "read_object";
@@ -1250,9 +1250,10 @@ export interface components {
             prefix: string;
             path_style: boolean;
             access_key_hint: string;
+            trusted: boolean;
             shareable: boolean;
             sync_state: "pending" | "syncing" | "ready" | "failed";
-            last_error: "unreachable" | "private_address" | "endpoint_refused" | "unexpected_answer" | "access_denied" | "bucket_not_found" | "wrong_region" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
+            last_error: "endpoint_unavailable" | "access_denied" | "bucket_not_found" | "wrong_region" | "too_many_objects" | "too_slow" | "credentials_unreadable" | null;
             synced_at: string | null;
             last_attempt_at: string | null;
             found_objects: number;
