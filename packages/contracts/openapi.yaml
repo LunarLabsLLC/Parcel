@@ -2264,7 +2264,7 @@ components:
         path_style:
           type: boolean
           default: true
-          description: False puts the bucket name in the host name. AWS needs that for new buckets.
+          description: False puts the bucket name in the host name, the style that AWS recommends.
         access_key_id: { type: string, minLength: 1, maxLength: 256 }
         secret_access_key: { type: string, minLength: 1, maxLength: 256 }
     BucketAttachment:
