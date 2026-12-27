@@ -6,19 +6,19 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/background"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
@@ -26,7 +26,6 @@ import (
 
 const (
 	parallelScans  = 4
-	pollInterval   = 15 * time.Second
 	baseScanTime   = 5 * time.Minute
 	leaseMargin    = time.Minute
 	bytesPerSecond = 10 << 20
@@ -41,10 +40,11 @@ type Worker struct {
 	scanners []scan.Scanner
 	log      *slog.Logger
 	results  *prometheus.CounterVec
+	pause    time.Duration
 }
 
 func New(pool *pgxpool.Pool, driver storage.Driver, store *policy.Store, scanners []scan.Scanner, log *slog.Logger, reg prometheus.Registerer) (*Worker, error) {
-	w := &Worker{pool: pool, driver: driver, policy: store, scanners: scanners, log: log, results: prometheus.NewCounterVec(prometheus.CounterOpts{
+	w := &Worker{pool: pool, driver: driver, policy: store, scanners: scanners, log: log, pause: sourcePause, results: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "parcel_moderation_scans_total",
 		Help: "Finished file scans by result.",
 	}, []string{"result"})}
@@ -55,50 +55,33 @@ func New(pool *pgxpool.Pool, driver storage.Driver, store *policy.Store, scanner
 }
 
 func (w *Worker) Run(ctx context.Context) {
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-	for {
-		w.Drain(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-w.policy.Due():
-		case <-ticker.C:
-		}
-	}
+	background.Loop(ctx, parallelScans, w.policy.Due(), func(worker int) { w.drain(ctx, worker < attachedScans) })
 }
 
 func (w *Worker) Drain(ctx context.Context) {
+	background.Once(parallelScans, func(worker int) { w.drain(ctx, worker < attachedScans) })
+}
+
+func (w *Worker) drain(ctx context.Context, attachedToo bool) {
 	if len(w.scanners) == 0 {
 		return
 	}
-	var failed atomic.Int64
-	var lastFailure atomic.Value
-	fail := func(err error) {
-		failed.Add(1)
-		lastFailure.Store(err.Error())
+	failed, lastFailure := 0, error(nil)
+	for ctx.Err() == nil {
+		claimed, found, err := w.next(ctx, attachedToo)
+		if found {
+			w.policy.Wake()
+			err = w.process(ctx, claimed)
+		}
+		if err != nil {
+			failed, lastFailure = failed+1, err
+		}
+		if !found {
+			break
+		}
 	}
-	var group sync.WaitGroup
-	for range parallelScans {
-		group.Go(func() {
-			for ctx.Err() == nil {
-				claimed, found, err := w.claim(ctx)
-				if err != nil {
-					fail(err)
-					return
-				}
-				if !found {
-					return
-				}
-				if err := w.process(ctx, claimed); err != nil {
-					fail(err)
-				}
-			}
-		})
-	}
-	group.Wait()
-	if n := failed.Load(); n > 0 && ctx.Err() == nil {
-		w.log.WarnContext(ctx, "scans failed and will be retried", "count", n, "last_error", lastFailure.Load())
+	if failed > 0 && ctx.Err() == nil {
+		w.log.WarnContext(ctx, "scans failed and will be retried", "count", failed, "last_error", lastFailure)
 	}
 }
 
@@ -109,11 +92,27 @@ type job struct {
 	Size       int64
 	SHA256     []byte
 	StorageKey string
-	Attempts   int
+	OrgID      string
+	Attached   bool
+
+	turn background.Turn
 }
 
-func scanTime(size int64) time.Duration {
-	return baseScanTime + time.Duration(size/bytesPerSecond)*time.Second
+func (w *Worker) scanTime(j job) time.Duration {
+	if j.Attached {
+		reading := sourcePause + time.Duration(min(j.Size, maxAttachedBytes)/minSourceSpeed)*time.Second
+		return baseScanTime + time.Duration(len(w.scanners))*reading
+	}
+	return baseScanTime + time.Duration(j.Size/bytesPerSecond)*time.Second
+}
+
+func (w *Worker) next(ctx context.Context, attachedToo bool) (job, bool, error) {
+	if attachedToo {
+		if j, found, err := w.claimAttached(ctx); found || err != nil {
+			return j, found, err
+		}
+	}
+	return w.claim(ctx)
 }
 
 func (w *Worker) claim(ctx context.Context) (job, bool, error) {
@@ -121,10 +120,10 @@ func (w *Worker) claim(ctx context.Context) (job, bool, error) {
 		UPDATE objects SET scan_attempts = scan_attempts + 1,
 			scan_not_before = now() + $1::interval + size / $2::bigint * interval '1 second'
 		WHERE id = (
-			SELECT id FROM objects WHERE moderation_state IN ('pending', 'error') AND scan_not_before <= now()
+			SELECT id FROM objects WHERE moderation_state IN ('pending', 'error') AND scan_not_before <= now() AND storage_key NOT LIKE '`+attached.KeyPrefix+`%'
 			ORDER BY scan_not_before LIMIT 1 FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id::text, bucket_id::text, key, size, CASE WHEN checksum_type = 'full' THEN checksum_sha256 END, storage_key, scan_attempts`,
+		RETURNING id::text, bucket_id::text, key, size, CASE WHEN checksum_type = 'full' THEN checksum_sha256 END, storage_key, organization_id::text, false`,
 		baseScanTime+leaseMargin, int64(bytesPerSecond))
 	if err != nil {
 		return job{}, false, fmt.Errorf("claim scan: %w", err)
@@ -148,9 +147,15 @@ type verdict struct {
 }
 
 func (w *Worker) scan(ctx context.Context, j job) verdict {
-	ctx, cancel := context.WithTimeout(ctx, scanTime(j.Size))
+	if j.Attached && j.Size > maxAttachedBytes {
+		return verdict{tooLarge: w.scanners[0].Name()}
+	}
+	ctx, cancel := context.WithTimeout(ctx, w.scanTime(j))
 	defer cancel()
 	subject := &scan.Subject{Size: j.Size, SHA256: j.SHA256, Open: func(ctx context.Context) (io.ReadCloser, error) {
+		if j.Attached {
+			return w.openAttached(ctx, j.StorageKey)
+		}
 		return w.driver.Open(ctx, j.StorageKey, 0, storage.ToEnd)
 	}}
 	var v verdict
@@ -169,7 +174,10 @@ func (w *Worker) scan(ctx context.Context, j job) verdict {
 	return v
 }
 
-func (w *Worker) process(ctx context.Context, j job) error {
+func (w *Worker) process(ctx context.Context, j job) (err error) {
+	if j.Attached {
+		defer func() { err = errors.Join(err, j.turn.End(ctx, w.pool)) }()
+	}
 	v := w.scan(ctx, j)
 	if ctx.Err() != nil {
 		return ctx.Err()
