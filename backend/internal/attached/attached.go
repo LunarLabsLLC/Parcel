@@ -65,17 +65,11 @@ type Service struct {
 }
 
 func New(ctx context.Context, pool *pgxpool.Pool, bucketService *buckets.Service, policyStore *policy.Store, vault *sealing.Vault, cfg config.Attachments, log *slog.Logger) (*Service, error) {
-	if _, err := pool.Exec(ctx, `UPDATE bucket_attachments SET trusted = endpoint = ANY ($1) WHERE trusted <> (endpoint = ANY ($1))`, trustedOrNone(cfg)); err != nil {
-		return nil, fmt.Errorf("apply trusted endpoints: %w", err)
-	}
-	return &Service{
+	s := &Service{
 		pool: pool, buckets: bucketService, policy: policyStore, vault: vault, cfg: cfg, log: log, due: make(chan struct{}, 1), probes: make(chan struct{}, parallelProbes), slice: sliceTime,
 		publicOnly: egress.NewClient(false), anyAddress: egress.NewClient(true),
-	}, nil
-}
-
-func trustedOrNone(cfg config.Attachments) []string {
-	return append([]string{}, cfg.TrustedEndpoints...)
+	}
+	return s, s.applyTrust(ctx)
 }
 
 func (s *Service) trusts(endpoint string) bool {
