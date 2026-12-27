@@ -31,7 +31,13 @@ type APIKeyPrincipal struct {
 	Name      string
 	OrgID     string
 	ProjectID string
+	BucketID  string
 	Scopes    Set
+	S3        bool
+}
+
+func (k APIKeyPrincipal) allows(grant Grant) bool {
+	return k.OrgID == grant.OrgID && (k.ProjectID == "" || k.ProjectID == grant.ProjectID) && (k.BucketID == "" || k.BucketID == grant.BucketID)
 }
 
 func (p Principal) ID() string {
@@ -97,7 +103,7 @@ func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, 
 		return Grant{}, err
 	}
 	if p.APIKey != nil {
-		if p.APIKey.OrgID != grant.OrgID || (p.APIKey.ProjectID != "" && p.APIKey.ProjectID != grant.ProjectID) {
+		if !p.APIKey.allows(grant) {
 			return Grant{}, notFound(target)
 		}
 		grant.Permissions = grant.Permissions.Intersect(p.APIKey.Scopes).Intersect(Scopes)

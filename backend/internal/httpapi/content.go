@@ -5,7 +5,6 @@ import (
 	"errors"
 	"mime"
 	"net/http"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -181,42 +180,17 @@ func displayable(contentType string) bool {
 	return kind == "image" || kind == "audio" || kind == "video" || mediaType == "text/plain" || mediaType == "application/pdf"
 }
 
-var singleRange = regexp.MustCompile(`^bytes=\d+-(\d+)$`)
-
 func (s *Server) serveObject(w http.ResponseWriter, r *http.Request, object objects.Object, audience policy.Audience, disposition, cacheControl string) error {
-	var readEnd int64
-	if match := singleRange.FindStringSubmatch(r.Header.Get("Range")); match != nil {
-		if last, err := strconv.ParseInt(match[1], 10, 64); err == nil {
-			readEnd = last + 1
-		}
-	}
-	body, err := s.Objects.Content(r.Context(), object, audience, readEnd)
-	if errors.Is(err, policy.AwaitingScan()) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(object.ScanWait().Seconds())))
-	}
+	body, err := transport.OpenObject(w, r, s.Objects, object, audience)
 	if err != nil {
 		return err
 	}
-	defer body.Close()
 	h := w.Header()
-	h.Set("Content-Type", object.ContentType)
-	h.Set("Content-Disposition", contentDisposition(disposition, object.Key))
+	h.Set("Content-Disposition", transport.ContentDisposition(disposition, object.Key))
 	h.Set("Cache-Control", cacheControl)
-	h.Set("ETag", object.ETag)
 	if sum := object.RawChecksum(); sum != nil {
 		h.Set("Repr-Digest", "sha-256=:"+base64.StdEncoding.EncodeToString(sum)+":")
 	}
-	http.ServeContent(transport.IdleWriter{ResponseWriter: w}, r, "", object.UpdatedAt, body)
-	if err := body.Failure(); err != nil && r.Context().Err() == nil {
-		s.log.ErrorContext(r.Context(), "download stopped early", "object_id", object.ID, "error", err)
-	}
+	transport.SendObject(w, r, object, body, s.log)
 	return nil
-}
-
-func contentDisposition(disposition, key string) string {
-	name := path.Base(key)
-	if formatted := mime.FormatMediaType(disposition, map[string]string{"filename": name}); formatted != "" {
-		return formatted
-	}
-	return disposition
 }

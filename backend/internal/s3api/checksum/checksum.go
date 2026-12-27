@@ -8,6 +8,7 @@ import (
 	"hash"
 	"hash/crc32"
 	"hash/crc64"
+	"net/http"
 	"strings"
 )
 
@@ -37,7 +38,7 @@ func Parse(name string) (Algorithm, bool) {
 }
 
 func (a Algorithm) Header() string {
-	return "X-Amz-Checksum-" + strings.ToLower(string(a))
+	return http.CanonicalHeaderKey("X-Amz-Checksum-" + string(a))
 }
 
 func (a Algorithm) New() hash.Hash {

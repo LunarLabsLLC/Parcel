@@ -110,6 +110,34 @@ func (s *Service) List(ctx context.Context, grant authz.Grant, page paging.Page)
 	}), nil
 }
 
+func (s *Service) Reachable(ctx context.Context, grant authz.Grant) ([]Bucket, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+columns+` FROM buckets
+		WHERE organization_id = $1 AND ($2 = '' OR project_id = nullif($2, '')::uuid) AND ($3 = '' OR id = nullif($3, '')::uuid)
+		ORDER BY name`, grant.OrgID, grant.ProjectID, grant.BucketID)
+	if err != nil {
+		return nil, fmt.Errorf("list reachable buckets: %w", err)
+	}
+	found, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return nil, fmt.Errorf("read reachable buckets: %w", err)
+	}
+	return found, nil
+}
+
+func (s *Service) Named(ctx context.Context, orgID, name string) (authz.Target, error) {
+	target := authz.Target{Org: orgID}
+	err := s.pool.QueryRow(ctx, `SELECT project_id::text, id::text FROM buckets WHERE organization_id = $1 AND name = $2`, orgID, name).
+		Scan(&target.Project, &target.Bucket)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return authz.Target{}, problem.NotFound("bucket")
+	}
+	if err != nil {
+		return authz.Target{}, fmt.Errorf("find bucket by name: %w", err)
+	}
+	return target, nil
+}
+
 func (s *Service) Get(ctx context.Context, grant authz.Grant) (Bucket, error) {
 	p, err := s.policy.Current(ctx)
 	if err != nil {

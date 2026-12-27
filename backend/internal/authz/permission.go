@@ -38,6 +38,8 @@ var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke}
 
 var Scopes = All.Without(sessionOnly)
 
+var S3Scopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete}
+
 type Set []Permission
 
 func (s Set) Has(p Permission) bool {

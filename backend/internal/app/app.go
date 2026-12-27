@@ -29,7 +29,9 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/telemetry"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/signing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/filesystem"
@@ -67,6 +69,15 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
+	vault, err := sealing.New(cfg.SecretKey.Reveal(), cfg.PreviousSecretKey.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	if resealed, err := vault.Reseal(ctx, pool, apikeys.SealedS3Secrets); err != nil {
+		return nil, err
+	} else if resealed > 0 {
+		log.InfoContext(ctx, "resealed stored credentials with the current secret key", "count", resealed)
+	}
 	scanners, err := openScanners(ctx, cfg.Moderation)
 	if err != nil {
 		return nil, err
@@ -91,6 +102,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		scans:       scans,
 		idempotency: idempotency.New(pool),
 	}
+	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
 	files, err := webapp.Bundle()
 	if err != nil {
 		return nil, err
@@ -101,10 +113,10 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	}
 	a.API, err = httpapi.New(cfg, httpapi.Services{
 		Pool:        pool,
-		Authorizer:  authz.New(pool),
+		Authorizer:  authorizer,
 		Accounts:    a.accounts,
 		Tenancy:     tenancy.New(pool),
-		APIKeys:     apikeys.New(pool),
+		APIKeys:     keys,
 		Buckets:     bucketService,
 		Objects:     a.objects,
 		Policy:      policyStore,
@@ -112,7 +124,10 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Scans:       scans,
 		Signer:      signer,
 		Idempotency: a.idempotency,
-		Web:         web,
+		S3: &s3api.API{
+			Keys: keys, Authorizer: authorizer, Buckets: bucketService, Objects: a.objects, Hosts: cfg.S3Hosts(), Log: log,
+		},
+		Web: web,
 		Ready: func(ctx context.Context) error {
 			return errors.Join(pool.Ping(ctx), driver.Check(ctx))
 		},

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 )
@@ -102,7 +103,7 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 
 	owner.put(key, listed)
 	owner.put("good.txt", harmless)
-	etag := `"` + sum(listed) + `"`
+	etag := md5Tag(listed)
 	if r := visitor.refused(503, "awaiting_scan", "GET", public, nil); r.Header.Get("Retry-After") == "" || r.Header.Get("ETag") != "" {
 		t.Errorf("waiting headers = %v", r.Header)
 	}
@@ -115,8 +116,48 @@ func TestQuarantineBlocksEveryServingPath(t *testing.T) {
 		t.Errorf("preview before the scan = %q", got.body)
 	}
 
+	direct := owner.s3(authz.S3Scopes, nil, nil)
+	pendingPart := direct.multipart("copy.bin")
+	direct.refusedS3(503, "ServiceUnavailable", presigned, "GET", "/files/"+key, "")
+	if got := direct.okS3("GET", "/files/"+key, ""); string(got.body) != listed {
+		t.Errorf("a member reads %q before the scan", got.body)
+	}
+
 	in.scan()
 	visitor.want(200, "GET", owner.publicURL("good.txt"), nil)
+	if got := direct.sign(presigned, "GET", "/files/good.txt", ""); string(got.body) != harmless {
+		t.Errorf("presigned S3 GET = %d %s", got.StatusCode, got.body)
+	}
+	for _, tc := range []struct {
+		status             int
+		code               string
+		how                signing
+		method, path, body string
+		headers            []string
+	}{
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "HEAD", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"Range: bytes=0-3"}},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"If-None-Match: " + etag}},
+		{403, "AccessDenied", signing{}, "GET", "/files/" + key, "", []string{"If-Match: \"other\""}},
+		{404, "NoSuchKey", presigned, "GET", "/files/" + key, "", nil},
+		{404, "NoSuchKey", presigned, "HEAD", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "clean", nil},
+		{403, "AccessDenied", presigned, "PUT", "/files/" + key, "clean", nil},
+		{403, "AccessDenied", signing{}, "DELETE", "/files/" + key, "", nil},
+		{403, "AccessDenied", signing{}, "PUT", "/files/copy.txt", "", []string{"X-Amz-Copy-Source: /files/" + key}},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "", []string{"X-Amz-Copy-Source: /files/good.txt"}},
+		{403, "AccessDenied", signing{}, "PUT", "/files/" + key, "", []string{"X-Amz-Copy-Source: /files/" + key, "X-Amz-Metadata-Directive: REPLACE"}},
+		{403, "AccessDenied", signing{}, "PUT", pendingPart, "", []string{"X-Amz-Copy-Source: /files/" + key}},
+	} {
+		r := direct.refusedS3(tc.status, tc.code, tc.how, tc.method, tc.path, tc.body, tc.headers...)
+		if strings.Contains(string(r.body), listed[:9]) || r.Header.Get("ETag") != "" || r.Header.Get("X-Amz-Checksum-Sha256") != "" {
+			t.Errorf("%s %s leaks the file: %v %s", tc.method, tc.path, r.Header, r.body)
+		}
+	}
+	if r := direct.okS3("POST", "/files?delete", "<Delete><Object><Key>"+key+"</Key></Object></Delete>"); !strings.Contains(string(r.body), "<Code>AccessDenied</Code>") {
+		t.Errorf("multi-object delete = %s", r.body)
+	}
 	key403 := in.keyClient(second(owner.key([]string{"object:read", "object:write", "object:delete"}, nil)))
 	for name, attempt := range map[string]func() response{
 		"public GET":       func() response { return visitor.refused(404, "not_found", "GET", public, nil) },

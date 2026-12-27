@@ -17,6 +17,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
@@ -44,11 +45,12 @@ type Creator struct {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	vault *sealing.Vault
 }
 
-func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func New(pool *pgxpool.Pool, vault *sealing.Vault) *Service {
+	return &Service{pool: pool, vault: vault}
 }
 
 var ErrInvalid = errors.New("API key is unknown, expired or revoked")
@@ -138,20 +140,14 @@ type NewKey struct {
 }
 
 func (s *Service) Create(ctx context.Context, grant authz.Grant, userID string, in NewKey) (Key, string, error) {
-	if err := checkNew(grant, &in); err != nil {
+	if err := checkNew(grant, &in, authz.Scopes); err != nil {
 		return Key{}, "", err
 	}
 	prefix, full := mint()
 	var key Key
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if in.ProjectID != nil {
-			var exists bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE organization_id = $1 AND id = $2)`, grant.OrgID, in.ProjectID).Scan(&exists); err != nil {
-				return fmt.Errorf("check project: %w", err)
-			}
-			if !exists {
-				return problem.InvalidField("project_id", "is not a project in this organization")
-			}
+		if err := checkProject(ctx, tx, grant.OrgID, in.ProjectID); err != nil {
+			return err
 		}
 		var err error
 		key, err = oneKey(tx.Query(ctx, `
@@ -163,12 +159,26 @@ func (s *Service) Create(ctx context.Context, grant authz.Grant, userID string, 
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, "api_key.create", grant.OrgID, key, map[string]any{"scopes": key.Scopes, "expires_at": key.ExpiresAt})
+		return record(ctx, tx, "api_key.create", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, map[string]any{"scopes": key.Scopes, "expires_at": key.ExpiresAt})
 	})
 	return key, full, err
 }
 
-func checkNew(grant authz.Grant, in *NewKey) error {
+func checkProject(ctx context.Context, tx pgx.Tx, orgID string, projectID *string) error {
+	if projectID == nil {
+		return nil
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE organization_id = $1 AND id = $2)`, orgID, projectID).Scan(&exists); err != nil {
+		return fmt.Errorf("check project: %w", err)
+	}
+	if !exists {
+		return problem.InvalidField("project_id", "is not a project in this organization")
+	}
+	return nil
+}
+
+func checkNew(grant authz.Grant, in *NewKey, allowed authz.Set) error {
 	var fields validate.Fields
 	in.Name = fields.Name("name", in.Name)
 	if len(in.Scopes) == 0 {
@@ -177,8 +187,8 @@ func checkNew(grant authz.Grant, in *NewKey) error {
 	seen := authz.Set{}
 	for _, scope := range in.Scopes {
 		switch {
-		case !authz.Scopes.Has(scope):
-			fields.Add("scopes", fmt.Sprintf("has %q, which an API key cannot carry", scope))
+		case !allowed.Has(scope):
+			fields.Add("scopes", fmt.Sprintf("has %q, which this kind of key cannot carry", scope))
 		case !grant.Permissions.Has(scope):
 			fields.Add("scopes", fmt.Sprintf("has %q, which you do not have yourself", scope))
 		case seen.Has(scope):
@@ -225,7 +235,7 @@ func (s *Service) Rotate(ctx context.Context, orgID, userID, keyID string, grace
 		if err != nil {
 			return err
 		}
-		return record(ctx, tx, "api_key.rotate", orgID, key, map[string]any{"grace_period_seconds": int(grace.Seconds())})
+		return record(ctx, tx, "api_key.rotate", orgID, "api_key", key.ID, key.Name, key.ProjectID, map[string]any{"grace_period_seconds": int(grace.Seconds())})
 	})
 	return key, full, err
 }
@@ -247,7 +257,7 @@ func (s *Service) Revoke(ctx context.Context, grant authz.Grant, userID, keyID s
 		if _, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id = $1`, keyID); err != nil {
 			return fmt.Errorf("revoke API key: %w", err)
 		}
-		return record(ctx, tx, "api_key.revoke", grant.OrgID, key, nil)
+		return record(ctx, tx, "api_key.revoke", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, nil)
 	})
 }
 
@@ -268,15 +278,15 @@ func oneKey(rows pgx.Rows, err error) (Key, error) {
 	return key, err
 }
 
-func record(ctx context.Context, tx pgx.Tx, action, orgID string, key Key, metadata map[string]any) error {
+func record(ctx context.Context, tx pgx.Tx, action, orgID, kind, id, name string, projectID *string, metadata map[string]any) error {
 	entry := audit.Entry{
 		Action:   action,
 		OrgID:    orgID,
-		Resource: audit.Resource{Type: "api_key", ID: &key.ID, Name: key.Name},
+		Resource: audit.Resource{Type: kind, ID: &id, Name: name},
 		Metadata: metadata,
 	}
-	if key.ProjectID != nil {
-		entry.ProjectID = *key.ProjectID
+	if projectID != nil {
+		entry.ProjectID = *projectID
 	}
 	return audit.Record(ctx, tx, entry)
 }

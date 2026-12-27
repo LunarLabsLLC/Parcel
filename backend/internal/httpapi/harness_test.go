@@ -35,6 +35,7 @@ import (
 const (
 	appOrigin     = "http://parcel.test"
 	contentOrigin = "http://content.test"
+	s3Origin      = "http://s3.test"
 	setupToken    = "setup-token-for-tests"
 	secret        = "correct horse battery"
 )
@@ -73,6 +74,7 @@ func start(t *testing.T, overrides ...string) *instance {
 	in.env = map[string]string{
 		"PARCEL_PUBLIC_URL":            appOrigin,
 		"PARCEL_CONTENT_URL":           contentOrigin,
+		"PARCEL_S3_API_URL":            s3Origin,
 		"PARCEL_TRUSTED_PROXIES":       "127.0.0.0/8",
 		"PARCEL_DATABASE_URL":          "postgres://unused",
 		"PARCEL_SECRET_KEY":            strings.Repeat("k", 32),
@@ -367,6 +369,7 @@ type tenant struct {
 	org, project, bucket                           string
 	orgSlug                                        string
 	apiKeyID, apiKey, invitationID, upload, member string
+	s3KeyID                                        string
 }
 
 func (tn tenant) at(path string) string {

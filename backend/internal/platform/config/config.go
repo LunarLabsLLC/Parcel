@@ -40,6 +40,7 @@ type Config struct {
 	MetricsAddr       string
 	PublicURL         *url.URL
 	ContentURL        *url.URL
+	S3APIURL          *url.URL
 	AllowedHosts      []string
 	TrustedProxies    []netip.Prefix
 	DatabaseURL       Secret
@@ -123,6 +124,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	c.ContentURL = c.PublicURL
 	if l.str("PARCEL_CONTENT_URL", "") != "" {
 		c.ContentURL = l.origin("PARCEL_CONTENT_URL", "")
+	}
+	if l.str("PARCEL_S3_API_URL", "") != "" {
+		c.S3APIURL = l.origin("PARCEL_S3_API_URL", "")
+		if slices.ContainsFunc(c.S3Hosts(), func(host string) bool { return slices.Contains(c.Hosts(), host) }) {
+			l.fail("PARCEL_S3_API_URL", "needs its own host name, different from PARCEL_PUBLIC_URL, PARCEL_CONTENT_URL and PARCEL_ALLOWED_HOSTS")
+		}
 	}
 	if c.DatabaseURL == "" {
 		l.fail("PARCEL_DATABASE_URL", "is required")
@@ -326,7 +333,17 @@ func (l *loader) moderation() Moderation {
 }
 
 func (c Config) Hosts() []string {
-	hosts := append([]string{c.PublicURL.Host, c.ContentURL.Host}, c.AllowedHosts...)
+	return withoutDefaultPorts(append([]string{c.PublicURL.Host, c.ContentURL.Host}, c.AllowedHosts...))
+}
+
+func (c Config) S3Hosts() []string {
+	if c.S3APIURL == nil {
+		return nil
+	}
+	return withoutDefaultPorts([]string{c.S3APIURL.Host})
+}
+
+func withoutDefaultPorts(hosts []string) []string {
 	for _, host := range slices.Clone(hosts) {
 		if name, port, err := net.SplitHostPort(host); err == nil && (port == "80" || port == "443") {
 			hosts = append(hosts, name)

@@ -48,7 +48,7 @@ var (
 	ErrIncomplete   = fault.New(http.StatusBadRequest, "IncompleteBody", "The body does not have the number of bytes the request announced.")
 	ErrChunk        = fault.BadRequest("The aws-chunked body is not valid.")
 	ErrTrailer      = fault.New(http.StatusBadRequest, "MalformedTrailerError", "The trailer has to carry exactly the checksum named in X-Amz-Trailer.")
-	queryParameters = []string{"X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-SignedHeaders", "X-Amz-Signature"}
+	QueryParameters = []string{"X-Amz-Algorithm", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-SignedHeaders", "X-Amz-Signature"}
 )
 
 type Claim struct {
@@ -72,7 +72,7 @@ func Read(r *http.Request, region string, now time.Time) (*Claim, error) {
 		return nil, fault.Invalid("The query string is not valid.")
 	}
 	authorization := r.Header.Values("Authorization")
-	presigned := slices.ContainsFunc(queryParameters, query.Has)
+	presigned := slices.ContainsFunc(QueryParameters, query.Has)
 	c := &Claim{Presigned: presigned, region: region, query: query}
 	switch {
 	case presigned && len(authorization) > 0:
@@ -123,7 +123,7 @@ func (c *Claim) fromHeader(r *http.Request, values []string, now time.Time) erro
 }
 
 func (c *Claim) fromQuery(query url.Values, now time.Time) error {
-	for _, name := range queryParameters {
+	for _, name := range QueryParameters {
 		if len(query[name]) != 1 {
 			return ErrQuery
 		}
