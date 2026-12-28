@@ -23,24 +23,33 @@ export async function run({ page, setup, check }) {
   await check(p, "security-reset-provider");
   await p.goto(security);
   const add = button(p, "Add passkey");
+  const canCreate = await p.evaluate(
+    () =>
+      !!navigator.credentials &&
+      typeof window.PublicKeyCredential?.parseCreationOptionsFromJSON === "function" &&
+      typeof window.PublicKeyCredential?.prototype.toJSON === "function",
+  );
+  assert.equal(await add.isEnabled(), canCreate);
   const challenge = "/me/passkeys/challenge";
-  await fail(p, challenge, 409, "setup_stopped");
-  await add.click();
-  await p.getByText(/This took too long/).waitFor();
-  await check(p, "passkey-timeout");
-  const duplicate = "This passkey is already on an account.";
-  await fail(p, challenge, 409, "passkey_exists", duplicate);
-  await add.click();
-  await text(p, duplicate).waitFor();
-  await check(p, "passkey-exists");
-  await p.evaluate(() => {
-    navigator.credentials.create = async () => {
-      throw new DOMException("Cancelled", "NotAllowedError");
-    };
-  });
-  await add.click();
-  await text(p, "No passkey was added.").waitFor();
-  await check(p, "passkey-cancelled");
+  if (canCreate) {
+    await fail(p, challenge, 409, "setup_stopped");
+    await add.click();
+    await p.getByText(/This took too long/).waitFor();
+    await check(p, "passkey-timeout");
+    const duplicate = "This passkey is already on an account.";
+    await fail(p, challenge, 409, "passkey_exists", duplicate);
+    await add.click();
+    await text(p, duplicate).waitFor();
+    await check(p, "passkey-exists");
+    await p.evaluate(() => {
+      navigator.credentials.create = async () => {
+        throw new DOMException("Cancelled", "NotAllowedError");
+      };
+    });
+    await add.click();
+    await text(p, "No passkey was added.").waitFor();
+    await check(p, "passkey-cancelled");
+  } else await text(p, "This browser cannot create passkeys.").waitFor();
   const unavailable = {
     name: "Work laptop",
     created_at: now,
@@ -65,14 +74,16 @@ export async function run({ page, setup, check }) {
       }),
     { times: 1 },
   );
-  await fail(
-    p,
-    challenge,
-    409,
-    "passkeys_unavailable",
-    "Passkeys need https and a host name in the address of this instance.",
-  );
-  await add.click();
+  if (canCreate) {
+    await fail(
+      p,
+      challenge,
+      409,
+      "passkeys_unavailable",
+      "Passkeys need https and a host name in the address of this instance.",
+    );
+    await add.click();
+  } else await p.goto(security);
   await text(p, "Cannot be used").waitFor();
   await add.waitFor({ state: "hidden" });
   await check(p, "passkey-unavailable");
@@ -98,6 +109,7 @@ export async function run({ page, setup, check }) {
   await check(p, "provider-unreported");
   await p.goto("/login");
   await heading(p, "Sign in to Parcel");
+  assert.equal(await button(p, "Sign in with a passkey").count(), 0);
   await check(p, "login-without-passkeys");
   const { key } = await api(p, "/me/two-step/authenticator-app", {});
   await api(p, "/me/two-step/authenticator-app/confirm", { code: code(key) });
