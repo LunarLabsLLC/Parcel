@@ -267,6 +267,23 @@ func TestMembersShowOnlyWhetherItIsOn(t *testing.T) {
 	}
 }
 
+func TestAdministratorsDoNotResetThemselves(t *testing.T) {
+	t.Parallel()
+	admin := start(t).firstAccount()
+	refused := func() {
+		t.Helper()
+		for _, id := range []string{admin.userID, strings.ToUpper(admin.userID)} {
+			admin.refused(403, "self_reset", "DELETE", "/admin/accounts/"+id+"/two-step", nil)
+		}
+	}
+	refused()
+	admin.setsUpApp()
+	refused()
+	if r := admin.want(200, "GET", twoStep, nil); r.value("on") != true || r.value("reset_at") != nil {
+		t.Errorf("after = %s", r.body)
+	}
+}
+
 func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 	t.Parallel()
 	in, admin := startWithPasskeys(t)

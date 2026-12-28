@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
@@ -181,6 +182,9 @@ func (s *Server) resetTwoStep(rq *transport.Request) error {
 	id := rq.PathValue("account_id")
 	if !validate.UUID(id) {
 		return problem.NotFound("account")
+	}
+	if strings.EqualFold(id, rq.Principal.UserID) {
+		return problem.Forbidden("self_reset", "This is your account. Change your own two-step sign-in in your settings.")
 	}
 	if err := s.TwoStep.Reset(rq.Context(), id); err != nil {
 		return err

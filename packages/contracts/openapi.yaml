@@ -2363,7 +2363,8 @@ paths:
       description: |
         Removes the authenticator app, every passkey and the recovery codes, and ends every session of the account. The person
         then signs in with the password or provider alone, and sets it up again. `409` `two_step_off` means that there is
-        nothing to reset, and `409` `last_sign_in_method` that a passkey is the only way to sign in to this account.
+        nothing to reset, and `409` `last_sign_in_method` that a passkey is the only way to sign in to this account. `403`
+        `self_reset` means that this is the account of the administrator who asks: they change their own methods under `/me`.
       x-parcel-instance-admin: true
       security:
         - session: []
