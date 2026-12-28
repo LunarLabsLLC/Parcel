@@ -365,6 +365,23 @@ func TestTurningAProviderOffStopsItsSignIns(t *testing.T) {
 	}
 }
 
+func TestASignInThatWasReplacedLeavesTheNewOneAlone(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	idp.as("subject-new", "new@provider.test", true)
+	browser := in.visitor()
+	first := idp.departs(browser)
+	asked, answer := idp.pauses()
+	var running sync.WaitGroup
+	running.Go(func() { browser.send("GET", first.String(), nil) })
+	<-asked
+	second := idp.departs(browser)
+	answer()
+	running.Wait()
+	browser.arrives(second)
+	browser.wantStep("connect", browser.step())
+}
+
 func (in *instance) changesDuring(running func() response, account, change string, args ...any) response {
 	in.t.Helper()
 	ctx := context.WithoutCancel(in.t.Context())

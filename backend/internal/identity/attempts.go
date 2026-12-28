@@ -283,11 +283,14 @@ func (r returning) offer(ctx context.Context) (Return, error) {
 		return r.refuseEmail(ctx)
 	}
 	next := newAttempt()
-	_, err := r.accounts.pool.Exec(ctx, `
+	kept, err := r.accounts.pool.Exec(ctx, `
 		UPDATE sign_in_attempts SET token_hash = $2, stage = 'connect', subject = $3, email = $4, name = $5, expires_at = $6, authenticated_at = $7 WHERE token_hash = $1`,
 		token.Hash(r.secret), token.Hash(next.Token), r.identity.Subject, email, displayName(r.identity.Name), next.ExpiresAt, r.identity.AuthenticatedAt)
 	if err != nil {
 		return Return{}, fmt.Errorf("keep provider sign-in: %w", err)
+	}
+	if kept.RowsAffected() == 0 {
+		return Return{}, nil
 	}
 	return Return{Attempt: &next}, nil
 }
