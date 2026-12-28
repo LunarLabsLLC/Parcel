@@ -299,3 +299,28 @@ func TestDisconnectingBothProvidersAtOnce(t *testing.T) {
 		t.Errorf("%d connections are left, want 1", n)
 	}
 }
+
+func TestStartingASignInWhileItsProviderIsRemoved(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	olive, release := in.register("olive", nil), in.holds(`identity_providers WHERE id = $1`, idp.id)
+	var running sync.WaitGroup
+	var removed response
+	var starts [2]response
+	running.Go(func() { removed = admin.send("DELETE", identityProviders+"/"+idp.id, nil) })
+	in.wantWaiting(1)
+	running.Go(func() { starts[0] = in.visitor().send("POST", "/auth/providers/"+idp.id+"/start", object{}) })
+	in.wantWaiting(2)
+	running.Go(func() { starts[1] = olive.send("POST", "/me/providers/"+idp.id+"/connect", nil) })
+	in.wantWaiting(3)
+	release()
+	running.Wait()
+	if removed.StatusCode != 204 {
+		t.Fatalf("removing = %d %s", removed.StatusCode, removed.body)
+	}
+	for _, r := range starts {
+		if r.StatusCode != 404 || r.str("code") != "not_found" {
+			t.Errorf("%s = %d %s", r.Request.URL.Path, r.StatusCode, r.body)
+		}
+	}
+}
