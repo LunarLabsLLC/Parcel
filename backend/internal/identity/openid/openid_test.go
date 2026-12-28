@@ -95,7 +95,7 @@ func TestForgedIDTokensAreRefused(t *testing.T) {
 		"with another nonce":           {func(c openidtest.Claims) { c["nonce"] = "a-nonce-of-the-attacker" }, "another sign-in"},
 		"without a subject":            {func(c openidtest.Claims) { delete(c, "sub") }, "no usable subject"},
 		"with an endless subject":      {func(c openidtest.Claims) { c["sub"] = strings.Repeat("x", 256) }, "no usable subject"},
-		"with a verified flag as text": {func(c openidtest.Claims) { c["email_verified"] = "false" }, "cannot unmarshal"},
+		"with a party that is no text": {func(c openidtest.Claims) { c["azp"] = 7 }, "another client"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -105,6 +105,44 @@ func TestForgedIDTokensAreRefused(t *testing.T) {
 			s.Tamper(nil)
 			s.works()
 		})
+	}
+}
+
+func TestOnlyTrueMeansVerified(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	for _, flag := range []any{"true", "false", "", 1, nil, []bool{true}, openidtest.Claims{"value": true}, false} {
+		s.Tamper(func(c openidtest.Claims) { c["email_verified"] = flag })
+		if got, err := s.signIn(); err != nil || got.EmailVerified || got.Subject != "person-1" {
+			t.Errorf("email_verified %#v = %+v %v", flag, got, err)
+		}
+	}
+	s.Tamper(func(c openidtest.Claims) { c["email"], c["name"] = 1, []string{"Mira"} })
+	if got, err := s.signIn(); err != nil || got.Email != "" || got.Name != "" {
+		t.Errorf("claims of the wrong type = %+v %v", got, err)
+	}
+}
+
+func TestClaimsAreSpelledExactly(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	adds := func(claim string) {
+		s.SignWith(func(payload []byte) string {
+			return s.Keys()[0].Sign([]byte(strings.TrimSuffix(string(payload), "}") + "," + claim + "}"))
+		})
+	}
+	for _, claim := range []string{
+		`"SUB":"victim"`, `"Sub":"person-1"`, `"\u017Fub":"victim"`, `"ISS":"` + s.Issuer + `"`, `"AUD":"` + openidtest.ClientID + `"`,
+		`"Exp":9999999999`, `"NONCE":"another"`, `"AZP":"` + openidtest.ClientID + `"`,
+	} {
+		adds(claim)
+		s.refuses("spelled")
+	}
+	s.SignInAs(openidtest.Claims{"sub": "person-1", "email": "thief@provider.test", "email_verified": false, "name": "Mira"})
+	adds(`"EMAIL_VERIFIED":true,"Email":"victim@provider.test","NAME":"Victim"`)
+	want := Identity{Subject: "person-1", Email: "thief@provider.test", Name: "Mira"}
+	if got, err := s.signIn(); err != nil || got != want {
+		t.Errorf("identity = %+v %v, want %+v", got, err, want)
 	}
 }
 

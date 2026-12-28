@@ -3,6 +3,7 @@ package openid
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -108,25 +109,47 @@ func (d discovery) identify(ctx context.Context, p Provider, proof Proof, raw st
 	if err != nil {
 		return Identity{}, printable(err)
 	}
-	if subtle.ConstantTimeCompare([]byte(token.Nonce), []byte(proof.Nonce)) != 1 {
-		return Identity{}, errors.New("the ID token belongs to another sign-in")
-	}
-	var claims struct {
-		AuthorizedParty string `json:"azp"`
-		Email           string `json:"email"`
-		EmailVerified   bool   `json:"email_verified"`
-		Name            string `json:"name"`
-	}
+	var claims claimSet
 	if err := token.Claims(&claims); err != nil {
 		return Identity{}, printable(err)
 	}
-	if claims.AuthorizedParty != p.ClientID && (claims.AuthorizedParty != "" || len(token.Audience) > 1) {
+	if name := claims.misspelled(); name != "" {
+		return Identity{}, fmt.Errorf("the ID token has a claim spelled %s", shorten(name))
+	}
+	if subtle.ConstantTimeCompare([]byte(token.Nonce), []byte(proof.Nonce)) != 1 {
+		return Identity{}, errors.New("the ID token belongs to another sign-in")
+	}
+	var party string
+	if raw, named := claims["azp"]; named && json.Unmarshal(raw, &party) != nil || party != p.ClientID && (party != "" || len(token.Audience) > 1) {
 		return Identity{}, errors.New("the ID token was issued to another client")
 	}
 	if token.Subject == "" || len(token.Subject) > maxSubject {
 		return Identity{}, errors.New("the ID token has no usable subject")
 	}
-	return Identity{Subject: token.Subject, Email: claims.Email, EmailVerified: claims.EmailVerified, Name: claims.Name}, nil
+	return Identity{
+		Subject: token.Subject, Email: claims.text("email"), EmailVerified: string(claims["email_verified"]) == "true", Name: claims.text("name"),
+	}, nil
+}
+
+type claimSet map[string]json.RawMessage
+
+var protocolClaims = []string{"iss", "sub", "aud", "azp", "exp", "iat", "nbf", "nonce", "at_hash", "_claim_names", "_claim_sources"}
+
+func (c claimSet) misspelled() string {
+	for name := range c {
+		if !slices.Contains(protocolClaims, name) && slices.ContainsFunc(protocolClaims, func(exact string) bool { return strings.EqualFold(exact, name) }) {
+			return name
+		}
+	}
+	return ""
+}
+
+func (c claimSet) text(name string) string {
+	var value string
+	if json.Unmarshal(c[name], &value) != nil {
+		return ""
+	}
+	return value
 }
 
 func (d discovery) client(p Provider) *oauth2.Config {

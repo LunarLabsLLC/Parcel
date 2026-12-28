@@ -4,6 +4,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 )
 
 func (in *instance) connected(userID string) int {
@@ -271,4 +273,24 @@ func TestInvitationsThroughAProvider(t *testing.T) {
 	wrong := in.visitor()
 	wrong.wantStep("refused invitation_for_another_email", idp.signIn(wrong, elsewhere))
 	wrong.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestConnectedAccountsDoNotNeedAVerifiedAddress(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	for _, flag := range []any{"true", "false", false, nil, 1, object{}} {
+		idp.SignInAs(openidtest.Claims{"sub": "subject-mira", "email": "changed@provider.test", "email_verified": flag})
+		browser := in.visitor()
+		if step := idp.signIn(browser); step != "signed_in" || browser.signedInAs() != mira.userID {
+			t.Errorf("email_verified %v = %s", flag, step)
+		}
+		idp.SignInAs(openidtest.Claims{"sub": "subject-stranger", "email": "stranger@provider.test", "email_verified": flag})
+		if step := idp.signIn(in.visitor()); step != "none" && step != "refused email_unverified" {
+			t.Errorf("a stranger with email_verified %v = %s", flag, step)
+		}
+	}
+	if email := in.text(`SELECT email FROM user_identities WHERE subject = 'subject-mira'`); email != "mira@provider.test" {
+		t.Errorf("an unverified address replaced the verified one: %s", email)
+	}
 }
