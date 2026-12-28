@@ -140,6 +140,7 @@ Things to know:
 
   It needs HTTPS with a certificate that the server trusts. Plain HTTP works on a loopback address only.
 - When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`.
+- Sensitive pages need a sign-in from the last hour. Parcel asks the provider with `max_age` and reads `auth_time` from the ID token. Turn that claim on if your provider leaves it out: without it, a provider that remembers people opens these pages with one click.
 - Keep a password for at least one instance administrator, for the day the provider is down.
 
 [ADR 0009](../adr/0009-sign-on.md) explains the rules.
@@ -282,6 +283,8 @@ Try a restore before you rely on it.
 
 The database is changed automatically at startup. An older version refuses to start on a newer database, so going back means restoring the backup.
 
+The version with sign-in providers stops at startup when the table `user_identities` has rows, and changes nothing. Parcel never wrote to it before, so this only happens when someone entered rows by hand. They never signed anybody in: empty the table and start again.
+
 ## Problems
 
 | You see | Reason |
@@ -298,6 +301,7 @@ The database is changed automatically at startup. An older version refuses to st
 | `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| `sign_in_not_recent` after signing in at a provider | The provider let you through without checking who you are. Sign out there first, or sign in with a password |
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
 | A presigned S3 URL gets `AccessDenied` | The message says why: the instance does not allow signed links, see [Share files publicly](#share-files-publicly), the person who made the key may not share files, or the sharing policy does not allow [this URL](../storage/s3-compatibility.md#presigned-urls) |
