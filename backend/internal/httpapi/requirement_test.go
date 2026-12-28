@@ -284,25 +284,41 @@ func TestAdministratorsDoNotResetThemselves(t *testing.T) {
 	}
 }
 
-func TestTheNoticeOfAResetEndsWithANewMethod(t *testing.T) {
+func TestTheNoticeOfAResetHidesWhileTwoStepSignInIsOn(t *testing.T) {
 	t.Parallel()
 	in, admin := startWithPasskeys(t)
-	for name, turnsOnAndOff := range map[string]func(*client){
-		"mira": func(c *client) { c.setsUpApp(); c.want(200, "DELETE", authenticatorApp, nil) },
-		"zoe":  func(c *client) { c.want(200, "DELETE", "/me/passkeys/"+c.addsPasskey().id, nil) },
+	for name, turnsOn := range map[string]func(*client) (off string){
+		"mira": func(c *client) string { c.setsUpApp(); return authenticatorApp },
+		"zoe":  func(c *client) string { return "/me/passkeys/" + c.addsPasskey().id },
 	} {
 		account := in.register(name, nil)
-		turnsOnAndOff(account)
-		account.setsUpApp()
+		reads := func(when string, on, shown bool) string {
+			t.Helper()
+			r := account.want(200, "GET", twoStep, nil)
+			if r.value("on") != on || (r.value("reset_at") != nil) != shown || r.value("notice_pending") != shown {
+				t.Errorf("%s, %s: %s", name, when, r.body)
+			}
+			if !shown {
+				return ""
+			}
+			return r.str("reset_at")
+		}
+		turnsOn(account)
 		admin.want(204, "DELETE", "/admin/accounts/"+account.userID+"/two-step", nil)
 		account.want(200, "POST", "/auth/login", account.credentials())
-		if r := account.want(200, "GET", twoStep, nil); r.value("reset_at") == nil {
-			t.Errorf("%s does not see the reset: %s", name, r.body)
+		at := reads("after the reset", false, true)
+		off := turnsOn(account)
+		reads("on again", true, false)
+		account.want(200, "DELETE", off, nil)
+		if again := reads("off again", false, true); again != at {
+			t.Errorf("%s: reset at %s, then %s", name, at, again)
 		}
-		turnsOnAndOff(account)
-		if r := account.want(200, "GET", twoStep, nil); r.value("on") != false || r.value("reset_at") != nil {
-			t.Errorf("%s sees the reset again: %s", name, r.body)
-		}
+	}
+	rita := in.register("rita", nil)
+	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
+		VALUES ('account.two_step_reset', 'system', 'Parcel', 'account', $1, now() - interval '31 days')`, rita.userID)
+	if r := rita.want(200, "GET", twoStep, nil); r.value("reset_at") != nil {
+		t.Errorf("after a month: %s", r.body)
 	}
 }
 
@@ -357,6 +373,14 @@ func TestNoticesArePendingUntilTheyAreSeen(t *testing.T) {
 	pending("after a reset", true, "reset_at")
 	marks()
 	pending("after the reset was seen", false, "reset_at")
+
+	app.key = app.setsUpApp().key
+	guesser = app.reachesSecondStep()
+	waits(5)
+	app.want(200, "DELETE", authenticatorApp, nil)
+	other.want(200, "POST", "/auth/login", app.credentials())
+	pending("wrong codes after the reset was seen", true, "wrong_codes")
+	pending("wrong codes after the reset was seen", true, "reset_at")
 }
 
 func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
