@@ -328,6 +328,7 @@ func TestWhatAMemberCanReach(t *testing.T) {
 	stranger.give("team", theirs, stranger.role("viewer"))
 	stranger.rejoins(vera, "project-member")
 	stranger.want(204, "PUT", stranger.within("/teams/"+theirs+"/members/"+vera.userID), nil)
+	stranger.give("member", vera.userID, stranger.role("viewer"))
 	if got := owner.want(200, "GET", path, nil).items("data", "id"); len(got) != 3 {
 		t.Errorf("access in another organization is in the list: %v", got)
 	}

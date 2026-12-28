@@ -132,6 +132,8 @@ func TestHoldersOfARoleCountOnce(t *testing.T) {
 	viewer := owner.role("viewer")
 	before := holders(viewer)
 	stranger.want(201, "POST", stranger.within("/service-accounts"), object{"name": "theirs", "role_id": viewer})
+	stranger.join("vito", "viewer")
+	stranger.give("team", stranger.team("Theirs"), viewer)
 	if got := holders(viewer); got != before {
 		t.Errorf("holders of Viewer = %s after another organization used it, was %s", got, before)
 	}

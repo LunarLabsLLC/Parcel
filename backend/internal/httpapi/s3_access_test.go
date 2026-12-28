@@ -458,6 +458,7 @@ func TestS3EndpointIsOffWithoutAnAddress(t *testing.T) {
 	alice.refused(409, "s3_endpoint_disabled", "POST", "/orgs/"+alice.org+"/s3-keys", object{"name": "x", "scopes": []string{"object:read"}, "expires_at": nil})
 	account := alice.within("/service-accounts/" + alice.serviceAccount("ci", alice.role("viewer")) + "/s3-keys")
 	alice.refused(409, "s3_endpoint_disabled", "POST", account, object{"name": "x", "scopes": []string{"object:read"}, "bucket_id": alice.bucket})
+	alice.refused(409, "s3_endpoint_disabled", "POST", account+"/"+alice.bucket+"/rotate", object{})
 	if config := in.visitor().want(200, "GET", "/auth/config", nil); config.value("s3") != nil {
 		t.Errorf("config = %s", config.body)
 	}

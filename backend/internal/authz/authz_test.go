@@ -53,6 +53,13 @@ func TestAKeyIsLimitedByItsKind(t *testing.T) {
 	if got := everything.limit(Principal{ServiceAccountID: "robot"}); !got.Covers(ServiceAccountScopes) || len(got) != len(ServiceAccountScopes) {
 		t.Errorf("a key of a service account keeps %v", got.Without(ServiceAccountScopes))
 	}
+	everything.S3, everything.Scopes = true, append(All.Without(nil), ObjectList)
+	if got := everything.limit(Principal{ServiceAccountID: "robot"}); !got.Covers(ServiceAccountS3Scopes) || len(got) != len(ServiceAccountS3Scopes) {
+		t.Errorf("an S3 access key of a service account keeps %v", got)
+	}
+	if got := everything.limit(Principal{UserID: "person"}); !got.Covers(S3Scopes) || len(got.Without(S3Scopes).Without(Set{ObjectList})) != 0 {
+		t.Errorf("an S3 access key of a person keeps %v", got)
+	}
 }
 
 func TestOnlyAdministratorsReachLinksOfOthers(t *testing.T) {

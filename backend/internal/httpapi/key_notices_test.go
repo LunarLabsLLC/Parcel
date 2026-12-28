@@ -125,6 +125,14 @@ func TestKeysThatEndSoonGiveANotice(t *testing.T) {
 	if got := seen(owner.client); got != "false false" {
 		t.Errorf("seen = %s", got)
 	}
+	stranger.rejoins(tenant{client: owner.client}, "admin")
+	if got := owner.want(200, "GET", stranger.within("/key-notices"), nil).items("data", "key.id"); len(got) != 0 {
+		t.Errorf("notices of one organization show in another: %v", got)
+	}
+	owner.want(204, "POST", stranger.within("/key-notices/seen"), object{"through": first.str("data.0.noticed_at")})
+	if got := seen(owner.client); got != "false false" {
+		t.Errorf("seen = %s after a mark in another organization", got)
+	}
 	owner.want(204, "POST", notices+"/seen", object{"through": first.str("data.0.noticed_at")})
 	owner.want(204, "POST", notices+"/seen", object{"through": inDays(-1)})
 	if mine, theirs := seen(owner.client), seen(ada.client); mine != "true true" || theirs != "false false" {
@@ -162,7 +170,7 @@ func TestKeysThatEndSoonGiveANotice(t *testing.T) {
 	in.passes(70)
 	given(5)
 
-	key, _ = owner.serviceKey(account, authz.Set{authz.ObjectRead}, object{"expires_at": inDays(4)})
+	owner.serviceKey(account, authz.Set{authz.ObjectRead}, object{"expires_at": inDays(4)})
 	in.passes(1.5)
 	given(6)
 	in.passes(3)
