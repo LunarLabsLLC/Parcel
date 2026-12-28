@@ -89,8 +89,11 @@ func TestProjectAccessStaysInTheProject(t *testing.T) {
 	} {
 		vera.refused(403, "permission_denied", "POST", owner.within(path), body)
 	}
-	for _, path := range []string{"/audit-events", "/members", "/teams", "/service-accounts", "/api-keys", "/invitations", "/projects/other", "/projects/other/access"} {
+	for _, path := range []string{"/audit-events", "/members", "/teams", "/service-accounts", "/api-keys", "/invitations"} {
 		vera.refused(403, "permission_denied", "GET", owner.within(path), nil)
+	}
+	for _, path := range []string{"/projects/other", "/projects/other/access"} {
+		vera.refused(404, "not_found", "GET", owner.within(path), nil)
 	}
 	vera.refused(403, "permission_denied", "PATCH", owner.within(""), object{"name": "Mine"})
 	vera.want(200, "GET", "/me", nil).allows("organizations.0.permissions", "api_key:create", "org:read")
@@ -115,8 +118,8 @@ func TestProjectAccessStaysInTheProject(t *testing.T) {
 		return body
 	}
 	vera.refused(422, "validation_failed", "POST", keys, key(nil)).refuses("scopes", "scopes")
-	vera.refused(422, "validation_failed", "POST", keys, key(object{"project_id": other.project})).refuses("scopes", "scopes")
-	vera.refused(422, "validation_failed", "POST", keys, object{"name": "mine", "scopes": []string{"object:read"}, "bucket_id": other.bucket, "expires_at": nil}).refuses("scopes")
+	vera.refused(422, "validation_failed", "POST", keys, key(object{"project_id": other.project})).refuses("project_id")
+	vera.refused(422, "validation_failed", "POST", keys, object{"name": "mine", "scopes": []string{"object:read"}, "bucket_id": other.bucket, "expires_at": nil}).refuses("bucket_id")
 	inProject := in.keyClient(vera.want(201, "POST", keys, key(object{"project_id": owner.project})).str("token"))
 	inBucket := in.keyClient(vera.want(201, "POST", keys, object{"name": "mine", "scopes": []string{"object:read"}, "bucket_id": owner.bucket, "expires_at": nil}).str("token"))
 	for _, client := range []*client{inProject, inBucket} {
@@ -124,13 +127,74 @@ func TestProjectAccessStaysInTheProject(t *testing.T) {
 		client.refused(404, "not_found", "GET", other.at("/objects"), nil)
 	}
 	in.exec(`UPDATE project_access SET role_id = $1`, in.tenant("mallory").customRole("Theirs", authz.ProjectRead, authz.ObjectRead))
-	vera.refused(403, "permission_denied", "GET", owner.at("/objects/content?key=a.txt"), nil)
+	vera.refused(404, "not_found", "GET", owner.at("/objects/content?key=a.txt"), nil)
 	in.exec(`UPDATE project_access SET role_id = $1`, owner.role("admin"))
 	vera.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
 	owner.want(204, "DELETE", owner.within("/projects/app/access/"+entry), nil)
 	for _, client := range []*client{inProject, inBucket, vera.client} {
-		client.refused(403, "permission_denied", "GET", owner.at("/objects/content?key=a.txt"), nil)
+		client.refused(404, "not_found", "GET", owner.at("/objects/content?key=a.txt"), nil)
 	}
+}
+
+func TestAProjectMemberSeesOnlyTheirProjects(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	hidden := owner.secondProject()
+	hidden.put("secret.txt", "hidden")
+	pia, dave := owner.join("pia", "project-member"), owner.colleague("dave", "developer")
+	_, token := dave.key(authz.Set{authz.ProjectRead, authz.ObjectRead}, nil)
+	key, storage := in.keyClient(token), dave.s3(authz.S3Scopes, nil, nil)
+	owner.want(200, "PATCH", owner.within("/members/"+dave.userID), object{"role_id": owner.role("project-member")})
+	nowhere := owner
+	nowhere.project, nowhere.bucket = owner.userID, owner.userID
+	sees := func(who *client, slugs ...string) {
+		t.Helper()
+		if got := who.want(200, "GET", owner.within("/projects"), nil).items("data", "slug"); !slices.Equal(got, slugs) {
+			t.Errorf("projects = %v, want %v", got, slugs)
+		}
+	}
+	closed := func(tn tenant) {
+		t.Helper()
+		for _, r := range tenantRoutes(in) {
+			if !strings.Contains(r.Path, "{project}") {
+				continue
+			}
+			unknown := pia.refused(404, "not_found", r.Method, nowhere.fill(r.Path), attack(owner, r))
+			answer := pia.refused(404, "not_found", r.Method, tn.fill(r.Path), attack(owner, r))
+			if answer.str("detail") != unknown.str("detail") {
+				t.Errorf("%s %s says %q about a hidden project and %q about none", r.Method, r.Path, answer.str("detail"), unknown.str("detail"))
+			}
+		}
+		key.refused(404, "not_found", "GET", tn.at("/objects/content?key=secret.txt"), nil)
+	}
+	sees(pia)
+	sees(key)
+	closed(owner)
+	closed(hidden)
+	storage.refusedS3(404, "NoSuchBucket", signing{}, "GET", "/files/secret.txt", "")
+	storage.refusedS3(403, "AccessDenied", signing{}, "GET", "/", "")
+
+	owner.give("member", pia.userID, owner.role("viewer"))
+	owner.give("team", owner.team("Guests", dave.userID), owner.role("viewer"))
+	sees(pia, "app")
+	sees(key, "app")
+	pia.want(200, "GET", owner.at("/objects/content?key=secret.txt"), nil)
+	key.want(200, "GET", owner.at("/objects/content?key=secret.txt"), nil)
+	pia.refused(403, "permission_denied", "PUT", owner.at("/objects/content?key=b.txt"), "b")
+	storage.okS3("GET", "/files/secret.txt", "")
+	storage.refusedS3(404, "NoSuchBucket", signing{}, "GET", "/other-files/secret.txt", "")
+	closed(hidden)
+	for _, r := range tenantRoutes(in) {
+		if r.Method != "GET" {
+			continue
+		}
+		if answer := pia.send("GET", owner.fill(r.Path), nil); strings.Contains(string(answer.body), hidden.project) || strings.Contains(string(answer.body), hidden.bucket) {
+			t.Errorf("GET %s shows a hidden project: %s", r.Path, answer.body)
+		}
+	}
+	pia.want(200, "GET", "/me", nil).allows("organizations.0.permissions", "org:read")
 }
 
 func TestSomeoneWhoLeadsOneProject(t *testing.T) {
@@ -153,7 +217,7 @@ func TestSomeoneWhoLeadsOneProject(t *testing.T) {
 	const denied = "role_exceeds_your_own"
 	lena.refused(403, denied, "PATCH", list+"/"+given, object{"role_id": developer})
 	lena.refused(403, denied, "POST", list, body("team", owner.team("Design"), developer))
-	lena.refused(403, "permission_denied", "POST", other.within("/projects/other/access"), body("member", vera.userID, viewer))
+	lena.refused(404, "not_found", "POST", other.within("/projects/other/access"), body("member", vera.userID, viewer))
 	lena.refused(403, "own_access", "PATCH", list+"/"+entry, object{"role_id": viewer})
 
 	stronger := owner.give("team", owner.team("Builders"), developer)
@@ -169,7 +233,7 @@ func TestSomeoneWhoLeadsOneProject(t *testing.T) {
 		t.Error("an administrator gave themselves access")
 	}
 	lena.want(204, "DELETE", list+"/"+entry, nil)
-	lena.refused(403, "permission_denied", "GET", list, nil)
+	lena.refused(404, "not_found", "GET", list, nil)
 }
 
 func TestTheListOfProjectsShowsWhatTheCallerCanRead(t *testing.T) {

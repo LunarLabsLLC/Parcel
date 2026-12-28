@@ -139,6 +139,10 @@ func (g Grant) with(projectAccess Set) Grant {
 	return g
 }
 
+func (g Grant) ReachesProjects() bool {
+	return len(g.RolePermissions.Intersect(InProject)) > 0
+}
+
 func (g Grant) Require(anyOf ...Permission) error {
 	return require(g.Permissions, anyOf)
 }
@@ -184,13 +188,17 @@ func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, 
 		}
 		grant.keyLimit = p.APIKey.limit(p)
 	}
-	if err := grant.with(projectAccess).Require(anyOf...); err != nil {
-		return Grant{}, err
-	}
 	if target.AnyProject {
-		return grant.with(nil), nil
+		if grant.keyLimit != nil {
+			err = require(grant.keyLimit, anyOf)
+		}
+		return grant.with(nil), err
 	}
-	return grant.with(projectAccess), nil
+	grant = grant.with(projectAccess)
+	if target.Project != "" && !grant.ReachesProjects() {
+		return Grant{}, notFound(target)
+	}
+	return grant, grant.Require(anyOf...)
 }
 
 func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (grant Grant, projectAccess Set, err error) {
@@ -201,10 +209,7 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (g
 	var suspended, shutOut bool
 	err = a.db.QueryRow(ctx, `
 		SELECT o.id::text, coalesce(p.id::text, ''), coalesce(b.id::text, ''), r.permissions,
-			CASE WHEN $10
-				THEN ARRAY(SELECT DISTINCT unnest(a.permissions) FROM project_permissions a WHERE a.organization_id = o.id AND a.actor_id = m.actor_id)
-				ELSE ARRAY(SELECT DISTINCT unnest(a.permissions) FROM project_permissions a WHERE a.organization_id = o.id AND a.actor_id = m.actor_id AND a.project_id = p.id)
-			END,
+			ARRAY(SELECT DISTINCT unnest(a.permissions) FROM project_permissions a WHERE a.organization_id = o.id AND a.actor_id = m.actor_id AND a.project_id = p.id),
 			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 			$8 AND o.two_step_required_at IS NOT NULL AND NOT uses_two_step(m.user_id)
 		FROM (
@@ -217,7 +222,7 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (g
 		LEFT JOIN projects p ON p.organization_id = o.id AND (p.id = $4 OR p.slug = $5)
 		LEFT JOIN buckets b ON b.organization_id = o.id AND b.project_id = p.id AND (b.id = $6 OR b.name = $7)
 		WHERE o.id = $2 OR o.slug = $3`,
-		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil, p.ServiceAccountID, target.AnyProject,
+		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil, p.ServiceAccountID,
 	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.orgRole, &projectAccess, &suspended, &shutOut)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Grant{}, nil, notFound(target)

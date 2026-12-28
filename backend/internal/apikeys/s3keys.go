@@ -14,7 +14,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
@@ -30,11 +29,6 @@ type S3Key struct {
 	ExpiresAt   *time.Time `json:"expires_at"`
 	LastUsedAt  *time.Time `json:"last_used_at"`
 	RevokedAt   *time.Time `json:"revoked_at"`
-}
-
-type NewS3Key struct {
-	NewKey
-	BucketID *string
 }
 
 var SealedS3Secrets = sealing.Column{Table: "s3_access_keys", Owner: "id", Sealed: "sealed_secret"}
@@ -114,33 +108,16 @@ func (s *Service) ListS3(ctx context.Context, orgID string, page paging.Page) (p
 	}), nil
 }
 
-func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, in NewS3Key) (S3Key, string, error) {
+func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, in NewKey) (S3Key, string, error) {
 	secret := (rand.Text() + rand.Text())[:40]
 	var key S3Key
 	err := tenancy.Administer(ctx, s.pool, grant, authz.APIKeyCreate, func(tx pgx.Tx, grant authz.Grant) error {
-		limited, err := within(ctx, tx, grant, in.ProjectID, in.BucketID)
+		limited, err := in.place(ctx, tx, grant)
 		if err != nil {
 			return err
 		}
-		if err := checkNew(limited, &in.NewKey, authz.S3Scopes); err != nil {
+		if err := checkNew(limited, &in, authz.S3Scopes); err != nil {
 			return err
-		}
-		if in.BucketID != nil && !validate.UUID(*in.BucketID) {
-			return problem.InvalidField("bucket_id", "must be a bucket ID")
-		}
-		if err := checkProject(ctx, tx, grant.OrgID, in.ProjectID); err != nil {
-			return err
-		}
-		if in.BucketID != nil {
-			var projectID string
-			err := tx.QueryRow(ctx, `SELECT project_id::text FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, in.BucketID).Scan(&projectID)
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && in.ProjectID != nil && *in.ProjectID != projectID) {
-				return problem.InvalidField("bucket_id", "is not a bucket in this organization or project")
-			}
-			if err != nil {
-				return fmt.Errorf("check bucket: %w", err)
-			}
-			in.ProjectID = &projectID
 		}
 		var id string
 		if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&id); err != nil {

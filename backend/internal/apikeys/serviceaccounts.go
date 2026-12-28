@@ -41,7 +41,7 @@ func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID st
 		if err != nil {
 			return err
 		}
-		limited, err := within(ctx, tx, grant, in.ProjectID, in.BucketID)
+		limited, err := in.place(ctx, tx, grant)
 		if err != nil {
 			return err
 		}
@@ -77,9 +77,11 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 		if err != nil {
 			return err
 		}
-		limited, err := within(ctx, tx, grant, current.ProjectID, current.BucketID)
-		if err != nil {
-			return err
+		limited := grant
+		if current.ProjectID != nil {
+			if limited, err = grant.In(ctx, tx, *current.ProjectID); err != nil {
+				return err
+			}
 		}
 		if !limited.Permissions.Covers(current.Scopes) {
 			return problem.Forbidden("scopes_exceed_your_own", "This key has scopes that you do not have yourself. Make a new key.")

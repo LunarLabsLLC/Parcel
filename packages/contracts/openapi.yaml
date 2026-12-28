@@ -19,7 +19,8 @@ info:
 
     **Hidden resources.** A resource the caller has no membership for answers `404`, the same as one that does
     not exist. `403` means the caller belongs to the organization but lacks the permission named in
-    `x-parcel-permission`. A list there means one of them is enough to call the operation.
+    `x-parcel-permission`. A list there means one of them is enough to call the operation. A project counts as hidden, with
+    everything in it, for a member whose role and project access give nothing in it. Their lists leave it out.
 
     **Pagination.** Lists return `data` and `next_cursor`. Pass `next_cursor` back as `cursor` until it is null.
     Cursors are opaque.
@@ -65,7 +66,8 @@ info:
     a loopback address: without it, setting or sending one answers `409` `share_password_needs_https`.
 
     **Who may do what.** Every member has one role in the organization, which counts in every project. Project access adds
-    a role in one project for a team, a member or a service account. Nothing takes permissions away. Nobody can give,
+    a role in one project for a team, a member or a service account. The built-in role Project Member gives nothing in a
+    project, so these members see only the projects they get. Nothing takes permissions away. Nobody can give,
     change or remove access that they do not have themselves: `403` `role_exceeds_your_own`. A limit on the number of
     roles, teams, accounts, keys or entries answers `409` `limit_reached`.
 
@@ -1213,6 +1215,7 @@ paths:
       operationId: listTeamProjects
       tags: [teams]
       summary: List the projects a team has access to
+      description: Projects where the caller has no access themselves are left out.
       x-parcel-permission: team:manage
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1326,6 +1329,7 @@ paths:
       operationId: listServiceAccountProjects
       tags: [service-accounts]
       summary: List the projects a service account has access to
+      description: Projects where the caller has no access themselves are left out.
       x-parcel-permission: service_account:manage
       security:
         - session: []
@@ -1728,8 +1732,8 @@ paths:
       tags: [projects]
       summary: List the projects the caller can read
       description: |
-        Needs `project:read` in the organization or in at least one project. Only projects that the caller can read are in the
-        list.
+        Only projects where the caller has `project:read` are in the list, by their role or their project access. For someone
+        without any it is empty, not refused. An API key needs the scope.
       x-parcel-permission: project:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -4337,7 +4341,7 @@ components:
       required: [id, key, name]
       properties:
         id: { type: string, format: uuid }
-        key: { type: string, description: "`owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID of the role." }
+        key: { type: string, description: "`owner`, `admin`, `developer`, `viewer`, `project-member`, or `custom-` and the ID of the role." }
         name: { type: string }
     Role:
       type: object

@@ -101,8 +101,10 @@ func TestTeamsGiveAccessToTheirProjects(t *testing.T) {
 		t.Helper()
 		return vera.want(200, "GET", owner.within("/projects"), nil).items("data", "slug")
 	}
-	vera.refused(403, "permission_denied", "GET", owner.within("/projects"), nil)
-	vera.refused(403, "permission_denied", "GET", owner.at("/objects"), nil)
+	if got := projects(); len(got) != 0 {
+		t.Errorf("projects = %v before the team has one", got)
+	}
+	vera.refused(404, "not_found", "GET", owner.at("/objects"), nil)
 
 	team := owner.team("Design", vera.userID)
 	access := owner.within("/projects/app/access/" + owner.give("team", team, owner.role("viewer")))
@@ -111,14 +113,16 @@ func TestTeamsGiveAccessToTheirProjects(t *testing.T) {
 	}
 	vera.want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
 	vera.refused(403, "permission_denied", "PUT", owner.at("/objects/content?key=b.txt"), "b")
-	vera.refused(403, "permission_denied", "GET", other.at("/objects/content?key=a.txt"), nil)
+	vera.refused(404, "not_found", "GET", other.at("/objects/content?key=a.txt"), nil)
 	vera.want(200, "GET", owner.within("/projects/app"), nil).allows("permissions", "bucket:read", "object:read", "org:read", "project:read")
 	owner.give("member", vera.userID, owner.customRole("Uploader", authz.ObjectWrite))
 	vera.want(201, "PUT", owner.at("/objects/content?key=b.txt"), "b")
 
 	owner.want(200, "PATCH", access, object{"role_id": owner.customRole("Blind", authz.BucketRead)})
 	vera.refused(403, "permission_denied", "GET", owner.at("/objects/content?key=a.txt"), nil)
-	vera.refused(403, "permission_denied", "GET", owner.within("/projects"), nil)
+	if got := projects(); len(got) != 0 {
+		t.Errorf("projects = %v without the permission to read one", got)
+	}
 	owner.want(200, "PATCH", access, object{"role_id": owner.role("viewer")})
 	owner.want(204, "DELETE", owner.within("/teams/"+team+"/members/"+vera.userID), nil)
 	vera.refused(403, "permission_denied", "GET", owner.at("/objects/content?key=a.txt"), nil)
@@ -159,7 +163,15 @@ func TestATeamIsNoWayToMoreAccess(t *testing.T) {
 	tess.want(200, "PATCH", owner.within("/teams/"+team), object{"name": "Product design"})
 	tess.want(204, "PUT", owner.within("/teams/"+idle+"/members/"+tess.userID), nil)
 
+	reach := func(slugs ...string) {
+		t.Helper()
+		if got := tess.want(200, "GET", owner.within("/teams/"+team+"/projects"), nil).items("data", "project.slug"); !slices.Equal(got, slugs) {
+			t.Errorf("projects of the team = %v, want %v", got, slugs)
+		}
+	}
+	reach()
 	entry := owner.give("member", tess.userID, owner.role("viewer"))
+	reach("app")
 	tess.want(204, "PUT", owner.within("/teams/"+team+"/members/"+tess.userID), nil)
 	owner.want(200, "PATCH", owner.within("/projects/app/access/"+entry), object{"role_id": owner.customRole("Less", authz.ProjectRead)})
 	tess.want(204, "DELETE", owner.within("/members/"+inTeam.userID), nil)

@@ -37,7 +37,7 @@ func TestCustomRoles(t *testing.T) {
 		!slices.Equal(made.items("permissions", ""), []string{"org:read", "audit:read", "object:read"}) {
 		t.Errorf("created = %s", made.body)
 	}
-	if got := owner.want(200, "GET", roles, nil).items("data", "name"); !slices.Equal(got, []string{"Owner", "Admin", "Developer", "Viewer", "Release manager"}) {
+	if got := owner.want(200, "GET", roles, nil).items("data", "name"); !slices.Equal(got, []string{"Owner", "Admin", "Developer", "Viewer", "Project Member", "Release manager"}) {
 		t.Errorf("roles = %v", got)
 	}
 
@@ -61,7 +61,7 @@ func TestCustomRoles(t *testing.T) {
 	owner.refused(409, "name_taken", "POST", roles, object{"name": "release MANAGER", "permissions": []string{"org:read"}})
 	owner.refused(422, "validation_failed", "PATCH", roles+"/"+id, owner.edit(id, object{}))
 	stranger.want(201, "POST", stranger.within("/roles"), object{"name": "Release manager", "permissions": []string{"org:read"}})
-	for _, key := range []string{"owner", "admin", "developer", "viewer"} {
+	for _, key := range []string{"owner", "admin", "developer", "viewer", "project-member"} {
 		owner.refused(409, "built_in_role", "PATCH", roles+"/"+owner.role(key), owner.edit(owner.role(key), object{"name": "Boss"}))
 		owner.refused(409, "built_in_role", "DELETE", roles+"/"+owner.role(key), nil)
 	}
@@ -69,7 +69,9 @@ func TestCustomRoles(t *testing.T) {
 	vera := owner.join("vera", "viewer")
 	owner.want(200, "PATCH", owner.within("/members/"+vera.userID), object{"role_id": id})
 	vera.want(200, "GET", owner.within("/audit-events"), nil)
-	vera.refused(403, "permission_denied", "GET", owner.within("/projects"), nil)
+	if got := vera.want(200, "GET", owner.within("/projects"), nil).items("data", "slug"); len(got) != 0 {
+		t.Errorf("projects = %v without any access", got)
+	}
 	changed := owner.want(200, "PATCH", roles+"/"+id, owner.edit(id, object{"name": "Reader", "permissions": []string{"org:read", "project:read"}}))
 	if changed.str("name") != "Reader" || changed.str("description") != "Ships" || changed.value("assigned") != 1.0 {
 		t.Errorf("changed = %s", changed.body)

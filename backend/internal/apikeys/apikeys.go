@@ -158,7 +158,7 @@ func (s *Service) Create(ctx context.Context, grant authz.Grant, in NewKey) (Key
 	var key Key
 	var full string
 	err := tenancy.Administer(ctx, s.pool, grant, authz.APIKeyCreate, func(tx pgx.Tx, grant authz.Grant) error {
-		limited, err := within(ctx, tx, grant, in.ProjectID, in.BucketID)
+		limited, err := in.place(ctx, tx, grant)
 		if err != nil {
 			return err
 		}
@@ -179,39 +179,35 @@ func (k Key) terms() map[string]any {
 	return map[string]any{"scopes": k.Scopes, "expires_at": k.ExpiresAt, "bucket_id": k.BucketID, "share_expires_in_seconds": k.ShareLifetime}
 }
 
-func within(ctx context.Context, db database.Querier, grant authz.Grant, projectID, bucketID *string) (authz.Grant, error) {
-	switch {
-	case bucketID != nil && validate.UUID(*bucketID):
-		var holder string
-		err := db.QueryRow(ctx, `SELECT project_id::text FROM buckets WHERE organization_id = $1 AND id = $2`, grant.OrgID, bucketID).Scan(&holder)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return grant, nil
-		}
-		if err != nil {
-			return grant, fmt.Errorf("find project of bucket: %w", err)
-		}
-		return grant.In(ctx, db, holder)
-	case projectID != nil && validate.UUID(*projectID):
-		return grant.In(ctx, db, *projectID)
+func (in *NewKey) place(ctx context.Context, db database.Querier, grant authz.Grant) (authz.Grant, error) {
+	if in.ProjectID == nil && in.BucketID == nil {
+		return grant, nil
 	}
-	return grant, nil
+	unknown := problem.InvalidField("project_id", "is not a project in this organization")
+	if in.BucketID != nil {
+		unknown = problem.InvalidField("bucket_id", "is not a bucket in this organization and project")
+	}
+	if in.ProjectID != nil && !validate.UUID(*in.ProjectID) || in.BucketID != nil && !validate.UUID(*in.BucketID) {
+		return grant, unknown
+	}
+	err := db.QueryRow(ctx, `
+		SELECT p.id::text FROM projects p LEFT JOIN buckets b ON b.project_id = p.id AND b.id = $3
+		WHERE p.organization_id = $1 AND ($2::uuid IS NULL OR p.id = $2) AND ($3::uuid IS NULL OR b.id IS NOT NULL)`,
+		grant.OrgID, in.ProjectID, in.BucketID).Scan(&in.ProjectID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return grant, unknown
+	}
+	if err != nil {
+		return grant, fmt.Errorf("find place of key: %w", err)
+	}
+	limited, err := grant.In(ctx, db, *in.ProjectID)
+	if err == nil && !limited.ReachesProjects() {
+		err = unknown
+	}
+	return limited, err
 }
 
 func insert(ctx context.Context, tx pgx.Tx, orgID string, by owner, in NewKey) (Key, string, error) {
-	if in.BucketID != nil {
-		var holder string
-		err := tx.QueryRow(ctx, `SELECT project_id::text FROM buckets WHERE organization_id = $1 AND id = $2`, orgID, in.BucketID).Scan(&holder)
-		if errors.Is(err, pgx.ErrNoRows) || err == nil && in.ProjectID != nil && !strings.EqualFold(*in.ProjectID, holder) {
-			return Key{}, "", problem.InvalidField("bucket_id", "is not a bucket in this organization and project")
-		}
-		if err != nil {
-			return Key{}, "", fmt.Errorf("check bucket: %w", err)
-		}
-		in.ProjectID = &holder
-	}
-	if err := checkProject(ctx, tx, orgID, in.ProjectID); err != nil {
-		return Key{}, "", err
-	}
 	if err := settings.CheckKeyLifetime(ctx, tx, orgID, in.ProjectID, in.ShareLifetime); err != nil {
 		return Key{}, "", err
 	}
@@ -223,20 +219,6 @@ func insert(ctx context.Context, tx pgx.Tx, orgID string, by owner, in NewKey) (
 		) SELECT `+keyColumns+` FROM k `+keyOwner,
 		orgID, in.ProjectID, in.BucketID, by.userID, by.serviceAccountID, in.Name, prefix, token.Hash(full), in.Scopes, in.ExpiresAt, in.ShareLifetime))
 	return key, full, err
-}
-
-func checkProject(ctx context.Context, tx pgx.Tx, orgID string, projectID *string) error {
-	if projectID == nil {
-		return nil
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE organization_id = $1 AND id = $2)`, orgID, projectID).Scan(&exists); err != nil {
-		return fmt.Errorf("check project: %w", err)
-	}
-	if !exists {
-		return problem.InvalidField("project_id", "is not a project in this organization")
-	}
-	return nil
 }
 
 func checkNew(grant authz.Grant, in *NewKey, allowed authz.Set) error {
@@ -258,12 +240,6 @@ func checkNew(grant authz.Grant, in *NewKey, allowed authz.Set) error {
 			fields.Add("scopes", fmt.Sprintf("has %q, which does nothing in a key for one bucket", scope))
 		}
 		seen = append(seen, scope)
-	}
-	if in.ProjectID != nil && !validate.UUID(*in.ProjectID) {
-		fields.Add("project_id", "must be a project ID")
-	}
-	if in.BucketID != nil && !validate.UUID(*in.BucketID) {
-		fields.Add("bucket_id", "must be a bucket ID")
 	}
 	if in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()) {
 		fields.Add("expires_at", "must be in the future")

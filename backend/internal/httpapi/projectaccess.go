@@ -72,7 +72,7 @@ func (s *Server) listProjectsOf(rq *transport.Request, holder authz.Holder) erro
 	if err != nil {
 		return err
 	}
-	list, err := s.Access.ProjectsOf(rq.Context(), rq.Grant.OrgID, holder, page)
+	list, err := s.Access.ProjectsOf(rq.Context(), rq.Grant, holder, page)
 	if err != nil {
 		return err
 	}

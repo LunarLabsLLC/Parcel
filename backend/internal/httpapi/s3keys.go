@@ -54,8 +54,8 @@ func (s *Server) createS3Key(rq *transport.Request) error {
 	if !in.ExpiresAt.Set {
 		return expiryRequired()
 	}
-	key, secret, err := s.APIKeys.CreateS3(rq.Context(), rq.Grant, apikeys.NewS3Key{
-		NewKey: apikeys.NewKey{Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, ExpiresAt: in.ExpiresAt.Value}, BucketID: in.BucketID,
+	key, secret, err := s.APIKeys.CreateS3(rq.Context(), rq.Grant, apikeys.NewKey{
+		Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, BucketID: in.BucketID, ExpiresAt: in.ExpiresAt.Value,
 	})
 	if err != nil {
 		return err

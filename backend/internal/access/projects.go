@@ -86,15 +86,15 @@ func (s *Service) ListProjectAccess(ctx context.Context, grant authz.Grant, page
 	}), nil
 }
 
-func (s *Service) ProjectsOf(ctx context.Context, orgID string, holder authz.Holder, page paging.Page) (paging.List[HolderAccess], error) {
+func (s *Service) ProjectsOf(ctx context.Context, grant authz.Grant, holder authz.Holder, page paging.Page) (paging.List[HolderAccess], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[HolderAccess]{}, err
 	}
 	if holder.TeamID != "" {
-		_, err = findTeam(ctx, s.pool, orgID, holder.TeamID)
+		_, err = findTeam(ctx, s.pool, grant.OrgID, holder.TeamID)
 	} else {
-		_, err = findServiceAccount(ctx, s.pool, orgID, holder.ServiceAccountID)
+		_, err = findServiceAccount(ctx, s.pool, grant.OrgID, holder.ServiceAccountID)
 	}
 	if err != nil {
 		return paging.List[HolderAccess]{}, err
@@ -104,7 +104,9 @@ func (s *Service) ProjectsOf(ctx context.Context, orgID string, holder authz.Hol
 		FROM project_access a JOIN projects p ON p.id = a.project_id JOIN roles r ON r.id = a.role_id
 		WHERE a.organization_id = $1 AND (a.team_id = nullif($2, '')::uuid OR a.service_account_id = nullif($3, '')::uuid)
 			AND ($4::timestamptz IS NULL OR (a.created_at, a.id) > ($4, $5::uuid))
-		ORDER BY a.created_at, a.id LIMIT $6`, orgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1)
+			AND ($7 OR EXISTS (SELECT 1 FROM project_permissions o WHERE o.organization_id = $1 AND o.project_id = a.project_id AND o.actor_id = $8 AND o.permissions && $9))
+		ORDER BY a.created_at, a.id LIMIT $6`,
+		grant.OrgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1, grant.ReachesProjects(), grant.ActorID(), authz.InProject)
 	if err != nil {
 		return paging.List[HolderAccess]{}, fmt.Errorf("list projects with access: %w", err)
 	}

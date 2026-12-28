@@ -109,10 +109,11 @@ func (s Set) Union(other Set) Set {
 }
 
 const (
-	RoleOwner     = "owner"
-	RoleAdmin     = "admin"
-	RoleDeveloper = "developer"
-	RoleViewer    = "viewer"
+	RoleOwner         = "owner"
+	RoleAdmin         = "admin"
+	RoleDeveloper     = "developer"
+	RoleViewer        = "viewer"
+	RoleProjectMember = "project-member"
 )
 
 type builtInRole struct {
@@ -131,6 +132,7 @@ var builtInRoles = []builtInRole{
 		SharesCreate, SharesReadOwn, SharesUpdateOwn, SharesRevokeOwn,
 	}},
 	{RoleViewer, "Viewer", Set{OrgRead, MemberRead, ProjectRead, BucketRead, ObjectRead}},
+	{RoleProjectMember, "Project Member", Set{OrgRead}},
 }
 
 func IsBuiltInRoleName(name string) bool {

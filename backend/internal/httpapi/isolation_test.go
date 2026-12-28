@@ -254,6 +254,7 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
 	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage,
 		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage}
+	member := owner.join("pia", "project-member")
 	untouched := in.fingerprint(owner.org)
 	for _, r := range tenantRoutes(in) {
 		target, body := owner.fill(r.Path), attack(owner, r)
@@ -271,6 +272,11 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 		check(viewer, slices.ContainsFunc(r.Permissions, viewerCan.Has))
 		check(developer, slices.ContainsFunc(r.Permissions, func(p authz.Permission) bool { return !developerCannot.Has(p) }))
 		check(admin, !slices.Equal(r.Permissions, authz.Set{authz.OrgDelete}))
+		if strings.Contains(r.Path, "{project}") {
+			member.refused(404, "not_found", r.Method, target, body)
+		} else {
+			check(member, r.Permissions.Has(authz.OrgRead) || r.Method == "GET" && r.Path == "/orgs/{org}/projects")
+		}
 	}
 	viewer.refused(403, "permission_denied", "DELETE", "/orgs/"+owner.org+"/members/"+owner.member, nil)
 	viewer.refused(403, "permission_denied", "POST", owner.at("/presign"), object{"method": "PUT", "key": "x", "expires_in_seconds": 60})
