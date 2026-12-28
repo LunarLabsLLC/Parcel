@@ -1,0 +1,316 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { chromium, firefox, webkit } from "playwright-core";
+import { register, api } from "../auth/steps/fixture.mjs";
+import { auditPage } from "../browser/audit.mjs";
+import { button, text, role } from "../sharing/fixture.mjs";
+const engine = { chromium, firefox, webkit }[process.env.ENGINE ?? "chromium"];
+const baseURL = process.env.PARCEL_TEST_URL;
+assert.equal(new URL(baseURL).hostname, "localhost");
+const captures =
+  process.env.PARCEL_SCREENSHOTS && engine === chromium && (await import("../sharing/captures/capture.mjs"));
+const browser = await engine.launch({
+  executablePath: process.env[engine.name().toUpperCase() + "_PATH"],
+  ...(captures && { headless: false, args: ["--hide-scrollbars"] }),
+});
+const problems = [];
+const page = async () => {
+  const p = await browser.newPage({
+    baseURL,
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 960 },
+  });
+  p.setDefaultTimeout(12000);
+  p.on("pageerror", (err) => problems.push(err.name));
+  return p;
+};
+const p = await page();
+let extended = false;
+async function check(label, view = p) {
+  if (!extended && process.env.EXTENDED === "only") return;
+  console.log(label);
+  if (process.env.FILTER && !new RegExp(process.env.FILTER).test(label)) return;
+  await auditPage(view, label, problems);
+  if (captures) {
+    await captures.capture(
+      view,
+      label,
+      async (page) => {
+        if (label.startsWith("key-lifetime") && label !== "key-lifetime-recent")
+          await page
+            .getByText("Keys of service accounts", { exact: true })
+            .first()
+            .evaluate((el) => el.scrollIntoView({ block: "start" }));
+        if (label === "account-key-create")
+          await page
+            .getByText("Who has access", { exact: true })
+            .first()
+            .evaluate((el) => el.scrollIntoView({ block: "center" }));
+        if (label === "role-box-disabled")
+          await page
+            .getByText(/You cannot give what/)
+            .first()
+            .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      },
+      undefined,
+      [...captures.sizes, ...(label === "role-edit" ? [captures.variants[0]] : [])],
+    );
+    if (["teams", "roles", "accounts"].includes(label)) {
+      const density = await view.evaluate(() => document.documentElement.dataset.density);
+      await captures.capture(view, label + "-compact", (page) =>
+        page.evaluate(() => {
+          document.documentElement.dataset.density = "compact";
+        }),
+      );
+      await view.evaluate((density) => {
+        document.documentElement.dataset.density = density;
+      }, density);
+    }
+  }
+}
+const goto = async (path, value) => {
+  await p.goto(path);
+  if (value) await text(p, value).first().waitFor();
+};
+const field = (name) => p.getByRole("textbox", { name, exact: true });
+const dialog = p.getByRole("dialog");
+const option = async (label, value) => {
+  const select = p
+    .getByText(label, { exact: true })
+    .filter({ visible: true })
+    .last()
+    .locator("..")
+    .getByRole("button")
+    .first();
+  await select.click();
+  await role(p, "option", value).click();
+};
+const menu = async (label, value) => {
+  await button(p, label).click();
+  await role(p, "menuitem", value).click();
+};
+const done = async () => {
+  await dialog.locator("input[type=checkbox]").press("Space");
+  await button(dialog, "Done").click();
+  await dialog.waitFor({ state: "hidden" });
+};
+try {
+  const { user } = await register(p, process.env.PARCEL_TEST_SETUP);
+  const org = await api(p, "/orgs", { name: "Acme", slug: "acme" });
+  const base = "/orgs/" + org.id;
+  const post = (path, data, method) => api(p, base + path, data, method);
+  const roles = (await post("/roles")).data;
+  const find = (key) => roles.find((r) => r.key === key);
+  await post("/api-keys", { name: "Desktop client", scopes: ["org:read"], expires_at: null });
+  const project = await post("/projects", { name: "Web assets", slug: "web-assets", description: "" });
+  const other = await post("/projects", { name: "Mobile", slug: "mobile", description: "" });
+  const bucket = await post("/projects/" + project.id + "/buckets", {
+    name: "release-artifacts",
+    visibility: "private",
+  });
+  const roleBody = {
+    description: "Publish release artifacts",
+    permissions: ["org:read", "project:read", "bucket:read", "object:read", "object:write"],
+  };
+  const custom = await post("/roles", { ...roleBody, name: "Release bot" });
+  const free = await post("/roles", {
+    ...roleBody,
+    name: "QA engineer",
+    description: "Test builds in staging",
+  });
+  const reserved = await post("/roles", {
+    ...roleBody,
+    name: "External reviewer",
+    description: "Review candidate releases",
+  });
+  await post("/invitations", { email: "alex@example.test", role_id: reserved.id });
+  const people = [];
+  for (const [name, key] of [
+    ["Jon Abel", "project-member"],
+    ["Ada Brandt", "developer"],
+    ["Alex Zhang", "viewer"],
+    ["Jo Walsh", "developer"],
+  ]) {
+    const guest = await page();
+    const email = name.split(" ")[0].toLowerCase() + "-team@example.test";
+    const inv = await post("/invitations", { email, role_id: find(key).id });
+    await guest.goto("/login");
+    const result = await api(guest, "/auth/register", {
+      email,
+      name,
+      invitation_token: inv.token,
+      password: randomUUID(),
+    });
+    people.push({ guest, id: result.user.id, name });
+  }
+  const [jon, ada] = people;
+  const team = await post("/teams", { name: "Platform", description: "Keep the build tools running" });
+  const second = await post("/teams", { name: "Design", description: "Publish design assets" });
+  const teamPath = "/teams/" + team.id;
+  const account = await post("/service-accounts", {
+    name: "ci-release",
+    description: "Publish signed releases",
+    role_id: custom.id,
+  });
+  const accountPath = "/service-accounts/" + account.id;
+  const stale = await post("/service-accounts", {
+    name: "old-importer",
+    description: "Import archived builds",
+    role_id: find("viewer").id,
+  });
+  await post("/service-accounts/" + stale.id + "/disable", {});
+  await post("/service-accounts", {
+    name: "backup-nightly",
+    description: "Copy daily snapshots",
+    role_id: find("project-member").id,
+  });
+  const grant = (target, type, id, role_id) =>
+    post("/projects/" + target.id + "/access", { holder: { type, id }, role_id });
+  const root = "/acme/-",
+    rolesPath = root + "/roles",
+    teams = root + "/teams",
+    accounts = root + "/service-accounts";
+  const direct = accounts + "/" + account.id;
+  const platform = teams + "/" + team.id;
+  const projectPath = "/acme/web-assets/access";
+  const ctx = {
+    p,
+    check,
+    page,
+    api,
+    post,
+    org,
+    user,
+    roles,
+    find,
+    custom,
+    free,
+    team,
+    second,
+    account,
+    accountPath,
+    people,
+    root,
+    rolesPath,
+    teams,
+    accounts,
+    direct,
+    platform,
+    projectPath,
+    project,
+    other,
+    bucket,
+    menu,
+    option,
+    goto,
+    field,
+    dialog,
+  };
+  console.log("seeded");
+  await goto(rolesPath, "Release bot");
+  await check("roles");
+  await goto(rolesPath + "/viewer", "Built-in roles cannot be changed.");
+  await check("role-viewer");
+  await goto(rolesPath + "/project-member", "Sees only the projects they are given.");
+  await check("role-project-member");
+  await goto(rolesPath + "/" + custom.key, "Permissions");
+  await check("role-edit");
+  await p.getByRole("checkbox", { name: "Objects, Delete" }).press("Space");
+  await p.getByRole("checkbox", { name: "Objects, Write" }).press("Space");
+  await button(p, "Save changes").click();
+  await dialog.waitFor();
+  await check("role-review");
+  await post(
+    "/roles/" + custom.id,
+    { expected_updated_at: custom.updated_at, description: "Publish verified releases" },
+    "PATCH",
+  );
+  await button(dialog, "Save changes").click();
+  await text(p, "Not saved. This role changed while you were editing.").waitFor();
+  assert(await p.getByRole("checkbox", { name: "Objects, Delete" }).isChecked());
+  await check("role-conflict");
+  await button(p, "Save changes").click();
+  await button(dialog, "Save changes").click();
+  await text(p, "Role saved").waitFor();
+  await goto(platform, "No members yet");
+  await check("team-empty");
+  await button(p, "Add members").click();
+  await dialog.getByRole("combobox").click();
+  await p.getByRole("option", { name: /Jon Abel/ }).click();
+  await button(dialog, "Add members").click();
+  await text(p, "Jon Abel").waitFor();
+  await check("team-members");
+  await menu("Actions for Jon Abel", "Make lead");
+  await text(p, "Lead").first().waitFor();
+  await check("team-made-lead");
+  await goto(platform + "/access", "Platform has no project access.");
+  await check("team-access-empty");
+  await button(p, "Give access").click();
+  await option("Project", "Web assets");
+  await option("Role", "Viewer");
+  await check("team-give");
+  await button(dialog, "Give access").click();
+  await text(p, "Viewer").first().waitFor();
+  await check("team-access");
+  await grant(other, "member", jon.id, find("viewer").id);
+  await grant(project, "member", ada.id, find("viewer").id);
+  await grant(project, "service_account", account.id, find("viewer").id);
+  await goto(projectPath + "/people", "Platform");
+  await check("project-access");
+  await goto(root + "/members", "Jon Abel");
+  await role(p, "link", "Jon Abel").click();
+  await text(p, "Member ID").waitFor();
+  await check("member-projects");
+  await goto(teams, "Platform");
+  await check("teams");
+  await goto(accounts, "ci-release");
+  await check("accounts");
+  await goto(direct, "This account has no key and can do nothing yet.");
+  await button(p, "Create key").click();
+  await field("Name").fill("nightly");
+  await p.getByRole("checkbox", { name: "object:read", exact: true }).press("Space");
+  await p.getByRole("checkbox", { name: "team:manage", exact: true }).press("Space");
+  await check("account-key-create");
+  await button(p, "Create key").click();
+  await button(dialog, "Show").waitFor();
+  await check("account-secret-api");
+  await done();
+  await text(p, "nightly").first().waitFor();
+  await button(p, "Create key").click();
+  await field("Name").fill("ci-upload");
+  await option("Kind", "S3 access key");
+  await option("Bucket", "release-artifacts · Web assets");
+  await field("Prefix").fill("builds");
+  await check("account-s3-prefix");
+  await field("Prefix").fill("builds/");
+  await p.getByRole("checkbox", { name: "Read objects" }).press("Space");
+  await check("account-s3-create");
+  await button(p, "Create key").click();
+  await button(dialog, "Show").waitFor();
+  await check("account-secret-s3");
+  await done();
+  await text(p, "ci-upload").first().waitFor();
+  await check("account-keys");
+  await goto(direct + "/access", "Organization role");
+  await check("account-access");
+  await goto(root + "/security", "Keys of service accounts");
+  await check("key-lifetime");
+  await field("Longest life").fill("120");
+  await button(p, "Save").click();
+  await text(p, "Saved").waitFor();
+  assert.equal((await post("/service-account-settings")).max_key_lifetime_days, 120);
+  extended = true;
+  if (process.env.EXTENDED) await (await import("./states.mjs")).states(ctx);
+  assert.deepEqual(problems, []);
+} catch (e) {
+  console.log("failed", new URL(p.url()).pathname, e.message.split("\n").slice(0, 4).join(" ").slice(0, 240));
+  console.log(
+    e.stack
+      .split("\n")
+      .filter((line) => line.includes("at ") && line.includes("mjs:"))
+      .slice(-3),
+  );
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

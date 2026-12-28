@@ -1,10 +1,11 @@
-import { Choose, Form, Notice, Panel, date, visibleName } from "@parcel/ui";
+import { Form, Notice, Panel, date, visibleName } from "@parcel/ui";
 import { useState } from "react";
 import { ApiError, api, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { Reveal } from "../../access/Keys";
 import type { Workspace } from "../../shell/location";
 import { Submit } from "../Fields";
+import { Grace } from "../../access/Keys";
 type Key = Schema["ApiKey"];
 export default function Rotate({ w, item, close }: { w: Workspace; item: Key; close: () => void }) {
   const [grace, set] = useState("0");
@@ -30,17 +31,7 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
           job.mutate();
         }}
       >
-        <Choose
-          label="Keep the old key working"
-          value={grace}
-          onChange={set}
-          options={[
-            { id: "0", label: "Not at all" },
-            { id: "3600", label: "1 hour" },
-            { id: "86400", label: "1 day" },
-            { id: "604800", label: "7 days" },
-          ]}
-        />
+        <Grace grace={grace} set={set} />
         <p>
           The old key stops working{" "}
           {grace === "0"

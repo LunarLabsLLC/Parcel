@@ -1,6 +1,6 @@
-import { Button, Check, Copy, Notice, Panel, Status, date, useMedia, visibleName } from "@parcel/ui";
+import { Button, Choose, Check, Copy, Notice, Panel, Status, date, useMedia, visibleName } from "@parcel/ui";
 import { useBlocker } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { download } from "../api/download";
 import { api, refresh, type Schema } from "../api/client";
 import type { Workspace } from "../shell/location";
@@ -8,7 +8,11 @@ import { Confirm } from "../shell/List";
 import s from "./Access.module.css";
 type Key = Schema["ApiKey"];
 const day = 86400000;
-export function KeyStatus({ item: k }: { item: Key }) {
+export function KeyStatus({
+  item: k,
+}: {
+  item: Pick<Key, "expires_at" | "created_at" | "last_used_at" | "revoked_at">;
+}) {
   const remaining = k.expires_at ? (Date.parse(k.expires_at) - Date.now()) / day : Infinity;
   if (k.revoked_at) return <Status>Revoked</Status>;
   if (remaining <= 0) return <Status>Expired</Status>;
@@ -47,6 +51,21 @@ export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key;
     </Confirm>
   );
 }
+export function Grace({ grace, set }: { grace: string; set: (v: string) => void }) {
+  return (
+    <Choose
+      label="Keep the old key working"
+      value={grace}
+      onChange={set}
+      options={[
+        { id: "0", label: "Not at all" },
+        { id: "3600", label: "1 hour" },
+        { id: "86400", label: "1 day" },
+        { id: "604800", label: "7 days" },
+      ]}
+    />
+  );
+}
 export function Reveal({
   token,
   done,
@@ -54,7 +73,11 @@ export function Reveal({
   command,
   rotated,
   passwordStep,
+  children,
+  service,
 }: {
+  children?: ReactNode;
+  service?: "API key" | "S3 access key";
   passwordStep?: string;
   token?: string;
   done: () => void;
@@ -65,8 +88,8 @@ export function Reveal({
   const [visible, show] = useState(false);
   const [saved, set] = useState(false);
   const phone = useMedia("(max-width: 39.9375rem)");
-  const device = file || command || rotated;
-  const noun = device ? "key" : "token";
+  const device = file || command || rotated || service;
+  const noun = service ? "secret" : device ? "key" : "token";
   useBlocker({
     disabled: saved,
     shouldBlockFn: () =>
@@ -90,6 +113,7 @@ export function Reveal({
           <Notice tone="caution">This file contains the key. Keep it like a password.</Notice>
         </div>
       )}
+      {children}
       {token && file && <small>Key, for your own script</small>}
       {token && (
         <div className="row well wrap">
@@ -113,7 +137,7 @@ export function Reveal({
           {passwordStep} Every link from this device opens with the same password.
         </Notice>
       )}
-      {!file && !command && (
+      {!file && !command && !service && (
         <Button icon="import-arrow" onPress={() => download("parcel.env", "PARCEL_API_KEY=" + token + "\n")}>
           Download as .env
         </Button>

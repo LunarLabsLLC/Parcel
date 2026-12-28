@@ -14,6 +14,11 @@
 .group b {
   line-height: var(--pc-control-sm);
 }
+.serviceScopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+  gap: var(--pc-space-3);
+}
 .scopes {
   display: grid;
   grid-template-columns: repeat(4, minmax(5rem, 1fr));

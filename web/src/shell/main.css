@@ -32,6 +32,9 @@
   animation-delay: var(--pc-duration-quick);
   animation-fill-mode: both;
 }
+.toast.row {
+  pointer-events: auto;
+}
 .toast {
   position: fixed;
   inset-inline-start: 50%;

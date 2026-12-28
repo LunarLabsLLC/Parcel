@@ -83,7 +83,7 @@ export function Table<T>({
       }
       const row = (e.target as HTMLElement).closest<HTMLElement>('[role="row"][data-key]');
       const item = rows.find((r) => id(r) === row?.dataset.key);
-      if (!row || !item) return;
+      if (!row || !item || !actions(item).some(Boolean)) return;
       e.preventDefault();
       anchor.current = row;
       setMenu({ item, rect: row.getBoundingClientRect() });
@@ -97,7 +97,7 @@ export function Table<T>({
       )?.closest<HTMLElement>('[role="row"][data-key]');
       if (!row || !actions) return;
       const item = rows.find((r) => id(r) === row.dataset.key);
-      if (!item) return;
+      if (!item || !actions(item).some(Boolean)) return;
       if (!selection?.has(id(item)) && !disabled?.includes(id(item))) select?.(new Set([id(item)]));
       anchor.current = row;
       setMenu({ item, rect: new DOMRect(r.left + e.x, r.top + e.y, 1, 1) });
@@ -205,16 +205,18 @@ export function Table<T>({
             ))}
             {actions && (
               <Cell>
-                <Button
-                  icon="3-dots-more"
-                  size="sm"
-                  variant="quiet"
-                  tip={"Actions for " + (rowName?.(original) ?? key)}
-                  onPress={(e) => {
-                    anchor.current = e.target;
-                    setMenu({ item: original, rect: e.target.getBoundingClientRect() });
-                  }}
-                />
+                {actions(original).some(Boolean) && (
+                  <Button
+                    icon="3-dots-more"
+                    size="sm"
+                    variant="quiet"
+                    tip={"Actions for " + (rowName?.(original) ?? key)}
+                    onPress={(e) => {
+                      anchor.current = e.target;
+                      setMenu({ item: original, rect: e.target.getBoundingClientRect() });
+                    }}
+                  />
+                )}
               </Cell>
             )}
           </Row>

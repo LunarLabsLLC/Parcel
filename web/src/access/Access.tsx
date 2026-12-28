@@ -1,3 +1,6 @@
+import { Scopes as ScopeFields } from "./Scopes";
+import { Link } from "@tanstack/react-router";
+import { orgPath } from "../shell/location";
 import { Table } from "@parcel/ui/table";
 import { ChangeExpiry, Lifetime, mayChange, keyDuration } from "./LinkExpiry";
 import { period, useRules } from "../sharing/rules";
@@ -6,7 +9,6 @@ import { KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
 import { useMemo, useState } from "react";
 import {
   Button,
-  Check,
   Choose,
   Copy,
   Empty,
@@ -107,7 +109,19 @@ export function Access({ w }: { w: Workspace }) {
               <Header>{create}</Header>
               <div className="toolbar">
                 <Filter label="Filter keys" />
-                <small className={s.note}>Project and organization keys</small>
+                <small className={s.note}>
+                  {w.member.organization.kind === "team" && w.can("member:read") ? (
+                    <>
+                      Keys of{" "}
+                      <Link to={"/" + orgPath(w.member.organization) + "/-/service-accounts"}>
+                        service accounts
+                      </Link>{" "}
+                      are on each account’s page.
+                    </>
+                  ) : (
+                    "Project and organization keys"
+                  )}
+                </small>
               </div>
               <div className={"table-scroll " + s.keys}>
                 {rows.length ? (
@@ -279,24 +293,6 @@ function KeyEvents({ org, id }: { org: string; id: string }) {
   );
 }
 
-const groups: Record<string, Scope[]> = {
-  Organization: ["org:read", "org:update"],
-  Members: ["member:read"],
-  "API keys": ["api_key:read"],
-  "Audit log": ["audit:read"],
-  Projects: ["project:read", "project:create", "project:update", "project:delete"],
-  Buckets: ["bucket:read", "bucket:create", "bucket:update", "bucket:delete"],
-  Objects: ["object:read", "object:write", "object:delete"],
-  "Share links": [
-    "shares.create",
-    "shares.read.own",
-    "shares.read.all",
-    "shares.update.own",
-    "shares.update.all",
-    "shares.revoke.own",
-    "shares.revoke.all",
-  ],
-};
 function Create({ w }: { w: Workspace }) {
   const [name, setName] = useState("");
   const [limit, setLimit] = useState("project");
@@ -380,35 +376,14 @@ function Create({ w }: { w: Workspace }) {
           />
           <Choose label="Key expires" options={expiry} value={days} onChange={setDays} />
         </div>
-        <div className="stack">
-          <h3>Permissions</h3>
-          {Object.entries(groups).map(([area, all]) => {
-            const permissions = all.filter(
-              (scope) =>
-                w.can(scope) &&
-                (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope)),
-            );
-            return permissions.length ? (
-              <div key={area} className={s.group}>
-                <b>{area}</b>
-                <div className={area === "Share links" ? s.scopes : "row wrap"}>
-                  {permissions.map((scope) => (
-                    <Check
-                      key={scope}
-                      aria-label={scope}
-                      isSelected={scopes.includes(scope)}
-                      onChange={(v) => setScopes(v ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
-                    >
-                      {(scope.split(":")[1] ?? scope.slice(7).replaceAll(".", " ")).replace(/^./, (c) =>
-                        c.toUpperCase(),
-                      )}
-                    </Check>
-                  ))}
-                </div>
-              </div>
-            ) : null;
-          })}
-        </div>
+        <ScopeFields
+          scopes={scopes}
+          setScopes={setScopes}
+          can={(scope) =>
+            w.can(scope) &&
+            (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope))
+          }
+        />
         {share && (
           <div className="stack tight">
             <h3 style={{ marginBottom: "var(--pc-space-3)" }}>Links this key creates</h3>

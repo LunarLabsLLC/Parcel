@@ -76,7 +76,13 @@ export class NotSent extends Error {}
 async function transport(input: Request, deadline?: AbortSignal): Promise<Response> {
   const path = new URL(input.url).pathname.slice(7);
   const method = input.method;
-  const sensitive = path.startsWith("/admin/") || path.startsWith("/me/") || path.endsWith("/two-step");
+  const sensitive =
+    /^\/orgs\/[^/]+\/(roles|members|teams|key-notices|service-account-settings|service-accounts|projects\/[^/]+\/access)(\/|$)/.test(
+      path,
+    ) ||
+    path.startsWith("/admin/") ||
+    path.startsWith("/me/") ||
+    path.endsWith("/two-step");
   if (sensitive && method !== "GET" && !path.endsWith("/dry-run")) {
     const account = client.getQueryData<Schema["Me"]>(["/me"])?.user.id;
     await client
@@ -140,7 +146,8 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
     }
     if (result.status === 403 && p?.code === "public_exposure_blocked") void refresh("/auth/config");
     const retry = result.headers.get("Retry-After");
-    if (p?.code === "passkeys_unavailable") void refresh("/auth/config");
+    if (p?.code === "passkeys_unavailable" || p?.code === "s3_endpoint_disabled")
+      void refresh("/auth/config");
     const access = path.startsWith("/admin/") && adminAccess(result.status, p?.code);
     if (access && !input.signal.aborted)
       window.dispatchEvent(new CustomEvent("parcel-admin-access", { detail: access }));

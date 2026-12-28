@@ -242,8 +242,9 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
               name === "codes-leave"
                 ? '[role="dialog"] li code { visibility: hidden !important }'
                 : undefined,
-            mask:
-              name === "signed-url-created"
+            mask: name.startsWith("account-secret-")
+              ? [page.getByRole("dialog").locator("code")]
+              : name === "signed-url-created"
                 ? [page.getByRole("dialog").locator(".well code")]
                 : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
                   ? [

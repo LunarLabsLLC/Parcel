@@ -31,7 +31,14 @@ export function Check({ children, ...props }: CheckboxProps) {
     </Checkbox>
   );
 }
-export type Choice = { id: string; label: string; disabled?: boolean; descriptionId?: string; icon?: Glyph };
+export type Choice = {
+  id: string;
+  label: string;
+  detail?: string;
+  disabled?: boolean;
+  descriptionId?: string;
+  icon?: Glyph;
+};
 type Options = {
   label: string;
   value: string;
@@ -80,12 +87,20 @@ export function Choose({
               className="option"
               id={item.id}
               textValue={item.label}
+              aria-label={item.detail ? item.label : undefined}
               isDisabled={item.disabled}
               aria-describedby={item.descriptionId}
             >
               {({ isSelected }) => (
                 <>
-                  {item.label}
+                  {item.detail ? (
+                    <span className="stack tight">
+                      {item.label}
+                      <small>{item.detail}</small>
+                    </span>
+                  ) : (
+                    item.label
+                  )}
                   {isSelected && <Icon name="tick" />}
                 </>
               )}
@@ -173,6 +188,7 @@ export function Combo({
         <ListBox<Choice> renderEmptyState={() => empty}>
           {(item) => (
             <ListBoxItem className="option" id={item.id} textValue={item.label}>
+              {item.icon && <Icon name={item.icon} />}
               {item.label}
             </ListBoxItem>
           )}

@@ -1,7 +1,6 @@
 import { Button, Field, Form, Panel } from "@parcel/ui";
-import { useMutation } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
-import { useOnline } from "../api/client";
+import { useSingleMutation, useOnline } from "../api/client";
 import { Failure } from "../api/Feedback";
 import { useKeys, usePage } from "./location";
 import { usePreferences } from "../account/preferences";
@@ -63,6 +62,8 @@ export function Confirm({
   close,
   children,
   match,
+  failure,
+  primary,
 }: {
   title: string;
   action: string;
@@ -70,10 +71,12 @@ export function Confirm({
   close: () => void;
   children: ReactNode;
   match?: string;
+  failure?: (error: Error) => ReactNode;
+  primary?: boolean;
 }) {
   const online = useOnline();
   const [value, set] = useState("");
-  const job = useMutation({ mutationFn: run, onSuccess: close });
+  const job = useSingleMutation({ mutationFn: run, onSuccess: close });
   return (
     <Panel title={title} close={close} locked={job.isPending}>
       <Form
@@ -85,15 +88,15 @@ export function Confirm({
       >
         {children}
         {match && <Field label={"Type " + match + " to confirm"} value={value} onChange={set} isRequired />}
-        <Failure error={job.error} />
+        {failure && job.error ? failure(job.error) : <Failure error={job.error} />}
         <div className="actions">
           <Button onPress={close} isDisabled={job.isPending}>
             Cancel
           </Button>
           <Button
             type="submit"
-            variant="confirm"
-            icon="trash"
+            variant={primary ? "primary" : "confirm"}
+            icon={primary ? undefined : "trash"}
             pending={job.isPending}
             isDisabled={!online || (!!match && value !== match)}
           >

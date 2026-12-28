@@ -15,9 +15,10 @@ import {
 } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
 import { twoStepSignIn } from "../auth/steps/Terms";
+import { KeyLifetime } from "./accounts/KeyLifetime";
 import Recent from "../auth/steps/Recent";
 import { orgPath } from "../shell/location";
-import { List } from "./Members";
+import { List } from "./MemberList";
 
 type Requirement = Schema["TwoStepRequirement"];
 function count(m: Schema["TwoStepMembers"]) {
@@ -202,6 +203,7 @@ export default function RequirementPage({ member, user }: { member: Membership; 
             </>
           )}
         </Result>
+        {member.permissions.includes("member:read") && <KeyLifetime member={member} user={user} />}
         {open && (
           <Panel
             title={
