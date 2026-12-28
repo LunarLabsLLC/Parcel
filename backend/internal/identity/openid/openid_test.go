@@ -96,6 +96,7 @@ func TestForgedIDTokensAreRefused(t *testing.T) {
 		"without a subject":            {func(c openidtest.Claims) { delete(c, "sub") }, "no usable subject"},
 		"with an endless subject":      {func(c openidtest.Claims) { c["sub"] = strings.Repeat("x", 256) }, "no usable subject"},
 		"with a null character":        {func(c openidtest.Claims) { c["sub"] = "person\x00-1" }, "no usable subject"},
+		"with half a character":        {func(c openidtest.Claims) { c["sub"] = "person\uFFFD" }, "no usable subject"},
 		"with a party that is no text": {func(c openidtest.Claims) { c["azp"] = 7 }, "another client"},
 	} {
 		t.Run(name, func(t *testing.T) {

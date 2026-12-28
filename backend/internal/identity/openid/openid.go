@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -91,6 +92,10 @@ func (c *Client) AuthorizationURL(ctx context.Context, p Provider, proof Proof, 
 		oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(maxAge.Seconds()))), oauth2.SetAuthURLParam("claims", essentialClaims)), nil
 }
 
+func unreadable(r rune) bool {
+	return unicode.IsControl(r) || r == utf8.RuneError
+}
+
 func (c *Client) Finish(ctx context.Context, p Provider, proof Proof, answer url.Values) (Identity, error) {
 	d, err := c.discover(ctx, p.Issuer)
 	if err != nil {
@@ -131,7 +136,7 @@ func (d discovery) identify(ctx context.Context, p Provider, proof Proof, raw st
 	if raw, named := claims["azp"]; named && json.Unmarshal(raw, &party) != nil || party != p.ClientID && (party != "" || len(token.Audience) > 1) {
 		return Identity{}, errors.New("the ID token was issued to another client")
 	}
-	if token.Subject == "" || len(token.Subject) > maxSubject || strings.ContainsFunc(token.Subject, unicode.IsControl) {
+	if token.Subject == "" || len(token.Subject) > maxSubject || strings.ContainsFunc(token.Subject, unreadable) {
 		return Identity{}, errors.New("the ID token has no usable subject")
 	}
 	return Identity{

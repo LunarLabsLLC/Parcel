@@ -3119,7 +3119,8 @@ components:
           description: |
             Only with `refused`. `cancelled`: the person cancelled at the provider. `provider_failed`: the answer of the
             provider was missing or wrong, and the server log says how. `email_unverified`: the provider did not report a
-            verified email address, so the sign-in cannot be connected. `connected_elsewhere`: it is connected to another
+            verified email address, or Parcel does not accept it and the server log says why. So the sign-in cannot be
+            connected. `connected_elsewhere`: it is connected to another
             Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
             session ended while the person was at the provider. `sign_in_not_recent`: the person is signed in already, and the
             provider let them through without asking who they are, or no longer says when it asked, so nothing changed. They

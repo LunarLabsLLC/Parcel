@@ -190,6 +190,16 @@ func (r returning) refuse(ctx context.Context, reason string, userID *string) (R
 	return Return{Connecting: r.sessionID != nil}, r.accounts.settleAttempt(ctx, r.secret, stepRefused, &reason, userID)
 }
 
+func (r returning) refuseEmail(ctx context.Context) (Return, error) {
+	var fields validate.Fields
+	fields.Email("email", r.identity.Email)
+	if refused, known := errors.AsType[*problem.Error](fields.Err()); known && r.identity.EmailVerified {
+		r.accounts.log.WarnContext(ctx, "a sign-in provider reported a verified address that Parcel does not accept",
+			"request_id", reqctx.From(ctx).RequestID, "provider_id", r.id, "reason", refused.Fields[0].Detail)
+	}
+	return r.refuse(ctx, reasonEmailUnverified, nil)
+}
+
 func (r returning) keepOpen(ctx context.Context, tx pgx.Tx) error {
 	if err := providers.KeepOpen(ctx, tx, r.id); err != nil {
 		return err
@@ -270,7 +280,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 func (r returning) offer(ctx context.Context) (Return, error) {
 	email := r.verifiedEmail()
 	if email == "" {
-		return r.refuse(ctx, reasonEmailUnverified, nil)
+		return r.refuseEmail(ctx)
 	}
 	next := newAttempt()
 	_, err := r.accounts.pool.Exec(ctx, `
@@ -292,7 +302,7 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 	}
 	email := r.verifiedEmail()
 	if email == "" {
-		return r.refuse(ctx, reasonEmailUnverified, nil)
+		return r.refuseEmail(ctx)
 	}
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
 		if err := r.keepOpen(ctx, tx); err != nil {

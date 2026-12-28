@@ -65,8 +65,10 @@ func (f *Fields) Email(field, value string) string {
 	return value
 }
 
+const blanks = "\u2800\U00013441\U00013442\U00016FE4\U0001D159"
+
 func invisible(r rune) bool {
-	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) || strings.ContainsRune(blanks, r)
 }
 
 func becomesASCII(r rune) bool {

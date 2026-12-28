@@ -313,6 +313,44 @@ func TestLookAlikeAddresses(t *testing.T) {
 	}
 }
 
+func TestTheLogSaysWhyAVerifiedAddressWasRefused(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	const told = "a sign-in provider reported a verified address that Parcel does not accept"
+	says := func(reason string) string {
+		return `"provider_id":"` + idp.id + `","reason":"` + reason + `"`
+	}
+	idp.as("subject-1", "plain@provider.test", false)
+	browser := in.visitor()
+	browser.wantStep("refused email_unverified", idp.signIn(browser))
+	if strings.Contains(in.logs.String(), told) {
+		t.Error("an address that is not verified is in the log as verified")
+	}
+	for i, c := range []struct{ email, reason string }{
+		{"hidden-mi\u2800ke@provider.test", "has a character that cannot be seen"},
+		{"hidden-mi\u212Ae@provider.test", "has a character that looks like another one"},
+		{"hidden", "must be an email address"},
+	} {
+		idp.as("subject-"+c.reason, c.email, true)
+		browser.wantStep("refused email_unverified", idp.signIn(browser))
+		if n := strings.Count(in.logs.String(), says(c.reason)); n != 1 {
+			t.Errorf("the log has the reason %q %d times", c.reason, n)
+		}
+		olive.arrives(idp.Authorize(t, olive.want(200, "POST", "/me/providers/"+idp.id+"/connect", nil).str("authorization_url")))
+		olive.wantStep("refused email_unverified", olive.step())
+		if n := strings.Count(in.logs.String(), says(c.reason)); n != 2 {
+			t.Errorf("while connecting, the log has the reason %q %d times", c.reason, n)
+		}
+		if n := strings.Count(in.logs.String(), `"level":"WARN","msg":"`+told); n != 2*(i+1) {
+			t.Errorf("the log tells it %d times", n)
+		}
+	}
+	if strings.Contains(in.logs.String(), "hidden") {
+		t.Error("the refused address is in the log")
+	}
+}
+
 func TestProvidersThatAreOffStayInTheList(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)

@@ -139,7 +139,7 @@ Things to know:
   ```
 
   It needs HTTPS with a certificate that the server trusts. Plain HTTP works on a loopback address only.
-- When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`.
+- When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`. When Parcel does not accept a verified email address, look for `reported a verified address`: it has the reason, not the address.
 - Sensitive pages need a sign-in from the last hour. Parcel asks the provider with `max_age` and reads `auth_time` from the ID token. Turn that claim on if your provider leaves it out: without it, a provider that remembers people opens these pages with one click. Once Parcel has seen the claim, a sign-in without it no longer opens them, so leave it on. `requires_auth_time` of the provider in `GET /api/v1/admin/authentication` says whether that is so, and the log says it once.
 - **If a provider stopped sending `auth_time`, turn it on again there.** The only other way back is to remove the provider and add it again, and that costs every connection to it: people have to connect it again with their password, and those who had no other way to sign in cannot enter their account any more. `accounts_without_another_way` says how many that are. Turning the provider off and on or changing its secret resets nothing.
 - Keep a password for at least one instance administrator, for the day the provider is down.
