@@ -23,14 +23,23 @@ func (s *Service) ListOf(ctx context.Context, orgID, accountID string, page pagi
 	return s.List(ctx, orgID, accountID, page)
 }
 
-func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID string, in NewKey) (Key, string, error) {
-	var key Key
-	var full string
-	err := tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
+func (s *Service) issue(ctx context.Context, grant authz.Grant, accountID string, change func(pgx.Tx, authz.Grant, access.ServiceAccount) error) error {
+	return tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
 		account, err := access.ManagedServiceAccount(ctx, tx, grant, accountID)
 		if err != nil {
 			return err
 		}
+		if account.DisabledAt != nil {
+			return problem.Conflict("service_account_disabled", "This service account is disabled. Enable it before you make a new secret for it.")
+		}
+		return change(tx, grant, account)
+	})
+}
+
+func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID string, in NewKey) (Key, string, error) {
+	var key Key
+	var full string
+	err := s.issue(ctx, grant, accountID, func(tx pgx.Tx, grant authz.Grant, account access.ServiceAccount) error {
 		limited, err := in.place(ctx, tx, grant)
 		if err != nil {
 			return err
@@ -60,11 +69,7 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 	}
 	var key Key
 	var full string
-	err := tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
-		account, err := access.ManagedServiceAccount(ctx, tx, grant, accountID)
-		if err != nil {
-			return err
-		}
+	err := s.issue(ctx, grant, accountID, func(tx pgx.Tx, grant authz.Grant, account access.ServiceAccount) error {
 		current, err := lockKey(ctx, tx, grant.OrgID, account.ID, keyID)
 		if err != nil {
 			return err

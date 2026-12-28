@@ -66,6 +66,7 @@ func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
 		{"DELETE", access + "/" + owner.accessID, nil},
 		{"POST", owner.within("/service-accounts"), object{"name": "Late", "role_id": viewer}},
 		{"PATCH", account, object{"role_id": viewer}},
+		{"POST", account + "/disable", nil},
 		{"DELETE", account, nil},
 		{"POST", account + "/keys", owner.serviceKeyBody(authz.Set{authz.ObjectRead}, nil)},
 		{"POST", account + "/keys/" + owner.serviceID + "/rotate", object{"expires_at": ends}},
@@ -86,6 +87,21 @@ func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
 		if !maps.Equal(untouched, after) {
 			t.Errorf("%s %s changed something after the demotion", r.method, r.path)
 		}
+	}
+}
+
+func TestAChangeThatWaitsLosesToADisabledAccount(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	account := owner.serviceAccount("ci", owner.role("admin"))
+	robot := in.keyClient(second(owner.serviceKey(account, authz.Set{authz.OrgRead, authz.RoleManage}, nil)))
+	answer := in.changesWhile(func() response {
+		return robot.send("POST", owner.within("/roles"), object{"name": "Late", "permissions": []string{"org:read"}})
+	}, "organizations", owner.org, `UPDATE service_accounts SET disabled_at = now() WHERE id = $1`, account)
+	if answer.StatusCode != 404 || in.count(`SELECT count(*) FROM roles WHERE name = 'Late'`) != 0 {
+		t.Errorf("a disabled account finished its change: %d %s", answer.StatusCode, answer.body)
 	}
 }
 

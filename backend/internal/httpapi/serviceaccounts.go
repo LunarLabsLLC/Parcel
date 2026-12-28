@@ -75,6 +75,26 @@ func (s *Server) updateServiceAccount(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, account)
 }
 
+func (s *Server) disableServiceAccount(rq *transport.Request) error {
+	return s.setServiceAccountDisabled(rq, true)
+}
+
+func (s *Server) enableServiceAccount(rq *transport.Request) error {
+	return s.setServiceAccountDisabled(rq, false)
+}
+
+func (s *Server) setServiceAccountDisabled(rq *transport.Request, disabled bool) error {
+	id, err := serviceAccountID(rq)
+	if err != nil {
+		return err
+	}
+	account, err := s.Access.SetServiceAccountDisabled(rq.Context(), rq.Grant, id, disabled)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, account)
+}
+
 func (s *Server) deleteServiceAccount(rq *transport.Request) error {
 	id, err := serviceAccountID(rq)
 	if err != nil {

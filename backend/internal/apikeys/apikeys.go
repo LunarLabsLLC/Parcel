@@ -91,7 +91,7 @@ func (s *Service) Authenticate(ctx context.Context, full string) (authz.Principa
 			k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
 		FROM `+keySource+`
 		WHERE (k.prefix = $1 OR (k.previous_prefix = $1 AND k.previous_expires_at > now()))
-			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL`,
+			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL AND sa.disabled_at IS NULL`,
 		prefix).Scan(&key.ID, &key.Name, &key.OrgID, &key.ProjectID, &key.BucketID, &key.Scopes, &key.ShareLifetime,
 		&p.UserID, &p.UserName, &p.ServiceAccountID, &p.ServiceAccountName, &hash, &stale)
 	if errors.Is(err, pgx.ErrNoRows) {

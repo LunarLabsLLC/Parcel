@@ -24,6 +24,7 @@ type ServiceAccount struct {
 	WorkingKeys int             `json:"working_key_count"`
 	Projects    int             `json:"project_count"`
 	LastUsedAt  *time.Time      `json:"last_used_at"`
+	DisabledAt  *time.Time      `json:"disabled_at"`
 	CreatedAt   time.Time       `json:"created_at"`
 }
 
@@ -38,12 +39,12 @@ const workingKeys = `api_keys k WHERE k.service_account_id = %s AND k.revoked_at
 var selectServiceAccounts = `
 	SELECT s.id::text, s.name, s.description, r.id::text, r.key, r.name, (SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, "s.id") + `),
 		(SELECT count(*) FROM project_access a WHERE a.service_account_id = s.id),
-		(SELECT max(k.last_used_at) FROM api_keys k WHERE k.service_account_id = s.id), s.created_at
+		(SELECT max(k.last_used_at) FROM api_keys k WHERE k.service_account_id = s.id), s.disabled_at, s.created_at
 	FROM service_accounts s JOIN roles r ON r.id = s.role_id WHERE s.organization_id = $1 `
 
 func scanServiceAccount(row pgx.CollectableRow) (ServiceAccount, error) {
 	var a ServiceAccount
-	return a, row.Scan(&a.ID, &a.Name, &a.Description, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.WorkingKeys, &a.Projects, &a.LastUsedAt, &a.CreatedAt)
+	return a, row.Scan(&a.ID, &a.Name, &a.Description, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.WorkingKeys, &a.Projects, &a.LastUsedAt, &a.DisabledAt, &a.CreatedAt)
 }
 
 func (s *Service) ListServiceAccounts(ctx context.Context, orgID string, page paging.Page) (paging.List[ServiceAccount], error) {
@@ -150,6 +151,28 @@ func (s *Service) UpdateServiceAccount(ctx context.Context, grant authz.Grant, a
 		return after.record(ctx, tx, "service_account.update", grant.OrgID, map[string]any{"before": before.terms(), "after": after.terms()})
 	})
 	return after, nameTaken(err)
+}
+
+func (s *Service) SetServiceAccountDisabled(ctx context.Context, grant authz.Grant, accountID string, disabled bool) (ServiceAccount, error) {
+	var account ServiceAccount
+	err := tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
+		action, err := "service_account.disable", error(nil)
+		if disabled {
+			account, err = findServiceAccount(ctx, tx, grant.OrgID, accountID)
+		} else {
+			action = "service_account.enable"
+			account, err = ManagedServiceAccount(ctx, tx, grant, accountID)
+		}
+		if err != nil || disabled == (account.DisabledAt != nil) {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `UPDATE service_accounts SET disabled_at = CASE WHEN $2 THEN now() END WHERE id = $1 RETURNING disabled_at`,
+			account.ID, disabled).Scan(&account.DisabledAt); err != nil {
+			return fmt.Errorf("change service account: %w", err)
+		}
+		return account.record(ctx, tx, action, grant.OrgID, map[string]any{"working_keys": account.WorkingKeys})
+	})
+	return account, err
 }
 
 func (s *Service) DeleteServiceAccount(ctx context.Context, grant authz.Grant, accountID string) error {

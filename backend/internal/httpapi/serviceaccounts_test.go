@@ -257,6 +257,57 @@ func TestKeysOfServiceAccountsEnd(t *testing.T) {
 	owner.refused(403, "recent_sign_in_required", "PUT", settings, object{"max_key_lifetime_days": 30})
 }
 
+func TestADisabledServiceAccount(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", "a")
+	accounts := owner.within("/service-accounts")
+	account := accounts + "/" + owner.serviceAccount("Deploys", owner.role("viewer"))
+	id := account[len(accounts)+1:]
+	read := authz.Set{authz.ObjectRead}
+	keyID, old := owner.serviceKey(id, read, nil)
+	current := owner.want(200, "POST", account+"/keys/"+keyID+"/rotate", object{}).str("token")
+	revokedID, revoked := owner.serviceKey(id, read, nil)
+	owner.want(204, "DELETE", account+"/keys/"+revokedID, nil)
+	expiredID, expired := owner.serviceKey(id, read, nil)
+	in.exec(`UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE id = $1`, expiredID)
+	uses := func(works bool, tokens ...string) {
+		t.Helper()
+		for _, token := range tokens {
+			if answer := in.keyClient(token).send("GET", owner.at("/objects/content?key=a.txt"), nil); (answer.StatusCode == 200) != works || !works && answer.StatusCode != 401 {
+				t.Errorf("a key answers %d, want it to work: %v", answer.StatusCode, works)
+			}
+		}
+	}
+	uses(true, old, current)
+	uses(false, revoked, expired)
+
+	stella := owner.newcomer("stella", authz.ServiceAccountManage, authz.MemberRead, authz.APIKeyRead)
+	disabled := stella.want(200, "POST", account+"/disable", nil)
+	if again := stella.want(200, "POST", account+"/disable", nil); again.str("disabled_at") != disabled.str("disabled_at") {
+		t.Errorf("disabled again = %s, first %s", again.body, disabled.body)
+	}
+	uses(false, old, current, revoked, expired)
+	owner.refused(409, "service_account_disabled", "POST", account+"/keys", owner.serviceKeyBody(read, nil))
+	owner.refused(409, "service_account_disabled", "POST", account+"/keys/"+keyID+"/rotate", object{})
+	owner.want(200, "PATCH", account, object{"name": "Asleep"})
+	stella.refused(403, "role_exceeds_your_own", "POST", account+"/enable", nil)
+	uses(false, old, current)
+
+	for range 2 {
+		if enabled := owner.want(200, "POST", account+"/enable", nil); enabled.value("disabled_at") != nil {
+			t.Errorf("enabled = %s", enabled.body)
+		}
+	}
+	uses(true, old, current)
+	uses(false, revoked, expired)
+	if in.events("service_account.disable") != 1 || in.events("service_account.enable") != 1 {
+		t.Error("each change has to be one event")
+	}
+}
+
 func TestAServiceAccountIsNoWayToMoreAccess(t *testing.T) {
 	t.Parallel()
 	in := start(t)

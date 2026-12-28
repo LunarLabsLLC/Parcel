@@ -310,6 +310,8 @@ func (s *Server) register() {
 	s.handle("GET "+serviceAccount, can(authz.MemberRead), s.getServiceAccount)
 	s.handle("PATCH "+serviceAccount, manageServiceAccounts, s.updateServiceAccount)
 	s.handle("DELETE "+serviceAccount, manageServiceAccounts, s.deleteServiceAccount)
+	s.handle("POST "+serviceAccount+"/disable", manageServiceAccounts, s.disableServiceAccount)
+	s.handle("POST "+serviceAccount+"/enable", manageServiceAccounts, s.enableServiceAccount)
 	s.handle("GET "+serviceAccount+"/projects", manageServiceAccounts, s.listServiceAccountProjects)
 	s.handle("GET "+serviceAccount+"/keys", can(authz.APIKeyRead), s.listServiceAccountKeys)
 	s.handle("POST "+serviceAccount+"/keys", manageServiceAccounts, s.createServiceAccountKey, returnsSecretOnce)

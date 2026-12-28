@@ -1359,6 +1359,48 @@ paths:
       responses:
         "204": { description: Deleted. }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    post:
+      operationId: disableServiceAccount
+      tags: [service-accounts]
+      summary: Stop a service account
+      description: |
+        All its keys stop working at once, and no key can be made or rotated: `409` `service_account_disabled`. The account, its
+        keys, its project access and its share links stay. This works for every account, however much it can do.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The service account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    post:
+      operationId: enableServiceAccount
+      tags: [service-accounts]
+      summary: Let a service account work again
+      description: |
+        Its keys work again, except those that were revoked or have ended. The caller must have everything that the account can
+        do: `403` `role_exceeds_your_own` otherwise.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The service account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/service-accounts/{service_account_id}/projects:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -4581,15 +4623,16 @@ components:
     ServiceAccount:
       type: object
       additionalProperties: false
-      required: [id, name, description, role, working_key_count, project_count, last_used_at, created_at]
+      required: [id, name, description, role, working_key_count, project_count, last_used_at, disabled_at, created_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         description: { type: string }
         role: { $ref: "#/components/schemas/RoleRef" }
-        working_key_count: { type: integer, description: Keys that are neither revoked nor expired. }
+        working_key_count: { type: integer, description: Keys that are neither revoked nor expired. They stop while the account is disabled. }
         project_count: { type: integer }
         last_used_at: { type: [string, "null"], format: date-time, description: When one of its keys was last used. }
+        disabled_at: { type: [string, "null"], format: date-time, description: None of its keys work while this is set. }
         created_at: { type: string, format: date-time }
     ServiceAccountList:
       type: object

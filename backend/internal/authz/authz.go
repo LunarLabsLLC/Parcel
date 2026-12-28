@@ -215,7 +215,7 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (g
 		FROM (
 			SELECT organization_id, role_id, user_id AS actor_id, user_id FROM memberships WHERE user_id = nullif($1, '')::uuid
 			UNION ALL
-			SELECT organization_id, role_id, id, NULL FROM service_accounts WHERE id = nullif($9, '')::uuid
+			SELECT organization_id, role_id, id, NULL FROM service_accounts WHERE id = nullif($9, '')::uuid AND disabled_at IS NULL
 		) m
 		JOIN organizations o ON o.id = m.organization_id
 		JOIN roles r ON r.id = m.role_id AND (r.organization_id IS NULL OR r.organization_id = o.id)
