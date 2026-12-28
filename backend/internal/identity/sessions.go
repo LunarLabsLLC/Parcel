@@ -16,8 +16,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 )
 
-const idleTimeout = 7 * 24 * time.Hour
-
 type Session struct {
 	ID         string    `json:"id"`
 	Current    bool      `json:"current"`
@@ -57,7 +55,7 @@ func (s *Service) liveSession(ctx context.Context, condition string, value any) 
 		SELECT s.id::text, coalesce(s.authenticated_at, s.created_at), u.id::text, u.name, u.instance_admin, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.expires_at > now() AND s.last_seen_at > $2 AND u.disabled_at IS NULL AND `+condition,
-		value, time.Now().Add(-idleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)
+		value, time.Now().Add(-authz.IdleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authz.Principal{}, time.Time{}, ErrNoSession
 	}
@@ -89,7 +87,7 @@ func (s *Service) Sessions(ctx context.Context, userID, currentID string) (pagin
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, id = $2, ip, user_agent, created_at, last_seen_at, expires_at
 		FROM sessions WHERE user_id = $1 AND expires_at > now() AND last_seen_at > $3
-		ORDER BY created_at DESC, id DESC`, userID, currentID, time.Now().Add(-idleTimeout))
+		ORDER BY created_at DESC, id DESC`, userID, currentID, time.Now().Add(-authz.IdleTimeout))
 	if err != nil {
 		return paging.List[Session]{}, fmt.Errorf("list sessions: %w", err)
 	}
@@ -118,7 +116,7 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID string) erro
 }
 
 func (s *Service) DeleteExpired(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-idleTimeout))
+	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-authz.IdleTimeout))
 	if err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
 	}

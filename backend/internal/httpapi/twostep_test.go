@@ -16,6 +16,7 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys/passkeytest"
 )
 
 const (
@@ -627,6 +628,32 @@ func TestReplacingTheAppHidesNoSession(t *testing.T) {
 		t.Errorf("removing the stolen passkey = %s", r.body)
 	}
 	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestOnlyLiveSessionsAreCounted(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil)
+	signsInThreeTimes := func(enter func(*client)) {
+		t.Helper()
+		for _, change := range []string{`user_agent = 'live'`, `expires_at = now() - interval '1 second'`, `last_seen_at = now() - interval '7 days'`} {
+			b := mira.browser()
+			enter(b)
+			in.exec(`UPDATE sessions SET `+change+` WHERE token_hash = sha256(convert_to($1, 'UTF8'))`, b.cookie("parcel_session"))
+		}
+	}
+	onlyOne := func(r response) {
+		t.Helper()
+		if left := in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID); r.value("ended_sessions") != 1.0 || left != 1 {
+			t.Errorf("%s %s = %s, %d sessions are left", r.Request.Method, r.Request.URL.Path, r.body, left)
+		}
+	}
+	signsInThreeTimes(func(b *client) { b.want(200, "POST", "/auth/login", mira.credentials()) })
+	p := &passkeyOwner{client: mira, device: passkeytest.New(t, localOrigin)}
+	added := mira.want(201, "POST", "/me/passkeys", mira.creates(p.device))
+	onlyOne(added)
+	signsInThreeTimes(func(b *client) { p.signs(b, b.challenge("/auth/passkey")).is(200, "") })
+	onlyOne(mira.want(200, "DELETE", "/me/passkeys/"+added.str("passkey.id"), nil))
 }
 
 func TestMethodsNeedARecentSignIn(t *testing.T) {

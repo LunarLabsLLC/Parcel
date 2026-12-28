@@ -89,12 +89,12 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2, second_step_method_id = $3 WHERE id = $1`, principal.SessionID, method, methodID); err != nil {
 		return Added{}, fmt.Errorf("mark session: %w", err)
 	}
-	ended, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, a.ID, principal.SessionID)
+	ended, err := a.endSessions(ctx, tx, principal, nil)
 	if err != nil {
-		return Added{}, fmt.Errorf("end other sessions: %w", err)
+		return Added{}, err
 	}
 	codes, err := a.newRecoveryCodes(ctx, tx)
-	return Added{RecoveryCodes: codes, EndedSessions: ended.RowsAffected()}, err
+	return Added{RecoveryCodes: codes, EndedSessions: ended}, err
 }
 
 type Removed struct {
@@ -102,7 +102,7 @@ type Removed struct {
 }
 
 func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (Removed, error) {
-	ended, err := a.endSessionsOf(ctx, tx, principal, methodID)
+	ended, err := a.endSessions(ctx, tx, principal, &methodID)
 	if err != nil {
 		return Removed{}, err
 	}
@@ -135,12 +135,16 @@ func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.P
 	return removed, nil
 }
 
-func (a Account) endSessionsOf(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (int64, error) {
-	ended, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND second_step_method_id = $2 AND id <> $3`, a.ID, methodID, principal.SessionID)
+func (a Account) endSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
+	err = tx.QueryRow(ctx, `
+		WITH ended AS (
+			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR second_step_method_id = $3)
+			RETURNING expires_at > now() AND last_seen_at > $4 AS live
+		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, principal.SessionID, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
 	if err != nil {
-		return 0, fmt.Errorf("end sessions of the method: %w", err)
+		return 0, fmt.Errorf("end other sessions: %w", err)
 	}
-	return ended.RowsAffected(), nil
+	return live, nil
 }
 
 type Organization struct {

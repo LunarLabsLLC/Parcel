@@ -17,7 +17,10 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
-const recentSignIn = time.Hour
+const (
+	recentSignIn = time.Hour
+	IdleTimeout  = 7 * 24 * time.Hour
+)
 
 type Principal struct {
 	UserID     string
