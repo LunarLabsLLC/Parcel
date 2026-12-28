@@ -92,7 +92,7 @@ func (s *Service) ProjectsOf(ctx context.Context, grant authz.Grant, holder auth
 		return paging.List[HolderAccess]{}, err
 	}
 	if holder.TeamID != "" {
-		_, err = findTeam(ctx, s.pool, grant.OrgID, holder.TeamID)
+		_, err = findTeam(ctx, s.pool, grant, holder.TeamID)
 	} else {
 		_, err = findServiceAccount(ctx, s.pool, grant.OrgID, holder.ServiceAccountID)
 	}

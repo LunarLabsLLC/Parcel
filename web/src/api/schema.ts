@@ -709,7 +709,7 @@ export interface paths {
         delete: operations["removeTeamMember"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["setTeamLead"];
         trace?: never;
     };
     "/orgs/{org}/teams/{team_id}/projects": {
@@ -2376,6 +2376,7 @@ export interface components {
             member_count: number;
             project_count: number;
             created_at: string;
+            you_lead: boolean;
         };
         TeamList: {
             data: components["schemas"]["Team"][];
@@ -2386,6 +2387,10 @@ export interface components {
             email: string;
             name: string;
             added_at: string;
+            lead: boolean;
+        };
+        SetTeamLeadRequest: {
+            lead: boolean;
         };
         TeamMemberList: {
             data: components["schemas"]["TeamMember"][];
@@ -4659,6 +4664,32 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setTeamLead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamLeadRequest"];
+            };
+        };
         responses: {
             204: {
                 headers: {

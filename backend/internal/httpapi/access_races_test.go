@@ -60,6 +60,7 @@ func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
 		{"PATCH", team, object{"name": "Late"}},
 		{"DELETE", team, nil},
 		{"PUT", team + "/members/" + ada.userID, nil},
+		{"PATCH", team + "/members/" + owner.member, object{"lead": true}},
 		{"DELETE", team + "/members/" + owner.member, nil},
 		{"POST", access, object{"holder": object{"type": "member", "id": owner.member}, "role_id": viewer}},
 		{"PATCH", access + "/" + owner.accessID, object{"role_id": reader}},

@@ -20,7 +20,8 @@ info:
     **Hidden resources.** A resource the caller has no membership for answers `404`, the same as one that does
     not exist. `403` means the caller belongs to the organization but lacks the permission named in
     `x-parcel-permission`. A list there means one of them is enough to call the operation. A project counts as hidden, with
-    everything in it, for a member whose role and project access give nothing in it. Their lists leave it out.
+    everything in it, for a member whose role and project access give nothing in it. Their lists leave it out. A lead of a
+    team can call operations with `x-parcel-team-lead` for that team without the permission, but only signed in.
 
     **Pagination.** Lists return `data` and `next_cursor`. Pass `next_cursor` back as `cursor` until it is null.
     Cursors are opaque.
@@ -1084,7 +1085,9 @@ paths:
       operationId: listTeams
       tags: [teams]
       summary: List teams
+      description: Someone who has no `member:read` but leads a team gets only the teams that they lead.
       x-parcel-permission: member:read
+      x-parcel-team-lead: true
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -1127,6 +1130,7 @@ paths:
       tags: [teams]
       summary: Read a team
       x-parcel-permission: member:read
+      x-parcel-team-lead: true
       responses:
         "200":
           description: The team.
@@ -1138,7 +1142,9 @@ paths:
       operationId: updateTeam
       tags: [teams]
       summary: Rename or describe a team
+      description: A lead of the team can do this without the permission.
       x-parcel-permission: team:manage
+      x-parcel-team-lead: true
       requestBody:
         required: true
         content:
@@ -1171,6 +1177,7 @@ paths:
       tags: [teams]
       summary: List the members of a team
       x-parcel-permission: member:read
+      x-parcel-team-lead: true
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -1192,18 +1199,40 @@ paths:
       summary: Add a member to a team
       description: |
         Only members of the organization can be in a team, at most 500. The caller must have everything that the team can do in
-        each of its projects. Nothing changes when the member is in the team already.
+        each of its projects. A lead of the team has that, and needs no permission. Nothing changes when the member is in the
+        team already.
       x-parcel-permission: team:manage
+      x-parcel-team-lead: true
       responses:
         "204": { description: The member is in the team. }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: setTeamLead
+      tags: [teams]
+      summary: Make a member a lead of the team, or no longer
+      description: |
+        A lead can change the name and description of this team and add and remove its members. This gives nothing in a project
+        or in the organization. The caller must have everything that the team can do in each of its projects. A lead can step
+        down without the permission, and can do nothing else here.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetTeamLeadRequest" }
+      responses:
+        "204": { description: Changed. }
         default: { $ref: "#/components/responses/Problem" }
     delete:
       operationId: removeTeamMember
       tags: [teams]
       summary: Remove a member from a team
       description: |
-        The caller must have everything that the team can do in each of its projects.
+        The caller must have everything that the team can do in each of its projects. A lead of the team can remove members and
+        themselves without the permission, but not another lead.
       x-parcel-permission: team:manage
+      x-parcel-team-lead: true
       responses:
         "204": { description: Removed. }
         default: { $ref: "#/components/responses/Problem" }
@@ -1217,6 +1246,7 @@ paths:
       summary: List the projects a team has access to
       description: Projects where the caller has no access themselves are left out.
       x-parcel-permission: team:manage
+      x-parcel-team-lead: true
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -4641,7 +4671,7 @@ components:
     Team:
       type: object
       additionalProperties: false
-      required: [id, name, description, member_count, project_count, created_at]
+      required: [id, name, description, member_count, project_count, created_at, you_lead]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4649,6 +4679,7 @@ components:
         member_count: { type: integer }
         project_count: { type: integer }
         created_at: { type: string, format: date-time }
+        you_lead: { type: boolean, description: The caller is a lead of this team. It counts only signed in. }
     TeamList:
       type: object
       additionalProperties: false
@@ -4659,12 +4690,19 @@ components:
     TeamMember:
       type: object
       additionalProperties: false
-      required: [user_id, email, name, added_at]
+      required: [user_id, email, name, added_at, lead]
       properties:
         user_id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         added_at: { type: string, format: date-time }
+        lead: { type: boolean }
+    SetTeamLeadRequest:
+      type: object
+      additionalProperties: false
+      required: [lead]
+      properties:
+        lead: { type: boolean }
     TeamMemberList:
       type: object
       additionalProperties: false

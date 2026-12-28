@@ -43,6 +43,7 @@ type guard struct {
 	recent      bool
 	leaving     bool
 	anyProject  bool
+	teamLead    bool
 }
 
 var (
@@ -69,6 +70,11 @@ func (a guard) withRecentSignIn() guard {
 
 func (a guard) orLeaving() guard {
 	a.leaving = true
+	return a
+}
+
+func (a guard) orLead() guard {
+	a.teamLead = true
 	return a
 }
 
@@ -155,6 +161,7 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		target := authz.Target{
 			Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket"),
 			Leaving: r.access.leaving && principal.IsSessionOf(req.PathValue("user_id")), AnyProject: r.access.anyProject,
+			TeamID: req.PathValue("team_id"), AsLead: r.access.teamLead,
 		}
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
@@ -291,15 +298,16 @@ func (s *Server) register() {
 	s.handle("DELETE "+org+"/s3-keys/{s3_key_id}", can(authz.APIKeyRead).withSession(), s.revokeS3Key)
 
 	const team = org + "/teams/{team_id}"
-	s.handle("GET "+org+"/teams", can(authz.MemberRead), s.listTeams)
+	s.handle("GET "+org+"/teams", can(authz.MemberRead).orLead(), s.listTeams)
 	s.handle("POST "+org+"/teams", can(authz.TeamManage), s.createTeam, idempotent)
-	s.handle("GET "+team, can(authz.MemberRead), s.getTeam)
-	s.handle("PATCH "+team, can(authz.TeamManage), s.updateTeam)
+	s.handle("GET "+team, can(authz.MemberRead).orLead(), s.getTeam)
+	s.handle("PATCH "+team, can(authz.TeamManage).orLead(), s.updateTeam)
 	s.handle("DELETE "+team, can(authz.TeamManage), s.deleteTeam)
-	s.handle("GET "+team+"/members", can(authz.MemberRead), s.listTeamMembers)
-	s.handle("PUT "+team+"/members/{user_id}", can(authz.TeamManage), s.addTeamMember)
-	s.handle("DELETE "+team+"/members/{user_id}", can(authz.TeamManage), s.removeTeamMember)
-	s.handle("GET "+team+"/projects", can(authz.TeamManage), s.listTeamProjects)
+	s.handle("GET "+team+"/members", can(authz.MemberRead).orLead(), s.listTeamMembers)
+	s.handle("PUT "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.addTeamMember)
+	s.handle("PATCH "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.setTeamLead)
+	s.handle("DELETE "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.removeTeamMember)
+	s.handle("GET "+team+"/projects", can(authz.TeamManage).orLead(), s.listTeamProjects)
 
 	const serviceAccount = org + "/service-accounts/{service_account_id}"
 	manageServiceAccounts := can(authz.ServiceAccountManage).withSession()

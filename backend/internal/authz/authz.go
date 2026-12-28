@@ -117,6 +117,9 @@ type Target struct {
 	Leaving bool
 
 	AnyProject bool
+
+	TeamID string
+	AsLead bool
 }
 
 type Grant struct {
@@ -127,6 +130,9 @@ type Grant struct {
 	ServiceAccountID string
 	Permissions      Set
 	RolePermissions  Set
+
+	TeamID string
+	AsLead bool
 
 	orgRole  Set
 	keyLimit Set
@@ -204,7 +210,28 @@ func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, 
 	if target.Project != "" && !grant.ReachesProjects() {
 		return Grant{}, notFound(target)
 	}
-	return grant, grant.Require(anyOf...)
+	err = grant.Require(anyOf...)
+	if err != nil && target.AsLead && p.APIKey == nil {
+		grant.TeamID = target.TeamID
+		if grant.AsLead, err = a.leads(ctx, grant); err == nil && !grant.AsLead {
+			err = grant.Require(anyOf...)
+		}
+	}
+	return grant, err
+}
+
+func (a *Authorizer) leads(ctx context.Context, grant Grant) (bool, error) {
+	if grant.TeamID != "" && !validate.UUID(grant.TeamID) {
+		return false, nil
+	}
+	var leads bool
+	err := a.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM team_members WHERE organization_id = $1 AND user_id = $2 AND lead AND ($3 = '' OR team_id = nullif($3, '')::uuid))`,
+		grant.OrgID, grant.UserID, grant.TeamID).Scan(&leads)
+	if err != nil {
+		return false, fmt.Errorf("find led teams: %w", err)
+	}
+	return leads, nil
 }
 
 func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (grant Grant, projectAccess Set, err error) {

@@ -36,7 +36,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 87 {
+	if len(routes) < 88 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -71,6 +71,9 @@ func attack(tn tenant, r httpapi.Route) any {
 		case "POST rotate":
 			return object{"expires_at": ends}
 		}
+	}
+	if strings.HasSuffix(r.Path, "/teams/{team_id}/members/{user_id}") && r.Method == "PATCH" {
+		return object{"lead": true}
 	}
 	switch r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
 	case "POST roles":

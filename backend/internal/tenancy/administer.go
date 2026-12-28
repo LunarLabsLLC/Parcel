@@ -16,7 +16,7 @@ func Administer(ctx context.Context, pool *pgxpool.Pool, grant authz.Grant, need
 			return err
 		}
 		principal, _ := authz.PrincipalFrom(ctx)
-		current, err := authz.New(tx).Authorize(ctx, principal, authz.Target{Org: grant.OrgID, Project: grant.ProjectID}, needs)
+		current, err := authz.New(tx).Authorize(ctx, principal, authz.Target{Org: grant.OrgID, Project: grant.ProjectID, TeamID: grant.TeamID, AsLead: grant.AsLead}, needs)
 		if err != nil {
 			return err
 		}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
 
 func (s *Server) listTeams(rq *transport.Request) error {
@@ -13,7 +14,7 @@ func (s *Server) listTeams(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Access.ListTeams(rq.Context(), rq.Grant.OrgID, page)
+	list, err := s.Access.ListTeams(rq.Context(), rq.Grant, page)
 	if err != nil {
 		return err
 	}
@@ -40,7 +41,7 @@ func (s *Server) getTeam(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	team, err := s.Access.Team(rq.Context(), rq.Grant.OrgID, id)
+	team, err := s.Access.Team(rq.Context(), rq.Grant, id)
 	if err != nil {
 		return err
 	}
@@ -86,7 +87,7 @@ func (s *Server) listTeamMembers(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Access.TeamMembers(rq.Context(), rq.Grant.OrgID, id, page)
+	list, err := s.Access.TeamMembers(rq.Context(), rq.Grant, id, page)
 	if err != nil {
 		return err
 	}
@@ -95,6 +96,21 @@ func (s *Server) listTeamMembers(rq *transport.Request) error {
 
 func (s *Server) addTeamMember(rq *transport.Request) error {
 	return s.changeTeamMember(rq, s.Access.AddToTeam)
+}
+
+func (s *Server) setTeamLead(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		Lead *bool `json:"lead"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	if in.Lead == nil {
+		return problem.InvalidField("lead", "is required")
+	}
+	return s.changeTeamMember(rq, func(ctx context.Context, grant authz.Grant, teamID, userID string) error {
+		return s.Access.SetTeamLead(ctx, grant, teamID, userID, *in.Lead)
+	})
 }
 
 func (s *Server) removeTeamMember(rq *transport.Request) error {

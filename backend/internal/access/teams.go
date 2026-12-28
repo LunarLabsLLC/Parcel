@@ -23,6 +23,7 @@ type Team struct {
 	Members     int       `json:"member_count"`
 	Projects    int       `json:"project_count"`
 	CreatedAt   time.Time `json:"created_at"`
+	YouLead     bool      `json:"you_lead"`
 }
 
 type TeamMember struct {
@@ -30,20 +31,25 @@ type TeamMember struct {
 	Email   string    `json:"email"`
 	Name    string    `json:"name"`
 	AddedAt time.Time `json:"added_at"`
+	Lead    bool      `json:"lead"`
 }
 
 const selectTeams = `
 	SELECT t.id::text, t.name, t.description, (SELECT count(*) FROM team_members m WHERE m.team_id = t.id),
-		(SELECT count(*) FROM project_access a WHERE a.team_id = t.id), t.created_at
+		(SELECT count(*) FROM project_access a WHERE a.team_id = t.id), t.created_at,
+		EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = nullif($2, '')::uuid AND m.lead) AS you_lead
 	FROM teams t WHERE t.organization_id = $1 `
 
-func (s *Service) ListTeams(ctx context.Context, orgID string, page paging.Page) (paging.List[Team], error) {
+func (s *Service) ListTeams(ctx context.Context, grant authz.Grant, page paging.Page) (paging.List[Team], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[Team]{}, err
 	}
-	rows, err := s.pool.Query(ctx, selectTeams+`AND ($2::timestamptz IS NULL OR (t.created_at, t.id) > ($2, $3::uuid)) ORDER BY t.created_at, t.id LIMIT $4`,
-		orgID, at, id, page.Limit+1)
+	rows, err := s.pool.Query(ctx, selectTeams+`
+		AND ($3::timestamptz IS NULL OR (t.created_at, t.id) > ($3, $4::uuid))
+		AND (NOT $6 OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = nullif($2, '')::uuid AND m.lead))
+		ORDER BY t.created_at, t.id LIMIT $5`,
+		grant.OrgID, grant.UserID, at, id, page.Limit+1, grant.AsLead)
 	if err != nil {
 		return paging.List[Team]{}, fmt.Errorf("list teams: %w", err)
 	}
@@ -56,12 +62,12 @@ func (s *Service) ListTeams(ctx context.Context, orgID string, page paging.Page)
 	}), nil
 }
 
-func (s *Service) Team(ctx context.Context, orgID, teamID string) (Team, error) {
-	return findTeam(ctx, s.pool, orgID, teamID)
+func (s *Service) Team(ctx context.Context, grant authz.Grant, teamID string) (Team, error) {
+	return findTeam(ctx, s.pool, grant, teamID)
 }
 
-func findTeam(ctx context.Context, db database.Querier, orgID, teamID string) (Team, error) {
-	rows, err := db.Query(ctx, selectTeams+`AND t.id = $2`, orgID, teamID)
+func findTeam(ctx context.Context, db database.Querier, grant authz.Grant, teamID string) (Team, error) {
+	rows, err := db.Query(ctx, selectTeams+`AND t.id = $3`, grant.OrgID, grant.UserID, teamID)
 	if err != nil {
 		return Team{}, fmt.Errorf("get team: %w", err)
 	}
@@ -89,7 +95,7 @@ func (s *Service) CreateTeam(ctx context.Context, grant authz.Grant, name, descr
 		if err != nil {
 			return fmt.Errorf("create team: %w", err)
 		}
-		if team, err = findTeam(ctx, tx, grant.OrgID, id); err != nil {
+		if team, err = findTeam(ctx, tx, grant, id); err != nil {
 			return err
 		}
 		return record(ctx, tx, "team.create", grant.OrgID, "team", team.ID, team.Name, map[string]any{"after": team.terms()})
@@ -103,7 +109,7 @@ func (s *Service) UpdateTeam(ctx context.Context, grant authz.Grant, teamID stri
 	}
 	var after Team
 	err := tenancy.Administer(ctx, s.pool, grant, authz.TeamManage, func(tx pgx.Tx, grant authz.Grant) error {
-		before, err := findTeam(ctx, tx, grant.OrgID, teamID)
+		before, err := findTeam(ctx, tx, grant, teamID)
 		if err != nil {
 			return err
 		}
@@ -131,7 +137,7 @@ func (t Team) terms() map[string]any {
 }
 
 func (s *Service) DeleteTeam(ctx context.Context, grant authz.Grant, teamID string) error {
-	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, team Team) error {
+	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, grant authz.Grant, team Team) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM teams WHERE id = $1`, team.ID); err != nil {
 			return fmt.Errorf("delete team: %w", err)
 		}
@@ -139,31 +145,31 @@ func (s *Service) DeleteTeam(ctx context.Context, grant authz.Grant, teamID stri
 	})
 }
 
-func (s *Service) changeTeam(ctx context.Context, grant authz.Grant, teamID string, change func(pgx.Tx, Team) error) error {
+func (s *Service) changeTeam(ctx context.Context, grant authz.Grant, teamID string, change func(pgx.Tx, authz.Grant, Team) error) error {
 	return tenancy.Administer(ctx, s.pool, grant, authz.TeamManage, func(tx pgx.Tx, grant authz.Grant) error {
-		team, err := findTeam(ctx, tx, grant.OrgID, teamID)
+		team, err := findTeam(ctx, tx, grant, teamID)
 		if err != nil {
 			return err
 		}
 		if err := grant.RequireAccessOf(ctx, tx, authz.Holder{TeamID: team.ID}); err != nil {
 			return err
 		}
-		return change(tx, team)
+		return change(tx, grant, team)
 	})
 }
 
-func (s *Service) TeamMembers(ctx context.Context, orgID, teamID string, page paging.Page) (paging.List[TeamMember], error) {
+func (s *Service) TeamMembers(ctx context.Context, grant authz.Grant, teamID string, page paging.Page) (paging.List[TeamMember], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[TeamMember]{}, err
 	}
-	if _, err := s.Team(ctx, orgID, teamID); err != nil {
+	if _, err := s.Team(ctx, grant, teamID); err != nil {
 		return paging.List[TeamMember]{}, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT u.id::text, u.email, u.name, m.created_at FROM team_members m JOIN users u ON u.id = m.user_id
+		SELECT u.id::text, u.email, u.name, m.created_at, m.lead FROM team_members m JOIN users u ON u.id = m.user_id
 		WHERE m.organization_id = $1 AND m.team_id = $2 AND ($3::timestamptz IS NULL OR (m.created_at, m.user_id) > ($3, $4::uuid))
-		ORDER BY m.created_at, m.user_id LIMIT $5`, orgID, teamID, at, id, page.Limit+1)
+		ORDER BY m.created_at, m.user_id LIMIT $5`, grant.OrgID, teamID, at, id, page.Limit+1)
 	if err != nil {
 		return paging.List[TeamMember]{}, fmt.Errorf("list team members: %w", err)
 	}
@@ -177,7 +183,7 @@ func (s *Service) TeamMembers(ctx context.Context, orgID, teamID string, page pa
 }
 
 func (s *Service) AddToTeam(ctx context.Context, grant authz.Grant, teamID, userID string) error {
-	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, team Team) error {
+	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, grant authz.Grant, team Team) error {
 		member, err := memberOf(ctx, tx, grant.OrgID, team.ID, userID)
 		if err != nil || member.inTeam {
 			return err
@@ -193,13 +199,18 @@ func (s *Service) AddToTeam(ctx context.Context, grant authz.Grant, teamID, user
 }
 
 func (s *Service) RemoveFromTeam(ctx context.Context, grant authz.Grant, teamID, userID string) error {
-	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, team Team) error {
+	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, grant authz.Grant, team Team) error {
 		member, err := memberOf(ctx, tx, grant.OrgID, team.ID, userID)
 		if err != nil {
 			return err
 		}
 		if !member.inTeam {
 			return problem.NotFound("member")
+		}
+		if member.lead && member.id != grant.UserID {
+			if err := grant.Require(authz.TeamManage); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM team_members WHERE team_id = $1 AND user_id = $2`, team.ID, userID); err != nil {
 			return fmt.Errorf("remove from team: %w", err)
@@ -208,9 +219,37 @@ func (s *Service) RemoveFromTeam(ctx context.Context, grant authz.Grant, teamID,
 	})
 }
 
+func (s *Service) SetTeamLead(ctx context.Context, grant authz.Grant, teamID, userID string, lead bool) error {
+	return s.changeTeam(ctx, grant, teamID, func(tx pgx.Tx, grant authz.Grant, team Team) error {
+		member, err := memberOf(ctx, tx, grant.OrgID, team.ID, userID)
+		if err != nil {
+			return err
+		}
+		if !member.inTeam {
+			return problem.NotFound("member")
+		}
+		if lead || member.id != grant.UserID {
+			if err := grant.Require(authz.TeamManage); err != nil {
+				return err
+			}
+		}
+		if member.lead == lead {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE team_members SET lead = $3 WHERE team_id = $1 AND user_id = $2`, team.ID, userID, lead); err != nil {
+			return fmt.Errorf("change team lead: %w", err)
+		}
+		action := "team.lead_remove"
+		if lead {
+			action = "team.lead_add"
+		}
+		return record(ctx, tx, action, grant.OrgID, "team", team.ID, team.Name, member.terms())
+	})
+}
+
 type candidate struct {
-	id, email string
-	inTeam    bool
+	id, email    string
+	inTeam, lead bool
 }
 
 func (c candidate) terms() map[string]any {
@@ -220,9 +259,10 @@ func (c candidate) terms() map[string]any {
 func memberOf(ctx context.Context, tx pgx.Tx, orgID, teamID, userID string) (candidate, error) {
 	var c candidate
 	err := tx.QueryRow(ctx, `
-		SELECT u.id::text, u.email, EXISTS (SELECT 1 FROM team_members t WHERE t.team_id = $2 AND t.user_id = u.id)
-		FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.organization_id = $1 AND m.user_id = $3`, orgID, teamID, userID).
-		Scan(&c.id, &c.email, &c.inTeam)
+		SELECT u.id::text, u.email, t.user_id IS NOT NULL, coalesce(t.lead, false)
+		FROM memberships m JOIN users u ON u.id = m.user_id LEFT JOIN team_members t ON t.team_id = $2 AND t.user_id = u.id
+		WHERE m.organization_id = $1 AND m.user_id = $3`, orgID, teamID, userID).
+		Scan(&c.id, &c.email, &c.inTeam, &c.lead)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, problem.NotFound("member")
 	}
