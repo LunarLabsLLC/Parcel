@@ -715,6 +715,7 @@ export async function states(ctx) {
   });
   await section("personal-rotation", async () => {
     const name = "Desktop uploads";
+    const tools = "/acme/web-assets/sharing/tools";
     const { api_key } = await post("/api-keys", {
       name,
       scopes: ["object:write", "shares.create"],
@@ -730,7 +731,7 @@ export async function states(ctx) {
       .first()
       .waitFor();
     await check("personal-old-secret");
-    await goto("/acme/web-assets/sharing/tools", name);
+    await goto(tools, name);
     await rowMenu(name, "Rotate");
     await role(p, "heading", 'Rotate API key "Desktop uploads"?').waitFor();
     await dialog.getByText(/Rotating now ends it at once/).waitFor();
@@ -755,6 +756,12 @@ export async function states(ctx) {
     await wait("Revoked");
     assert.equal(await p.getByText(/The old secret works until/).count(), 0);
     await check("personal-stopped");
+    const unused = { ...rotated.api_key, created_at: later(-100), last_used_at: null };
+    await answer("/api-keys", list([unused]));
+    await goto(tools, "Unused");
+    await p.getByText(/The old secret works until/).waitFor();
+    await rowMenu(name, "Rotate");
+    await dialog.getByText(/Rotating now ends it at once/).waitFor();
   });
   await section("signed-link", async () => {
     const policy = "/admin/moderation/policy";

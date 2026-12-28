@@ -27,7 +27,7 @@ export function PreviousSecret({
   const until = item?.previous_secret_expires_at;
   if (!until || Date.parse(until) <= Date.now()) return null;
   const status = keyStatus(item);
-  if (status !== "Active" && status !== "Expiring") return null;
+  if (status === "Revoked" || status === "Expired") return null;
   const time = date(until, true);
   return warning ? (
     <Notice tone="caution">
