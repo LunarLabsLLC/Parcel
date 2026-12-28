@@ -54,11 +54,11 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await role(admin, "option", "Google").click();
   assert.ok(await label(admin, "Issuer").isDisabled());
   assert.equal(await label(admin, "Issuer").inputValue(), "https://accounts.google.com");
-  await text(admin, "Google's address is fixed.").waitFor();
+  await text(admin, "Google’s address is fixed.").waitFor();
   await check(admin, "create-google");
   await kind.click();
   await role(admin, "option", "OpenID Connect").click();
-  await text(admin, "Use the provider's HTTPS address.").waitFor();
+  await text(admin, "Use the provider’s HTTPS address.").waitFor();
   await label(admin, "Name").fill(name);
   await label(admin, "Issuer").fill(dex.issuer);
   await label(admin, "Client ID").fill(dex.id);

@@ -114,8 +114,8 @@ export function ProviderForm({
             saved
               ? "The issuer cannot change after saving."
               : kind === "google"
-                ? "Google's address is fixed."
-                : "Use the provider's HTTPS address."
+                ? "Google’s address is fixed."
+                : "Use the provider’s HTTPS address."
           }
         />
         <Field
