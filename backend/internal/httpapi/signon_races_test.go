@@ -458,3 +458,32 @@ func TestConnectingWhileTheSessionEnds(t *testing.T) {
 		t.Errorf("connecting = %d %s", started.StatusCode, started.body)
 	}
 }
+
+func TestASignInWaitsForItsProviderFirst(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	idp.registers("mira")
+	olive, browser := in.register("olive", nil), in.visitor()
+	for _, c := range []struct {
+		browser              *client
+		start, person, after string
+	}{{browser, "/auth/providers/" + idp.id + "/start", "mira", "none"}, {olive, "/me/providers/" + idp.id + "/connect", "olive", "signed_in"}} {
+		idp.as("subject-"+c.person, c.person+"@provider.test", true)
+		callback := idp.Authorize(t, c.browser.want(200, "POST", c.start, object{}).str("authorization_url"))
+		release := in.holds(`identity_providers WHERE id = $1`, idp.id)
+		var running sync.WaitGroup
+		for i, on := range []bool{false, true} {
+			running.Go(func() { admin.send("PATCH", identityProviders+"/"+idp.id, object{"enabled": on}) })
+			in.wantWaiting(i + 1)
+		}
+		running.Go(func() { c.browser.send("GET", callback.String(), nil) })
+		in.wantWaiting(3)
+		release()
+		running.Wait()
+		c.browser.wantStep(c.after, c.browser.step())
+	}
+	browser.refused(401, "unauthenticated", "GET", "/me", nil)
+	if admin.want(200, "GET", identityProviders+"/"+idp.id, nil).value("enabled") != true || in.connected(olive.userID) != 0 || in.sessionsAt(idp) != 0 {
+		t.Error("a sign-in went on although its provider was turned off while it waited")
+	}
+}
