@@ -1,0 +1,163 @@
+package httpapi_test
+
+import (
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys/passkeytest"
+)
+
+func TestSignInsCannotOvertakeAChange(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira, zoe := in.register("mira", nil), in.register("zoe", nil)
+	app, key := zoe.setsUpApp(), zoe.addsPasskey()
+	pending, alone, second := zoe.reachesSecondStep(), in.visitor(), zoe.reachesSecondStep()
+	challenges := map[*client]any{alone: alone.challenge("/auth/passkey"), second: second.challenge("/auth/attempt/passkey")}
+	signs := func(b *client) func() response { return func() response { return key.signs(b, challenges[b]) } }
+	code := app.fresh()
+
+	b := in.visitor()
+	in.changesDuring(func() response { return b.send("POST", "/auth/login", mira.credentials()) }, mira.userID,
+		`INSERT INTO authenticator_apps (user_id, sealed_secret, last_step) VALUES ($1, 'x', 0)`, mira.userID).is(401, "second_step_required")
+	b.refused(401, "unauthenticated", "GET", "/me", nil)
+
+	in.changesDuring(signs(second), zoe.userID, `DELETE FROM passkeys WHERE id = $1`, key.id).is(401, "passkey_refused")
+	second.refused(401, "unauthenticated", "GET", "/me", nil)
+
+	in.changesDuring(func() response { return pending.send("POST", "/auth/attempt/code", with("authenticator_app", code)) },
+		zoe.userID, `SELECT reset_two_step($1)`, zoe.userID).is(409, "sign_in_stopped")
+	pending.refused(401, "unauthenticated", "GET", "/me", nil)
+
+	key = in.register("rosa", nil).addsPasskey()
+	in.changesDuring(func() response { return key.signs(alone, challenges[alone]) }, key.userID, `SELECT reset_two_step($1)`, key.userID).is(401, "passkey_refused")
+	alone.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestASignInWaitsForTheSetup(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira := in.register("mira", nil)
+	old, racing := mira.browser(), mira.browser()
+	old.want(200, "POST", "/auth/login", mira.credentials())
+	code := codeAt(t, mira.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())
+	release := in.holds(`sessions WHERE user_id = $1 AND token_hash = sha256(convert_to($2, 'UTF8'))`, mira.userID, old.cookie("parcel_session"))
+	var running sync.WaitGroup
+	var confirmed, entered response
+	running.Go(func() { confirmed = mira.send("POST", authenticatorApp+"/confirm", object{"code": code}) })
+	in.wantWaiting(1)
+	running.Go(func() { entered = racing.send("POST", "/auth/login", mira.credentials()) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	confirmed.is(200, "")
+	entered.is(401, "second_step_required")
+	racing.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestAnEndedSessionChangesNoMethod(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil).addsPasskey()
+	mira.setsUpApp()
+	device := passkeytest.New(t, localOrigin)
+	for _, request := range []struct {
+		method, path string
+		body         func(c *client) any
+	}{
+		{"POST", "/me/passkeys", func(c *client) any { return c.creates(device) }},
+		{"POST", authenticatorApp + "/confirm", func(c *client) any {
+			return object{"code": codeAt(t, c.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())}
+		}},
+		{"DELETE", authenticatorApp, func(*client) any { return nil }},
+		{"POST", recoveryCodes, func(*client) any { return nil }},
+		{"DELETE", "/me/passkeys/" + mira.id, func(*client) any { return nil }},
+	} {
+		thief := in.visitor()
+		mira.signs(thief, thief.challenge("/auth/passkey")).is(200, "")
+		body := request.body(thief)
+		before := in.text(`SELECT concat((SELECT count(*) FROM passkeys), ' ', (SELECT xmin FROM authenticator_apps), ' ', (SELECT max(created_at) FROM recovery_codes))`)
+		r := in.changesDuring(func() response { return thief.send(request.method, request.path, body) }, mira.userID, `DELETE FROM sessions WHERE user_id = $1`, mira.userID)
+		if r.StatusCode != 401 && r.StatusCode != 409 {
+			t.Errorf("%s %s = %d %s", request.method, request.path, r.StatusCode, r.body)
+		}
+		if after := in.text(`SELECT concat((SELECT count(*) FROM passkeys), ' ', (SELECT xmin FROM authenticator_apps), ' ', (SELECT max(created_at) FROM recovery_codes))`); after != before {
+			t.Errorf("%s %s changed %s to %s", request.method, request.path, before, after)
+		}
+	}
+}
+
+func TestASecondStepWhileThingsChange(t *testing.T) {
+	t.Parallel()
+	password := object{"current_password": secret, "new_password": "another long password"}
+	for _, change := range []struct {
+		name string
+		make func(p signInProvider, mira *client) response
+	}{
+		{"password changed", func(_ signInProvider, mira *client) response { return mira.send("POST", "/me/password", password) }},
+		{"disconnected", func(p signInProvider, mira *client) response {
+			return mira.send("DELETE", "/me/providers/"+p.id, nil)
+		}},
+		{"provider turned off", func(p signInProvider, _ *client) response {
+			return p.admin.send("PATCH", identityProviders+"/"+p.id, object{"enabled": false})
+		}},
+		{"provider removed", func(p signInProvider, _ *client) response {
+			return p.admin.send("DELETE", identityProviders+"/"+p.id, nil)
+		}},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
+			in, _, idp := startWithProvider(t)
+			mira := idp.registers("mira")
+			mira.want(204, "POST", "/me/password", object{"new_password": secret})
+			app := mira.setsUpApp()
+			phone, pending := mira.browser(), mira.browser()
+			phone.wantStep("second_step", idp.signIn(phone))
+			phone.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+			pending.wantStep("second_step", idp.signIn(pending))
+			code := app.fresh()
+
+			release := in.holds(`sessions WHERE second_step = 'authenticator_app' AND id <> (SELECT id FROM sessions WHERE user_id = $1 ORDER BY created_at LIMIT 1)`, mira.userID)
+			var running sync.WaitGroup
+			var changed, finished response
+			running.Go(func() { changed = change.make(idp, mira) })
+			in.wantWaiting(1)
+			running.Go(func() { finished = pending.send("POST", "/auth/attempt/code", with("authenticator_app", code)) })
+			in.wantWaiting(2)
+			release()
+			running.Wait()
+			if changed.StatusCode/100 != 2 || finished.StatusCode != 409 || !strings.Contains(string(finished.body), "sign_in_stopped") {
+				t.Errorf("changing = %d %s, finishing = %d %s", changed.StatusCode, changed.body, finished.StatusCode, finished.body)
+			}
+			pending.refused(401, "unauthenticated", "GET", "/me", nil)
+		})
+	}
+}
+
+func TestHalfASignInEndsWithItsProvider(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	mira.want(204, "POST", "/me/password", object{"new_password": secret})
+	app := mira.setsUpApp()
+	pending, own := mira.browser(), mira.reachesSecondStep()
+	pending.wantStep("second_step", idp.signIn(pending))
+	idp.turns(false)
+	idp.turns(true)
+	pending.wantStep("none", pending.step())
+	pending.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+
+	own.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+
+	pending.wantStep("second_step", idp.signIn(pending))
+	in.exec(`UPDATE identity_providers SET enabled = false`)
+	pending.wantStep("none", pending.step())
+	in.exec(`UPDATE identity_providers SET enabled = true`)
+	other := mira.reachesSecondStep()
+	own.want(204, "DELETE", "/me/providers/"+idp.id, nil)
+	pending.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+	other.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+}

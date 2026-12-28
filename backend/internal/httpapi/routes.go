@@ -212,6 +212,10 @@ func (s *Server) register() {
 	s.handle("DELETE /auth/attempt", public, s.dropSignInAttempt)
 	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword, throttled)
 	s.handle("POST /auth/attempt/register", public, s.registerWithProvider, throttled)
+	s.handle("POST /auth/attempt/code", public, s.finishSignInWithCode, throttled)
+	s.handle("POST /auth/attempt/passkey", public, s.finishSignInWithPasskey, throttled)
+	s.handle("POST /auth/attempt/passkey/challenge", public, s.startSecondStepWithPasskey, throttled)
+	s.handle("POST /auth/passkey/challenge", public, s.startPasskeySignIn, throttled)
 
 	s.handle("GET /me", anyCaller, s.getMe)
 	s.handle("PATCH /me", sessionUser, s.updateMe)
@@ -222,6 +226,16 @@ func (s *Server) register() {
 	s.handle("GET /me/providers", sessionUser, s.listMyProviders)
 	s.handle("POST /me/providers/{provider_id}/connect", recentUser, s.connectProvider, throttled)
 	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
+
+	s.handle("GET /me/two-step", sessionUser, s.getMyTwoStep)
+	s.handle("POST /me/two-step/authenticator-app", recentUser, s.startAuthenticatorApp, throttled)
+	s.handle("POST /me/two-step/authenticator-app/confirm", recentUser, s.confirmAuthenticatorApp, throttled)
+	s.handle("DELETE /me/two-step/authenticator-app", recentUser, s.removeAuthenticatorApp)
+	s.handle("POST /me/two-step/recovery-codes", recentUser, s.replaceRecoveryCodes, throttled)
+	s.handle("POST /me/passkeys/challenge", recentUser, s.startPasskey, throttled)
+	s.handle("POST /me/passkeys", recentUser, s.addPasskey, throttled)
+	s.handle("PATCH /me/passkeys/{passkey_id}", sessionUser, s.renamePasskey)
+	s.handle("DELETE /me/passkeys/{passkey_id}", recentUser, s.removePasskey)
 
 	s.handle("GET /orgs", anyCaller, s.listOrganizations)
 	s.handle("POST /orgs", sessionUser, s.createOrganization, idempotent)

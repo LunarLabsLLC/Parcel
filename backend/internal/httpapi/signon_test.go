@@ -23,10 +23,10 @@ type signInProvider struct {
 	name  string
 }
 
-func startWithProvider(t *testing.T) (*instance, *client, signInProvider) {
+func startWithProvider(t *testing.T, env ...string) (*instance, *client, signInProvider) {
 	t.Helper()
 	idp := openidtest.Start(t)
-	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+idp.Issuer)
+	in := start(t, append(env, "PARCEL_OIDC_PRIVATE_ORIGINS="+idp.Issuer)...)
 	admin := in.firstAccount()
 	return in, admin, admin.addProvider(idp, "Keycloak")
 }

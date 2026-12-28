@@ -124,6 +124,9 @@ func (s *Service) Disconnect(ctx context.Context, principal authz.Principal, pro
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND provider_id = $2 AND id <> $3`, user.ID, providerID, principal.SessionID); err != nil {
 			return fmt.Errorf("end sessions of the provider: %w", err)
 		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1 AND provider_id = $2`, user.ID, providerID); err != nil {
+			return fmt.Errorf("end sign-in attempts at the provider: %w", err)
+		}
 		return recordAccount(ctx, tx, "account.provider_disconnect", user, removed.describe())
 	})
 }

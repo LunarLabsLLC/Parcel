@@ -27,7 +27,9 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/worker"
@@ -50,6 +52,8 @@ type Services struct {
 	Authorizer    *authz.Authorizer
 	Accounts      *identity.Service
 	Providers     *providers.Store
+	TwoStep       *twostep.Store
+	Passkeys      *passkeys.Store
 	Tenancy       *tenancy.Service
 	APIKeys       *apikeys.Service
 	Buckets       *buckets.Service
@@ -111,7 +115,7 @@ func New(cfg config.Config, services Services, log *slog.Logger, reg prometheus.
 		}, []string{"method", "route", "status"}),
 		loginResults: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "parcel_logins_total",
-			Help: "Password sign-in attempts by result.",
+			Help: "Sign-in attempts with a password, a code or a passkey by result.",
 		}, []string{"result"}),
 	}
 	if err := s.crossOrigin.AddTrustedOrigin(cfg.PublicURL.String()); err != nil {

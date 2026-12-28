@@ -16,8 +16,10 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/password"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -52,14 +54,16 @@ type Service struct {
 	sessionTTL   time.Duration
 	providers    *providers.Store
 	openid       *openid.Client
+	twoStep      *twostep.Store
+	passkeys     *passkeys.Store
 	log          *slog.Logger
 	claimed      atomic.Bool
 }
 
-func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, log *slog.Logger) *Service {
+func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, twoStep *twostep.Store, keys *passkeys.Store, log *slog.Logger) *Service {
 	return &Service{
 		pool: pool, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
-		providers: store, openid: client, log: log,
+		providers: store, openid: client, twoStep: twoStep, passkeys: keys, log: log,
 	}
 }
 
@@ -224,18 +228,22 @@ func oneUser(rows pgx.Rows, err error) (User, error) {
 	return user, nil
 }
 
-func (s *Service) Login(ctx context.Context, email, secret, replacedSession string) (User, NewSession, error) {
+type SignIn struct {
+	User       User
+	Session    NewSession
+	SecondStep *NewAttempt
+}
+
+func (s *Service) Login(ctx context.Context, email, secret, replacedSession string) (in SignIn, err error) {
 	userID, checked, err := s.checkPassword(ctx, email, secret)
 	if err != nil {
-		return User{}, NewSession{}, err
+		return SignIn{}, err
 	}
-	var user User
-	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		user, session, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, password: checked, replaces: replacedSession})
+		in, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, password: checked, replaces: replacedSession})
 		return err
 	})
-	return user, session, err
+	return in, err
 }
 
 func (s *Service) checkPassword(ctx context.Context, email, secret string) (userID string, hash *string, err error) {
@@ -261,11 +269,14 @@ func invalidCredentials() error {
 const (
 	methodPassword = "password"
 	methodProvider = "provider"
+	methodPasskey  = "passkey"
 )
 
 type arrival struct {
 	method       string
 	password     *string
+	passkeyID    *string
+	secondStep   *string
 	providerID   *string
 	providerName string
 	replaces     string
@@ -280,6 +291,9 @@ func (a arrival) describe() map[string]any {
 	if a.providerID != nil {
 		out["provider_id"], out["provider"] = *a.providerID, a.providerName
 	}
+	if a.secondStep != nil {
+		out["second_step"] = *a.secondStep
+	}
 	return out
 }
 
@@ -290,42 +304,50 @@ func keepAccount(ctx context.Context, tx pgx.Tx, userID string) error {
 	return nil
 }
 
-func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arrival) (User, NewSession, error) {
+func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arrival) (SignIn, error) {
 	if err := keepAccount(ctx, tx, userID); err != nil {
-		return User{}, NewSession{}, err
+		return SignIn{}, err
 	}
-	var disabled, passwordChanged bool
+	var usesTwoStep, disabled, passwordChanged, passkeyRemoved bool
 	err := tx.QueryRow(ctx, `
-		SELECT disabled_at IS NOT NULL, $2::text IS NOT NULL AND password_hash IS DISTINCT FROM $2 FROM users WHERE id = $1`,
-		userID, by.password).Scan(&disabled, &passwordChanged)
+		SELECT uses_two_step(id), disabled_at IS NOT NULL, $2::text IS NOT NULL AND password_hash IS DISTINCT FROM $2,
+			$3::uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.id = $3 AND k.user_id = u.id)
+		FROM users u WHERE id = $1`, userID, by.password, by.passkeyID).Scan(&usesTwoStep, &disabled, &passwordChanged, &passkeyRemoved)
 	if err != nil {
-		return User{}, NewSession{}, fmt.Errorf("read account: %w", err)
+		return SignIn{}, fmt.Errorf("read account: %w", err)
 	}
 	if passwordChanged {
-		return User{}, NewSession{}, invalidCredentials()
+		return SignIn{}, invalidCredentials()
+	}
+	if passkeyRemoved {
+		return SignIn{}, passkeys.Refused()
+	}
+	if usesTwoStep && by.secondStep == nil {
+		next, err := awaitSecondStep(ctx, tx, userID, by)
+		return SignIn{SecondStep: &next}, err
 	}
 	if disabled {
-		return User{}, NewSession{}, accountDisabled(ctx, tx, userID)
+		return SignIn{}, accountDisabled(ctx, tx, userID)
 	}
 	user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 	if err != nil {
-		return User{}, NewSession{}, err
+		return SignIn{}, err
 	}
 	if by.connects != nil {
 		if err := connect(ctx, tx, user, *by.connects); err != nil {
-			return User{}, NewSession{}, err
+			return SignIn{}, err
 		}
 	}
 	if by.invitation != nil {
 		if _, err := tenancy.AcceptInvitation(ctx, tx, by.invitation, user.ID, user.Email); err != nil && !errors.Is(err, tenancy.AlreadyMember()) {
-			return User{}, NewSession{}, err
+			return SignIn{}, err
 		}
 	}
 	session, err := s.startSession(ctx, tx, userID, by)
 	if err != nil {
-		return User{}, NewSession{}, err
+		return SignIn{}, err
 	}
-	return user, session, recordAccount(ctx, tx, "account.login", user, by.describe())
+	return SignIn{User: user, Session: session}, recordAccount(ctx, tx, "account.login", user, by.describe())
 }
 
 func accountDisabled(ctx context.Context, db database.Querier, userID string) error {
@@ -395,6 +417,9 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, principal.SessionID); err != nil {
 			return fmt.Errorf("end other sessions: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, userID); err != nil {
+			return fmt.Errorf("end sign-in attempts: %w", err)
 		}
 		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 		if err != nil {

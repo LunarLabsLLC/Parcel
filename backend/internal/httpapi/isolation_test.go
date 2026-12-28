@@ -361,7 +361,7 @@ func TestMalformedIDsAreNotFound(t *testing.T) {
 			if name == "part_number" {
 				continue
 			}
-			target := strings.NewReplacer("{provider_id}", idp.id, "{case_id}", idp.id, "{organization_id}", tn.org, "{session_id}", idp.id).
+			target := strings.NewReplacer("{provider_id}", idp.id, "{case_id}", idp.id, "{organization_id}", tn.org, "{session_id}", idp.id, "{passkey_id}", idp.id).
 				Replace(tn.fill(strings.Replace(r.Path, "{"+name+"}", malformed, 1)))
 			var body any
 			if r.Method != "GET" && r.Method != "DELETE" {

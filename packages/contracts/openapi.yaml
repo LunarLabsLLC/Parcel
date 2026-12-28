@@ -175,6 +175,10 @@ paths:
         A wrong password and an unknown email address both answer `401` `invalid_credentials`. An account that the
         operator disabled answers `403` `account_disabled` after the right password only, with the operator's `notice`
         when there is one, and gets no session. Signing in ends the session whose cookie the request carries.
+
+        When the account uses two-step sign-in, the right password answers `401` `second_step_required`, sets a cookie and
+        opens no session. Go to the second step: `GET /auth/attempt` then answers `second_step` with the methods of this
+        account. The second step comes before `account_disabled`.
       security: []
       requestBody:
         required: true
@@ -257,8 +261,8 @@ paths:
       tags: [auth]
       summary: Read what this browser has to do next
       description: |
-        Reads the sign-in that the cookie of `POST /auth/providers/{provider_id}/start` belongs to. It can be read again until it
-        ends, so reloading the page is safe.
+        Reads the sign-in that the cookie of `POST /auth/providers/{provider_id}/start` or of a `second_step_required` answer
+        belongs to. It can be read again until it ends, so reloading the page is safe.
       security: []
       responses:
         "200":
@@ -285,7 +289,8 @@ paths:
       description: |
         Only in the step `connect`. The answers for a wrong password and for a disabled account are those of `POST /auth/login`,
         and wrong passwords can be corrected. `409` `sign_in_stopped` means that 10 minutes have passed: start again. `409`
-        `provider_already_connected` means that this account is connected to another sign-in at the same provider.
+        `provider_already_connected` means that this account is connected to another sign-in at the same provider. `401`
+        `second_step_required` works as in `POST /auth/login`: the provider is connected after the second step.
       security: []
       requestBody:
         required: true
@@ -324,6 +329,89 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/code:
+    post:
+      operationId: finishSignInWithCode
+      tags: [auth]
+      summary: Finish the second step with a code
+      description: |
+        Only in the step `second_step`. `401` `invalid_code` means that the code is wrong or was used before. After 5 wrong codes
+        of an authenticator app in a row the account has to wait, longer each time: `429` with `Retry-After`. Recovery codes and
+        passkeys work meanwhile. `403` `account_disabled` comes only after the right code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInCodeRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/passkey/challenge:
+    post:
+      operationId: startSecondStepWithPasskey
+      tags: [auth]
+      summary: Ask for a passkey as the second step
+      description: |
+        Only in the step `second_step`. The challenge works once and for 5 minutes. Ask for a new one before every prompt.
+      security: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/passkey:
+    post:
+      operationId: finishSignInWithPasskey
+      tags: [auth]
+      summary: Finish a sign-in with a passkey
+      description: |
+        For the challenge of `POST /auth/attempt/passkey/challenge` and of `POST /auth/passkey/challenge`. `401` `passkey_refused`
+        means that the passkey is unknown, belongs to another account or did not prove itself. Ask for a new challenge to try
+        again. `409` `sign_in_stopped` means that there is no open challenge.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeySignInRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/challenge:
+    post:
+      operationId: startPasskeySignIn
+      tags: [auth]
+      summary: Begin a sign-in with a passkey alone
+      description: |
+        A passkey signs in without a password and without a second step, because the device checks the person. Only while
+        `passkeys` in `GET /auth/config` is true, otherwise `409` `passkeys_unavailable`. It also works as the recent sign-in of
+        an account without a password: the new session replaces the one whose cookie the request carries, so compare
+        `user.id` with the person who was signed in.
+      security: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
         default: { $ref: "#/components/responses/Problem" }
   /auth/invitations/preview:
     post:
@@ -464,6 +552,169 @@ paths:
         - session: []
       responses:
         "204": { description: Disconnected. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step:
+    get:
+      operationId: getMyTwoStepSignIn
+      tags: [me]
+      summary: Read the two-step sign-in of this account
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The methods and what is left of the recovery codes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepSignIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/authenticator-app:
+    post:
+      operationId: startAuthenticatorApp
+      tags: [me]
+      summary: Begin to set up an authenticator app
+      description: |
+        Nothing changes until the first code is confirmed, within 10 minutes and in the same session. An account has one
+        authenticator app: confirming replaces the one it has. That is how a person moves to a new phone, also while an
+        organization requires two-step sign-in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The key, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthenticatorAppSetup" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removeAuthenticatorApp
+      tags: [me]
+      summary: Remove the authenticator app
+      description: |
+        Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
+        `two_step_required_by_organization` means that an organization of this person requires it.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/authenticator-app/confirm:
+    post:
+      operationId: confirmAuthenticatorApp
+      tags: [me]
+      summary: Turn on the authenticator app with its first code
+      description: |
+        A wrong code answers `422` for the field `code` and keeps the key. `409` `setup_stopped` means that the 10 minutes have
+        passed.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfirmAuthenticatorAppRequest" }
+      responses:
+        "200":
+          description: Turned on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodAdded" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/recovery-codes:
+    post:
+      operationId: createRecoveryCodes
+      tags: [me]
+      summary: Replace the recovery codes
+      description: |
+        The codes from before stop working. `409` `two_step_off` means that this account does not use two-step sign-in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The new codes, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewRecoveryCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys/challenge:
+    post:
+      operationId: startPasskey
+      tags: [me]
+      summary: Begin to add a passkey
+      description: |
+        The challenge works once, for 5 minutes and in this session. It names the passkeys the account has, so the browser
+        refuses a device that is already added. `409` `passkeys_unavailable` while `passkeys` in `GET /auth/config` is false.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys:
+    post:
+      operationId: addPasskey
+      tags: [me]
+      summary: Add a passkey
+      description: |
+        Send it as soon as the browser's prompt ends, and rename it afterwards: until then the device holds a passkey that this
+        account does not know. `409` `passkey_exists` means that it is already on an account. `409` `setup_stopped` means that
+        the challenge was used or is too old.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddPasskeyRequest" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyAdded" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys/{passkey_id}:
+    parameters:
+      - $ref: "#/components/parameters/PasskeyId"
+    patch:
+      operationId: renamePasskey
+      tags: [me]
+      summary: Rename a passkey
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenamePasskeyRequest" }
+      responses:
+        "200":
+          description: Renamed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removePasskey
+      tags: [me]
+      summary: Remove a passkey
+      description: |
+        Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
+        `two_step_required_by_organization` means that an organization of this person requires it, and `409`
+        `last_sign_in_method` that this passkey is the only way to sign in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Removed. }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions:
     get:
@@ -2488,6 +2739,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    PasskeyId:
+      name: passkey_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     CaseId:
       name: case_id
       in: path
@@ -2673,7 +2929,7 @@ components:
     AuthConfig:
       type: object
       additionalProperties: false
-      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing, s3]
+      required: [registration, password_min_length, oidc_providers, passkeys, content_origin, max_upload_bytes, public_sharing, s3]
       properties:
         registration:
           type: string
@@ -2714,6 +2970,11 @@ components:
           type: array
           description: The providers that are turned on, in the order of their buttons.
           items: { $ref: "#/components/schemas/SignInProvider" }
+        passkeys:
+          type: boolean
+          description: |
+            Whether passkeys work here. They need `https`, or `localhost`, and a host name that is not an IP address in
+            `PARCEL_PUBLIC_URL`.
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -2758,15 +3019,15 @@ components:
     SignInAttempt:
       type: object
       additionalProperties: false
-      required: [step, reason, notice, provider, reported, may_register]
+      required: [step, reason, notice, provider, reported, may_register, second_step]
       properties:
         step:
           type: string
-          enum: [none, connect, connected, refused, signed_in]
+          enum: [none, connect, connected, refused, signed_in, second_step]
           description: |
             `signed_in`: the browser has a session, go on into the app. `connect`: show the connect step. `connected`: a
-            signed-in person connected `provider`. `refused`: show `reason`. `none`: there is nothing to continue, or it
-            took longer than 10 minutes.
+            signed-in person connected `provider`. `refused`: show `reason`. `second_step`: ask for one of the methods in
+            `second_step`. `none`: there is nothing to continue, or it took longer than 10 minutes.
         reason:
           description: |
             Only with `refused`. `cancelled`: the person cancelled at the provider. `provider_failed`: the answer of the
@@ -2805,6 +3066,174 @@ components:
           description: |
             Whether a new account can be created. It says nothing about accounts that exist, because the person has not
             proved any yet.
+        second_step:
+          description: Only with `second_step`.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [methods]
+              properties:
+                methods:
+                  type: array
+                  description: What this account can use, the one to ask for first at the front. Without unused recovery codes that method is absent.
+                  items: { $ref: "#/components/schemas/SecondStepMethod" }
+            - type: "null"
+    SecondStepMethod:
+      type: string
+      enum: [authenticator_app, passkey, recovery_code]
+    SignInCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [method, code]
+      properties:
+        method: { type: string, enum: [authenticator_app, recovery_code] }
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Spaces, hyphens and upper case are accepted.
+    PasskeyChallenge:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+          description: |
+            The JSON form of the WebAuthn options. Pass it to `PublicKeyCredential.parseCreationOptionsFromJSON()` when a passkey
+            is added and to `PublicKeyCredential.parseRequestOptionsFromJSON()` when one signs in.
+    PasskeyCredential:
+      type: object
+      additionalProperties: true
+      description: The answer of the browser, `PublicKeyCredential.toJSON()`.
+    PasskeySignInRequest:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: { $ref: "#/components/schemas/PasskeyCredential" }
+    TwoStepSignIn:
+      type: object
+      additionalProperties: false
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code]
+      properties:
+        on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
+        authenticator_app:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [added_at, last_used_at, can_remove]
+              properties:
+                added_at: { type: string, format: date-time }
+                last_used_at: { type: [string, "null"], format: date-time }
+                can_remove: { type: boolean, description: False while it is the last method and an organization requires two-step sign-in. }
+            - type: "null"
+        passkeys: { type: array, items: { $ref: "#/components/schemas/Passkey" } }
+        recovery_codes:
+          description: Null while two-step sign-in is off.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [left, total, created_at]
+              properties:
+                left: { type: integer }
+                total: { type: integer }
+                created_at: { type: string, format: date-time }
+            - type: "null"
+        required_by:
+          type: array
+          description: The organizations of this person that require two-step sign-in.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, slug, name]
+            properties:
+              id: { type: string, format: uuid }
+              slug: { type: string }
+              name: { type: string }
+        used_recovery_code: { type: boolean, description: Whether this session began with a recovery code. }
+    Passkey:
+      type: object
+      additionalProperties: false
+      required: [id, name, created_at, last_used_at, can_remove]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        can_remove:
+          type: boolean
+          description: |
+            False while it is the last method and an organization requires two-step sign-in, and while it is the only way to sign
+            in.
+    AuthenticatorAppSetup:
+      type: object
+      additionalProperties: false
+      required: [key, uri, qr_code, account, issuer, expires_at]
+      properties:
+        key: { type: string, description: "The secret in base32, for typing it by hand." }
+        uri: { type: string, description: The same as an `otpauth://` address. }
+        qr_code: { type: string, description: "`uri` as a picture to scan, dark on white, as a `data:image/png` URL." }
+        account: { type: string }
+        issuer: { type: string }
+        expires_at: { type: string, format: date-time }
+    ConfirmAuthenticatorAppRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { type: string, minLength: 1, maxLength: 64 }
+    RecoveryCodes:
+      type: array
+      description: Ten codes, shown once. Each one works once as a second step.
+      items: { type: string, pattern: "^[0-9a-z]{4}(-[0-9a-z]{4}){3}$" }
+    NewRecoveryCodes:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes]
+      properties:
+        recovery_codes: { $ref: "#/components/schemas/RecoveryCodes" }
+    SignInMethodAdded:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes, ended_sessions]
+      properties:
+        recovery_codes:
+          description: Only when this turned two-step sign-in on. Null when the account keeps the codes it has.
+          oneOf:
+            - $ref: "#/components/schemas/RecoveryCodes"
+            - type: "null"
+        ended_sessions:
+          type: integer
+          description: Turning two-step sign-in on ends the other sessions, because they began without a second step.
+    AddPasskeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, credential]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        credential: { $ref: "#/components/schemas/PasskeyCredential" }
+    RenamePasskeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    PasskeyAdded:
+      type: object
+      additionalProperties: false
+      required: [passkey, recovery_codes, ended_sessions]
+      properties:
+        passkey: { $ref: "#/components/schemas/Passkey" }
+        recovery_codes:
+          description: Only when this turned two-step sign-in on. Null when the account keeps the codes it has.
+          oneOf:
+            - $ref: "#/components/schemas/RecoveryCodes"
+            - type: "null"
+        ended_sessions:
+          type: integer
+          description: Turning two-step sign-in on ends the other sessions, because they began without a second step.
     MyProvider:
       type: object
       additionalProperties: false

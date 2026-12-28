@@ -73,6 +73,7 @@ type authConfig struct {
 	Registration      string             `json:"registration"`
 	PasswordMinLength int                `json:"password_min_length"`
 	OIDCProviders     []providers.Button `json:"oidc_providers"`
+	Passkeys          bool               `json:"passkeys"`
 	ContentOrigin     *string            `json:"content_origin"`
 	MaxUploadBytes    int64              `json:"max_upload_bytes"`
 	PublicSharing     publicSharing      `json:"public_sharing"`
@@ -97,7 +98,8 @@ func (s *Server) authConfig(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: buttons, MaxUploadBytes: s.cfg.MaxUploadBytes, S3: s.s3Access(),
+	out := authConfig{Registration: mode, PasswordMinLength: password.MinLength, OIDCProviders: buttons, Passkeys: s.Passkeys.Available(),
+		MaxUploadBytes: s.cfg.MaxUploadBytes, S3: s.s3Access(),
 		PublicSharing: publicSharing{PublicLinks: current.Exposure.PublicLinks, SignedLinks: current.Exposure.SignedLinks}}
 	if origin := s.cfg.IsolatedContentOrigin(); origin != "" {
 		out.ContentOrigin = &origin
@@ -155,12 +157,12 @@ type passwordSignIn struct {
 }
 
 func (s *Server) login(rq *transport.Request) error {
-	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.User, identity.NewSession, error) {
+	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.SignIn, error) {
 		return s.Accounts.Login(rq.Context(), in.Email, in.Password, replaced)
 	})
 }
 
-func (s *Server) withPassword(rq *transport.Request, enter func(in passwordSignIn, replaced string) (identity.User, identity.NewSession, error)) error {
+func (s *Server) withPassword(rq *transport.Request, check func(in passwordSignIn, replaced string) (identity.SignIn, error)) error {
 	in, err := transport.Decode[passwordSignIn](rq)
 	if err != nil {
 		return err
@@ -168,15 +170,27 @@ func (s *Server) withPassword(rq *transport.Request, enter func(in passwordSignI
 	if wait, ok := s.credentials.Allow("account:"+strings.ToLower(strings.TrimSpace(in.Email)), time.Now()); !ok {
 		return tooManyRequests(rq.W, wait)
 	}
-	user, session, err := enter(in, s.cookieValue(rq.Request, sessionCookie))
+	signedIn, err := check(in, s.cookieValue(rq.Request, sessionCookie))
+	return s.enter(rq, signedIn, err)
+}
+
+func (s *Server) enter(rq *transport.Request, in identity.SignIn, err error) error {
 	if err != nil {
 		if _, rejected := errors.AsType[*problem.Error](err); rejected {
 			s.loginResults.WithLabelValues("rejected").Inc()
 		}
 		return err
 	}
+	if in.SecondStep != nil {
+		s.loginResults.WithLabelValues("second_step").Inc()
+		s.setCookie(rq.W, attemptCookie, in.SecondStep.Token, in.SecondStep.ExpiresAt)
+		return problem.New(http.StatusUnauthorized, "second_step_required", "This account uses two-step sign-in. Finish with the second step.")
+	}
 	s.loginResults.WithLabelValues("accepted").Inc()
-	return s.welcome(rq, http.StatusOK, user, session)
+	if s.cookieValue(rq.Request, attemptCookie) != "" {
+		s.clearCookie(rq.W, attemptCookie)
+	}
+	return s.welcome(rq, http.StatusOK, in.User, in.Session)
 }
 
 func (s *Server) logout(rq *transport.Request) error {

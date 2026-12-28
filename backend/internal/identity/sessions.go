@@ -43,9 +43,9 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id::text`,
-		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID, by.authenticatedAt).Scan(&created.ID)
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at, second_step)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::text`,
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID, by.authenticatedAt, by.secondStep).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
 	}
@@ -124,6 +124,9 @@ func (s *Service) DeleteExpired(ctx context.Context) error {
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_attempts WHERE expires_at < now()`); err != nil {
 		return fmt.Errorf("delete expired sign-in attempts: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_method_setups WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("delete expired set-ups: %w", err)
 	}
 	return nil
 }

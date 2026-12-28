@@ -77,12 +77,8 @@ func (s *Server) dropSignInAttempt(rq *transport.Request) error {
 }
 
 func (s *Server) connectWithPassword(rq *transport.Request) error {
-	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.User, identity.NewSession, error) {
-		user, session, err := s.Accounts.ConnectWithPassword(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Email, in.Password, replaced)
-		if err == nil {
-			s.clearCookie(rq.W, attemptCookie)
-		}
-		return user, session, err
+	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.SignIn, error) {
+		return s.Accounts.ConnectWithPassword(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Email, in.Password, replaced)
 	})
 }
 
