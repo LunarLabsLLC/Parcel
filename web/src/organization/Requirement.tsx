@@ -185,7 +185,7 @@ export default function RequirementPage({ member, user }: { member: Membership; 
                     <span>
                       {r.required ? "Shut out until they set it up" : <>Members without {twoStepSignIn}</>}
                     </span>
-                    <small>{without(r.members)}</small>
+                    <small style={{ whiteSpace: "nowrap" }}>{without(r.members)}</small>
                   </h2>
                   {without(r.members) ? (
                     <List rows={r.members.without} joined={false} />

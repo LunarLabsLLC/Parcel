@@ -11,6 +11,7 @@ import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api
 import { waitMessage, selectInput } from "./steps/Code";
 import { signedIn } from "./steps/account";
 import { Providers } from "./providers/Providers";
+import { Continue, useAttempt } from "./providers/attempt";
 import { loginDestination } from "./destination";
 import { Failure, Offline, Result, OperatorMessage } from "../api/Feedback";
 import { usePage, useTitle } from "../shell/location";
@@ -147,8 +148,9 @@ export function LoginForm({
   const verify = !!cancel || repeat;
   const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
+  const attempt = useAttempt(false);
   const auth = useMutation({
-    onError: (error, form) => {
+    onError: async (error, form) => {
       onError?.(error, String(form.get("email") ?? ""));
       if (error instanceof ApiError && error.problem.code === "second_step_required") {
         if (nextStep) nextStep();
@@ -158,8 +160,11 @@ export function LoginForm({
               "parcel.sign-in",
               loginDestination(search.get("next"), location.origin) ?? "",
             );
-          if (path === "/login/continue") void client.invalidateQueries({ queryKey: ["/auth/attempt"] });
-          else void go("/login/continue", true);
+          if (path === "/login/continue") await client.invalidateQueries({ queryKey: ["/auth/attempt"] });
+          else {
+            await Promise.all([Continue.preload?.(), attempt.refetch()]);
+            if (formRef.current) await go("/login/continue", true);
+          }
         }
         return;
       }

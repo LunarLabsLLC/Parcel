@@ -14,6 +14,13 @@ assert.ok(["localhost", "parcel.localhost"].includes(new URL(baseURL).hostname))
 assert.ok(setup);
 const engine = { chromium, firefox, webkit }[process.env.ENGINE ?? "chromium"];
 const screens = process.env.PARCEL_SCREENSHOTS && engine === chromium;
+const captures = screens && (await import("../sharing/captures/capture.mjs"));
+const stage =
+  captures &&
+  [...captures.sizes, ...captures.variants].find(
+    ([width, , label = width]) => String(label) === (process.env.PARCEL_STAGE_SIZE ?? "1440"),
+  );
+if (screens) assert.ok(stage);
 const compose = fileURLToPath(new URL("../../../deploy/compose/", import.meta.url));
 const source = readFileSync(join(compose, "dex/dex.test.yaml"), "utf8");
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8" }).trim();
@@ -76,18 +83,39 @@ const browser = await engine.launch({
   ...(screens && { headless: false, args: ["--hide-scrollbars"] }),
 });
 const problems = [];
-async function page() {
+async function page(second = false) {
+  const [width, height, label] = second && stage ? stage : [1440, 960];
   const context = await browser.newContext({
     baseURL,
     reducedMotion: "reduce",
-    viewport: { width: 1440, height: 960 },
+    viewport: { width, height },
+    hasTouch: width <= 390,
+    deviceScaleFactor: label === "zoom-200" ? 2 : 1,
   });
+  if (label === "1440-compact")
+    await context.addInitScript(() =>
+      localStorage.setItem("parcel.preferences", JSON.stringify({ density: "compact" })),
+    );
   context.setDefaultTimeout(9000);
   const p = await context.newPage();
   p.on("pageerror", (e) => problems.push(e.name));
   return p;
 }
 async function prepare(page, name) {
+  if (name === "security-second" || name === "org-second")
+    await page
+      .getByRole("dialog", { name: "Enter your code" })
+      .getByRole("button", { name: "Use a recovery code" })
+      .waitFor();
+  if (name === "codes-leave")
+    await page.getByRole("dialog", { name: "Leave without storing these recovery codes?" }).waitFor();
+  if (name === "org-provider")
+    assert.ok(
+      await page
+        .getByRole("heading", { name: /Members without/ })
+        .locator("small")
+        .evaluate((el) => el.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))),
+    );
   if (name === "security-offline") {
     const logo = page.getByRole("img", { name: "Parcel", exact: true }).first();
     if (await logo.isVisible()) await logo.evaluate((img) => img.decode());
@@ -111,7 +139,55 @@ async function prepare(page, name) {
   }
 }
 async function check(p, label, session) {
-  if (screens) await (await import("../sharing/captures/capture.mjs")).capture(p, label, prepare, session);
+  if (screens) {
+    const { sizes, variants, capture } = captures;
+    const login = process.env.PARCEL_TEST_TWO_STEP === "flows" && label.startsWith("second-");
+    const extra = [
+      "app-remove-required",
+      "blocked",
+      "blocked-provider",
+      "codes-first",
+      "codes-leave",
+      "example-recovery",
+      "example-setup",
+      "members",
+      "members-all-without",
+      "org-invitation",
+      "org-many",
+      "org-many-page",
+      "org-optional",
+      "org-provider",
+      "org-recent",
+      "org-required",
+      "org-review",
+      "org-second",
+      "org-stop",
+      "passkey-remove-other",
+      "people",
+      "people-confirm",
+      "people-result",
+      "second-choices",
+      "security-all",
+      "security-on",
+      "security-recent",
+      "security-reset",
+      "security-second",
+      "setup-app",
+      "authentication",
+      "connect",
+      "connect-password",
+      "create",
+      "edit",
+      "login",
+      "login-providers",
+      "provider-menu",
+      "recent-provider",
+      "register-providers",
+      "security",
+    ].includes(label);
+    if (login || !process.env.PARCEL_STAGE_SIZE)
+      await capture(p, label, prepare, session, login ? [stage] : extra ? [...sizes, ...variants] : sizes);
+  }
   if (label === "connected-toast") assert.ok(await p.getByText("Connected Dex to your account.").isVisible());
   await auditPage(p, label, problems);
 }

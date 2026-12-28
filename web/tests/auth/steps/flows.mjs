@@ -27,7 +27,7 @@ export async function run({ page, setup, check, expire }) {
   const { key, codes } = await setupApp(p, check);
   await p.getByText(/Two-step sign-in is on/).waitFor();
   await check(p, "security-on");
-  const login = await page();
+  const login = await page(true);
   await signIn(login, owner, pwd);
   await check(login, "second-app");
   await button(login, "I cannot use any of these").click();
@@ -44,6 +44,10 @@ export async function run({ page, setup, check, expire }) {
   await enter(login, "1111-1111-1111-1111");
   await login.getByText(/or was used before/).waitFor();
   await check(login, "second-recovery-wrong");
+  if (process.env.PARCEL_STAGE_SIZE) return;
+  await login.setViewportSize({ width: 390, height: 844 });
+  await login.waitForFunction(() => !document.documentElement.style.getPropertyValue("--sign-in-offset"));
+  await login.setViewportSize({ width: 1440, height: 960 });
   await enter(login, codes[0].replaceAll("-", ""));
   await login.getByText(/You signed in with a recovery code/).waitFor();
   await check(login, "security-recovery");

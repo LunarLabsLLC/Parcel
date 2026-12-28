@@ -1,13 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
+import { lazyRouteComponent } from "@tanstack/react-router";
 import { api, dropAttempt, useGet, type Schema } from "../../api/client";
+
+export const Continue = lazyRouteComponent(() => import("./Continue"));
 
 export function useProviders(enabled = true) {
   return useGet("/me/providers", (signal) => api.GET("/me/providers", { signal }), enabled);
 }
 
-export function useAttempt() {
+export function useAttempt(enabled = true) {
   return useQuery({
     queryKey: ["/auth/attempt"],
+    enabled,
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const { data } = await api.GET("/auth/attempt", { signal });

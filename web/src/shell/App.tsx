@@ -15,9 +15,9 @@ import {
 } from "../api/client";
 import { AdminDenied, Failure, Offline, Result, PageFailure } from "../api/Feedback";
 import { Auth, Stage } from "../auth/Stage";
+import { Continue } from "../auth/providers/attempt";
 import { orgPath, usePage } from "./location";
 const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
-const Continue = lazy(() => import("../auth/providers/Continue"));
 const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
 const Transfers = lazy(() => import("../transfers/Transfers").then((m) => ({ default: m.Transfers })));
 const Organizations = lazy(() => import("../auth/Session").then((m) => ({ default: m.Organizations })));
@@ -73,7 +73,10 @@ export function App() {
   useEffect(() => {
     if (!auth) return;
     document.documentElement.dataset.scope = "sign-in";
-    if (path !== "/login/continue") document.documentElement.style.removeProperty("--sign-in-offset");
+    const reset = () => document.documentElement.style.removeProperty("--sign-in-offset");
+    if (path !== "/login/continue") reset();
+    window.addEventListener("resize", reset);
+    return () => window.removeEventListener("resize", reset);
   }, [auth, path]);
   const session = useQuery<Schema["Me"] | null>({
     queryKey: ["/me"],

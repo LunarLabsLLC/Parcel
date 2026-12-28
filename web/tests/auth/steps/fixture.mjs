@@ -102,8 +102,21 @@ export async function signIn(p, mail, password) {
   await p.evaluate(() => document.fonts.ready);
   const mark = p.getByRole("img", { name: "Parcel", exact: true });
   const before = await mark.boundingBox();
+  const headings = await p.evaluateHandle(() => {
+    const titles = [];
+    const observer = new MutationObserver(() => titles.push(document.querySelector("h1")?.textContent));
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    return { observer, titles };
+  });
   await button(p, "Sign in").click();
   await heading(p, "Enter your code");
+  assert.ok(
+    await headings.evaluate(({ observer, titles }) => {
+      observer.disconnect();
+      return !titles.includes("Signing in");
+    }),
+  );
+  await headings.dispose();
   const after = await mark.boundingBox();
   assert.ok(Math.abs(after.y - before.y) <= 1, `Mark moved from ${before.y} to ${after.y}`);
 }
