@@ -242,17 +242,24 @@ func TestSignInsAndDisconnectsAtTheSameMoment(t *testing.T) {
 	}
 }
 
-func TestAnAdministratorCannotCloseBothWaysIn(t *testing.T) {
-	t.Parallel()
+func connectedTwice(t *testing.T) (in *instance, mira *client, one, two signInProvider) {
+	t.Helper()
 	first, second := openidtest.Start(t), openidtest.Start(t)
-	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+first.Issuer+","+second.Issuer)
+	in = start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+first.Issuer+","+second.Issuer)
 	admin := in.firstAccount()
-	one, two := admin.addProvider(first, "One"), admin.addProvider(second, "Two")
-	mira, phone := one.registers("mira"), in.visitor()
-	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	one, two = admin.addProvider(first, "One"), admin.addProvider(second, "Two")
+	mira = one.registers("mira")
 	mira.arrives(two.as("subject-mira", "mira@second.test", true).
 		Authorize(t, mira.want(200, "POST", "/me/providers/"+two.id+"/connect", nil).str("authorization_url")))
 	mira.wantStep("connected", mira.step())
+	return in, mira, one, two
+}
+
+func TestAnAdministratorCannotCloseBothWaysIn(t *testing.T) {
+	t.Parallel()
+	in, mira, one, two := connectedTwice(t)
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	phone := in.visitor()
 	phone.wantStep("signed_in", one.signIn(phone))
 
 	release := in.holds(`sessions WHERE provider_id = $1 AND id <> (SELECT id FROM sessions WHERE user_id = $2 ORDER BY created_at LIMIT 1)`, one.id, mira.userID)
@@ -270,5 +277,25 @@ func TestAnAdministratorCannotCloseBothWaysIn(t *testing.T) {
 	}
 	if n := in.count(`SELECT count(*) FROM identity_providers WHERE enabled`); n != 1 {
 		t.Errorf("%d providers are on, want 1", n)
+	}
+}
+
+func TestDisconnectingBothProvidersAtOnce(t *testing.T) {
+	t.Parallel()
+	in, mira, one, two := connectedTwice(t)
+	release := in.holds(`user_identities WHERE user_id = $1`, mira.userID)
+	var running sync.WaitGroup
+	var answers [2]response
+	for i, p := range []signInProvider{one, two} {
+		running.Go(func() { answers[i] = mira.send("DELETE", "/me/providers/"+p.id, nil) })
+		in.wantWaiting(i + 1)
+	}
+	release()
+	running.Wait()
+	if answers[0].StatusCode != 204 || answers[1].StatusCode != 409 || answers[1].str("code") != "last_sign_in_method" {
+		t.Errorf("disconnecting both = %d and %d %s", answers[0].StatusCode, answers[1].StatusCode, answers[1].body)
+	}
+	if n := in.connected(mira.userID); n != 1 {
+		t.Errorf("%d connections are left, want 1", n)
 	}
 }
