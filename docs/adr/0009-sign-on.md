@@ -130,7 +130,7 @@ A session remembers which passkey or app finished it. Removing that one ends the
 
 ### Requiring it in an organization
 
-An owner can require two-step sign-in. No other role can, and no key.
+An owner can require two-step sign-in. No other role can, and no key. Changing it needs a recent sign-in, because turning it off opens the organization to members without a second step.
 
 - From then on, a session of a member without it gets `403` `two_step_required` for everything in this organization. The check is in the authorizer, so it covers every route, and it reads the state at each request.
 - **API keys, S3 access keys and signed links keep working**, also those of members without it. They have their own limits, and builds must not stop because of a setting for people.

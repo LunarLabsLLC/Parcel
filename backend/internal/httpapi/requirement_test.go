@@ -133,6 +133,26 @@ func TestOnlyOwnersRequireTwoStepSignIn(t *testing.T) {
 	personal.refused(409, "personal_workspace", "PUT", personal.requirement(), personal.reviewed())
 }
 
+func TestTheRequirementNeedsARecentSignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.setsUpApp()
+	owner.requires()
+	reviewed := owner.reviewed()
+	owner.ages()
+	owner.refused(403, "recent_sign_in_required", "PUT", owner.requirement(), object{"required": false})
+	owner.refused(403, "recent_sign_in_required", "PUT", owner.requirement(), reviewed)
+	if r := owner.want(200, "GET", owner.requirement(), nil); r.value("required") != true {
+		t.Errorf("after = %s", r.body)
+	}
+	viewer := owner.join("mira", "viewer")
+	viewer.setsUpApp()
+	viewer.ages()
+	viewer.refused(403, "permission_denied", "PUT", owner.requirement(), object{"required": false})
+}
+
 func TestTheRequirementHasNoWayAround(t *testing.T) {
 	t.Parallel()
 	in := start(t)

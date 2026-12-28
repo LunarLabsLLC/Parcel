@@ -60,6 +60,11 @@ func (a access) withSession() access {
 	return a
 }
 
+func (a access) withRecentSignIn() access {
+	a.sessionOnly, a.recent = true, true
+	return a
+}
+
 type option func(*route)
 
 func throttled(r *route)         { r.throttled = true }
@@ -129,9 +134,6 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.audience == administrators && !principal.InstanceAdmin {
 		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
 	}
-	if r.access.recent && !principal.SignedInRecently() {
-		return identity.RecentSignInRequired("Sign in again to do this.")
-	}
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
 	if r.access.audience == members {
@@ -139,6 +141,9 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
 		}
+	}
+	if r.access.recent && !principal.SignedInRecently() {
+		return identity.RecentSignInRequired("Sign in again to do this.")
 	}
 	return h(rq)
 }
@@ -245,7 +250,7 @@ func (s *Server) register() {
 	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
 	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
 	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
-	s.handle("PUT "+org+"/two-step", can(authz.OrgSecurityManage).withSession(), s.setTwoStepRequirement)
+	s.handle("PUT "+org+"/two-step", can(authz.OrgSecurityManage).withRecentSignIn(), s.setTwoStepRequirement)
 	s.handle("GET "+org+"/roles", can(authz.MemberRead), s.listRoles)
 	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
 	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)

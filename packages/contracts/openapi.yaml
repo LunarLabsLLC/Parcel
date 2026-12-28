@@ -1228,8 +1228,9 @@ paths:
         Applies at once, also to sessions that are open. Requiring it needs the `review` of the answer whose numbers and names
         the person saw: `409` `members_changed` means that somebody else would be shut out by now, so read it again. `409`
         `own_two_step_off` means that the caller does not use two-step sign-in. A personal workspace answers `409`
-        `personal_workspace`.
+        `personal_workspace`. Needs a sign-in during the last hour: `403` `recent_sign_in_required`.
       x-parcel-permission: org.security.manage
+      x-parcel-recent-sign-in: true
       security:
         - session: []
       requestBody:
