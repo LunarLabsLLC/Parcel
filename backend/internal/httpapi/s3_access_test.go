@@ -433,14 +433,21 @@ func TestS3SecretsSurviveAChangedServerSecret(t *testing.T) {
 	in.firstAccount()
 	alice := in.tenant("alice")
 	alice.put("a.txt", "content")
-	key := alice.s3(authz.S3Scopes, nil, nil)
+	account := alice.serviceAccount("ci", alice.role("viewer"))
+	before := alice.serviceS3(account, authz.Set{authz.ObjectRead}, nil)
+	keys := []s3Client{alice.s3(authz.S3Scopes, nil, nil), before,
+		created(in, alice.want(200, "POST", alice.within("/service-accounts/"+account+"/s3-keys/"+before.keyID+"/rotate"), object{}))}
 	old, next := strings.Repeat("k", 32), strings.Repeat("n", 32)
-	in.boot("PARCEL_SECRET_KEY="+next, "PARCEL_SECRET_KEY_PREVIOUS="+old)
-	key.okS3("GET", "/files/a.txt", "")
-	in.boot("PARCEL_SECRET_KEY_PREVIOUS=")
-	key.okS3("GET", "/files/a.txt", "")
+	for _, env := range [][]string{{"PARCEL_SECRET_KEY=" + next, "PARCEL_SECRET_KEY_PREVIOUS=" + old}, {"PARCEL_SECRET_KEY_PREVIOUS="}} {
+		in.boot(env...)
+		for _, key := range keys {
+			key.okS3("GET", "/files/a.txt", "")
+		}
+	}
 	in.boot("PARCEL_SECRET_KEY=" + strings.Repeat("z", 32))
-	key.refusedS3(500, "InternalError", signing{}, "GET", "/files/a.txt", "")
+	for _, key := range keys {
+		key.refusedS3(500, "InternalError", signing{}, "GET", "/files/a.txt", "")
+	}
 }
 
 func TestS3EndpointIsOffWithoutAnAddress(t *testing.T) {
@@ -449,6 +456,8 @@ func TestS3EndpointIsOffWithoutAnAddress(t *testing.T) {
 	in.firstAccount()
 	alice := in.tenant("alice")
 	alice.refused(409, "s3_endpoint_disabled", "POST", "/orgs/"+alice.org+"/s3-keys", object{"name": "x", "scopes": []string{"object:read"}, "expires_at": nil})
+	account := alice.within("/service-accounts/" + alice.serviceAccount("ci", alice.role("viewer")) + "/s3-keys")
+	alice.refused(409, "s3_endpoint_disabled", "POST", account, object{"name": "x", "scopes": []string{"object:read"}, "bucket_id": alice.bucket})
 	if config := in.visitor().want(200, "GET", "/auth/config", nil); config.value("s3") != nil {
 		t.Errorf("config = %s", config.body)
 	}

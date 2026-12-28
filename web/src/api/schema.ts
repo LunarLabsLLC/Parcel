@@ -902,6 +902,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listServiceAccountS3Keys"];
+        put?: never;
+        post: operations["createServiceAccountS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rotateServiceAccountS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeServiceAccountS3Key"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/api-keys": {
         parameters: {
             query?: never;
@@ -2351,6 +2410,7 @@ export interface components {
             description: string;
             role: components["schemas"]["RoleRef"];
             working_key_count: number;
+            working_s3_key_count: number;
             project_count: number;
             last_used_at: string | null;
             disabled_at: string | null;
@@ -2508,6 +2568,7 @@ export interface components {
             scopes: components["schemas"]["S3Scope"][];
             project_id: string | null;
             bucket_id: string | null;
+            prefix: null;
             created_by: {
                 id: string;
                 name: string;
@@ -2529,6 +2590,41 @@ export interface components {
         };
         CreatedS3Key: {
             s3_key: components["schemas"]["S3Key"];
+            secret_access_key: string;
+            s3: components["schemas"]["S3Access"];
+        };
+        ServiceAccountS3Scope: "object:list" | "object:read" | "object:write" | "object:delete";
+        CreateServiceAccountS3KeyRequest: {
+            name: components["schemas"]["DisplayName"];
+            scopes: components["schemas"]["ServiceAccountS3Scope"][];
+            bucket_id: string;
+            prefix?: string | null;
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
+        };
+        ServiceAccountS3Key: {
+            id: string;
+            name: string;
+            access_key_id: string;
+            scopes: components["schemas"]["ServiceAccountS3Scope"][];
+            project_id: string;
+            bucket_id: string;
+            prefix: string | null;
+            created_by: {
+                id: string;
+                name: string;
+            };
+            created_at: string;
+            expires_at: string;
+            last_used_at: string | null;
+            revoked_at: string | null;
+            expires_soon: boolean;
+        };
+        ServiceAccountS3KeyList: {
+            data: components["schemas"]["ServiceAccountS3Key"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreatedServiceAccountS3Key: {
+            s3_key: components["schemas"]["ServiceAccountS3Key"];
             secret_access_key: string;
             s3: components["schemas"]["S3Access"];
         };
@@ -4880,6 +4976,113 @@ export interface operations {
                 org: components["parameters"]["Org"];
                 service_account_id: components["parameters"]["ServiceAccountId"];
                 api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServiceAccountS3Keys: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountS3KeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountS3KeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
             };
             cookie?: never;
         };

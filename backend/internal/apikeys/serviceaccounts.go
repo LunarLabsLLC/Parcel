@@ -36,31 +36,62 @@ func (s *Service) issue(ctx context.Context, grant authz.Grant, accountID string
 	})
 }
 
+func (in *NewKey) check(ctx context.Context, tx pgx.Tx, grant authz.Grant, account access.ServiceAccount, kind access.KeyKind, allowed authz.Set) error {
+	limited, err := in.place(ctx, tx, grant)
+	if err != nil {
+		return err
+	}
+	ends, err := access.KeyEnd(ctx, tx, grant.OrgID, in.ExpiresAt)
+	if err != nil {
+		return err
+	}
+	in.ExpiresAt = &ends
+	if err := checkNew(limited, in, allowed); err != nil {
+		return err
+	}
+	return access.RequireRoomForKey(ctx, tx, kind, account.ID)
+}
+
 func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID string, in NewKey) (Key, string, error) {
 	var key Key
 	var full string
 	err := s.issue(ctx, grant, accountID, func(tx pgx.Tx, grant authz.Grant, account access.ServiceAccount) error {
-		limited, err := in.place(ctx, tx, grant)
+		err := in.check(ctx, tx, grant, account, access.APIKeys, authz.ServiceAccountScopes)
 		if err != nil {
-			return err
-		}
-		ends, err := access.KeyEnd(ctx, tx, grant.OrgID, in.ExpiresAt)
-		if err != nil {
-			return err
-		}
-		in.ExpiresAt = &ends
-		if err := checkNew(limited, &in, authz.ServiceAccountScopes); err != nil {
-			return err
-		}
-		if err := access.RequireRoomForKey(ctx, tx, account.ID); err != nil {
 			return err
 		}
 		if key, full, err = insert(ctx, tx, grant.OrgID, owner{serviceAccountID: account.ID}, in); err != nil {
 			return err
 		}
-		return recordFor(ctx, tx, "api_key.create", grant.OrgID, account, key, key.terms())
+		return record(ctx, tx, "api_key.create", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, about(account, key.terms()))
 	})
 	return key, full, err
+}
+
+type renewal struct {
+	kind      access.KeyKind
+	projectID *string
+	scopes    authz.Set
+	ended     bool
+}
+
+func (r renewal) end(ctx context.Context, tx pgx.Tx, grant authz.Grant, account access.ServiceAccount, asked *time.Time) (time.Time, error) {
+	limited := grant
+	if r.projectID != nil {
+		var err error
+		if limited, err = grant.In(ctx, tx, *r.projectID); err != nil {
+			return time.Time{}, err
+		}
+	}
+	if !limited.Permissions.WithListing().Covers(r.scopes) {
+		return time.Time{}, problem.Forbidden("scopes_exceed_your_own", "This key has scopes that you do not have yourself. Make a new key.")
+	}
+	if r.ended {
+		if err := access.RequireRoomForKey(ctx, tx, r.kind, account.ID); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return access.KeyEnd(ctx, tx, grant.OrgID, asked)
 }
 
 func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, keyID string, grace time.Duration, expiresAt *time.Time) (Key, string, error) {
@@ -74,30 +105,16 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 		if err != nil {
 			return err
 		}
-		limited := grant
-		if current.ProjectID != nil {
-			if limited, err = grant.In(ctx, tx, *current.ProjectID); err != nil {
-				return err
-			}
-		}
-		if !limited.Permissions.Covers(current.Scopes) {
-			return problem.Forbidden("scopes_exceed_your_own", "This key has scopes that you do not have yourself. Make a new key.")
-		}
-		if current.ExpiresAt.Before(time.Now()) {
-			if err := access.RequireRoomForKey(ctx, tx, account.ID); err != nil {
-				return err
-			}
-		}
-		ends, err := access.KeyEnd(ctx, tx, grant.OrgID, expiresAt)
+		ends, err := renewal{access.APIKeys, current.ProjectID, current.Scopes, current.ExpiresAt.Before(time.Now())}.end(ctx, tx, grant, account, expiresAt)
 		if err != nil {
 			return err
 		}
 		if key, full, err = rotate(ctx, tx, current, grace, &ends); err != nil {
 			return err
 		}
-		return recordFor(ctx, tx, "api_key.rotate", grant.OrgID, account, key, map[string]any{
+		return record(ctx, tx, "api_key.rotate", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, about(account, map[string]any{
 			"grace_period_seconds": int(grace.Seconds()), "expires_at": key.ExpiresAt,
-		})
+		}))
 	})
 	return key, full, err
 }
@@ -112,15 +129,14 @@ func (s *Service) RevokeFor(ctx context.Context, grant authz.Grant, accountID, k
 		if err != nil {
 			return err
 		}
-		return revoke(ctx, tx, grant.OrgID, key, accountTerms(account))
+		return revoke(ctx, tx, grant.OrgID, key, about(account, nil))
 	})
 }
 
-func accountTerms(account access.ServiceAccount) map[string]any {
-	return map[string]any{"service_account": map[string]any{"id": account.ID, "name": account.Name}}
-}
-
-func recordFor(ctx context.Context, tx pgx.Tx, action, orgID string, account access.ServiceAccount, key Key, metadata map[string]any) error {
-	metadata["service_account"] = accountTerms(account)["service_account"]
-	return record(ctx, tx, action, orgID, "api_key", key.ID, key.Name, key.ProjectID, metadata)
+func about(account access.ServiceAccount, metadata map[string]any) map[string]any {
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	metadata["service_account"] = map[string]any{"id": account.ID, "name": account.Name}
+	return metadata
 }

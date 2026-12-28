@@ -162,6 +162,9 @@ func (c *call) source() (objects.Location, objects.Object, error) {
 		return objects.Location{}, objects.Object{}, fault.Invalid("X-Amz-Copy-Source has to be the bucket and the URL-encoded key.")
 	}
 	loc, grant, err := c.locate(bucket, authz.Set{authz.ObjectRead})
+	if err == nil {
+		err = c.checkPrefix(key)
+	}
 	if err == nil && c.claim.Presigned {
 		err = c.checkPresigned(loc, grant, true)
 	}
@@ -281,7 +284,9 @@ func deleteObjects(c *call) error {
 		for _, o := range in.Objects {
 			err := error(fault.NotImplemented("Parcel deletes by key only, without versions or conditions."))
 			if (o.VersionID == "" || o.VersionID == "null") && len(o.Conditions) == 0 {
-				err = c.api.Objects.Delete(c.Context(), c.loc, o.Key)
+				if err = c.checkPrefix(o.Key); err == nil {
+					err = c.api.Objects.Delete(c.Context(), c.loc, o.Key)
+				}
 			}
 			if err != nil && !errors.Is(err, problem.NotFound("object")) {
 				f := c.explain(err)

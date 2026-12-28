@@ -1510,6 +1510,97 @@ paths:
       responses:
         "204": { description: Revoked. }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    get:
+      operationId: listServiceAccountS3Keys
+      tags: [service-accounts]
+      summary: List the S3 access keys of a service account
+      x-parcel-permission: api_key:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountS3KeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Create an S3 access key for a service account
+      description: |
+        For one bucket, or one prefix in it. The caller must have every scope of the key and everything that the account can do,
+        and the account must have these permissions in the project now. Later the key never does more than its account can at
+        that moment. A service account can have 10 working S3 access keys. Answers `s3_endpoint_disabled` while the operator has
+        not set `PARCEL_S3_API_URL`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServiceAccountS3KeyRequest" }
+      responses:
+        "201":
+          description: Created. The secret access key is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountS3Key" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/S3KeyId"
+    post:
+      operationId: rotateServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Replace the secret of an S3 access key of a service account
+      description: |
+        Gives a new access key ID and a new secret, and sets a new end. The previous pair keeps working for
+        `grace_period_seconds`, but not longer than it would have. The caller must have every scope of the key: `403`
+        `scopes_exceed_your_own` otherwise. A revoked key answers `409` `s3_key_revoked`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateServiceAccountKeyRequest" }
+      responses:
+        "200":
+          description: Rotated. The new secret access key is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountS3Key" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/S3KeyId"
+    delete:
+      operationId: revokeServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Revoke an S3 access key of a service account
+      description: Requests and presigned URLs signed with the key stop working at once, also with the pair from before a rotation.
+      x-parcel-permission: [service_account:manage, api_key:revoke]
+      security:
+        - session: []
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/api-keys:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -1626,7 +1717,7 @@ paths:
       summary: List S3 access keys
       description: |
         S3 access keys are a kind of credential of their own, with their own list. Both lists have the newest first, so an
-        app can show them in one table with a filter for the kind.
+        app can show them in one table with a filter for the kind. Keys of service accounts are in neither.
       x-parcel-permission: api_key:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -4623,13 +4714,14 @@ components:
     ServiceAccount:
       type: object
       additionalProperties: false
-      required: [id, name, description, role, working_key_count, project_count, last_used_at, disabled_at, created_at]
+      required: [id, name, description, role, working_key_count, working_s3_key_count, project_count, last_used_at, disabled_at, created_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         description: { type: string }
         role: { $ref: "#/components/schemas/RoleRef" }
         working_key_count: { type: integer, description: Keys that are neither revoked nor expired. They stop while the account is disabled. }
+        working_s3_key_count: { type: integer, description: The same for S3 access keys. }
         project_count: { type: integer }
         last_used_at: { type: [string, "null"], format: date-time, description: When one of its keys was last used. }
         disabled_at: { type: [string, "null"], format: date-time, description: None of its keys work while this is set. }
@@ -4932,7 +5024,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, name, access_key_id, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
+        [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at, revoked_at,
          expires_soon]
       properties:
         id: { type: string, format: uuid }
@@ -4941,6 +5033,7 @@ components:
         scopes: { type: array, items: { $ref: "#/components/schemas/S3Scope" } }
         project_id: { type: [string, "null"], format: uuid }
         bucket_id: { type: [string, "null"], format: uuid }
+        prefix: { type: "null", description: Only keys of service accounts can have one. }
         created_by:
           type: object
           additionalProperties: false
@@ -4979,6 +5072,78 @@ components:
       required: [s3_key, secret_access_key, s3]
       properties:
         s3_key: { $ref: "#/components/schemas/S3Key" }
+        secret_access_key: { type: string }
+        s3: { $ref: "#/components/schemas/S3Access" }
+    ServiceAccountS3Scope:
+      type: string
+      description: |
+        What an S3 access key of a service account can do. Listing is separate from reading here. In a key of a person,
+        `object:read` covers both.
+      enum:
+        - object:list
+        - object:read
+        - object:write
+        - object:delete
+    CreateServiceAccountS3KeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, bucket_id]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/ServiceAccountS3Scope" }
+        bucket_id: { type: string, format: uuid }
+        prefix:
+          type: [string, "null"]
+          maxLength: 1024
+          pattern: /$
+          description: |
+            Limit the key to objects whose key begins with this. It ends with a slash. A client then has to list with this
+            prefix, or a longer one.
+        expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
+    ServiceAccountS3Key:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at,
+         revoked_at, expires_soon]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        access_key_id: { type: string, description: Not a secret. Changes with a rotation. }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ServiceAccountS3Scope" } }
+        project_id: { type: string, format: uuid }
+        bucket_id: { type: string, format: uuid }
+        prefix: { type: [string, "null"] }
+        created_by:
+          type: object
+          description: The service account that the key acts as. The audit log says who made the key.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+    ServiceAccountS3KeyList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ServiceAccountS3Key" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedServiceAccountS3Key:
+      type: object
+      additionalProperties: false
+      required: [s3_key, secret_access_key, s3]
+      properties:
+        s3_key: { $ref: "#/components/schemas/ServiceAccountS3Key" }
         secret_access_key: { type: string }
         s3: { $ref: "#/components/schemas/S3Access" }
     CreateProjectRequest:

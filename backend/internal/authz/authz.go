@@ -44,6 +44,7 @@ type APIKeyPrincipal struct {
 	BucketID  string
 	Scopes    Set
 	S3        bool
+	Prefix    string
 
 	ShareLifetime *int64
 }
@@ -53,7 +54,12 @@ func (k APIKeyPrincipal) allows(grant Grant) bool {
 }
 
 func (k APIKeyPrincipal) limit(p Principal) Set {
-	if p.ServiceAccountID != "" {
+	switch {
+	case k.S3 && p.ServiceAccountID != "":
+		return k.Scopes.Intersect(ServiceAccountS3Scopes)
+	case k.S3:
+		return k.Scopes.Intersect(S3Scopes).WithListing()
+	case p.ServiceAccountID != "":
 		return k.Scopes.Intersect(ServiceAccountScopes)
 	}
 	return k.Scopes.Intersect(Scopes)
@@ -134,7 +140,7 @@ func (g Grant) with(projectAccess Set) Grant {
 	g.RolePermissions = g.orgRole.Union(projectAccess.Intersect(InProject))
 	g.Permissions = g.RolePermissions
 	if g.keyLimit != nil {
-		g.Permissions = g.RolePermissions.Intersect(g.keyLimit)
+		g.Permissions = g.RolePermissions.WithListing().Intersect(g.keyLimit)
 	}
 	return g
 }

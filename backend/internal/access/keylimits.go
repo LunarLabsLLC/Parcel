@@ -72,6 +72,13 @@ func KeyEnd(ctx context.Context, tx pgx.Tx, orgID string, asked *time.Time) (tim
 	return *asked, nil
 }
 
-func RequireRoomForKey(ctx context.Context, tx pgx.Tx, accountID string) error {
-	return requireRoom(ctx, tx, maxServiceKeys, "working keys for a service account", fmt.Sprintf(workingKeys, "$1"), accountID)
+type KeyKind string
+
+const (
+	APIKeys KeyKind = "api_keys"
+	S3Keys  KeyKind = "s3_access_keys"
+)
+
+func RequireRoomForKey(ctx context.Context, tx pgx.Tx, kind KeyKind, accountID string) error {
+	return requireRoom(ctx, tx, maxServiceKeys, "working keys of one kind for a service account", fmt.Sprintf(workingKeys, kind, "$1"), accountID)
 }

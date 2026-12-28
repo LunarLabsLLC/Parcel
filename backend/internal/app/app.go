@@ -82,7 +82,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, attached.SealedCredentials, providers.SealedSecrets, twostep.SealedKeys} {
+	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, apikeys.SealedPreviousS3Secrets, attached.SealedCredentials, providers.SealedSecrets, twostep.SealedKeys} {
 		resealed, err := vault.Reseal(ctx, pool, column)
 		if err != nil {
 			return nil, err

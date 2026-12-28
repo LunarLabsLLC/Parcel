@@ -43,6 +43,8 @@ const (
 
 	OrgSecurityManage    Permission = "org.security.manage"
 	ServiceAccountManage Permission = "service_account:manage"
+
+	ObjectList Permission = "object:list"
 )
 
 var All = Set{
@@ -74,6 +76,8 @@ var BucketScopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete, Shares
 
 var S3Scopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete}
 
+var ServiceAccountS3Scopes = Set{ObjectList, ObjectRead, ObjectWrite, ObjectDelete}
+
 type Set []Permission
 
 func (s Set) Has(p Permission) bool {
@@ -102,6 +106,13 @@ func (s Set) Without(other Set) Set {
 		}
 	}
 	return out
+}
+
+func (s Set) WithListing() Set {
+	if s.Has(ObjectRead) {
+		return s.Union(Set{ObjectList})
+	}
+	return s
 }
 
 func (s Set) Union(other Set) Set {

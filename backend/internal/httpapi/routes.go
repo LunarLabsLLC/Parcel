@@ -317,6 +317,10 @@ func (s *Server) register() {
 	s.handle("POST "+serviceAccount+"/keys", manageServiceAccounts, s.createServiceAccountKey, returnsSecretOnce)
 	s.handle("POST "+serviceAccount+"/keys/{api_key_id}/rotate", manageServiceAccounts, s.rotateServiceAccountKey, returnsSecretOnce)
 	s.handle("DELETE "+serviceAccount+"/keys/{api_key_id}", can(authz.ServiceAccountManage, authz.APIKeyRevoke).withSession(), s.revokeServiceAccountKey)
+	s.handle("GET "+serviceAccount+"/s3-keys", can(authz.APIKeyRead), s.listServiceAccountS3Keys)
+	s.handle("POST "+serviceAccount+"/s3-keys", manageServiceAccounts, s.createServiceAccountS3Key, returnsSecretOnce)
+	s.handle("POST "+serviceAccount+"/s3-keys/{s3_key_id}/rotate", manageServiceAccounts, s.rotateServiceAccountS3Key, returnsSecretOnce)
+	s.handle("DELETE "+serviceAccount+"/s3-keys/{s3_key_id}", can(authz.ServiceAccountManage, authz.APIKeyRevoke).withSession(), s.revokeServiceAccountS3Key)
 
 	s.handle("GET "+org+"/audit-events", can(authz.AuditRead), s.listAuditEvents)
 	s.handle("GET "+org+"/projects", can(authz.ProjectRead).inAnyProject(), s.listProjects)

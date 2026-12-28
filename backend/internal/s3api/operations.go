@@ -62,8 +62,8 @@ func checksumHeaders() []string {
 }
 
 func operations() []operation {
-	readObject, writeObject := authz.Set{authz.ObjectRead}, authz.Set{authz.ObjectWrite}
-	anyAccess := authz.Set{authz.BucketRead, authz.ObjectRead, authz.ObjectWrite, authz.ObjectDelete}
+	listObject, readObject, writeObject := authz.Set{authz.ObjectList}, authz.Set{authz.ObjectRead}, authz.Set{authz.ObjectWrite}
+	anyAccess := authz.Set{authz.BucketRead, authz.ObjectList, authz.ObjectRead, authz.ObjectWrite, authz.ObjectDelete}
 	return []operation{
 		{name: "ListBuckets", method: http.MethodGet, level: onService, lists: true, needs: authz.Set{authz.BucketRead}, handle: listBuckets},
 
@@ -72,9 +72,9 @@ func operations() []operation {
 			headers: append([]string{objectLock}, bodyHeaders...), handle: createBucket},
 		{name: "GetBucketLocation", method: http.MethodGet, level: onBucket, selectors: []string{"location"}, needs: anyAccess, handle: getBucketLocation},
 		{name: "GetBucketVersioning", method: http.MethodGet, level: onBucket, selectors: []string{"versioning"}, needs: anyAccess, handle: getBucketVersioning},
-		{name: "ListObjects", method: http.MethodGet, level: onBucket, needs: readObject, handle: listObjects,
+		{name: "ListObjects", method: http.MethodGet, level: onBucket, needs: listObject, handle: listObjects,
 			queries: []string{"prefix", "delimiter", "marker", "max-keys", "encoding-type"}},
-		{name: "ListObjectsV2", method: http.MethodGet, level: onBucket, selectors: []string{"list-type"}, needs: readObject, handle: listObjectsV2,
+		{name: "ListObjectsV2", method: http.MethodGet, level: onBucket, selectors: []string{"list-type"}, needs: listObject, handle: listObjectsV2,
 			queries: []string{"prefix", "delimiter", "start-after", "continuation-token", "max-keys", "encoding-type", "fetch-owner"}},
 		{name: "ListMultipartUploads", method: http.MethodGet, level: onBucket, lists: true, selectors: []string{"uploads"}, needs: writeObject, handle: listMultipartUploads,
 			queries: []string{"prefix", "key-marker", "upload-id-marker", "max-uploads", "encoding-type"}},
@@ -105,6 +105,10 @@ func operations() []operation {
 }
 
 var supported = operations()
+
+func (op *operation) reads() bool {
+	return op.needs.Has(authz.ObjectRead) || op.needs.Has(authz.ObjectList)
+}
 
 func selectOperation(c *call) (*operation, bool) {
 	at := onObject

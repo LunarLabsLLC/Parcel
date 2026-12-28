@@ -152,6 +152,7 @@ type NewKey struct {
 	Scopes    authz.Set
 	ProjectID *string
 	BucketID  *string
+	Prefix    *string
 	ExpiresAt *time.Time
 
 	ShareLifetime *settings.Lifetime
@@ -230,16 +231,16 @@ func checkNew(grant authz.Grant, in *NewKey, allowed authz.Set) error {
 	if len(in.Scopes) == 0 {
 		fields.Add("scopes", "must have at least one scope")
 	}
-	seen := authz.Set{}
+	held, seen := grant.Permissions.WithListing(), authz.Set{}
 	for _, scope := range in.Scopes {
 		switch {
 		case !allowed.Has(scope):
 			fields.Add("scopes", fmt.Sprintf("has %q, which this kind of key cannot carry", scope))
-		case !grant.Permissions.Has(scope):
+		case !held.Has(scope):
 			fields.Add("scopes", fmt.Sprintf("has %q, which you do not have yourself", scope))
 		case seen.Has(scope):
 			fields.Add("scopes", fmt.Sprintf("lists %q twice", scope))
-		case in.BucketID != nil && !authz.BucketScopes.Has(scope):
+		case in.BucketID != nil && !authz.BucketScopes.Union(authz.ServiceAccountS3Scopes).Has(scope):
 			fields.Add("scopes", fmt.Sprintf("has %q, which does nothing in a key for one bucket", scope))
 		}
 		seen = append(seen, scope)

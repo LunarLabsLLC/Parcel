@@ -30,26 +30,27 @@ func (in *instance) furnished(name string) tenant {
 	tn.accessID = tn.give("team", tn.teamID, tn.role("viewer"))
 	tn.accountID = tn.serviceAccount("Deploys", tn.role("developer"))
 	tn.serviceID, _ = tn.serviceKey(tn.accountID, authz.Set{authz.ObjectRead}, nil)
+	tn.serviceS3ID = tn.serviceS3(tn.accountID, authz.Set{authz.ObjectRead}, nil).keyID
 	return tn
 }
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 75 {
+	if len(routes) < 85 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
 }
 
 func (tn tenant) fill(path string) string {
-	key := tn.apiKeyID
+	key, s3Key := tn.apiKeyID, tn.s3KeyID
 	if strings.Contains(path, "/service-accounts/") {
-		key = tn.serviceID
+		key, s3Key = tn.serviceID, tn.serviceS3ID
 	}
 	filled := strings.NewReplacer(
 		"{role_id}", tn.roleID, "{team_id}", tn.teamID, "{access_id}", tn.accessID, "{service_account_id}", tn.accountID,
 		"{org}", tn.org, "{project}", tn.project, "{bucket}", tn.bucket, "{user_id}", tn.member,
-		"{invitation_id}", tn.invitationID, "{api_key_id}", key, "{s3_key_id}", tn.s3KeyID, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
+		"{invitation_id}", tn.invitationID, "{api_key_id}", key, "{s3_key_id}", s3Key, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
 	).Replace(path)
 	if strings.Contains(path, "/objects") {
 		filled += "?key=secret.txt"
@@ -65,6 +66,8 @@ func attack(tn tenant, r httpapi.Route) any {
 		switch ends := time.Now().Add(24 * time.Hour); r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
 		case "POST keys":
 			return object{"name": "planted", "scopes": []string{"object:read"}, "expires_at": ends}
+		case "POST s3-keys":
+			return object{"name": "planted", "scopes": []string{"object:read"}, "bucket_id": tn.bucket}
 		case "POST rotate":
 			return object{"expires_at": ends}
 		}
@@ -232,7 +235,7 @@ func TestListsOnlyShowOwnTenant(t *testing.T) {
 		}
 		body := string(bob.want(200, r.Method, bob.fill(r.Path), nil).body)
 		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.s3KeyID, alice.upload, alice.member, alice.invitationID, alice.shareID,
-			alice.roleID, alice.teamID, alice.accessID, alice.accountID, alice.serviceID} {
+			alice.roleID, alice.teamID, alice.accessID, alice.accountID, alice.serviceID, alice.serviceS3ID} {
 			if strings.Contains(body, foreign) {
 				t.Errorf("GET %s shows another tenant's ID %s", r.Path, foreign)
 			}

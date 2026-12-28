@@ -22,6 +22,7 @@ type ServiceAccount struct {
 	Description string          `json:"description"`
 	Role        tenancy.RoleRef `json:"role"`
 	WorkingKeys int             `json:"working_key_count"`
+	WorkingS3   int             `json:"working_s3_key_count"`
 	Projects    int             `json:"project_count"`
 	LastUsedAt  *time.Time      `json:"last_used_at"`
 	DisabledAt  *time.Time      `json:"disabled_at"`
@@ -34,17 +35,18 @@ type ServiceAccountChange struct {
 	RoleID      *string
 }
 
-const workingKeys = `api_keys k WHERE k.service_account_id = %s AND k.revoked_at IS NULL AND k.expires_at > now()`
+const workingKeys = `%s k WHERE k.service_account_id = %s AND k.revoked_at IS NULL AND k.expires_at > now()`
 
 var selectServiceAccounts = `
-	SELECT s.id::text, s.name, s.description, r.id::text, r.key, r.name, (SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, "s.id") + `),
+	SELECT s.id::text, s.name, s.description, r.id::text, r.key, r.name, (SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, APIKeys, "s.id") + `),
+		(SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, S3Keys, "s.id") + `),
 		(SELECT count(*) FROM project_access a WHERE a.service_account_id = s.id),
-		(SELECT max(k.last_used_at) FROM api_keys k WHERE k.service_account_id = s.id), s.disabled_at, s.created_at
+		greatest((SELECT max(k.last_used_at) FROM api_keys k WHERE k.service_account_id = s.id), (SELECT max(k.last_used_at) FROM s3_access_keys k WHERE k.service_account_id = s.id)), s.disabled_at, s.created_at
 	FROM service_accounts s JOIN roles r ON r.id = s.role_id WHERE s.organization_id = $1 `
 
 func scanServiceAccount(row pgx.CollectableRow) (ServiceAccount, error) {
 	var a ServiceAccount
-	return a, row.Scan(&a.ID, &a.Name, &a.Description, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.WorkingKeys, &a.Projects, &a.LastUsedAt, &a.DisabledAt, &a.CreatedAt)
+	return a, row.Scan(&a.ID, &a.Name, &a.Description, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.WorkingKeys, &a.WorkingS3, &a.Projects, &a.LastUsedAt, &a.DisabledAt, &a.CreatedAt)
 }
 
 func (s *Service) ListServiceAccounts(ctx context.Context, orgID string, page paging.Page) (paging.List[ServiceAccount], error) {
@@ -170,7 +172,7 @@ func (s *Service) SetServiceAccountDisabled(ctx context.Context, grant authz.Gra
 			account.ID, disabled).Scan(&account.DisabledAt); err != nil {
 			return fmt.Errorf("change service account: %w", err)
 		}
-		return account.record(ctx, tx, action, grant.OrgID, map[string]any{"working_keys": account.WorkingKeys})
+		return account.record(ctx, tx, action, grant.OrgID, map[string]any{"working_keys": account.WorkingKeys + account.WorkingS3})
 	})
 	return account, err
 }
@@ -185,7 +187,7 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, grant authz.Grant, a
 			return fmt.Errorf("delete service account: %w", err)
 		}
 		return account.record(ctx, tx, "service_account.delete", grant.OrgID, map[string]any{
-			"before": account.terms(), "working_keys": account.WorkingKeys, "projects": account.Projects,
+			"before": account.terms(), "working_keys": account.WorkingKeys + account.WorkingS3, "projects": account.Projects,
 		})
 	})
 }

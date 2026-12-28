@@ -70,6 +70,8 @@ func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
 		{"DELETE", account, nil},
 		{"POST", account + "/keys", owner.serviceKeyBody(authz.Set{authz.ObjectRead}, nil)},
 		{"POST", account + "/keys/" + owner.serviceID + "/rotate", object{"expires_at": ends}},
+		{"POST", account + "/s3-keys", object{"name": "late", "scopes": []string{"object:read"}, "bucket_id": owner.bucket}},
+		{"POST", account + "/s3-keys/" + owner.serviceS3ID + "/rotate", object{"grace_period_seconds": 0}},
 		{"PATCH", owner.within("/members/" + owner.member), object{"role_id": viewer}},
 		{"DELETE", owner.within("/members/" + owner.member), nil},
 		{"POST", owner.within("/invitations"), object{"email": "late@example.test", "role_id": viewer}},
