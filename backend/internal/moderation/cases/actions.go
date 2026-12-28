@@ -132,7 +132,7 @@ func notKeptHere() error {
 }
 
 func tellAboutFile(ctx context.Context, tx pgx.Tx, action string, c Case, notice *string) error {
-	return TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
+	return audit.TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
 		map[string]any{"bucket": c.File.BucketName, "bucket_id": c.BucketID, "notice": notice})
 }
 

@@ -534,10 +534,3 @@ func record(ctx context.Context, tx pgx.Tx, action, caseID, key string, metadata
 		Action: action, Resource: audit.Resource{Type: "moderation_case", ID: &caseID, Name: key}, Metadata: metadata,
 	})
 }
-
-func TellOwner(ctx context.Context, tx pgx.Tx, action string, orgID, projectID string, resource audit.Resource, metadata map[string]any) error {
-	return audit.Record(reqctx.With(ctx, reqctx.Info{}), tx, audit.Entry{
-		Action: action, OrgID: orgID, ProjectID: projectID, Resource: resource, Metadata: metadata,
-		Actor: &audit.Actor{Type: "system", Name: "Instance operator"},
-	})
-}

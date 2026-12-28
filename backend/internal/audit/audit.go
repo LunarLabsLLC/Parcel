@@ -101,6 +101,13 @@ func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 	return nil
 }
 
+func TellOwner(ctx context.Context, tx pgx.Tx, action string, orgID, projectID string, resource Resource, metadata map[string]any) error {
+	return Record(reqctx.With(ctx, reqctx.Info{}), tx, Entry{
+		Action: action, OrgID: orgID, ProjectID: projectID, Resource: resource, Metadata: metadata,
+		Actor: &Actor{Type: "system", Name: "Instance operator"},
+	})
+}
+
 type Filter struct {
 	Action       string
 	ActorID      string
