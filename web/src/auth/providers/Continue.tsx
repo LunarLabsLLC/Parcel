@@ -191,6 +191,7 @@ function RepeatSignIn({
 }) {
   const { go } = usePage();
   const session = useGet("/me", (signal) => api.GET("/me", { signal }));
+  const busy = useIsMutating() > 0;
   const cancel = () => go("/account/security", true);
   if (session.error instanceof ApiError && session.error.problem.status === 401)
     return <Auth register={false} notice={<Notice tone="info">{message}</Notice>} />;
@@ -201,15 +202,13 @@ function RepeatSignIn({
           <>
             <Notice tone="info">
               {message}
-              {user.password_changed_at && " You can also use your Parcel password."}
+              {user.password_changed_at && " Or enter your Parcel password."}
             </Notice>
-            {user.password_changed_at && <LoginForm email={user.email} cancel={cancel} resume={finish} />}
+            {user.password_changed_at && <LoginForm repeat email={user.email} resume={finish} />}
             <SignInAgain returnTo={returnTo} hasPassword={!!user.password_changed_at} />
-            {!user.password_changed_at && (
-              <Button variant="link" onPress={cancel}>
-                Cancel
-              </Button>
-            )}
+            <Button variant="link" isDisabled={busy} onPress={cancel}>
+              Cancel
+            </Button>
           </>
         )}
       </Result>

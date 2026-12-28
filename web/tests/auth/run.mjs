@@ -85,6 +85,7 @@ async function page() {
   return p;
 }
 async function prepare(page, name) {
+  if (name === "provider-pending") assert.equal(await page.getByRole("tooltip").isVisible(), false);
   if (name === "test-failed" || name === "edit")
     await page.getByRole("button", { name: "Save provider" }).scrollIntoViewIfNeeded();
   if (name === "provider-menu" && !(await page.getByRole("menu").isVisible())) {

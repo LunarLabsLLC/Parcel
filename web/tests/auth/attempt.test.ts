@@ -30,7 +30,7 @@ test("the connect step never identifies a different account", () => {
 
 test("a repeated sign-in explains where to sign out when the provider reused a session", () => {
   expect(refusal({ ...attempt, reason: "sign_in_not_recent" })).toBe(
-    "Dex did not check your identity again. Sign out of Dex before trying again.",
+    "Dex did not ask you to sign in again. Sign out of Dex, then try again.",
   );
 });
 

@@ -134,7 +134,9 @@ export default function Security({ user }: { user: Schema["User"] }) {
                             {c ? <ProviderEmail email={c.email} /> : "Not connected"}
                             {only && (
                               <small id={item.id}>
-                                {item.enabled && "This is your only way to sign in. "}Add a password first.
+                                {item.enabled
+                                  ? "This is your only way to sign in. Add a password first."
+                                  : `${item.name} is turned off, so this account has no way to sign in. Add a password.`}
                               </small>
                             )}
                           </td>

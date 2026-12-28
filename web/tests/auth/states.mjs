@@ -4,6 +4,7 @@ import { button, heading, role, text } from "../sharing/fixture.mjs";
 
 const university = { id: randomUUID(), name: "Northbridge University Research Services" };
 const email = "alexandra.vandermeer@research.northbridge.example";
+const notRecent = "Dex did not ask you to sign in again. Sign out of Dex, then try again.";
 const attempt = {
   step: "refused",
   provider: { id: randomUUID(), name: "Dex" },
@@ -18,6 +19,26 @@ async function show(page, path, endpoint, json) {
   await page.goto(path);
 }
 
+export async function onlyProviderOff(page, check, security) {
+  const providers = await (await page.request.get("/api/v1/me/providers")).json();
+  providers.data[0].enabled = false;
+  await show(page, security, "/me/providers", providers);
+  await text(page, "Dex is turned off, so this account has no way to sign in. Add a password.").waitFor();
+  assert.ok(await button(page, "Disconnect").isDisabled());
+  assert.equal(await button(page, "Connect").count(), 0);
+  await check(page, "only-provider-off");
+  await button(page, "Add password").click();
+  await page.getByLabel("New password", { exact: true }).fill(randomUUID());
+  await button(page.getByRole("dialog"), "Add password").click();
+  await text(
+    page,
+    "No connected provider is available. Contact the operator of " + new URL(page.url()).host + ".",
+  ).waitFor();
+  await check(page, "recent-provider-off");
+  await page.goto(security);
+  await button(page, "Disconnect").waitFor();
+}
+
 export async function repeatSignIn(page, check, password) {
   await page.route(
     "**/api/v1/auth/attempt",
@@ -30,12 +51,14 @@ export async function repeatSignIn(page, check, password) {
   const retry = button(page, "Continue with Dex");
   await retry.click();
   await page.waitForURL("**/login/continue");
-  await page.getByText(/Sign out of Dex before trying again/).waitFor();
+  await text(page, notRecent + (password ? " Or enter your Parcel password." : "")).waitFor();
   await retry.waitFor();
   assert.equal(await page.getByRole("button", { name: /^Continue with / }).count(), 1);
   const field = page.getByLabel("Password", { exact: true });
   assert.equal(await field.count(), password ? 1 : 0);
   assert.equal(await text(page, "or").count(), password ? 1 : 0);
+  assert.equal(await button(page, "Cancel").getAttribute("data-variant"), "link");
+  if (password) assert.equal(await button(page, "Sign in").getAttribute("data-variant"), "stage");
   await check(page, password ? "return-not-recent-password" : "return-not-recent-provider");
   if (password) {
     await field.fill(password);
@@ -82,6 +105,12 @@ export async function providerStates({ page, admin, existing, check, adminPath, 
   await availability(visitor, "/login/continue", "/auth/attempt", "continue", start, check);
   await availability(existing, security, "/me/providers", "security", button(existing, "Disconnect"), check);
   await availability(admin, adminPath, adminPath, "authentication", role(admin, "link", "Dex"), check);
+
+  await show(visitor, "/login/continue", "/auth/attempt", { ...attempt, reason: "sign_in_not_recent" });
+  await text(visitor, notRecent).waitFor();
+  await visitor.getByLabel("Email", { exact: true }).waitFor();
+  await start.waitFor();
+  await check(visitor, "return-not-recent-expired");
 
   for (const [reason, line, notice = null] of [
     ["cancelled", "Sign-in with Dex was cancelled."],
@@ -148,11 +177,23 @@ export async function providerStates({ page, admin, existing, check, adminPath, 
   await check(visitor, "connect-long");
 
   const { data } = await (await existing.request.get("/api/v1/me/providers")).json();
+  await show(existing, security, "/me/providers", {
+    data: [{ ...data[0], connection: { ...data[0].connection, last_used_at: null } }],
+  });
+  await text(existing, "Never used").waitFor();
+  await check(existing, "security-never-used");
+  data[0].connection.last_used_at = new Date(Date.now() - 45000).toISOString();
   const connection = { ...data[0].connection, email };
   await show(existing, security, "/me/providers", {
     data: [...data, { ...university, enabled: true, connection, can_disconnect: true }],
   });
   await text(existing, email).waitFor();
+  const lines = await role(existing, "columnheader", "Last used").evaluate((header) => {
+    const range = document.createRange();
+    range.selectNodeContents(header);
+    return range.getClientRects().length;
+  });
+  assert.equal(lines, 1);
   await check(existing, "security-long");
   await button(existing, "Change password").click();
   await existing.getByText(/stay connected and still sign in/).waitFor();

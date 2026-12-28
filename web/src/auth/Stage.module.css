@@ -82,7 +82,7 @@
 .column .form [class]:has(> input) {
   min-height: var(--pc-control-lg);
 }
-.column .form [type="submit"] {
+.column .form [type="submit"][data-variant="stage"] {
   margin-block-start: var(--pc-space-2);
 }
 .alternate {
@@ -174,4 +174,7 @@
 .providers button,
 .heading h1 {
   overflow-wrap: anywhere;
+}
+.providers button {
+  padding-block: var(--pc-space-2);
 }

@@ -65,6 +65,7 @@ export function Field({
             size="sm"
             variant="quiet"
             tip={visible ? "Hide password" : "Show password"}
+            tipCloseDelay={0}
             icon={visible ? "eye-slash" : "eye"}
             onPress={() => setVisible(!visible)}
           />

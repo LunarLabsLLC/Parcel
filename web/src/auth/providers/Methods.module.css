@@ -49,6 +49,7 @@
 .methods thead th {
   color: var(--pc-text-secondary);
   font: var(--pc-text-caption);
+  white-space: nowrap;
 }
 .methods tbody th {
   width: 24%;

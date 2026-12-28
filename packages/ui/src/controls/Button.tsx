@@ -7,6 +7,7 @@ type Props = Omit<ButtonProps, "children" | "className"> & {
   children?: ReactNode;
   icon?: Glyph;
   tip?: string;
+  tipCloseDelay?: number;
   variant?: "primary" | "quiet" | "danger" | "confirm" | "link" | "secondary" | "stage";
   size?: "sm" | "md" | "lg";
   className?: string;
@@ -16,6 +17,7 @@ export function Button({
   children,
   icon,
   tip,
+  tipCloseDelay,
   variant = "secondary",
   size = "md",
   className = "",
@@ -59,7 +61,7 @@ export function Button({
     </AriaButton>
   );
   return tip ? (
-    <TooltipTrigger delay={600}>
+    <TooltipTrigger delay={600} closeDelay={tipCloseDelay}>
       {body}
       <Tooltip className={s.tip}>{tip}</Tooltip>
     </TooltipTrigger>

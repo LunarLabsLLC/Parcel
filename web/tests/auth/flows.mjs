@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { button, heading, role, text } from "../sharing/fixture.mjs";
-import { providerStates, repeatSignIn } from "./states.mjs";
+import { onlyProviderOff, providerStates, repeatSignIn } from "./states.mjs";
 
 const adminPath = "/admin/authentication";
 const security = "/account/security";
@@ -48,6 +48,15 @@ export async function signOn({ page, dex, setup, expire, check }) {
   const redirect = await label(admin, "Redirect address").inputValue();
   assert.match(redirect, /\/api\/v1\/auth\/providers\/[a-f0-9-]{36}\/callback$/);
   await dex.configure(redirect);
+  await label(admin, "Name").fill("Google");
+  const kind = admin.getByRole("button", { name: /Kind/ });
+  await kind.click();
+  await role(admin, "option", "Google").click();
+  assert.ok(await label(admin, "Issuer").isDisabled());
+  assert.equal(await label(admin, "Issuer").inputValue(), "https://accounts.google.com");
+  await check(admin, "create-google");
+  await kind.click();
+  await role(admin, "option", "OpenID Connect").click();
   await label(admin, "Name").fill(name);
   await label(admin, "Issuer").fill(dex.issuer);
   await label(admin, "Client ID").fill(dex.id);
@@ -97,8 +106,15 @@ export async function signOn({ page, dex, setup, expire, check }) {
     },
     { times: 1 },
   );
+  await visitor.evaluate(() => document.fonts.ready);
+  await visitor.mouse.move(0, 0);
+  const tip = visitor.getByRole("tooltip");
+  await button(visitor, "Show password").hover();
+  await tip.waitFor();
   await start.click();
   await visitor.locator("button[data-pending]").waitFor();
+  await visitor.mouse.move(0, 0);
+  assert.equal(await tip.isVisible(), false);
   await check(visitor, "provider-pending");
   departure.resolve();
   await heading(visitor, "Connect Dex to Parcel");
@@ -119,6 +135,18 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await check(visitor, "register");
   await button(visitor, "Create account").click();
   await heading(visitor, "Welcome to Parcel");
+  await button(visitor, "Set up your first project").click();
+  await label(visitor, "Project name").fill("Research");
+  await button(visitor, "Create project").click();
+  await text(visitor, "No buckets").waitFor();
+  await visitor.context().clearCookies();
+  await role(visitor, "link", "Activity").click();
+  await text(visitor, "Your session expired. Sign in to continue.").waitFor();
+  await start.waitFor();
+  assert.equal(await label(dialog(visitor), "Password").count(), 0);
+  await check(visitor, "workspace-expired-provider");
+  await Promise.all([visitor.waitForURL("**/login/continue", { waitUntil: "commit" }), start.click()]);
+  await visitor.waitForURL("**/research/activity");
   await visitor.goto(security);
   await text(visitor, account).waitFor();
   assert.ok(await button(visitor, "Disconnect").isDisabled());
@@ -136,6 +164,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await admin.getByText(/connected to another Parcel account/).waitFor();
   await check(admin, "refused");
   await expire();
+  await onlyProviderOff(visitor, check, security);
   await button(visitor, "Add password").click();
   await check(visitor, "add-password");
   await label(visitor, "New password").fill(password);

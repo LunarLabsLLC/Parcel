@@ -85,6 +85,7 @@ export function LoginForm({
   cancel,
   cancelLabel = "Cancel",
   connect,
+  repeat,
 }: {
   registration?: boolean;
   minimum?: number;
@@ -95,13 +96,16 @@ export function LoginForm({
   cancel?: () => void;
   cancelLabel?: string;
   connect?: boolean;
+  repeat?: boolean;
 }) {
   const online = useOnline();
   const { go, search } = usePage();
+  const verify = !!cancel || repeat;
+  const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
   const auth = useMutation({
     onError: () => {
-      if (cancel)
+      if (verify)
         requestAnimationFrame(() => {
           const input = formRef.current?.querySelector<HTMLInputElement>('[name="password"]');
           input?.focus();
@@ -110,7 +114,7 @@ export function LoginForm({
     },
     mutationFn: async (form: FormData) => {
       const input = {
-        email: cancel && email ? email : String(form.get("email")),
+        email: verify && email ? email : String(form.get("email")),
         password: String(form.get("password")),
       };
       const { data: me } = registration
@@ -135,7 +139,7 @@ export function LoginForm({
       await go(registration ? "/welcome" : "/", true);
     },
   });
-  const issue = cancel && auth.error instanceof ApiError ? auth.error : undefined;
+  const issue = verify && auth.error instanceof ApiError ? auth.error : undefined;
   const wrong = issue?.problem.status === 401;
   const retryAt = issue?.problem.status === 429 && issue.retryAfter;
   if (issue?.problem.code === "account_disabled")
@@ -161,8 +165,8 @@ export function LoginForm({
       {registration && (
         <Field label="Name" name="name" autoComplete="name" autoFocus isRequired maxLength={100} />
       )}
-      {cancel ? (
-        <div className="row wrap">
+      {verify ? (
+        <div className={repeat ? "sr" : "row wrap"}>
           <small>Account</small>
           <span>{email}</span>
           <input
@@ -228,17 +232,17 @@ export function LoginForm({
           isRequired
         />
       )}
-      {cancel && auth.isPending && (
+      {verify && auth.isPending && (
         <span className="sr" role="status">
           Signing in
         </span>
       )}
-      {cancel && auth.error && !issue ? (
+      {verify && auth.error && !issue ? (
         <p className="error">Not sent. Check your connection and try again.</p>
       ) : (
         !wrong && !retryAt && <Failure login error={auth.error} />
       )}
-      <div className={resume && !invitation && !connect ? "actions" : s.submit}>
+      <div className={dialog ? "actions" : s.submit}>
         {cancel && (
           <Button isDisabled={auth.isPending} onPress={cancel}>
             {cancelLabel}
@@ -247,7 +251,7 @@ export function LoginForm({
         <Button
           type="submit"
           size={cancel ? "md" : "lg"}
-          variant={resume && !invitation && !connect ? "primary" : "stage"}
+          variant={dialog ? "primary" : "stage"}
           isDisabled={!online}
           pending={auth.isPending}
         >
