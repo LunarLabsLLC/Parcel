@@ -345,14 +345,14 @@ func (s *Service) Get(ctx context.Context, caseID string) (Detail, error) {
 	if detail.Reports, err = s.reports(ctx, c.ID); err != nil {
 		return Detail{}, err
 	}
-	if detail.Events, err = audit.About(ctx, s.pool, "moderation_case", c.ID, "", detailEvents); err != nil {
+	if detail.Events, err = audit.About(ctx, s.pool, "moderation_case", c.ID, detailEvents); err != nil {
 		return Detail{}, err
 	}
 	if c.File == nil {
 		return detail, nil
 	}
 	detail.StorageKey = &c.File.storageKey
-	uploads, err := audit.About(ctx, s.pool, "object", c.File.ID, "object.upload", detailEvents)
+	uploads, err := audit.About(ctx, s.pool, "object", c.File.ID, detailEvents, "object.upload")
 	if err != nil {
 		return Detail{}, err
 	}

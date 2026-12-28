@@ -284,6 +284,28 @@ func TestAdministratorsDoNotResetThemselves(t *testing.T) {
 	}
 }
 
+func TestTheNoticeOfAResetEndsWithANewMethod(t *testing.T) {
+	t.Parallel()
+	in, admin := startWithPasskeys(t)
+	for name, turnsOnAndOff := range map[string]func(*client){
+		"mira": func(c *client) { c.setsUpApp(); c.want(200, "DELETE", authenticatorApp, nil) },
+		"zoe":  func(c *client) { c.want(200, "DELETE", "/me/passkeys/"+c.addsPasskey().id, nil) },
+	} {
+		account := in.register(name, nil)
+		turnsOnAndOff(account)
+		account.setsUpApp()
+		admin.want(204, "DELETE", "/admin/accounts/"+account.userID+"/two-step", nil)
+		account.want(200, "POST", "/auth/login", account.credentials())
+		if r := account.want(200, "GET", twoStep, nil); r.value("reset_at") == nil {
+			t.Errorf("%s does not see the reset: %s", name, r.body)
+		}
+		turnsOnAndOff(account)
+		if r := account.want(200, "GET", twoStep, nil); r.value("on") != false || r.value("reset_at") != nil {
+			t.Errorf("%s sees the reset again: %s", name, r.body)
+		}
+	}
+}
+
 func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 	t.Parallel()
 	in, admin := startWithPasskeys(t)

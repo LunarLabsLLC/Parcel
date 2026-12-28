@@ -124,7 +124,7 @@ func (s *Store) ConfirmApp(ctx context.Context, principal authz.Principal, code 
 				return err
 			}
 		}
-		return account.Record(ctx, tx, "account.authenticator_app_add", nil)
+		return account.Record(ctx, tx, appAdded, nil)
 	})
 	return added, err
 }

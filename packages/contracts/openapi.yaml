@@ -3272,8 +3272,9 @@ components:
           type: [string, "null"]
           format: date-time
           description: |
-            When an administrator reset two-step sign-in, if that was during the last 30 days. Null once it is on again. Tell the
-            person after the sign-in that follows, because they may not have asked for it.
+            When an administrator reset two-step sign-in, if that was during the last 30 days. Null from the moment the
+            person turns it on again, also after they turn it off themselves. Tell the person after the sign-in that follows,
+            because they may not have asked for it.
     Passkey:
       type: object
       additionalProperties: false

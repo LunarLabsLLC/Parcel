@@ -222,7 +222,7 @@ func (s *Store) Add(ctx context.Context, principal authz.Principal, name string,
 		if added.Added, err = account.MethodAdded(ctx, tx, principal, twostep.Passkey, added.ID); err != nil {
 			return err
 		}
-		return account.Record(ctx, tx, "account.passkey_add", map[string]any{"name": name})
+		return account.Record(ctx, tx, twostep.PasskeyAdded, map[string]any{"name": name})
 	})
 	if _, taken := database.UniqueViolation(err); taken {
 		return Added{}, problem.Conflict("passkey_exists", "This passkey is already on an account.")

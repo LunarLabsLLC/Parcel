@@ -25,9 +25,11 @@ const (
 	Passkey          = "passkey"
 	RecoveryCode     = "recovery_code"
 
-	reset     = "account.two_step_reset"
-	waited    = "account.two_step_wait"
-	newsLasts = 30 * 24 * time.Hour
+	PasskeyAdded = "account.passkey_add"
+	appAdded     = "account.authenticator_app_add"
+	reset        = "account.two_step_reset"
+	waited       = "account.two_step_wait"
+	newsLasts    = 30 * 24 * time.Hour
 )
 
 type Store struct {
@@ -222,15 +224,15 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if wrong != nil {
 		status.WrongCodes = &WrongCodes{At: wrong.CreatedAt, IP: wrong.IP, UserAgent: wrong.UserAgent}
 	}
-	ended, err := s.lately(ctx, principal.UserID, reset)
-	if ended != nil {
-		status.ResetAt = &ended.CreatedAt
+	changed, err := s.lately(ctx, principal.UserID, reset, appAdded, PasskeyAdded)
+	if changed != nil && changed.Action == reset {
+		status.ResetAt = &changed.CreatedAt
 	}
 	return status, err
 }
 
-func (s *Store) lately(ctx context.Context, userID, action string) (*audit.Event, error) {
-	events, err := audit.About(ctx, s.pool, "account", userID, action, 1)
+func (s *Store) lately(ctx context.Context, userID string, actions ...string) (*audit.Event, error) {
+	events, err := audit.About(ctx, s.pool, "account", userID, 1, actions...)
 	if err != nil || len(events) == 0 || time.Since(events[0].CreatedAt) > newsLasts {
 		return nil, err
 	}

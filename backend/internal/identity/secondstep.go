@@ -49,11 +49,7 @@ func (s *Service) TwoStepSignIn(ctx context.Context, principal authz.Principal) 
 		another := usable > 1 || usable == 1 && !p.Usable
 		held[i].CanRemove = (another || status.OtherWayIn) && (several || status.App != nil || mayTurnOff)
 	}
-	on := status.App != nil || len(held) > 0
-	if on {
-		status.ResetAt = nil
-	}
-	return TwoStepSignIn{On: on, Status: status, Passkeys: held}, nil
+	return TwoStepSignIn{On: status.App != nil || len(held) > 0, Status: status, Passkeys: held}, nil
 }
 
 func (s *Service) Passkey(ctx context.Context, principal authz.Principal, passkeyID string) (passkeys.Passkey, error) {
