@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +65,32 @@ func TestASignInWaitsForTheSetup(t *testing.T) {
 	confirmed.is(200, "")
 	entered.is(401, "second_step_required")
 	racing.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
+func TestReadingTheMethodsWhileTheSessionEnds(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil).addsPasskey()
+	for method, path := range map[string]string{"GET": twoStep, "PATCH": "/me/passkeys/" + mira.id} {
+		b := mira.browser()
+		mira.signs(b, b.challenge("/auth/passkey")).is(200, "")
+		ctx := context.WithoutCancel(t.Context())
+		held, err := in.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := held.Exec(ctx, `LOCK TABLE recovery_codes`); err != nil {
+			t.Fatal(err)
+		}
+		var running sync.WaitGroup
+		var read response
+		running.Go(func() { read = b.send(method, path, object{"name": "Key"}) })
+		in.wantWaiting(1)
+		in.exec(`DELETE FROM sessions WHERE user_id = $1`, mira.userID)
+		_ = held.Rollback(ctx)
+		running.Wait()
+		read.is(401, "unauthenticated")
+	}
 }
 
 func TestAnEndedSessionChangesNoMethod(t *testing.T) {

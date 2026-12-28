@@ -200,6 +200,9 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 		) c
 		WHERE s.id = $1 AND s.user_id = $2`, principal.SessionID, principal.UserID, RecoveryCode,
 	).Scan(&added, &used, &status.UsedRecoveryCode, &codes.Left, &codes.Total, &codes.CreatedAt, &status.OtherWayIn)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return status, authz.Unauthenticated()
+	}
 	if err != nil {
 		return status, fmt.Errorf("read two-step sign-in: %w", err)
 	}
