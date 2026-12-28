@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
@@ -30,6 +31,8 @@ func (s *Server) updateRole(rq *transport.Request) error {
 		return err
 	}
 	in, err := transport.Decode[struct {
+		ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
+
 		Name        *string    `json:"name"`
 		Description *string    `json:"description"`
 		Permissions *authz.Set `json:"permissions"`

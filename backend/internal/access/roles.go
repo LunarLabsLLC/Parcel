@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,6 +15,8 @@ import (
 )
 
 type RoleChange struct {
+	ExpectedUpdatedAt *time.Time
+
 	Name        *string
 	Description *string
 	Permissions *authz.Set
@@ -75,8 +78,15 @@ func (s *Service) CreateRole(ctx context.Context, grant authz.Grant, name, descr
 }
 
 func (s *Service) UpdateRole(ctx context.Context, grant authz.Grant, roleID string, change RoleChange) (tenancy.Role, error) {
-	if change == (RoleChange{}) {
-		return tenancy.Role{}, problem.InvalidField("body", "must change at least one field")
+	var fields validate.Fields
+	if change == (RoleChange{ExpectedUpdatedAt: change.ExpectedUpdatedAt}) {
+		fields.Add("body", "must change at least one field")
+	}
+	if change.ExpectedUpdatedAt == nil {
+		fields.Add("expected_updated_at", "must be the updated_at of the role you change")
+	}
+	if err := fields.Err(); err != nil {
+		return tenancy.Role{}, err
 	}
 	var after tenancy.Role
 	err := tenancy.Administer(ctx, s.pool, grant, authz.RoleManage, func(tx pgx.Tx, grant authz.Grant) error {
@@ -84,14 +94,20 @@ func (s *Service) UpdateRole(ctx context.Context, grant authz.Grant, roleID stri
 		if err != nil {
 			return err
 		}
+		if !before.UpdatedAt.Equal(*change.ExpectedUpdatedAt) {
+			conflict := problem.Conflict("role_changed", "This role changed after you loaded it, so nothing was saved. Read it again, then decide.")
+			conflict.Current.Role = before
+			return conflict
+		}
 		if after, err = change.apply(before); err != nil {
 			return err
 		}
 		if err := tenancy.MayManage(grant, after); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE roles SET name = $2, description = $3, permissions = $4 WHERE id = $1`,
-			after.ID, after.Name, after.Description, after.Permissions); err != nil {
+		if err := tx.QueryRow(ctx, `
+			UPDATE roles SET name = $2, description = $3, permissions = $4, updated_at = clock_timestamp() WHERE id = $1 RETURNING updated_at`,
+			after.ID, after.Name, after.Description, after.Permissions).Scan(&after.UpdatedAt); err != nil {
 			return fmt.Errorf("change role: %w", err)
 		}
 		return record(ctx, tx, "role.update", grant.OrgID, "role", after.ID, after.Name, map[string]any{"before": roleTerms(before), "after": roleTerms(after)})

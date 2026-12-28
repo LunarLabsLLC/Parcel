@@ -39,7 +39,8 @@ info:
     suspension need the time of the version you read: `expected_updated_at` or `expected_created_at`. Send the string
     exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
     is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
-    `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again.
+    `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again. Changing a
+    custom role works the same way, with `role_changed` and `current_role`.
 
     **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
     quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
@@ -931,6 +932,9 @@ paths:
         The caller must have every permission that the role has now and gets. The change counts at once for everyone with this
         role. Built-in roles answer `409` `built_in_role`. A service account cannot change a role that it has itself: `403`
         `own_access`.
+
+        `expected_updated_at` is the `updated_at` of the role that the person saw. If the role changed since, nothing is saved
+        and the answer is `409` `role_changed` with `current_role`.
       x-parcel-permission: role:manage
       requestBody:
         required: true
@@ -3495,6 +3499,10 @@ components:
           description: The policy as it is now. Only with `policy_changed`.
           allOf:
             - $ref: "#/components/schemas/ModerationPolicy"
+        current_role:
+          description: The role as it is now. Only with `role_changed`.
+          allOf:
+            - $ref: "#/components/schemas/Role"
         current_suspension:
           description: The suspension as it is now. Only with `suspension_changed`.
           allOf:
@@ -4334,7 +4342,7 @@ components:
     Role:
       type: object
       additionalProperties: false
-      required: [id, key, name, description, built_in, permissions, holders, assigned]
+      required: [id, key, name, description, built_in, permissions, holders, assigned, updated_at]
       properties:
         id: { type: string, format: uuid }
         key: { type: string }
@@ -4355,6 +4363,7 @@ components:
           type: integer
           description: |
             How many members, open invitations, service accounts and project access entries use the role. It can be deleted at 0.
+        updated_at: { type: string, format: date-time, description: The version of the role. }
         permissions:
           type: array
           items: { $ref: "#/components/schemas/Permission" }
@@ -4382,8 +4391,10 @@ components:
     UpdateRoleRequest:
       type: object
       additionalProperties: false
-      minProperties: 1
+      required: [expected_updated_at]
+      minProperties: 2
       properties:
+        expected_updated_at: { type: string, format: date-time, description: The `updated_at` of the role that the person saw. }
         name: { $ref: "#/components/schemas/DisplayName" }
         description: { type: string, maxLength: 500 }
         permissions:

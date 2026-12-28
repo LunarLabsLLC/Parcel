@@ -1848,6 +1848,7 @@ export interface components {
             notice?: string;
             current_case?: components["schemas"]["ModerationCaseDetail"];
             current_policy?: components["schemas"]["ModerationPolicy"];
+            current_role?: components["schemas"]["Role"];
             current_suspension?: components["schemas"]["Suspension"];
         };
         Sha256: string;
@@ -2191,6 +2192,7 @@ export interface components {
                 service_accounts: number;
             };
             assigned: number;
+            updated_at: string;
             permissions: components["schemas"]["Permission"][];
         };
         RoleList: {
@@ -2203,6 +2205,7 @@ export interface components {
             permissions: components["schemas"]["Permission"][];
         };
         UpdateRoleRequest: {
+            expected_updated_at: string;
             name?: components["schemas"]["DisplayName"];
             description?: string;
             permissions?: components["schemas"]["Permission"][];

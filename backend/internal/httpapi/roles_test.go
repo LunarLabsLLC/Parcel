@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,14 @@ func (tn tenant) within(path string) string { return "/orgs/" + tn.org + path }
 func (tn tenant) customRole(name string, permissions ...authz.Permission) string {
 	tn.in.t.Helper()
 	return tn.want(201, "POST", tn.within("/roles"), object{"name": name, "permissions": append(authz.Set{authz.OrgRead}, permissions...)}).str("id")
+}
+
+func (tn tenant) edit(role string, change object) object {
+	tn.in.t.Helper()
+	at := tn.in.text(`SELECT to_json(updated_at AT TIME ZONE 'UTC') #>> '{}' || 'Z' FROM roles WHERE id = $1`, role)
+	change = maps.Clone(change)
+	change["expected_updated_at"] = at
+	return change
 }
 
 func TestCustomRoles(t *testing.T) {
@@ -46,14 +55,14 @@ func TestCustomRoles(t *testing.T) {
 			t.Errorf("a role with %s", name)
 		}
 		if name != "no permissions" && name != "cannot open anything" {
-			owner.refused(422, "validation_failed", "PATCH", roles+"/"+id, body)
+			owner.refused(422, "validation_failed", "PATCH", roles+"/"+id, owner.edit(id, body))
 		}
 	}
 	owner.refused(409, "name_taken", "POST", roles, object{"name": "release MANAGER", "permissions": []string{"org:read"}})
-	owner.refused(422, "validation_failed", "PATCH", roles+"/"+id, object{})
+	owner.refused(422, "validation_failed", "PATCH", roles+"/"+id, owner.edit(id, object{}))
 	stranger.want(201, "POST", stranger.within("/roles"), object{"name": "Release manager", "permissions": []string{"org:read"}})
 	for _, key := range []string{"owner", "admin", "developer", "viewer"} {
-		owner.refused(409, "built_in_role", "PATCH", roles+"/"+owner.role(key), object{"name": "Boss"})
+		owner.refused(409, "built_in_role", "PATCH", roles+"/"+owner.role(key), owner.edit(owner.role(key), object{"name": "Boss"}))
 		owner.refused(409, "built_in_role", "DELETE", roles+"/"+owner.role(key), nil)
 	}
 
@@ -61,7 +70,7 @@ func TestCustomRoles(t *testing.T) {
 	owner.want(200, "PATCH", owner.within("/members/"+vera.userID), object{"role_id": id})
 	vera.want(200, "GET", owner.within("/audit-events"), nil)
 	vera.refused(403, "permission_denied", "GET", owner.within("/projects"), nil)
-	changed := owner.want(200, "PATCH", roles+"/"+id, object{"name": "Reader", "permissions": []string{"org:read", "project:read"}})
+	changed := owner.want(200, "PATCH", roles+"/"+id, owner.edit(id, object{"name": "Reader", "permissions": []string{"org:read", "project:read"}}))
 	if changed.str("name") != "Reader" || changed.str("description") != "Ships" || changed.value("assigned") != 1.0 {
 		t.Errorf("changed = %s", changed.body)
 	}
@@ -122,6 +131,37 @@ func TestHoldersOfARoleCountOnce(t *testing.T) {
 	}
 }
 
+func TestAStaleRoleIsNotSaved(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	id := owner.customRole("Reader", authz.ObjectRead)
+	path := owner.within("/roles/" + id)
+	first := owner.edit(id, object{"permissions": []string{"org:read"}})
+	owner.refused(422, "validation_failed", "PATCH", path, object{"name": "Blind"})
+	changed := owner.want(200, "PATCH", path, owner.edit(id, object{"permissions": []string{"org:read", "object:write"}}))
+	stale := owner.refused(409, "role_changed", "PATCH", path, first)
+	stale.allows("current_role.permissions", "object:write", "org:read")
+	if stale.str("current_role.updated_at") != changed.str("updated_at") {
+		t.Errorf("the answer has version %s, want %s", stale.str("current_role.updated_at"), changed.str("updated_at"))
+	}
+	if got := in.text(`SELECT array_to_string(permissions, ',') FROM roles WHERE id = $1`, id); got != "org:read,object:write" {
+		t.Errorf("a stale change saved %s", got)
+	}
+	if in.events("role.update") != 1 {
+		t.Error("a change that was not saved is in the audit log")
+	}
+	change := func(name string) func() response {
+		body := owner.edit(id, object{"name": name})
+		return func() response { return owner.send("PATCH", path, body) }
+	}
+	answers := owner.together(change("One"), change("Two"))
+	if got := statuses(answers); got != "200 role_changed" {
+		t.Errorf("two changes of the same version answered %s", got)
+	}
+}
+
 func TestARoleInUseCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -177,10 +217,10 @@ func TestNobodyRaisesThemselvesWithARole(t *testing.T) {
 
 	const denied = "role_exceeds_your_own"
 	stella.refused(403, denied, "POST", owner.within("/roles"), object{"name": "Mine", "permissions": []string{"org:read", "audit:read"}})
-	stella.refused(403, denied, "PATCH", owner.within("/roles/"+steward), object{"permissions": []string{"org:read", "role:manage", "member:manage", "member:read", "project:read", "project:grant"}})
-	stella.refused(403, denied, "PATCH", owner.within("/roles/"+reader), object{"permissions": []string{"org:read", "object:read"}})
-	stella.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), object{"permissions": []string{"org:read"}})
-	stella.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), object{"name": "Harmless"})
+	stella.refused(403, denied, "PATCH", owner.within("/roles/"+steward), owner.edit(steward, object{"permissions": []string{"org:read", "role:manage", "member:manage", "member:read", "project:read", "project:grant"}}))
+	stella.refused(403, denied, "PATCH", owner.within("/roles/"+reader), owner.edit(reader, object{"permissions": []string{"org:read", "object:read"}}))
+	stella.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), owner.edit(auditor, object{"permissions": []string{"org:read"}}))
+	stella.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), owner.edit(auditor, object{"name": "Harmless"}))
 	stella.refused(403, denied, "DELETE", owner.within("/roles/"+auditor), nil)
 	for _, role := range []string{auditor, owner.role("owner"), owner.role("admin"), owner.role("developer")} {
 		stella.refused(403, denied, "PATCH", owner.within("/members/"+stella.userID), object{"role_id": role})
@@ -195,10 +235,10 @@ func TestNobodyRaisesThemselvesWithARole(t *testing.T) {
 	}
 
 	mine := stella.want(201, "POST", owner.within("/roles"), object{"name": "Lookout", "permissions": []string{"org:read", "member:read", "project:read"}}).str("id")
-	stella.want(200, "PATCH", owner.within("/roles/"+mine), object{"permissions": []string{"org:read", "project:read"}})
-	stella.want(200, "PATCH", owner.within("/roles/"+steward), object{"permissions": []string{"org:read", "role:manage", "project:read"}})
+	stella.want(200, "PATCH", owner.within("/roles/"+mine), owner.edit(mine, object{"permissions": []string{"org:read", "project:read"}}))
+	stella.want(200, "PATCH", owner.within("/roles/"+steward), owner.edit(steward, object{"permissions": []string{"org:read", "role:manage", "project:read"}}))
 	stella.refused(403, "permission_denied", "GET", owner.within("/members"), nil)
-	stella.refused(403, denied, "PATCH", owner.within("/roles/"+steward), object{"permissions": []string{"org:read", "role:manage", "project:read", "member:manage"}})
+	stella.refused(403, denied, "PATCH", owner.within("/roles/"+steward), owner.edit(steward, object{"permissions": []string{"org:read", "role:manage", "project:read", "member:manage"}}))
 	stella.want(204, "DELETE", owner.within("/roles/"+mine), nil)
 }
 

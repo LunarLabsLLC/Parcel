@@ -54,7 +54,7 @@ func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
 		body         any
 	}{
 		{"POST", owner.within("/roles"), object{"name": "Late", "permissions": []string{"org:read"}}},
-		{"PATCH", owner.within("/roles/" + reader), object{"name": "Late"}},
+		{"PATCH", owner.within("/roles/" + reader), owner.edit(reader, object{"name": "Late"})},
 		{"DELETE", owner.within("/roles/" + reader), nil},
 		{"POST", owner.within("/teams"), object{"name": "Late"}},
 		{"PATCH", team, object{"name": "Late"}},

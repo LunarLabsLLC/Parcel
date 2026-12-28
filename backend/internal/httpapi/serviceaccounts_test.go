@@ -267,7 +267,7 @@ func TestAServiceAccountNeverChangesItsOwnAccess(t *testing.T) {
 
 	access := owner.within("/projects/app/access")
 	for _, role := range []string{steward, inProject} {
-		robot.refused(403, "own_access", "PATCH", owner.within("/roles/"+role), object{"name": "Better"})
+		robot.refused(403, "own_access", "PATCH", owner.within("/roles/"+role), owner.edit(role, object{"name": "Better"}))
 		robot.refused(403, "own_access", "DELETE", owner.within("/roles/"+role), nil)
 	}
 	robot.refused(403, "own_access", "PATCH", access+"/"+own, object{"role_id": reader})
@@ -283,7 +283,7 @@ func TestAServiceAccountNeverChangesItsOwnAccess(t *testing.T) {
 	for _, role := range []string{"owner", "admin", "developer"} {
 		robot.refused(403, denied, "PATCH", owner.within("/members/"+vera.userID), object{"role_id": owner.role(role)})
 	}
-	robot.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), object{"name": "Mine"})
+	robot.refused(403, denied, "PATCH", owner.within("/roles/"+auditor), owner.edit(auditor, object{"name": "Mine"}))
 	robot.refused(403, denied, "POST", owner.within("/roles"), object{"name": "Mine", "permissions": []string{"org:read", "object:write"}})
 	robot.refused(403, denied, "DELETE", owner.within("/members/"+owner.userID), nil)
 	robot.refused(403, "session_required", "POST", owner.within("/invitations"), object{"email": "x@example.test", "role_id": reader})
@@ -292,7 +292,7 @@ func TestAServiceAccountNeverChangesItsOwnAccess(t *testing.T) {
 	}
 
 	narrow := in.keyClient(second(owner.serviceKey(account, authz.Set{authz.OrgRead, authz.RoleManage, authz.MemberManage}, nil)))
-	narrow.refused(403, denied, "PATCH", owner.within("/roles/"+reader), object{"name": "Mine"})
+	narrow.refused(403, denied, "PATCH", owner.within("/roles/"+reader), owner.edit(reader, object{"name": "Mine"}))
 	narrow.refused(403, denied, "POST", owner.within("/roles"), object{"name": "Mine", "permissions": []string{"org:read", "project:read"}})
 	narrow.refused(403, denied, "DELETE", owner.within("/members/"+vera.userID), nil)
 

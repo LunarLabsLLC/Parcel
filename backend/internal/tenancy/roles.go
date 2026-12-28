@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,6 +23,7 @@ type Role struct {
 	Permissions authz.Set `json:"permissions"`
 	Holders     Holders   `json:"holders"`
 	Assigned    int       `json:"assigned"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type Holders struct {
@@ -53,7 +55,8 @@ const selectRoles = `
 		(SELECT count(*) FROM memberships m WHERE m.role_id = r.id AND m.organization_id = $1)
 		+ (SELECT count(*) FROM invitations i WHERE i.role_id = r.id AND i.organization_id = $1 AND i.expires_at > now())
 		+ (SELECT count(*) FROM service_accounts s WHERE s.role_id = r.id AND s.organization_id = $1)
-		+ (SELECT count(*) FROM project_access a WHERE a.role_id = r.id AND a.organization_id = $1)
+		+ (SELECT count(*) FROM project_access a WHERE a.role_id = r.id AND a.organization_id = $1),
+		r.updated_at
 	FROM roles r WHERE (r.organization_id IS NULL OR r.organization_id = $1) `
 
 func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role], error) {

@@ -14,6 +14,7 @@ type Current struct {
 	Case       any `json:"current_case,omitempty"`
 	Policy     any `json:"current_policy,omitempty"`
 	Suspension any `json:"current_suspension,omitempty"`
+	Role       any `json:"current_role,omitempty"`
 }
 
 type Error struct {

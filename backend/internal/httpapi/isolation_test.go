@@ -78,7 +78,9 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "Planted", "role_id": tn.role("viewer")}
 	case "POST access":
 		return object{"holder": object{"type": "service_account", "id": tn.accountID}, "role_id": tn.role("viewer")}
-	case "PATCH {role_id}", "PATCH {team_id}", "PATCH {service_account_id}":
+	case "PATCH {role_id}":
+		return tn.edit(tn.roleID, object{"name": "Defaced"})
+	case "PATCH {team_id}", "PATCH {service_account_id}":
 		return object{"name": "Defaced"}
 	case "PUT content", "PUT {part_number}":
 		return "overwritten"
