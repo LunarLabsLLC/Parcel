@@ -251,6 +251,14 @@ func (s *Server) listSessions(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, sessions)
 }
 
+func (s *Server) endOtherSessions(rq *transport.Request) error {
+	ended, err := s.Accounts.EndOtherSessions(rq.Context(), rq.Principal)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, map[string]int64{"ended_sessions": ended})
+}
+
 func (s *Server) revokeSession(rq *transport.Request) error {
 	id := rq.PathValue("session_id")
 	if !validate.UUID(id) {

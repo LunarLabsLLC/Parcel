@@ -90,7 +90,7 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2 WHERE id = $1`, principal.SessionID, method); err != nil {
 		return Added{}, fmt.Errorf("mark session: %w", err)
 	}
-	ended, err := a.endSessions(ctx, tx, principal, nil)
+	ended, err := a.EndSessions(ctx, tx, principal, nil)
 	if err != nil {
 		return Added{}, err
 	}
@@ -103,7 +103,7 @@ type Removed struct {
 }
 
 func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (Removed, error) {
-	ended, err := a.endSessions(ctx, tx, principal, &methodID)
+	ended, err := a.EndSessions(ctx, tx, principal, &methodID)
 	if err != nil {
 		return Removed{}, err
 	}
@@ -136,7 +136,7 @@ func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.P
 	return removed, nil
 }
 
-func (a Account) endSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
+func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
 	err = tx.QueryRow(ctx, `
 		WITH ended AS (
 			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR $3 = ANY (second_step_method_ids))

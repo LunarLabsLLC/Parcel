@@ -82,6 +82,11 @@ func (c *client) browser() *client {
 	return b
 }
 
+func (c *client) sessionID() string {
+	c.in.t.Helper()
+	return c.in.text(`SELECT id::text FROM sessions WHERE token_hash = sha256(convert_to($1, 'UTF8'))`, c.cookie("parcel_session"))
+}
+
 func (c *client) reachesSecondStep() *client {
 	c.in.t.Helper()
 	b := c.browser()
@@ -691,7 +696,7 @@ func TestMethodsNeedARecentSignIn(t *testing.T) {
 	mira.ages()
 	for _, r := range [][2]string{
 		{"POST", authenticatorApp}, {"POST", authenticatorApp + "/confirm"}, {"DELETE", authenticatorApp}, {"POST", recoveryCodes},
-		{"POST", "/me/passkeys/challenge"}, {"POST", "/me/passkeys"}, {"DELETE", "/me/passkeys/" + mira.userID},
+		{"POST", "/me/passkeys/challenge"}, {"POST", "/me/passkeys"}, {"DELETE", "/me/passkeys/" + mira.userID}, {"DELETE", "/me/sessions"},
 	} {
 		mira.refused(403, "recent_sign_in_required", r[0], r[1], nil)
 	}
@@ -702,6 +707,7 @@ func TestMethodsNeedARecentSignIn(t *testing.T) {
 	_, token := tn.key([]string{"org:read"}, nil)
 	in.keyClient(token).refused(403, "session_required", "GET", twoStep, nil)
 	in.keyClient(token).refused(403, "session_required", "POST", authenticatorApp, nil)
+	in.keyClient(token).refused(403, "session_required", "DELETE", "/me/sessions", nil)
 }
 
 func TestAuthenticatorAppsSurviveANewSecretKey(t *testing.T) {

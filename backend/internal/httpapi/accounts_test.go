@@ -289,3 +289,42 @@ func TestAdministrationNeedsARecentSignIn(t *testing.T) {
 		t.Errorf("%d sessions after signing in again, want 1", n)
 	}
 }
+
+func TestEndingAllOtherSessions(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe := in.register("mira", nil), in.register("zoe", nil)
+	enters := func(account *client) *client {
+		b := account.browser()
+		b.want(200, "POST", "/auth/login", account.credentials())
+		return b
+	}
+	phone, laptop, idle, other := enters(mira), enters(mira), enters(mira), enters(zoe)
+	in.exec(`UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE id = $1`, idle.sessionID())
+	if r := phone.want(200, "DELETE", "/me/sessions", nil); r.value("ended_sessions") != 2.0 {
+		t.Errorf("ended = %s", r.body)
+	}
+	for _, ended := range []*client{mira, laptop, idle} {
+		ended.refused(401, "unauthenticated", "GET", "/me", nil)
+		ended.refused(401, "unauthenticated", "DELETE", "/me/sessions", nil)
+	}
+	if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID); n != 1 {
+		t.Errorf("%d sessions are left, want 1", n)
+	}
+	phone.want(200, "GET", "/me", nil)
+	zoe.want(200, "GET", "/me", nil)
+	other.want(200, "GET", "/me", nil)
+	if r := phone.want(200, "DELETE", "/me/sessions", nil); r.value("ended_sessions") != 0.0 {
+		t.Errorf("ended again = %s", r.body)
+	}
+	recorded := in.text(`SELECT string_agg(concat_ws(' ', actor_id, resource_id, metadata::text), ', ' ORDER BY created_at) FROM audit_events WHERE action = 'account.sessions_end'`)
+	if want := mira.userID + " " + mira.userID + ` {"ended_sessions": 2}, ` + mira.userID + " " + mira.userID + ` {"ended_sessions": 0}`; recorded != want {
+		t.Errorf("recorded = %s, want %s", recorded, want)
+	}
+
+	laptop = enters(mira)
+	session := phone.sessionID()
+	in.changesDuring(func() response { return phone.send("DELETE", "/me/sessions", nil) }, mira.userID, `DELETE FROM sessions WHERE id = $1`, session).is(401, "unauthenticated")
+	laptop.want(200, "GET", "/me", nil)
+}

@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
@@ -113,6 +115,20 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID string) erro
 		return problem.NotFound("session")
 	}
 	return nil
+}
+
+func (s *Service) EndOtherSessions(ctx context.Context, principal authz.Principal) (ended int64, err error) {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		account, err := twostep.LockOwn(ctx, tx, principal)
+		if err != nil {
+			return err
+		}
+		if ended, err = account.EndSessions(ctx, tx, principal, nil); err != nil {
+			return err
+		}
+		return account.Record(ctx, tx, "account.sessions_end", map[string]any{"ended_sessions": ended})
+	})
+	return ended, err
 }
 
 func (s *Service) DeleteExpired(ctx context.Context) error {

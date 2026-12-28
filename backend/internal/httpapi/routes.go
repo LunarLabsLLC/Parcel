@@ -235,6 +235,7 @@ func (s *Server) register() {
 	s.handle("PATCH /me", sessionUser, s.updateMe)
 	s.handle("POST /me/password", sessionUser, s.changePassword, throttled)
 	s.handle("GET /me/sessions", sessionUser, s.listSessions)
+	s.handle("DELETE /me/sessions", recentUser, s.endOtherSessions)
 	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
 
 	s.handle("GET /me/providers", sessionUser, s.listMyProviders)

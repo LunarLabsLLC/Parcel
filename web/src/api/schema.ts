@@ -467,7 +467,7 @@ export interface paths {
         get: operations["listSessions"];
         put?: never;
         post?: never;
-        delete?: never;
+        delete: operations["endOtherSessions"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1712,6 +1712,9 @@ export interface components {
         };
         SignInMethodAdded: {
             recovery_codes: components["schemas"]["RecoveryCodes"] | null;
+            ended_sessions: number;
+        };
+        OtherSessionsEnded: {
             ended_sessions: number;
         };
         SeeTwoStepNoticesRequest: {
@@ -3417,6 +3420,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endOtherSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OtherSessionsEnded"];
                 };
             };
             default: components["responses"]["Problem"];

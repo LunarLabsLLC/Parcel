@@ -759,6 +759,21 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/SessionList" }
         default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: endOtherSessions
+      tags: [me]
+      summary: End all other sessions
+      description: Ends every session of this account except the one that sends the request.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OtherSessionsEnded" }
+        default: { $ref: "#/components/responses/Problem" }
   /me/sessions/{session_id}:
     parameters:
       - name: session_id
@@ -3359,6 +3374,12 @@ components:
           description: |
             Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
             those that began with a code of the old one or added it.
+    OtherSessionsEnded:
+      type: object
+      additionalProperties: false
+      required: [ended_sessions]
+      properties:
+        ended_sessions: { type: integer, description: How many sessions ended. Those that had expired do not count. }
     SeeTwoStepNoticesRequest:
       type: object
       additionalProperties: false
