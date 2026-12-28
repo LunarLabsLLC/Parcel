@@ -22,19 +22,24 @@ permissions(key, project)   = permissions of its owner in the project ∩ scopes
 - **Project access** gives a team, a member or a service account one role in one project. It only adds. There are no deny rules.
 - In a project, only the permissions about projects, buckets, objects and share links count. Everything else in the role has no effect there, for example `member:manage` or `api_key:create`.
 - Outside of a project, only the organization role counts. The list of projects is the one exception: it shows the projects that the caller can read, by role or by project access.
-- To limit someone to some projects, give them an organization role without `project:read` and add project access.
+- To limit someone to some projects, give them the role Project Member and add project access.
+- **A project that someone was not given does not exist for them.** If neither their organization role nor their project access has any permission that counts in the project, the answer is `404`, the same as for a project that is not there. `403` is for someone who was given the project and lacks this one permission. This holds for everybody and in the S3 endpoint too, not only for one role.
+- The list of projects is empty for someone without a project. It is no error.
 - The authorizer adds this up in its one query, at every request. Nothing is cached, so a change works with the next request.
 
 ### Custom roles
 
 A custom role is a named set of the existing permissions. It belongs to one organization.
 
-- The four built-in roles stay, come from the code, and cannot be changed or deleted.
+- The five built-in roles come from the code, and cannot be changed or deleted.
+- **Project Member** is the fifth. It has `org:read` and nothing else, so it reaches a project only through project access. It cannot list members, teams, service accounts, keys or the audit log, because each of them says something about other projects.
 - Every custom role has `org:read`, because nobody can open the organization without it.
 - `org:delete` and `org.security.manage` cannot be in a custom role. Only owners have them, as [ADR 0009](0009-sign-on.md#requiring-it-in-an-organization) says.
 - A name is used once in an organization, whatever its case, and cannot be that of a built-in role. The key of a custom role is `custom-` and its ID, so it never looks like `owner`.
 - A role in use cannot be deleted. Members, open invitations, service accounts and project access count as use.
 - An owner is only who has the built-in role Owner. A custom role with many permissions does not count for the last owner.
+- A change names the version that the person saw, as `expected_updated_at`. If the role changed since, nothing is saved and the answer is `409` `role_changed` with the role as it is now, as in the [moderation policy](0007-content-moderation.md).
+- A role says who has it: `holders` counts members, teams and service accounts, each once, whether they have it in the organization or in a project. `assigned` still counts every use, also open invitations.
 
 ### Teams
 
@@ -43,6 +48,20 @@ A team is a named group of members. It has no rights of its own until it gets ac
 - Only people are in teams. A service account gets its project access directly.
 - Someone who leaves the organization leaves its teams and loses their project access. The database does this with foreign keys.
 - A team cannot have a role in the whole organization. A member has one organization role, so "why can this person do that?" keeps a short answer.
+- One request answers that question for a member: their organization role, and every entry of project access with its source, which is "direct" or a team. It leaves out projects that the caller cannot reach.
+
+**A team can have leads.** Being a lead is a mark on the membership in this team, not a permission and not a role. A team can have several leads or none.
+
+| A lead of a team can | A lead cannot, unless they also have `team:manage` |
+| --- | --- |
+| Read the team, its members and its projects | Read other teams because of it |
+| Change its name and description | Create or delete a team |
+| Add members of the organization, and remove members | Make anyone a lead, or remove another lead |
+
+- A lead passes on only what the team has, and has all of it as a member of the team. Rule 3 below still checks it.
+- Being a lead gives nothing in a project. To give the team access to a project, the lead needs `project:grant` there and every permission of the role, like anybody else.
+- It works only signed in. No API key acts as a lead.
+- Whoever leaves the team, or the organization, is no lead any more.
 
 ### Service accounts
 
@@ -50,16 +69,50 @@ A service account is an actor that is not a person. It belongs to one organizati
 
 - It has its own table and is no row in `users`. A session, a password, a passkey or a provider needs a row there, so the database itself rules out that a service account signs in.
 - It has one organization role, and can have project access. It cannot have the role Owner.
-- It works only with API keys. S3 access keys are not offered yet.
-- **Each key ends at a date**, at most 366 days ahead. "Never" is not possible, and the database refuses a key of a service account without a date. A leaked key that nobody watches is the usual accident with automation.
-- **Rotation** gives a new secret and a new end date. The old secret can keep working for up to seven days, as for other keys. Two keys at the same time work too.
+- It works only with keys: API keys, and S3 access keys for one bucket.
+- **Each key ends at a date.** The start value is 90 days. The maximum is 366 days, and an organization can set a lower one. "Never" is not possible, and the database refuses a key of a service account without a date. A leaked key that nobody watches is the usual accident with automation.
+- A lower maximum counts for new keys and for rotations. Keys that exist keep their date.
+- Only owners set the maximum (`org.security.manage`, signed in during the last hour). Someone who makes keys must not be able to lift the limit on them.
+- **Rotation** gives a new secret and a new end date. The old secret keeps working for 24 hours, or for the time chosen with this rotation, from none to seven days. It never works longer than it would have without the rotation.
+- **Revoking** ends a key and its old secret at once.
 - A key can be limited to one project or one bucket.
-- Deleting a service account ends its keys at once. Its share links stay and then have no owner.
+- **Disabling** a service account stops all its keys at once and keeps them. Enabling it lets them work again, but not those that were revoked or have ended. A disabled account gets no new key and no rotation. Disabling is like revoking every key, so `service_account:manage` is enough, however strong the account is. Enabling needs everything that the account can do.
+- Deleting a service account ends its keys at once. Its share links stay and then have no owner, and those of a disabled account stay too.
 - `GET /me` and `GET /orgs` answer `403` `service_account_key`, because they are about a person.
+- Prefer short keys. A key made for a week or a day needs no other setting and causes no notice at 14 days. Parcel has no exchange of a CI system's own token for a short key yet. That would remove stored keys, and is a feature of its own.
+
+**Before a key ends,** at 14 and at 3 days, two things happen:
+
+- The audit log gets `api_key.expires_soon` or `s3_key.expires_soon`, with the account and the number of days.
+- The key appears in the notices of everyone who manages this account: they have `service_account:manage` and everything that the account can do. Each person marks them as seen for themselves.
+
+A key that was made for less than 14 or 3 days skips that notice. Rotating or revoking the key ends its notice, and a disabled account causes none. The key lists have `expires_soon`, which is true for a working key in its last 14 days.
+
+**S3 access keys of a service account** use the same signature check, secrets and list as those of people, with tighter limits:
+
+- Each is for exactly one bucket.
+- It can be for one prefix in it. A prefix ends with `/`, so `team-a/` does not also cover `team-abc/`.
+- It has one or more of four scopes: `object:list`, `object:read`, `object:write` and `object:delete`. Listing is separate from reading here. In an S3 key of a person, `object:read` still covers both.
+- Its end, the maximum, the notices, rotation, revoking and disabling work as for API keys. Rotation gives a new access key ID too, because S3 clients keep both.
+- Making one needs the scopes of the caller, as rule 4 says, and the account must have them in this project. Afterwards each request counts what the account may do at that moment, so the key never does more than its account.
+
+| S3 operation | Scope | Where the prefix is checked |
+| --- | --- | --- |
+| `ListObjects`, `ListObjectsV2` | `object:list` | The `prefix` of the request must begin with it |
+| `ListMultipartUploads` | `object:write` and `object:list` | The `prefix` of the request must begin with it |
+| `GetObject`, `HeadObject`, `GetObjectTagging` | `object:read` | Key |
+| `PutObject`, and all multipart operations on one key | `object:write` | Key |
+| `CopyObject`, `UploadPartCopy` | `object:write`, and `object:read` for the source | Key and source key |
+| `DeleteObject` | `object:delete` | Key |
+| `DeleteObjects` | `object:delete` | Each key in the body, one by one |
+| `HeadBucket`, `GetBucketLocation`, `GetBucketVersioning`, `CreateBucket` for a bucket that exists | Any | They show no key |
+| `ListBuckets` | Not possible | |
+
+Presigned URLs pass the same checks when they are used, with the key as it is then. A read also needs `shares.create` in the role of the account, as for people.
 
 ### Who may do what
 
-There are four new permissions. Admin and Owner have them.
+There are four new permissions. Admin and Owner have them. `object:list` is only a scope of S3 access keys and cannot be in a role.
 
 | Permission | Allows | In a project |
 | --- | --- | --- |
@@ -80,8 +133,11 @@ There are four new permissions. Admin and Owner have them.
 4. **A key has only scopes that its maker has at that moment**, also a key of a service account. If the account gets a stronger role later, an old key does not become stronger than its maker was. Rotating a key needs its scopes again, because the caller sees the new secret.
 5. **Nobody gives themselves project access.** They could only give what they have already, and it would stay after their team or role was taken away.
 6. **The last owner stays**, as before.
+7. **Only `team:manage` makes a lead or removes one.** A lead can step down.
 
-Rules 1 to 5 are checked again under the lock of the organization, with the rights that the caller has then. So a request that began before a demotion does not finish after it.
+Rules 1 to 5 and 7 are checked again under the lock of the organization, with the rights that the caller has then. So a request that began before a demotion does not finish after it.
+
+**Leaving ends every key.** When a member leaves or is removed, their API keys and their S3 access keys are revoked. Before this, the S3 keys only failed the check of membership and worked again if the person came back ([#63](https://github.com/LunarLabsLLC/Parcel/issues/63)).
 
 **Service accounts** have further limits:
 
@@ -101,13 +157,21 @@ Everything is below `/orgs/{org}`.
 | `/roles/{role_id}` | `PATCH`, `DELETE` | `role:manage` |
 | `/teams`, `/teams/{team_id}` | `GET`; `POST`, `PATCH`, `DELETE` | `member:read`; `team:manage` |
 | `/teams/{team_id}/members`, `…/{user_id}` | `GET`; `PUT`, `DELETE` | `member:read`; `team:manage` |
+| `/teams/{team_id}/members/{user_id}` | `PATCH` with `lead` | `team:manage` |
 | `/teams/{team_id}/projects` | `GET` | `team:manage` |
+| `/members/{user_id}/access` | `GET` | `member:read` |
 | `/projects/{project}/access`, `…/{access_id}` | `GET`; `POST`, `PATCH`, `DELETE` | `member:read` or `project:grant`; `project:grant` |
 | `/service-accounts`, `…/{service_account_id}` | `GET`; `POST`, `PATCH`, `DELETE` | `member:read`; `service_account:manage`, signed in |
 | `/service-accounts/{service_account_id}/projects` | `GET` | `service_account:manage`, signed in |
 | `/service-accounts/{service_account_id}/keys` | `GET`, `POST` | `api_key:read`; `service_account:manage`, signed in |
 | `…/keys/{api_key_id}/rotate` | `POST` | `service_account:manage`, signed in |
 | `…/keys/{api_key_id}` | `DELETE` | `service_account:manage` or `api_key:revoke`, signed in |
+| `/service-accounts/{service_account_id}/s3-keys`, `…/{s3_key_id}`, `…/rotate` | `GET`, `POST`; `DELETE`; `POST` | The same as for `keys` |
+| `/service-accounts/{service_account_id}/disable`, `…/enable` | `POST` | `service_account:manage`, signed in |
+| `/service-account-settings` | `GET`; `PUT` | `member:read`; `org.security.manage`, signed in during the last hour |
+| `/key-notices`, `/key-notices/seen` | `GET`; `POST` | `service_account:manage`, signed in |
+
+The lead of a team can use `GET /teams`, which then shows only the teams that they lead, and `GET` and `PATCH` of the team, its members and its projects without the permission in the table.
 
 A project in an answer has `permissions`: what the caller can do in it. `GET /me` keeps the permissions of the organization role only, so the web app has to read those of the project inside a project.
 
@@ -118,10 +182,10 @@ Each change writes one event in the same transaction, with the state before and 
 | Subject | Events |
 | --- | --- |
 | Roles | `role.create`, `role.update`, `role.delete` |
-| Teams | `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove` |
+| Teams | `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove`, `team.lead_add`, `team.lead_remove` |
 | Project access | `project_access.create`, `project_access.update`, `project_access.delete` |
-| Service accounts | `service_account.create`, `service_account.update`, `service_account.delete` |
-| Keys | `api_key.create`, `api_key.rotate`, `api_key.revoke`, with the service account in the details |
+| Service accounts | `service_account.create`, `service_account.update`, `service_account.disable`, `service_account.enable`, `service_account.delete`, `service_account.settings_update` |
+| Keys | `api_key.create`, `api_key.rotate`, `api_key.revoke`, `api_key.expires_soon`, and the same four for `s3_key`, with the service account in the details |
 
 What a service account does has the new actor type `service_account` with its ID and name. The details name the key.
 
@@ -133,7 +197,8 @@ What a service account does has the new actor type `service_account` with its ID
 | Teams in an organization | 100 |
 | Members in a team | 500 |
 | Service accounts in an organization | 100 |
-| Working keys of a service account | 10 |
+| Working API keys of a service account | 10 |
+| Working S3 access keys of a service account | 10 |
 | Teams, members and service accounts with access to one project | 200 |
 | Projects of one team, member or service account | 200 |
 
@@ -147,8 +212,10 @@ More answers `409` `limit_reached`. The limits are counted under the lock, so pa
 provider → account → organization → everything inside it (keys last)
 ```
 
-- Every change to roles, members, teams, project access and service accounts, and every new or rotated key of a service account, first locks the organization. One change at a time is enough for work that is this rare, and it leaves no order among teams, roles and accounts to get wrong.
+- Every change to roles, members, teams, project access and service accounts, every new key, and every rotated key of a service account, first locks the organization. One change at a time is enough for work that is this rare, and it leaves no order among teams, roles and accounts to get wrong.
 - None of the new tables points to `users`. Such a foreign key would lock the account after the organization, which is the wrong order. Who made something is in the audit log.
+- A new key of a person takes the lock since #63. Otherwise someone could make a key while they are being removed, and it would work again when they come back.
+- The task that writes the notices locks only the keys that are due, and skips those that somebody holds.
 - Accepting an invitation does not take this lock, but its foreign keys wait for it. A role with an open invitation cannot be deleted, so the two never get in each other's way.
 
 ### Migration
@@ -159,6 +226,9 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 - Admin and Owner get the four new permissions at the next start, like every change of the built-in roles. No permission is taken away from anyone.
 - Existing keys do not get the new permissions, because no key of a person can have them.
 - If someone made a role by hand in the database with the key of a built-in role, it gets a new key. Its permissions stay.
+- Migration `0015` revokes the S3 access keys of people who are no longer members. They did not work any more, but would have come back with the person.
+- Migration `0016` adds the version of a role, leads, the maximum for keys, the notices, S3 access keys for service accounts and the disabled state. No access changes with it.
+- `404` in place of `403` for a project that someone was not given is new. It changes only answers that refuse something.
 - `POST /invitations` now needs a session. Keys could not use it before either; only the error changes, from `permission_denied` to `session_required`.
 
 ## Alternatives
@@ -172,6 +242,12 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 | A finer lock for each table | More orders to get right, and nothing to gain for changes that are this rare |
 | Checking limits with triggers | Hidden rules in the database, where the lock already does it |
 | Permissions of a role copied to each member | Faster to read, but a change could miss someone |
+| `team:manage` that counts in one team only | A second kind of place where a role counts, and a lead could then get more through a custom role. A mark on the membership can only mean one thing |
+| `object:list` as a permission of roles | Every role that reads files would need it, and existing roles and keys would lose their lists |
+| S3 access keys of a service account for a whole project | More than a key needs to reach. A second bucket gets a second key |
+| A prefix that may end anywhere | S3 itself allows it, but `team-a` then covers `team-abc/` too. It can be allowed later without breaking a key |
+| Notices worked out from the end date, not stored | The audit log needs to know what was announced already, and both should say the same |
+| `If-Match` with an ETag for roles | Parcel's other checks of this kind send the time of the version in the body |
 
 ## Consequences
 
@@ -179,21 +255,26 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 - Someone with `project:grant` can give access to a team that they are in, and someone with `team:manage` can join a team whose access they have. Both only repeat what they have at that moment, but it stays when their role gets smaller. So look at their teams after a demotion.
 - Someone with little access in the organization but project access can make API keys only for these projects, and only if their organization role has `api_key:create`.
 - An S3 access key without a project can list all buckets only if the organization role of its creator can read buckets.
+- Someone with the role Project Member cannot make API keys, and cannot look up members to give them access. A custom role with `api_key:create` or `member:read` can.
+- A lead who cannot read members needs the ID of a person to add them, because the list of members needs `member:read`.
+- An S3 client that begins with `ListBuckets` does not work with a key of a service account. It has to name its bucket.
 - Names of buckets and projects are unique in an organization. Someone who cannot see a project can learn from a refused name that it is taken.
 - Two service accounts, or two people, who can both give project access can give each other what each of them has. They cannot get more than both have together.
 - Changing a role changes it for everyone who has it, at once.
 
-## Open questions
+## Decisions of the owner
 
-These are decisions about the product. The answer on the right is built until someone decides otherwise.
+The first version of this record asked five questions. The owner answered them on 2026-12-28, and the sections above follow the answers.
 
-| Question | Built now |
+| Question | Decision |
 | --- | --- |
-| Should owners be able to put `org:delete` and `org.security.manage` in a custom role? | No |
-| Is one year the right longest life for a key of a service account, and should "never" exist? | 366 days, no "never" |
-| Should there be a built-in role for members who see only the projects they are given? Viewer reads all projects | No. A custom role does it |
-| Should service accounts get S3 access keys? | Not yet, only API keys |
-| Should a team have a lead who can manage only this team? | No. `team:manage` covers all teams |
+| Should owners be able to put `org:delete` and `org.security.manage` in a custom role? | Unchanged: both "stay Owner-only and can never go in a custom role" |
+| Is one year the right longest life for a key of a service account, and should "never" exist? | "Default 90-day expiry, with a configurable maximum of 366 days", an organization setting and no "never". A notice in the app and an audit event 14 and 3 days before the end. "Rotation with overlapping validity", 24 hours by default and at most 7 days. "Immediate revocation" and last use. "Prefer short-lived credentials wherever supported" |
+| Should there be a built-in role for members who see only the projects they are given? | "New built-in role, Project Member: these members discover and access only the projects explicitly given to them, plus the resources those grants authorize. Deny by default." No other project in any list, count or search, and `404`, not `403` |
+| Should service accounts get S3 access keys? | Yes, scoped "by bucket, by prefix within a bucket, and by operation: read, list, write and delete, as separate scopes", with the same end, notices and rotation, revoking and audit. "The scope can never exceed the service account's own project access" |
+| Should a team have a lead who can manage only this team? | "Optional Team Lead role, per team": members and details of their own team. No organization security, no more rights for themselves or anyone, no project access beyond their own, no other teams or projects, and no new leads without `team:manage` |
+
+An invitation cannot name a team yet.
 
 ## Evidence
 
