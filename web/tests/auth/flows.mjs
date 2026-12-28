@@ -8,6 +8,7 @@ const security = "/account/security";
 const label = (page, name) => page.getByLabel(name, { exact: true });
 const dialog = (page) => page.getByRole("dialog");
 const account = "kilgore@kilgore.trout";
+const stopped = "This sign-in took too long and was stopped. Start again.";
 
 async function signIn(page, email, password) {
   await label(page, "Email").fill(email);
@@ -24,6 +25,25 @@ async function abandon(page, action) {
   await page.waitForURL("**/login");
   const attempt = await page.request.get("/api/v1/auth/attempt");
   assert.equal((await attempt.json()).step, "none");
+}
+
+async function replaceSignIn(page) {
+  const old = await page.context().newPage();
+  await old.goto("/login/continue");
+  await button(old, "Create a new account").click();
+  const { provider } = await (await page.request.get("/api/v1/auth/attempt")).json();
+  const next = await page.request.post("/api/v1/auth/providers/" + provider.id + "/start", {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {},
+  });
+  assert.equal(next.status(), 200);
+  const refused = old.waitForResponse("**/api/v1/auth/attempt/register");
+  await button(old, "Create account").click();
+  assert.equal((await refused).status(), 409);
+  await text(old, stopped).waitFor();
+  await heading(old, "Sign in to Parcel");
+  await old.close();
+  await page.goto((await next.json()).authorization_url);
 }
 
 export async function signOn({ page, dex, setup, expire, check }) {
@@ -92,7 +112,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await actions("Turn on");
   await text(admin, "On").nth(1).waitFor();
   await visitor.goto("/login/continue");
-  await visitor.getByText(/This sign-in took too long/).waitFor();
+  await text(visitor, stopped).waitFor();
   await check(visitor, "expired");
   await visitor.goto("/login");
   const start = button(visitor, "Continue with Dex");
@@ -234,14 +254,21 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await otherTab.goto("/login");
   await button(otherTab, "Continue with Dex").click();
   await heading(otherTab, "Connect Dex to Parcel");
+  await button(otherTab, "Sign in to my Parcel account").click();
   await button(returning, "Account").click();
   await abandon(returning, role(returning, "menuitem", "Sign out"));
+  await signIn(otherTab, account, randomUUID());
+  await text(otherTab, stopped).waitFor();
+  await heading(otherTab, "Sign in to Parcel");
+  assert.equal(await label(otherTab, "Password").inputValue(), "");
   await otherTab.reload();
-  await otherTab.getByText(/This sign-in took too long/).waitFor();
+  await text(otherTab, stopped).waitFor();
   await otherTab.close();
   const existing = await page();
   await existing.goto("/login?next=%2Faccount%2Fsecurity");
   await button(existing, "Continue with Dex").click();
+  await heading(existing, "Connect Dex to Parcel");
+  await replaceSignIn(existing);
   await button(existing, "Create a new account").click();
   await button(existing, "Create account").click();
   await existing.getByText(/An account with this address exists/).waitFor();

@@ -85,6 +85,7 @@ export function LoginForm({
   cancel,
   cancelLabel = "Cancel",
   connect,
+  onError,
   repeat,
 }: {
   registration?: boolean;
@@ -96,6 +97,7 @@ export function LoginForm({
   cancel?: () => void;
   cancelLabel?: string;
   connect?: boolean;
+  onError?: (error: Error) => void;
   repeat?: boolean;
 }) {
   const online = useOnline();
@@ -104,7 +106,8 @@ export function LoginForm({
   const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
   const auth = useMutation({
-    onError: () => {
+    onError: (error) => {
+      onError?.(error);
       if (verify)
         requestAnimationFrame(() => {
           const input = formRef.current?.querySelector<HTMLInputElement>('[name="password"]');

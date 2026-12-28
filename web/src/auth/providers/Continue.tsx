@@ -24,7 +24,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
   const attempt = useAttempt();
   const { go } = usePage();
   const [next] = useState(() => loginDestination(sessionStorage.getItem("parcel.sign-in"), location.origin));
-  const [step, set] = useState<"choose" | "login" | "register">("choose");
+  const [step, set] = useState<"choose" | "login" | "register" | "stopped">("choose");
   const online = useOnline();
   const busy = useIsMutating() > 0;
   const cancel = useSingleMutation({
@@ -33,7 +33,14 @@ export default function Continue({ connected }: { connected: (name: string) => v
       await go("/login", true);
     },
   });
+  function onError(error: Error) {
+    if (error instanceof ApiError && error.problem.code === "sign_in_stopped") {
+      sessionStorage.removeItem("parcel.sign-in");
+      set("stopped");
+    }
+  }
   const register = useSingleMutation({
+    onError,
     mutationFn: async (name: string) => {
       const { data } = await api.POST("/auth/attempt/register", { body: { name } });
       await finish(data!, true);
@@ -75,7 +82,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </Button>
       </Stage>
     );
-  if (result.step !== "connect" || !result.reported || !provider)
+  if (step === "stopped" || result.step !== "connect" || !result.reported || !provider)
     return <Auth register={false} notice={<Notice tone="info">{refusal(result)}</Notice>} />;
   const { name, email } = result.reported;
   return (
@@ -126,7 +133,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
           )}
         </>
       ) : step === "login" ? (
-        <LoginForm connect resume={finish} />
+        <LoginForm connect resume={finish} onError={onError} />
       ) : (
         <Form
           className={s.form}

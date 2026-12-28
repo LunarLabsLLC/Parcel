@@ -12,6 +12,7 @@ const attempt = {
   reason: null,
   notice: null,
   may_register: false,
+  second_step: null,
 };
 
 async function show(page, path, endpoint, json) {
@@ -159,6 +160,7 @@ export async function providerStates({ page, admin, existing, check, adminPath, 
     role_name: "Developer",
     email: "mira@example.org",
     account_exists: false,
+    requires_two_step: false,
     expires_at: new Date(Date.now() + 86400000).toISOString(),
   });
   await heading(visitor, "Join Northbridge University");

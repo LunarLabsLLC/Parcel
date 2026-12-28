@@ -9,6 +9,7 @@ const attempt: Schema["SignInAttempt"] = {
   reported: null,
   may_register: false,
   notice: null,
+  second_step: null,
 };
 
 test("a cancelled connection does not tell someone that they signed out", () => {
