@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -26,9 +27,9 @@ const (
 	maxErrorLength = 300
 	maxSubject     = 255
 	clockSkew      = 5 * time.Minute
-)
 
 	essentialClaims = `{"id_token":{"auth_time":{"essential":true}}}`
+)
 
 var ErrCancelled = errors.New("the person cancelled at the provider")
 
@@ -130,7 +131,7 @@ func (d discovery) identify(ctx context.Context, p Provider, proof Proof, raw st
 	if raw, named := claims["azp"]; named && json.Unmarshal(raw, &party) != nil || party != p.ClientID && (party != "" || len(token.Audience) > 1) {
 		return Identity{}, errors.New("the ID token was issued to another client")
 	}
-	if token.Subject == "" || len(token.Subject) > maxSubject {
+	if token.Subject == "" || len(token.Subject) > maxSubject || strings.ContainsFunc(token.Subject, unicode.IsControl) {
 		return Identity{}, errors.New("the ID token has no usable subject")
 	}
 	return Identity{
