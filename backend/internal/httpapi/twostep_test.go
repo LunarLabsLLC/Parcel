@@ -152,7 +152,9 @@ func TestTwoStepSignIn(t *testing.T) {
 	}
 
 	pending := mira.reachesSecondStep()
-	mira.want(204, "DELETE", authenticatorApp, nil)
+	if r := mira.want(200, "DELETE", authenticatorApp, nil); r.value("ended_sessions") != 1.0 {
+		t.Errorf("removing the app = %s", r.body)
+	}
 	pending.wantStep("none", pending.step())
 	if r := mira.want(200, "GET", twoStep, nil); r.value("on") != false || r.value("recovery_codes") != nil {
 		t.Errorf("after removing = %s", r.body)
@@ -577,8 +579,14 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 	thief, second, own := withPasskey(stolen), mira.reachesSecondStep(), withPasskey(spare)
 	stolen.signs(second, second.challenge("/auth/attempt/passkey")).is(200, "")
 	other, phone, code := withPasskey(spare), withCode("authenticator_app", app.fresh()), withCode("recovery_code", app.codes[0])
+	removes := func(path string, sessions float64) {
+		t.Helper()
+		if r := own.want(200, "DELETE", path, nil); r.value("ended_sessions") != sessions {
+			t.Errorf("DELETE %s = %s, want %v ended sessions", path, r.body, sessions)
+		}
+	}
 
-	own.want(204, "DELETE", "/me/passkeys/"+stolen.id, nil)
+	removes("/me/passkeys/"+stolen.id, 2)
 	after("removing a passkey", thief, mira, own, other, phone, code)
 	second.refused(401, "unauthenticated", "GET", "/me", nil)
 
@@ -590,9 +598,9 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 	mira.refused(401, "unauthenticated", "GET", "/me", nil)
 
 	phone = withCode("authenticator_app", replaced.fresh())
-	own.want(204, "DELETE", authenticatorApp, nil)
+	removes(authenticatorApp, 1)
 	after("removing the app", phone, own, other, code)
-	own.want(204, "DELETE", "/me/passkeys/"+spare.id, nil)
+	removes("/me/passkeys/"+spare.id, 1)
 	after("removing the last method", other, own, code)
 }
 

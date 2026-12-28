@@ -94,7 +94,7 @@ func TestRequiringTwoStepSignIn(t *testing.T) {
 		t.Errorf("methods = %s", r.body)
 	}
 	member.want(204, "DELETE", "/orgs/"+owner.org+"/members/"+member.userID, nil)
-	member.want(204, "DELETE", authenticatorApp, nil)
+	member.want(200, "DELETE", authenticatorApp, nil)
 
 	r = owner.want(200, "PUT", owner.requirement(), object{"required": false})
 	if r.value("required") != false || r.value("since") != nil || r.value("required_by") != nil {
@@ -146,7 +146,7 @@ func TestTheLastPasskeyStaysWhileItIsRequired(t *testing.T) {
 	p.refused(409, "two_step_required_by_organization", "DELETE", "/me/passkeys/"+p.id, nil)
 	p.want(200, "GET", "/orgs/"+owner.org, nil)
 	p.addsPasskey()
-	p.want(204, "DELETE", "/me/passkeys/"+p.id, nil)
+	p.want(200, "DELETE", "/me/passkeys/"+p.id, nil)
 	p.want(200, "GET", "/orgs/"+owner.org, nil)
 }
 

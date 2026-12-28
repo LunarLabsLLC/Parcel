@@ -1697,6 +1697,9 @@ export interface components {
             recovery_codes: components["schemas"]["RecoveryCodes"] | null;
             ended_sessions: number;
         };
+        SignInMethodRemoved: {
+            ended_sessions: number;
+        };
         AddPasskeyRequest: {
             name: components["schemas"]["DisplayName"];
             credential: components["schemas"]["PasskeyCredential"];
@@ -3210,11 +3213,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignInMethodRemoved"];
+                };
             };
             default: components["responses"]["Problem"];
         };
@@ -3318,11 +3323,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["SignInMethodRemoved"];
+                };
             };
             default: components["responses"]["Problem"];
         };

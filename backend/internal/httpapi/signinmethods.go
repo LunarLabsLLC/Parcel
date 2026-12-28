@@ -96,10 +96,11 @@ func (s *Server) confirmAuthenticatorApp(rq *transport.Request) error {
 }
 
 func (s *Server) removeAuthenticatorApp(rq *transport.Request) error {
-	if err := s.TwoStep.RemoveApp(rq.Context(), rq.Principal); err != nil {
+	removed, err := s.TwoStep.RemoveApp(rq.Context(), rq.Principal)
+	if err != nil {
 		return err
 	}
-	return rq.NoContent()
+	return rq.JSON(http.StatusOK, removed)
 }
 
 func (s *Server) replaceRecoveryCodes(rq *transport.Request) error {
@@ -161,10 +162,11 @@ func (s *Server) renamePasskey(rq *transport.Request) error {
 }
 
 func (s *Server) removePasskey(rq *transport.Request) error {
-	if err := s.Passkeys.Remove(rq.Context(), rq.Principal, rq.PathValue("passkey_id")); err != nil {
+	removed, err := s.Passkeys.Remove(rq.Context(), rq.Principal, rq.PathValue("passkey_id"))
+	if err != nil {
 		return err
 	}
-	return rq.NoContent()
+	return rq.JSON(http.StatusOK, removed)
 }
 
 func (s *Server) findAccounts(rq *transport.Request) error {

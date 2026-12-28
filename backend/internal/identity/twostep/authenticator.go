@@ -126,24 +126,25 @@ func (s *Store) ConfirmApp(ctx context.Context, principal authz.Principal, code 
 	return added, err
 }
 
-func (s *Store) RemoveApp(ctx context.Context, principal authz.Principal) error {
-	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Store) RemoveApp(ctx context.Context, principal authz.Principal) (removed Removed, err error) {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		account, err := LockOwn(ctx, tx, principal)
 		if err != nil {
 			return err
 		}
-		removed, err := account.removeApp(ctx, tx)
+		appID, err := account.removeApp(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if removed == nil {
+		if appID == nil {
 			return problem.NotFound("authenticator app")
 		}
-		if err := account.MethodRemoved(ctx, tx, principal, *removed); err != nil {
+		if removed, err = account.MethodRemoved(ctx, tx, principal, *appID); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.authenticator_app_remove", nil)
 	})
+	return removed, err
 }
 
 func (a Account) removeApp(ctx context.Context, tx pgx.Tx) (removed *string, err error) {

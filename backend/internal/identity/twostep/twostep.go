@@ -95,36 +95,42 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	return Added{RecoveryCodes: codes, EndedSessions: ended.RowsAffected()}, err
 }
 
-func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) error {
-	if _, err := a.endSessionsOf(ctx, tx, principal, methodID); err != nil {
-		return err
+type Removed struct {
+	EndedSessions int64 `json:"ended_sessions"`
+}
+
+func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (Removed, error) {
+	ended, err := a.endSessionsOf(ctx, tx, principal, methodID)
+	if err != nil {
+		return Removed{}, err
 	}
+	removed := Removed{EndedSessions: ended}
 	var uses bool
 	if err := tx.QueryRow(ctx, `SELECT uses_two_step($1)`, a.ID).Scan(&uses); err != nil {
-		return fmt.Errorf("check for other methods: %w", err)
+		return Removed{}, fmt.Errorf("check for other methods: %w", err)
 	}
 	if uses {
-		return nil
+		return removed, nil
 	}
 	requiring, err := requiredBy(ctx, tx, a.ID)
 	if err != nil {
-		return err
+		return Removed{}, err
 	}
 	if len(requiring) > 0 {
 		names := make([]string, len(requiring))
 		for i, org := range requiring {
 			names[i] = org.Name
 		}
-		return problem.Conflict("two_step_required_by_organization",
+		return Removed{}, problem.Conflict("two_step_required_by_organization",
 			"You cannot turn two-step sign-in off while you are a member of an organization that requires it: "+strings.Join(names, ", ")+".")
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id = $1`, a.ID); err != nil {
-		return fmt.Errorf("delete recovery codes: %w", err)
+		return Removed{}, fmt.Errorf("delete recovery codes: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, a.ID); err != nil {
-		return fmt.Errorf("end sign-in attempts: %w", err)
+		return Removed{}, fmt.Errorf("end sign-in attempts: %w", err)
 	}
-	return nil
+	return removed, nil
 }
 
 func (a Account) endSessionsOf(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (int64, error) {

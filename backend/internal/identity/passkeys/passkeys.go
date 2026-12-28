@@ -249,11 +249,11 @@ func (s *Store) Rename(ctx context.Context, userID, passkeyID, name string) erro
 	return nil
 }
 
-func (s *Store) Remove(ctx context.Context, principal authz.Principal, passkeyID string) error {
+func (s *Store) Remove(ctx context.Context, principal authz.Principal, passkeyID string) (removed twostep.Removed, err error) {
 	if !validate.UUID(passkeyID) {
-		return problem.NotFound("passkey")
+		return removed, problem.NotFound("passkey")
 	}
-	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		account, err := twostep.LockOwn(ctx, tx, principal)
 		if err != nil {
 			return err
@@ -269,11 +269,12 @@ func (s *Store) Remove(ctx context.Context, principal authz.Principal, passkeyID
 		if err := account.KeepsAWayIn(ctx, tx, s.host, "This is your only way to sign in. Add a password or another passkey first."); err != nil {
 			return err
 		}
-		if err := account.MethodRemoved(ctx, tx, principal, passkeyID); err != nil {
+		if removed, err = account.MethodRemoved(ctx, tx, principal, passkeyID); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.passkey_remove", map[string]any{"name": name})
 	})
+	return removed, err
 }
 
 func (s *Store) Challenge(ctx context.Context, userID *string) (options any, ceremony *webauthn.SessionData, err error) {

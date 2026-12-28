@@ -116,7 +116,7 @@ func TestPasskeySignIn(t *testing.T) {
 	if name := in.text(`SELECT name FROM passkeys WHERE id = $1`, p.id); name != "Key" {
 		t.Errorf("the name is %q after someone else renamed it", name)
 	}
-	mira.want(204, "DELETE", "/me/passkeys/"+p.id, nil)
+	mira.want(200, "DELETE", "/me/passkeys/"+p.id, nil)
 	mira.refused(404, "not_found", "DELETE", "/me/passkeys/"+p.id, nil)
 	gone := in.visitor()
 	p.signs(gone, gone.challenge("/auth/passkey")).is(401, "passkey_refused")
@@ -347,13 +347,15 @@ func TestTheOnlyWayInCannotBeRemoved(t *testing.T) {
 	}
 	mira.refused(409, "last_sign_in_method", "DELETE", "/me/passkeys/"+p.id, nil)
 	spare := mira.addsPasskey()
-	mira.want(204, "DELETE", "/me/passkeys/"+p.id, nil)
+	if r := mira.want(200, "DELETE", "/me/passkeys/"+p.id, nil); r.value("ended_sessions") != 0.0 {
+		t.Errorf("removing the passkey of this session = %s", r.body)
+	}
 	mira.refused(409, "last_sign_in_method", "DELETE", "/me/passkeys/"+spare.id, nil)
 	mira.ages()
 	mira.refused(403, "recent_sign_in_required", "POST", "/me/password", object{"new_password": "another long password"})
 	spare.signs(mira, mira.challenge("/auth/passkey")).is(200, "")
 	mira.want(204, "POST", "/me/password", object{"new_password": "another long password"})
-	mira.want(204, "DELETE", "/me/passkeys/"+spare.id, nil)
+	mira.want(200, "DELETE", "/me/passkeys/"+spare.id, nil)
 	if n := in.count(`SELECT count(*) FROM recovery_codes`); n != 0 {
 		t.Errorf("%d recovery codes are left", n)
 	}
@@ -408,5 +410,5 @@ func TestPasskeysOfAnOldHostNameAreNoWayIn(t *testing.T) {
 		t.Errorf("methods = %s", r.body)
 	}
 	b.refused(409, "last_sign_in_method", "DELETE", "/me/passkeys/"+fresh, nil)
-	b.want(204, "DELETE", "/me/passkeys/"+old.id, nil)
+	b.want(200, "DELETE", "/me/passkeys/"+old.id, nil)
 }

@@ -598,7 +598,11 @@ paths:
       security:
         - session: []
       responses:
-        "204": { description: Removed. }
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodRemoved" }
         default: { $ref: "#/components/responses/Problem" }
   /me/two-step/authenticator-app/confirm:
     post:
@@ -716,7 +720,11 @@ paths:
       security:
         - session: []
       responses:
-        "204": { description: Removed. }
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodRemoved" }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions:
     get:
@@ -3326,6 +3334,14 @@ components:
           description: |
             Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
             those that began with a code of the old one.
+    SignInMethodRemoved:
+      type: object
+      additionalProperties: false
+      required: [ended_sessions]
+      properties:
+        ended_sessions:
+          type: integer
+          description: How many other sessions ended, because they began with this passkey or a code of this app.
     AddPasskeyRequest:
       type: object
       additionalProperties: false
