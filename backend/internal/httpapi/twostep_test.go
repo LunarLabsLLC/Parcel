@@ -411,6 +411,10 @@ func TestRecoveryCodesWorkOnce(t *testing.T) {
 		t.Errorf("methods without codes = %v", methods)
 	}
 	b.refused(401, "invalid_code", "POST", "/auth/attempt/code", with("recovery_code", fresh[4]))
+	thief.setsUpApp()
+	if r := thief.want(200, "GET", twoStep, nil); r.value("used_recovery_code") != true {
+		t.Errorf("after adding a method = %s", r.body)
+	}
 }
 
 func TestTheSecondStepCannotBeSkipped(t *testing.T) {
