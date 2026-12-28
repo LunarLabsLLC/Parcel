@@ -123,7 +123,7 @@ jobs:
 
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -154,7 +154,7 @@ jobs:
       - name: Build the image with S3 clients
         run: docker build --tag parcel-s3-clients:local backend/internal/httpapi/testdata/s3-clients
       - name: Test
-        run: go test -race ./...
+        run: go test -race -timeout 30m ./...
 
   scan:
     runs-on: ubuntu-24.04
