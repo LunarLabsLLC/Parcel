@@ -10,6 +10,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 )
 
 func (in *instance) furnished(name string) tenant {
@@ -313,4 +314,66 @@ func TestAPIKeyStaysInItsOrganization(t *testing.T) {
 			t.Errorf("GET %s with a key = %s", path, body)
 		}
 	}
+}
+
+func TestMalformedIDsAreNotFound(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	tn := in.furnished("alice")
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, tn.userID)
+	const malformed = "0198c0de-0000x7000-8000-000000000001"
+	checked := 0
+	for _, r := range in.app.API.Routes() {
+		for _, name := range parameters(r.Path) {
+			if name == "part_number" {
+				continue
+			}
+			target := strings.NewReplacer("{provider_id}", idp.id, "{case_id}", idp.id, "{organization_id}", tn.org, "{session_id}", idp.id).
+				Replace(tn.fill(strings.Replace(r.Path, "{"+name+"}", malformed, 1)))
+			var body any
+			if r.Method != "GET" && r.Method != "DELETE" {
+				if body = attack(tn, r); body == nil {
+					body = object{}
+				}
+			}
+			checked++
+			if answer := in.visitorAs(tn.client).send(r.Method, target, body); answer.StatusCode >= 500 || answer.StatusCode < 400 && answer.StatusCode != 303 {
+				t.Errorf("%s %s with a malformed %s = %d %s", r.Method, r.Path, name, answer.StatusCode, answer.body)
+			}
+		}
+	}
+	if checked < 60 {
+		t.Errorf("only %d parameters were checked", checked)
+	}
+	for target, body := range map[string]object{
+		"/orgs/" + tn.org + "/invitations": {"email": "guest@example.test", "role_id": malformed},
+		"/orgs/" + tn.org + "/api-keys":    {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
+		"/orgs/" + tn.org + "/s3-keys":     {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
+	} {
+		if answer := tn.send("POST", target, body); answer.StatusCode != 404 && answer.StatusCode != 422 {
+			t.Errorf("POST %s with a malformed ID = %d %s", target, answer.StatusCode, answer.body)
+		}
+	}
+	provider := admin.newProvider(openidtest.Start(t), "Malformed")
+	provider["id"] = malformed
+	admin.refused(422, "validation_failed", "POST", identityProviders, provider)
+	if strings.Contains(in.logs.String(), `"level":"ERROR"`) {
+		t.Error("a malformed ID is an error in the log")
+	}
+}
+
+func parameters(path string) (names []string) {
+	for part := range strings.SplitSeq(path, "/") {
+		if strings.HasPrefix(part, "{") {
+			names = append(names, strings.Trim(part, "{}"))
+		}
+	}
+	return names
+}
+
+func (in *instance) visitorAs(c *client) *client {
+	in.t.Helper()
+	fresh := *in.visitor()
+	fresh.http, fresh.userID, fresh.email = c.http, c.userID, c.email
+	return &fresh
 }

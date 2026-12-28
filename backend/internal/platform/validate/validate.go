@@ -7,7 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
@@ -59,6 +59,5 @@ func (f *Fields) Email(field, value string) string {
 }
 
 func UUID(value string) bool {
-	var id pgtype.UUID
-	return len(value) == 36 && id.Scan(value) == nil
+	return len(value) == 36 && uuid.Validate(value) == nil
 }
