@@ -59,8 +59,14 @@ func (f *Fields) Email(field, value string) string {
 		f.Add(field, "must be an email address")
 	case !norm.NFKC.IsNormalString(typed) || strings.ContainsFunc(typed, becomesASCII):
 		f.Add(field, "has a character that looks like another one")
+	case strings.ContainsFunc(typed, invisible):
+		f.Add(field, "has a character that cannot be seen")
 	}
 	return value
+}
+
+func invisible(r rune) bool {
+	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
 func becomesASCII(r rune) bool {

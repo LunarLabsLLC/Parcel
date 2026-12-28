@@ -24,7 +24,10 @@ func TestEmail(t *testing.T) {
 		" Mira@Example.TEST ": "mira@example.test", "mira+tag@example.test": "mira+tag@example.test", "\u017Dofie@p\u0159\u00EDklad.test": "\u017Eofie@p\u0159\u00EDklad.test",
 		"m\u0131ra@example.test": "m\u0131ra@example.test", "\u043Cira@example.test": "\u043Cira@example.test",
 		"mi\u212Ae@example.test": "", "\uFF4Dike@example.test": "", "mike\uFF20example.test": "", "mike@ex\u017Fample.test": "", "m\u0130ke@example.test": "",
-		"\uFB01n@example.test": "", "e\u0301mile@example.test": "", "mira": "", "Mira <mira@example.test>": "", "mira@example.test, x@example.test": "",
+		"mi\u00ADke@example.test": "", "mi\u200Bke@example.test": "", "mike\u200D@example.test": "", "mike@\u202Eexample.test": "", "mike@example.test\uFEFF": "",
+		"mi\uFE0Fke@example.test": "", "mi\u034Fke@example.test": "", "mi\u115Fke@example.test": "", "mi\U000E0100ke@example.test": "", "mi\u0085ke@example.test": "", "mi\u2028ke@example.test": "", "mi\u1680ke@example.test": "", "mi\uE000ke@example.test": "",
+		"\u0928\u093F\u092F\u092E@example.test": "\u0928\u093F\u092F\u092E@example.test",
+		"\uFB01n@example.test":                  "", "e\u0301mile@example.test": "", "mira": "", "Mira <mira@example.test>": "", "mira@example.test, x@example.test": "",
 		strings.Repeat("m", 250) + "@example.test": "",
 	} {
 		var fields Fields
