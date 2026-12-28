@@ -324,3 +324,61 @@ func TestAKeyStopsWithItsServiceAccount(t *testing.T) {
 		t.Errorf("%d keys outlive their account", n)
 	}
 }
+
+func (in *instance) inTurn(rows, held string, requests ...func() response) []response {
+	in.t.Helper()
+	release := in.holds(rows, held)
+	answers := make([]response, len(requests))
+	var running sync.WaitGroup
+	for i, request := range requests {
+		running.Go(func() { answers[i] = request() })
+		in.wantWaiting(i + 1)
+	}
+	release()
+	running.Wait()
+	return answers
+}
+
+func TestAServiceAccountGoesWhileItsKeyMakesLinks(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", harmless)
+	links := object{"bucket_id": owner.bucket, "key": "a.txt"}
+	scopes := authz.Set{authz.ObjectRead, authz.SharesCreate, authz.SharesReadOwn, authz.SharesUpdateOwn, authz.SharesRevokeOwn}
+	for name, r := range map[string]struct {
+		method, held string
+		answer       int
+		body         object
+	}{
+		"make": {"POST", "buckets", 201, links}, "change": {"PATCH", "share_links", 200, object{"show_sender": true}}, "revoke": {"DELETE", "share_links", 204, nil},
+	} {
+		account := owner.serviceAccount(name, owner.role("developer"))
+		_, token := owner.serviceKey(account, scopes, nil)
+		robot := in.keyClient(token)
+		link := robot.want(201, "POST", owner.sharing(""), links).str("id")
+		path, held := owner.sharing("/"+link), link
+		if r.held == "buckets" {
+			path, held = owner.sharing(""), owner.bucket
+		}
+		request := func() response { return robot.send(r.method, path, r.body) }
+		goes := owner.within("/service-accounts/" + account)
+		answers := in.inTurn(r.held+` WHERE id = $1`, held, request, func() response { return owner.send("DELETE", goes, nil) })
+		if answers[0].StatusCode != r.answer || answers[1].StatusCode != 204 {
+			t.Errorf("%s a link: %d %s, and deleting the account: %d %s", name, answers[0].StatusCode, answers[0].body, answers[1].StatusCode, answers[1].body)
+		}
+
+		account = owner.serviceAccount(name+" late", owner.role("developer"))
+		_, token = owner.serviceKey(account, scopes, nil)
+		robot = in.keyClient(token)
+		if r.held == "share_links" {
+			path = owner.sharing("/" + robot.want(201, "POST", owner.sharing(""), links).str("id"))
+		}
+		made := in.count(`SELECT count(*) FROM share_links`)
+		in.changesWhile(request, "service_accounts", account, `DELETE FROM service_accounts WHERE id = $1`, account).is(401, "unauthenticated")
+		if n := in.count(`SELECT count(*) FROM share_links`); n != made {
+			t.Errorf("%s a link without an account changed %d links to %d", name, made, n)
+		}
+	}
+}

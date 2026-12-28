@@ -216,6 +216,7 @@ provider → account → organization → everything inside it (keys last)
 - Every change to roles, members, teams, project access and service accounts, every new key, and every rotated key of a service account, first locks the organization. One change at a time is enough for work that is this rare, and it leaves no order among teams, roles and accounts to get wrong.
 - None of the new tables points to `users`. Such a foreign key would lock the account after the organization, which is the wrong order. Who made something is in the audit log.
 - A new key of a person takes the lock since #63. Otherwise someone could make a key while they are being removed, and it would work again when they come back.
+- A service account that makes, changes or revokes a share link locks its own row first, and then the bucket or the link. Deleting the account takes them in this order too, so neither ends the other. If the account is gone by then, the answer is `401`.
 - The task that writes the notices locks only the keys that are due, and skips those that somebody holds.
 - Accepting an invitation does not take this lock, but its foreign keys wait for it. A role with an open invitation cannot be deleted, so the two never get in each other's way.
 

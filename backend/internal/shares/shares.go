@@ -296,6 +296,9 @@ func (s *Service) Create(ctx context.Context, object objects.Object, loc objects
 	}
 	var share Share
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := grant.KeepServiceAccount(ctx, tx); err != nil {
+			return err
+		}
 		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
 			return err
 		}
@@ -415,6 +418,9 @@ func (s *Service) change(ctx context.Context, grant authz.Grant, id, action stri
 	}
 	var share Share
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := grant.KeepServiceAccount(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		if share, err = s.find(ctx, tx, grant, id, needs, " FOR UPDATE OF l"); err != nil {
 			return err

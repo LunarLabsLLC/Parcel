@@ -142,6 +142,20 @@ func (g Grant) ActorID() string {
 	return cmp.Or(g.UserID, g.ServiceAccountID)
 }
 
+func (g Grant) KeepServiceAccount(ctx context.Context, tx pgx.Tx) error {
+	if g.ServiceAccountID == "" {
+		return nil
+	}
+	kept, err := tx.Exec(ctx, `SELECT 1 FROM service_accounts WHERE id = $1 FOR KEY SHARE`, g.ServiceAccountID)
+	if err != nil {
+		return fmt.Errorf("keep service account: %w", err)
+	}
+	if kept.RowsAffected() == 0 {
+		return Unauthenticated()
+	}
+	return nil
+}
+
 func (g Grant) with(projectAccess Set) Grant {
 	g.RolePermissions = g.orgRole.Union(projectAccess.Intersect(InProject))
 	g.Permissions = g.RolePermissions
