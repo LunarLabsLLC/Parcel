@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ const (
 	keepDiscovery  = 10 * time.Minute
 	maxErrorLength = 300
 	maxSubject     = 255
+	clockSkew      = 5 * time.Minute
 )
 
 var ErrCancelled = errors.New("the person cancelled at the provider")
@@ -46,6 +48,8 @@ type Identity struct {
 	Email         string
 	EmailVerified bool
 	Name          string
+
+	AuthenticatedAt *time.Time
 }
 
 type Client struct {
@@ -75,12 +79,13 @@ func (c *Client) ValidIssuer(raw string) bool {
 	return err == nil && len(raw) <= 300 && c.private.Permit(u) && u.RawQuery == "" && !strings.ContainsAny(raw, "?#")
 }
 
-func (c *Client) AuthorizationURL(ctx context.Context, p Provider, proof Proof) (string, error) {
+func (c *Client) AuthorizationURL(ctx context.Context, p Provider, proof Proof, maxAge time.Duration) (string, error) {
 	d, err := c.discover(ctx, p.Issuer)
 	if err != nil {
 		return "", printable(err)
 	}
-	return d.client(p).AuthCodeURL(proof.State, oidc.Nonce(proof.Nonce), oauth2.S256ChallengeOption(proof.Verifier)), nil
+	return d.client(p).AuthCodeURL(proof.State, oidc.Nonce(proof.Nonce), oauth2.S256ChallengeOption(proof.Verifier),
+		oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(maxAge.Seconds())))), nil
 }
 
 func (c *Client) Finish(ctx context.Context, p Provider, proof Proof, answer url.Values) (Identity, error) {
@@ -128,6 +133,7 @@ func (d discovery) identify(ctx context.Context, p Provider, proof Proof, raw st
 	}
 	return Identity{
 		Subject: token.Subject, Email: claims.text("email"), EmailVerified: string(claims["email_verified"]) == "true", Name: claims.text("name"),
+		AuthenticatedAt: claims.authenticatedAt(time.Now()),
 	}, nil
 }
 
@@ -142,6 +148,22 @@ func (c claimSet) misspelled() string {
 		}
 	}
 	return ""
+}
+
+func (c claimSet) authenticatedAt(now time.Time) *time.Time {
+	raw, named := c["auth_time"]
+	if !named {
+		return nil
+	}
+	var seconds float64
+	at := time.Unix(0, 0)
+	if json.Unmarshal(raw, &seconds) == nil && seconds > 0 && seconds < float64(now.Add(clockSkew).Unix()) {
+		at = time.Unix(int64(seconds), 0)
+	}
+	if at.After(now) {
+		at = now
+	}
+	return &at
 }
 
 func (c claimSet) text(name string) string {

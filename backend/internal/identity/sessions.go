@@ -43,8 +43,9 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
-		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID).Scan(&created.ID)
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id::text`,
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID, by.authenticatedAt).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
 	}
@@ -53,7 +54,7 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by
 
 func (s *Service) liveSession(ctx context.Context, condition string, value any) (p authz.Principal, lastSeen time.Time, err error) {
 	err = s.pool.QueryRow(ctx, `
-		SELECT s.id::text, s.created_at, u.id::text, u.name, u.instance_admin, s.last_seen_at
+		SELECT s.id::text, coalesce(s.authenticated_at, s.created_at), u.id::text, u.name, u.instance_admin, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.expires_at > now() AND s.last_seen_at > $2 AND u.disabled_at IS NULL AND `+condition,
 		value, time.Now().Add(-idleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)

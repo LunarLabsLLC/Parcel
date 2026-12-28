@@ -272,6 +272,8 @@ type arrival struct {
 	replaces     string
 	connects     *link
 	invitation   []byte
+
+	authenticatedAt *time.Time
 }
 
 func (a arrival) describe() map[string]any {

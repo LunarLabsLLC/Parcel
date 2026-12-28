@@ -23,7 +23,9 @@ ALTER TABLE user_identities
     ADD CONSTRAINT user_identities_one_per_provider UNIQUE (user_id, provider_id);
 DROP INDEX user_identities_user_idx;
 
-ALTER TABLE sessions ADD COLUMN provider_id uuid REFERENCES identity_providers (id) ON DELETE SET NULL;
+ALTER TABLE sessions
+    ADD COLUMN provider_id uuid REFERENCES identity_providers (id) ON DELETE SET NULL,
+    ADD COLUMN authenticated_at timestamptz;
 CREATE INDEX sessions_provider_idx ON sessions (provider_id) WHERE provider_id IS NOT NULL;
 
 ALTER TABLE users ADD COLUMN password_changed_at timestamptz;

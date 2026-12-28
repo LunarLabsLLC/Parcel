@@ -30,7 +30,7 @@ func (s *Server) startSignIn(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	address, attempt, err := s.Accounts.StartSignIn(rq.Context(), rq.PathValue("provider_id"), in.InvitationToken)
+	address, attempt, err := s.Accounts.StartSignIn(rq.Context(), rq.PathValue("provider_id"), in.InvitationToken, s.cookieValue(rq.Request, sessionCookie))
 	if err != nil {
 		return err
 	}

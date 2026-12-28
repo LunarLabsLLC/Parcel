@@ -38,7 +38,7 @@ func (s setup) provider() Provider {
 
 func (s setup) authorize(proof Proof) url.Values {
 	s.t.Helper()
-	address, err := s.client.AuthorizationURL(s.t.Context(), s.provider(), proof)
+	address, err := s.client.AuthorizationURL(s.t.Context(), s.provider(), proof, time.Hour)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -120,6 +120,31 @@ func TestOnlyTrueMeansVerified(t *testing.T) {
 	s.Tamper(func(c openidtest.Claims) { c["email"], c["name"] = 1, []string{"Mira"} })
 	if got, err := s.signIn(); err != nil || got.Email != "" || got.Name != "" {
 		t.Errorf("claims of the wrong type = %+v %v", got, err)
+	}
+}
+
+func TestWhenThePersonSignedInAtTheProvider(t *testing.T) {
+	t.Parallel()
+	s := start(t)
+	if got, err := s.signIn(); err != nil || got.AuthenticatedAt != nil {
+		t.Errorf("without auth_time = %+v %v", got, err)
+	}
+	earlier, longAgo := time.Now().Add(-2*time.Hour).Unix(), time.Unix(0, 0).Unix()
+	for _, c := range []struct {
+		stated any
+		want   int64
+	}{
+		{earlier, earlier}, {float64(earlier) + 0.5, earlier}, {"1", longAgo}, {nil, longAgo}, {-5, longAgo}, {1e300, longAgo},
+		{time.Now().Add(time.Hour).Unix(), longAgo}, {time.Now().UnixMilli(), longAgo},
+	} {
+		s.Tamper(func(claims openidtest.Claims) { claims["auth_time"] = c.stated })
+		if got, err := s.signIn(); err != nil || got.AuthenticatedAt == nil || got.AuthenticatedAt.Unix() != c.want {
+			t.Errorf("auth_time %v = %v %v, want %d", c.stated, got.AuthenticatedAt, err, c.want)
+		}
+	}
+	s.Tamper(func(claims openidtest.Claims) { claims["auth_time"] = time.Now().Add(time.Minute).Unix() })
+	if got, err := s.signIn(); err != nil || got.AuthenticatedAt == nil || time.Since(*got.AuthenticatedAt).Abs() > 10*time.Second {
+		t.Errorf("a clock that is a minute ahead = %+v %v", got, err)
 	}
 }
 
@@ -339,7 +364,7 @@ func TestDiscoveryIsStrict(t *testing.T) {
 			t.Parallel()
 			s := start(t)
 			s.Describe(broken.field, broken.value)
-			if address, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x")); err == nil || !strings.Contains(err.Error(), broken.because) {
+			if address, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x"), time.Hour); err == nil || !strings.Contains(err.Error(), broken.because) {
 				t.Errorf("AuthorizationURL = %q %v", address, err)
 			}
 			if got := s.test(s.provider()); got != "read_discovery failed "+broken.reason+", read_keys not_run, check_client not_run" {
@@ -367,7 +392,7 @@ func TestPrivateAddressesNeedTheOperator(t *testing.T) {
 	s := start(t)
 	p := s.provider()
 	p.Issuer = internal.URL
-	if _, err := s.client.AuthorizationURL(t.Context(), p, ProofFor("x")); err == nil || !strings.Contains(err.Error(), "public internet") {
+	if _, err := s.client.AuthorizationURL(t.Context(), p, ProofFor("x"), time.Hour); err == nil || !strings.Contains(err.Error(), "public internet") {
 		t.Errorf("discovery at a private address: %v", err)
 	}
 	if got := s.test(p); got != "read_discovery failed private_address, read_keys not_run, check_client not_run" {
@@ -389,7 +414,7 @@ func TestPrivateAddressesNeedTheOperator(t *testing.T) {
 
 	s = start(t)
 	s.RedirectEverything(internal.URL)
-	if _, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x")); err == nil {
+	if _, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x"), time.Hour); err == nil {
 		t.Error("discovery follows redirects")
 	}
 	if reached.Load() {
@@ -401,7 +426,7 @@ func TestPrivateAddressesNeedTheOperator(t *testing.T) {
 		t.Error("an issuer over http is valid without the operator")
 	}
 	s.RedirectEverything("")
-	if _, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x")); err == nil {
+	if _, err := s.client.AuthorizationURL(t.Context(), s.provider(), ProofFor("x"), time.Hour); err == nil {
 		t.Error("discovery over http works without the operator")
 	}
 }

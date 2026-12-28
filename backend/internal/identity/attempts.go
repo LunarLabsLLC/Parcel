@@ -27,6 +27,9 @@ import (
 const (
 	attemptLifetime = 10 * time.Minute
 
+	anyAge   = 365 * 24 * time.Hour
+	freshAge = time.Minute
+
 	stepNone      = "none"
 	stepConnect   = "connect"
 	stepConnected = "connected"
@@ -40,6 +43,7 @@ const (
 	reasonConnectedElsewhere = "connected_elsewhere"
 	reasonAlreadyConnected   = "already_connected"
 	reasonSignedOut          = "signed_out"
+	reasonNotRecent          = "sign_in_not_recent"
 )
 
 type NewAttempt struct {
@@ -64,14 +68,20 @@ func newAttempt() NewAttempt {
 	return NewAttempt{Token: token.New(), ExpiresAt: time.Now().Add(attemptLifetime)}
 }
 
-func (s *Service) StartSignIn(ctx context.Context, providerID, invitationToken string) (string, NewAttempt, error) {
+func (s *Service) StartSignIn(ctx context.Context, providerID, invitationToken, currentSession string) (string, NewAttempt, error) {
 	invitation := hashOf(invitationToken)
 	if invitation != nil {
 		if _, err := tenancy.New(s.pool).PreviewInvitation(ctx, invitation); err != nil {
 			return "", NewAttempt{}, err
 		}
 	}
-	return s.leaveForProvider(ctx, providerID, nil, invitation)
+	maxAge := freshAge
+	if _, err := s.Authenticate(ctx, currentSession); errors.Is(err, ErrNoSession) {
+		maxAge = anyAge
+	} else if err != nil {
+		return "", NewAttempt{}, err
+	}
+	return s.leaveForProvider(ctx, providerID, nil, invitation, maxAge)
 }
 
 func (s *Service) StartConnecting(ctx context.Context, principal authz.Principal, providerID string) (string, NewAttempt, error) {
@@ -87,16 +97,16 @@ func (s *Service) StartConnecting(ctx context.Context, principal authz.Principal
 	if connected {
 		return "", NewAttempt{}, alreadyConnected()
 	}
-	return s.leaveForProvider(ctx, providerID, &principal.SessionID, nil)
+	return s.leaveForProvider(ctx, providerID, &principal.SessionID, nil, anyAge)
 }
 
-func (s *Service) leaveForProvider(ctx context.Context, providerID string, sessionID *string, invitation []byte) (string, NewAttempt, error) {
+func (s *Service) leaveForProvider(ctx context.Context, providerID string, sessionID *string, invitation []byte, maxAge time.Duration) (string, NewAttempt, error) {
 	provider, connection, err := s.providers.Open(ctx, providerID)
 	if err != nil {
 		return "", NewAttempt{}, err
 	}
 	started := newAttempt()
-	address, err := s.openid.AuthorizationURL(ctx, connection, openid.ProofFor(started.Token))
+	address, err := s.openid.AuthorizationURL(ctx, connection, openid.ProofFor(started.Token), maxAge)
 	if err != nil {
 		s.log.WarnContext(ctx, "sign-in provider is unavailable", "request_id", reqctx.From(ctx).RequestID, "provider_id", provider.ID, "error", err)
 		return "", NewAttempt{}, problem.New(http.StatusBadGateway, "provider_unavailable", "This sign-in provider did not answer. Try again, or sign in another way.")
@@ -187,6 +197,15 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	if disabled {
 		return r.refuse(ctx, reasonAccountDisabled, &userID)
 	}
+	if stated := r.identity.AuthenticatedAt; stated != nil && !(authz.Principal{SignedInAt: *stated}).SignedInRecently() {
+		current, err := r.accounts.Authenticate(ctx, r.currentSession)
+		if err == nil && current.UserID == userID {
+			return r.refuse(ctx, reasonNotRecent, nil)
+		}
+		if err != nil && !errors.Is(err, ErrNoSession) {
+			return Return{}, err
+		}
+	}
 	var session NewSession
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
 		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
@@ -206,6 +225,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 		}
 		_, session, err = r.accounts.signIn(ctx, tx, userID, arrival{
 			method: methodProvider, providerID: &r.providerID, providerName: r.providerName, replaces: r.currentSession, invitation: r.invitation,
+			authenticatedAt: r.identity.AuthenticatedAt,
 		})
 		return err
 	})

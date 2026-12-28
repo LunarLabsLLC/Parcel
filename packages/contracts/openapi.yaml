@@ -88,7 +88,8 @@ info:
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
-    call `POST /auth/login` again, or sign in at a provider again. Other operations keep working with it. Operations with
+    call `POST /auth/login` again, or sign in at a provider again. A provider can say when it last checked the person, and
+    that time counts then, not the start of the session. Other operations keep working with it. Operations with
     `x-parcel-recent-sign-in` ask the same of everyone.
 
     **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
@@ -210,6 +211,8 @@ paths:
         Navigate to `authorization_url` in the same browser. `502` `provider_unavailable` means that the provider did not answer.
         With an `invitation_token` the person joins that organization when they arrive, and may create an account even when
         registration is by invitation. The invitation is for one email address: the account must have the same one.
+
+        A browser that is signed in begins a repeated sign-in: Parcel asks the provider to check the person again (`max_age`).
       security: []
       requestBody:
         required: true
@@ -2770,13 +2773,15 @@ components:
             provider was missing or wrong, and the server log says how. `email_unverified`: the provider did not report a
             verified email address, so the sign-in cannot be connected. `connected_elsewhere`: it is connected to another
             Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
-            session ended while the person was at the provider. The two `invitation_` reasons are about the invitation that
+            session ended while the person was at the provider. `sign_in_not_recent`: the person is signed in already, and the
+            provider let them through without asking who they are, so nothing changed. They have to sign out at the provider
+            first, or sign in with a password. The two `invitation_` reasons are about the invitation that
             the sign-in began with.
           oneOf:
             - type: string
               enum:
                 [cancelled, provider_failed, email_unverified, account_disabled, connected_elsewhere, already_connected, signed_out,
-                 invitation_invalid, invitation_for_another_email]
+                 sign_in_not_recent, invitation_invalid, invitation_for_another_email]
             - type: "null"
         notice:
           type: [string, "null"]

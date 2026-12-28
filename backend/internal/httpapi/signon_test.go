@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
@@ -437,4 +438,67 @@ func TestRegisteringReplacesTheSession(t *testing.T) {
 			t.Errorf("registering with a %s did not change who is signed in", name)
 		}
 	}
+}
+
+func TestARecentSignInAtAProvider(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	at := func(when any) {
+		idp.SignInAs(openidtest.Claims{"sub": "subject-mira", "email": mira.email, "email_verified": true, "auth_time": when})
+	}
+	ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
+	asks := func(c *client) string {
+		address := c.want(200, "POST", "/auth/providers/"+idp.id+"/start", object{}).str("authorization_url")
+		_, rest, _ := strings.Cut(address, "max_age=")
+		maxAge, _, _ := strings.Cut(rest, "&")
+		return maxAge
+	}
+	const administration = "/admin/authentication"
+
+	at(ago(2 * time.Hour))
+	browser := in.visitor()
+	if got := asks(browser); got != "31536000" {
+		t.Errorf("a first sign-in asks for max_age %q", got)
+	}
+	browser.wantStep("signed_in", idp.signIn(browser))
+	browser.refused(403, "recent_sign_in_required", "GET", administration, nil)
+	browser.refused(403, "recent_sign_in_required", "POST", "/me/password", object{"new_password": secret})
+	browser.want(200, "GET", "/me", nil)
+
+	if got := asks(browser); got != "60" {
+		t.Errorf("a repeated sign-in asks for max_age %q", got)
+	}
+	browser.wantStep("refused sign_in_not_recent", idp.signIn(browser))
+	browser.refused(403, "recent_sign_in_required", "GET", administration, nil)
+	if browser.signedInAs() != mira.userID {
+		t.Error("the session ended although nobody signed in")
+	}
+	at(ago(time.Minute))
+	browser.wantStep("signed_in", idp.signIn(browser))
+	browser.want(200, "GET", administration, nil)
+	at(ago(2 * time.Hour))
+	browser.wantStep("refused sign_in_not_recent", idp.signIn(browser))
+	browser.want(200, "GET", administration, nil)
+
+	for name, when := range map[string]any{"text": "just now", "the past": 0, "a negative number": -5, "too much": 1e300} {
+		at(when)
+		other := in.visitor()
+		other.wantStep("signed_in", idp.signIn(other))
+		other.refused(403, "recent_sign_in_required", "GET", administration, nil)
+		if t.Failed() {
+			t.Fatalf("auth_time is %s", name)
+		}
+	}
+	at(ago(-48 * time.Hour))
+	early := in.visitor()
+	early.wantStep("signed_in", idp.signIn(early))
+	if n := in.count(`SELECT count(*) FROM sessions WHERE authenticated_at > now()`); n != 0 {
+		t.Error("a time in the future makes a sign-in recent for longer")
+	}
+	idp.SignInAs(openidtest.Claims{"sub": "subject-mira", "email": mira.email, "email_verified": true})
+	silent := in.visitor()
+	silent.wantStep("signed_in", idp.signIn(silent))
+	silent.want(200, "GET", administration, nil)
 }
