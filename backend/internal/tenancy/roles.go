@@ -1,0 +1,82 @@
+package tenancy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+)
+
+type Role struct {
+	ID          string    `json:"id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	BuiltIn     bool      `json:"built_in"`
+	Permissions authz.Set `json:"permissions"`
+	Assigned    int       `json:"assigned"`
+}
+
+func (r Role) Ref() RoleRef {
+	return RoleRef{ID: r.ID, Key: r.Key, Name: r.Name}
+}
+
+func (r RoleRef) Label() string {
+	if authz.IsBuiltInRoleName(r.Name) {
+		return r.Key
+	}
+	return r.Name
+}
+
+const selectRoles = `
+	SELECT r.id::text, r.key, r.name, r.description, r.organization_id IS NULL, r.permissions,
+		(SELECT count(*) FROM memberships m WHERE m.role_id = r.id AND m.organization_id = $1)
+		+ (SELECT count(*) FROM invitations i WHERE i.role_id = r.id AND i.organization_id = $1 AND i.expires_at > now())
+		+ (SELECT count(*) FROM service_accounts s WHERE s.role_id = r.id AND s.organization_id = $1)
+		+ (SELECT count(*) FROM project_access a WHERE a.role_id = r.id AND a.organization_id = $1)
+	FROM roles r WHERE (r.organization_id IS NULL OR r.organization_id = $1) `
+
+func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role], error) {
+	rows, err := s.pool.Query(ctx, selectRoles+`ORDER BY r.position, r.name, r.id`, orgID)
+	if err != nil {
+		return paging.List[Role]{}, fmt.Errorf("list roles: %w", err)
+	}
+	roles, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Role])
+	return paging.Whole(roles), err
+}
+
+func FindRole(ctx context.Context, db database.Querier, orgID, roleID string) (Role, error) {
+	rows, err := db.Query(ctx, selectRoles+`AND r.id = $2`, orgID, roleID)
+	if err != nil {
+		return Role{}, fmt.Errorf("get role: %w", err)
+	}
+	role, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Role])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Role{}, problem.NotFound("role")
+	}
+	return role, err
+}
+
+func RoleForGrant(ctx context.Context, db database.Querier, grant authz.Grant, roleID string) (Role, error) {
+	role, err := FindRole(ctx, db, grant.OrgID, roleID)
+	if errors.Is(err, problem.NotFound("role")) {
+		return Role{}, problem.InvalidField("role_id", "is not a role in this organization")
+	}
+	if err != nil {
+		return Role{}, err
+	}
+	return role, MayManage(grant, role)
+}
+
+func MayManage(grant authz.Grant, role Role) error {
+	if !grant.Permissions.Covers(role.Permissions) {
+		return problem.Forbidden("role_exceeds_your_own", fmt.Sprintf("The %s role has permissions you do not have.", role.Name))
+	}
+	return nil
+}

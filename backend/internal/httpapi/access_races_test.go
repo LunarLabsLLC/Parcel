@@ -1,0 +1,284 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+)
+
+func (tn tenant) together(requests ...func() response) []response {
+	in := tn.in
+	in.t.Helper()
+	release := in.holds(`organizations WHERE id = $1`, tn.org)
+	answers := make([]response, len(requests))
+	var running sync.WaitGroup
+	for i, request := range requests {
+		running.Go(func() { answers[i] = request() })
+	}
+	in.wantWaiting(len(requests))
+	release()
+	running.Wait()
+	return answers
+}
+
+func statuses(answers []response) string {
+	var out []string
+	for _, r := range answers {
+		if r.StatusCode < 400 {
+			out = append(out, fmt.Sprint(r.StatusCode))
+		} else {
+			out = append(out, r.str("code"))
+		}
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+func TestAChangeThatWaitsLosesToADemotion(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	ada := owner.colleague("ada", "admin")
+	viewer, reader := owner.role("viewer"), owner.customRole("Reader", authz.ProjectRead)
+	ends := time.Now().Add(time.Hour)
+	account, team, access := owner.within("/service-accounts/"+owner.accountID), owner.within("/teams/"+owner.teamID), owner.within("/projects/app/access")
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", owner.within("/roles"), object{"name": "Late", "permissions": []string{"org:read"}}},
+		{"PATCH", owner.within("/roles/" + reader), object{"name": "Late"}},
+		{"DELETE", owner.within("/roles/" + reader), nil},
+		{"POST", owner.within("/teams"), object{"name": "Late"}},
+		{"PATCH", team, object{"name": "Late"}},
+		{"DELETE", team, nil},
+		{"PUT", team + "/members/" + ada.userID, nil},
+		{"DELETE", team + "/members/" + owner.member, nil},
+		{"POST", access, object{"holder": object{"type": "member", "id": owner.member}, "role_id": viewer}},
+		{"PATCH", access + "/" + owner.accessID, object{"role_id": reader}},
+		{"DELETE", access + "/" + owner.accessID, nil},
+		{"POST", owner.within("/service-accounts"), object{"name": "Late", "role_id": viewer}},
+		{"PATCH", account, object{"role_id": viewer}},
+		{"DELETE", account, nil},
+		{"POST", account + "/keys", owner.serviceKeyBody(authz.Set{authz.ObjectRead}, nil)},
+		{"POST", account + "/keys/" + owner.serviceID + "/rotate", object{"expires_at": ends}},
+		{"PATCH", owner.within("/members/" + owner.member), object{"role_id": viewer}},
+		{"DELETE", owner.within("/members/" + owner.member), nil},
+		{"POST", owner.within("/invitations"), object{"email": "late@example.test", "role_id": viewer}},
+	} {
+		in.exec(`UPDATE memberships SET role_id = $1 WHERE user_id = $2`, owner.role("admin"), ada.userID)
+		untouched := in.fingerprint(owner.org)
+		answer := in.changesWhile(func() response { return ada.send(r.method, r.path, r.body) }, "organizations", owner.org,
+			`UPDATE memberships SET role_id = $1 WHERE user_id = $2`, viewer, ada.userID)
+		if answer.StatusCode != 403 || answer.str("code") != "permission_denied" {
+			t.Errorf("%s %s after the demotion = %d %s", r.method, r.path, answer.StatusCode, answer.body)
+		}
+		after := in.fingerprint(owner.org)
+		delete(untouched, "memberships")
+		delete(after, "memberships")
+		if !maps.Equal(untouched, after) {
+			t.Errorf("%s %s changed something after the demotion", r.method, r.path)
+		}
+	}
+}
+
+func TestAChangeThatWaitsUsesWhatIsLeftOfTheRole(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	ada, vera := owner.colleague("ada", "admin"), owner.join("vera", "viewer")
+	auditor := owner.customRole("Auditor", authz.AuditRead)
+	less := owner.customRole("Less", authz.RoleManage, authz.MemberManage, authz.MemberRead, authz.ServiceAccountManage, authz.ProjectGrant, authz.ProjectRead, authz.BucketRead, authz.ObjectRead)
+	account := owner.serviceAccount("ci", owner.role("viewer"))
+	for _, r := range []struct {
+		method, path, code string
+		body               any
+	}{
+		{"POST", owner.within("/roles"), "role_exceeds_your_own", object{"name": "Late", "permissions": []string{"org:read", "audit:read"}}},
+		{"PATCH", owner.within("/members/" + vera.userID), "role_exceeds_your_own", object{"role_id": auditor}},
+		{"DELETE", owner.within("/roles/" + auditor), "role_exceeds_your_own", nil},
+		{"POST", owner.within("/service-accounts"), "role_exceeds_your_own", object{"name": "Late", "role_id": auditor}},
+		{"POST", owner.within("/service-accounts/" + account + "/keys"), "validation_failed", owner.serviceKeyBody(authz.Set{authz.AuditRead}, nil)},
+		{"POST", owner.within("/projects/app/access"), "role_exceeds_your_own", object{"holder": object{"type": "member", "id": vera.userID}, "role_id": owner.role("developer")}},
+	} {
+		in.exec(`UPDATE memberships SET role_id = $1 WHERE user_id = $2`, owner.role("admin"), ada.userID)
+		answer := in.changesWhile(func() response { return ada.send(r.method, r.path, r.body) }, "organizations", owner.org,
+			`UPDATE memberships SET role_id = $1 WHERE user_id = $2`, less, ada.userID)
+		if answer.StatusCode < 400 || answer.str("code") != r.code {
+			t.Errorf("%s %s with a smaller role = %d %s, want %s", r.method, r.path, answer.StatusCode, answer.body, r.code)
+		}
+	}
+}
+
+func TestARoleGrownMeanwhileCannotBeGiven(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	reader := owner.customRole("Reader", authz.ProjectRead)
+	stella := owner.newcomer("stella", authz.MemberManage, authz.ProjectRead, authz.ServiceAccountManage, authz.ProjectGrant)
+	vera := owner.newcomer("vera")
+	team := owner.team("Design")
+	for _, r := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PATCH", owner.within("/members/" + vera.userID), object{"role_id": reader}},
+		{"PATCH", owner.within("/members/" + stella.userID), object{"role_id": reader}},
+		{"POST", owner.within("/service-accounts"), object{"name": "Late", "role_id": reader}},
+		{"POST", owner.within("/projects/app/access"), object{"holder": object{"type": "team", "id": team}, "role_id": reader}},
+	} {
+		in.exec(`UPDATE roles SET permissions = '{org:read,project:read}' WHERE id = $1`, reader)
+		in.changesWhile(func() response { return stella.send(r.method, r.path, r.body) }, "organizations", owner.org,
+			`UPDATE roles SET permissions = '{org:read,project:read,project:delete}' WHERE id = $1`, reader).is(403, "role_exceeds_your_own")
+	}
+}
+
+func TestLimitsHoldForRequestsAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	account := owner.serviceAccount("ci", owner.role("viewer"))
+	in.exec(`INSERT INTO roles (organization_id, key, name, permissions) SELECT $1, 'custom-' || n, 'Role ' || n, '{org:read}' FROM generate_series(1, 48) n`, owner.org)
+	in.exec(`INSERT INTO api_keys (organization_id, service_account_id, name, prefix, secret_hash, scopes, expires_at)
+		SELECT $1, $2, 'key', 'pcl_' || n, '\x00', '{org:read}', now() + interval '1 day' FROM generate_series(1, 8) n`, owner.org, account)
+	var roles, keys []func() response
+	for i := range 4 {
+		roles = append(roles, func() response {
+			return owner.send("POST", owner.within("/roles"), object{"name": fmt.Sprintf("Late %d", i), "permissions": []string{"org:read"}})
+		})
+		keys = append(keys, func() response {
+			return owner.send("POST", owner.within("/service-accounts/"+account+"/keys"), owner.serviceKeyBody(authz.Set{authz.ObjectRead}, nil))
+		})
+	}
+	for name, requests := range map[string][]func() response{"roles": roles, "keys": keys} {
+		if got := statuses(owner.together(requests...)); got != "201 201 limit_reached limit_reached" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+func TestChangesThatExcludeEachOther(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	vera := owner.join("vera", "viewer")
+	team, access := owner.team("Design"), owner.within("/projects/app/access")
+	viewer := owner.role("viewer")
+	give := func() response {
+		return owner.send("POST", access, object{"holder": object{"type": "team", "id": team}, "role_id": viewer})
+	}
+	if got := statuses(owner.together(give, give)); got != "201 access_exists" {
+		t.Errorf("giving access twice: %s", got)
+	}
+	for range 5 {
+		role := owner.customRole("Short", authz.ProjectRead)
+		answers := owner.together(
+			func() response { return owner.send("DELETE", owner.within("/roles/"+role), nil) },
+			func() response {
+				return owner.send("PATCH", owner.within("/members/"+vera.userID), object{"role_id": role})
+			})
+		if got := statuses(answers); got != "200 role_in_use" && got != "204 validation_failed" {
+			t.Errorf("deleting a role while it is given: %s", got)
+		}
+		owner.want(200, "PATCH", owner.within("/members/"+vera.userID), object{"role_id": viewer})
+		in.exec(`DELETE FROM roles WHERE organization_id = $1`, owner.org)
+	}
+	answers := owner.together(
+		func() response { return owner.send("DELETE", owner.within("/members/"+vera.userID), nil) },
+		func() response { return owner.send("PUT", owner.within("/teams/"+team+"/members/"+vera.userID), nil) })
+	if got := statuses(answers); got != "204 204" && got != "204 not_found" {
+		t.Errorf("removing a member who joins a team: %s", got)
+	}
+	if n := in.count(`SELECT count(*) FROM team_members`); n != 0 {
+		t.Error("someone who left is in a team")
+	}
+}
+
+func TestTheLastOwnerStaysWhenBothGoAtOnce(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	ada := owner.colleague("ada", "owner")
+	member := func(who tenant) string { return owner.within("/members/" + who.userID) }
+	for _, r := range []struct{ name, method, want string }{
+		{"stepping down", "PATCH", "200 last_owner"}, {"leaving", "DELETE", "204 last_owner"},
+	} {
+		body := map[string]any{"PATCH": object{"role_id": owner.role("viewer")}}[r.method]
+		answers := owner.together(
+			func() response { return owner.send(r.method, member(owner), body) },
+			func() response { return ada.send(r.method, member(ada), body) })
+		if got := statuses(answers); got != r.want {
+			t.Errorf("both owners %s: %s, want %s", r.name, got, r.want)
+		}
+		if n := in.count(`SELECT count(*) FROM memberships m JOIN roles r ON r.id = m.role_id WHERE m.organization_id = $1 AND r.key = 'owner'`, owner.org); n != 1 {
+			t.Errorf("%d owners after %s", n, r.name)
+		}
+		in.exec(`UPDATE memberships SET role_id = (SELECT id FROM roles WHERE key = 'owner') WHERE organization_id = $1`, owner.org)
+	}
+}
+
+func TestTwoOwnersRemoveEachOther(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	ada := owner.colleague("ada", "owner")
+	answers := owner.together(
+		func() response { return owner.send("DELETE", owner.within("/members/"+ada.userID), nil) },
+		func() response { return ada.send("DELETE", owner.within("/members/"+owner.userID), nil) })
+	if got := statuses(answers); got != "204 not_found" {
+		t.Errorf("answers = %s", got)
+	}
+	if n := in.count(`SELECT count(*) FROM memberships WHERE organization_id = $1`, owner.org); n != 1 {
+		t.Errorf("%d owners stay", n)
+	}
+}
+
+func TestAcceptingAnInvitationWhileItsRoleGoes(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, guest := in.tenant("olive"), in.register("guest", nil)
+	role := owner.customRole("Short", authz.ProjectRead)
+	token := owner.want(201, "POST", owner.within("/invitations"), object{"email": guest.email, "role_id": role}).str("token")
+	answers := owner.together(
+		func() response { return owner.send("DELETE", owner.within("/roles/"+role), nil) },
+		func() response { return guest.send("POST", "/auth/invitations/accept", object{"token": token}) })
+	if got := statuses(answers); got != "200 role_in_use" {
+		t.Errorf("answers = %s", got)
+	}
+	if got := owner.want(200, "GET", owner.within("/members"), nil).items("data", "role.name"); !slices.Equal(got, []string{"Owner", "Short"}) {
+		t.Errorf("members have %v", got)
+	}
+}
+
+func TestAKeyStopsWithItsServiceAccount(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	account := owner.serviceAccount("ci", owner.role("viewer"))
+	answers := owner.together(
+		func() response { return owner.send("DELETE", owner.within("/service-accounts/"+account), nil) },
+		func() response {
+			return owner.send("POST", owner.within("/service-accounts/"+account+"/keys"), owner.serviceKeyBody(authz.Set{authz.ObjectRead}, nil))
+		})
+	if got := statuses(answers); got != "201 204" && got != "204 not_found" {
+		t.Errorf("answers = %s", got)
+	}
+	if n := in.count(`SELECT count(*) FROM api_keys WHERE service_account_id IS NOT NULL`); n != 0 {
+		t.Errorf("%d keys outlive their account", n)
+	}
+}

@@ -206,15 +206,15 @@ func (s *Service) List(ctx context.Context, grant authz.Grant, f Filter, page pa
 			AND ($6 = '' OR l.slug = $7 OR strpos(lower(l.object_key COLLATE "default"), lower($6)) > 0)
 			AND ($8 = '' OR `+currentStatus+` = $8)
 			AND ($9::boolean IS NULL OR (l.password_hash IS NOT NULL) = $9)
-			AND ($10 = '' OR coalesce(l.created_with, l.created_by) = nullif($10, '')::uuid)
+			AND ($10 = '' OR coalesce(l.created_with, l.created_by, l.service_account_id) = nullif($10, '')::uuid)
 			AND ($11 = '' OR l.bucket_id = nullif($11, '')::uuid)
 			AND ($12 = '' OR l.object_key = $12)
-			AND ($13 OR l.created_by = $14)
+			AND ($13 OR coalesce(l.created_by, l.service_account_id) = $14)
 			AND ($15 OR CASE WHEN `+currentStatus+` <> 'active' THEN $16 WHEN l.bucket_id = ANY($17::uuid[]) THEN $18
 				ELSE (o.moderation_state, o.hash_checked) IN (SELECT * FROM unnest($19::text[], $20::boolean[])) END)
 		ORDER BY l.created_at DESC, l.id DESC LIMIT $5`, grant.OrgID, grant.ProjectID, at, id, page.Limit+1,
 		f.Search, slug, string(f.Status), f.PasswordProtected, f.CreatedBy, f.BucketID, f.Key,
-		grant.Permissions.Has(reading.all), grant.UserID, len(f.Reaches) == 0, slices.Contains(f.Reaches, Ended),
+		grant.Permissions.Has(reading.all), grant.ActorID(), len(f.Reaches) == 0, slices.Contains(f.Reaches, Ended),
 		closed, slices.Contains(f.Reaches, MembersOnly), states, hashChecked)
 	if err != nil {
 		return paging.List[Share]{}, fmt.Errorf("list share links: %w", err)

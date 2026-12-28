@@ -38,6 +38,14 @@ func (f *Fields) Name(field, value string) string {
 	return value
 }
 
+func (f *Fields) Description(field, value string) string {
+	value = strings.TrimSpace(value)
+	if utf8.RuneCountInString(value) > 500 {
+		f.Add(field, "must have at most 500 characters")
+	}
+	return value
+}
+
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$`)
 
 func (f *Fields) Slug(field, value string, low, high int) string {

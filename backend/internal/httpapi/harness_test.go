@@ -406,6 +406,7 @@ type tenant struct {
 	apiKeyID, apiKey, invitationID, upload, member string
 	shareID                                        string
 	s3KeyID                                        string
+	roleID, teamID, accessID, accountID, serviceID string
 }
 
 func (tn tenant) at(path string) string {

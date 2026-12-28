@@ -113,8 +113,12 @@ func (s *Service) ListS3(ctx context.Context, orgID string, page paging.Page) (p
 	}), nil
 }
 
-func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, userID string, in NewS3Key) (S3Key, string, error) {
-	if err := checkNew(grant, &in.NewKey, authz.S3Scopes); err != nil {
+func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, in NewS3Key) (S3Key, string, error) {
+	limited, err := within(ctx, s.pool, grant, in.ProjectID, in.BucketID)
+	if err != nil {
+		return S3Key{}, "", err
+	}
+	if err := checkNew(limited, &in.NewKey, authz.S3Scopes); err != nil {
 		return S3Key{}, "", err
 	}
 	if in.BucketID != nil && !validate.UUID(*in.BucketID) {
@@ -122,7 +126,7 @@ func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, userID string
 	}
 	secret := (rand.Text() + rand.Text())[:40]
 	var key S3Key
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := checkProject(ctx, tx, grant.OrgID, in.ProjectID); err != nil {
 			return err
 		}
@@ -147,7 +151,7 @@ func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, userID string
 				INSERT INTO s3_access_keys (id, organization_id, project_id, bucket_id, created_by, name, access_key_id, sealed_secret, scopes, expires_at)
 				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *
 			) SELECT `+s3KeyColumns+` FROM k JOIN users u ON u.id = k.created_by`,
-			id, grant.OrgID, in.ProjectID, in.BucketID, userID, in.Name, "PCL"+rand.Text()[:17], s.vault.Seal(id, secret), in.Scopes, in.ExpiresAt))
+			id, grant.OrgID, in.ProjectID, in.BucketID, grant.UserID, in.Name, "PCL"+rand.Text()[:17], s.vault.Seal(id, secret), in.Scopes, in.ExpiresAt))
 		if err != nil {
 			return err
 		}

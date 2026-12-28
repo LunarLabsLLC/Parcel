@@ -384,13 +384,18 @@ func TestASignInThatWasReplacedLeavesTheNewOneAlone(t *testing.T) {
 
 func (in *instance) changesDuring(running func() response, account, change string, args ...any) response {
 	in.t.Helper()
+	return in.changesWhile(running, "users", account, change, args...)
+}
+
+func (in *instance) changesWhile(running func() response, table, held, change string, args ...any) response {
+	in.t.Helper()
 	ctx := context.WithoutCancel(in.t.Context())
 	tx, err := in.pool.Begin(ctx)
 	if err != nil {
 		in.t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, account); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM `+table+` WHERE id = $1 FOR UPDATE`, held); err != nil {
 		in.t.Fatal(err)
 	}
 	var wait sync.WaitGroup

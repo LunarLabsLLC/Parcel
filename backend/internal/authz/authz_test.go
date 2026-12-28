@@ -15,10 +15,43 @@ func TestBuiltInRolesNest(t *testing.T) {
 }
 
 func TestScopesExcludeAccountTakeoverPermissions(t *testing.T) {
-	for _, p := range []Permission{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage} {
-		if Scopes.Has(p) {
+	for _, p := range []Permission{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage} {
+		if Scopes.Has(p) || ServiceAccountScopes.Has(p) {
 			t.Errorf("an API key can carry %s", p)
 		}
+	}
+	for _, p := range []Permission{MemberManage, RoleManage, TeamManage, ProjectGrant} {
+		if Scopes.Has(p) || !ServiceAccountScopes.Has(p) {
+			t.Errorf("%s: a key of a person can carry it: %v, one of a service account: %v", p, Scopes.Has(p), ServiceAccountScopes.Has(p))
+		}
+	}
+}
+
+func TestProjectAccessOnlyAddsWhatCountsInAProject(t *testing.T) {
+	member := Grant{orgRole: Set{OrgRead, AuditRead}}
+	if got := member.WithAccess(All); !got.Covers(InProject) || !got.Covers(member.orgRole) || len(got) != len(InProject)+2 {
+		t.Errorf("access to a project gives %v", got.Without(InProject))
+	}
+	if got := member.WithAccess(nil); len(got) != 2 {
+		t.Errorf("no access gives %v", got)
+	}
+	member.keyLimit = Set{OrgRead, ObjectRead, MemberManage}
+	if got := member.WithAccess(All); len(got) != 2 || !got.Covers(Set{OrgRead, ObjectRead}) {
+		t.Errorf("a key gets %v", got)
+	}
+	member.keyLimit = Set{}
+	if got := member.WithAccess(All); len(got) != 0 {
+		t.Errorf("a key without scopes gets %v", got)
+	}
+}
+
+func TestAKeyIsLimitedByItsKind(t *testing.T) {
+	everything := APIKeyPrincipal{Scopes: All}
+	if got := everything.limit(Principal{UserID: "person"}); !got.Covers(Scopes) || len(got) != len(Scopes) {
+		t.Errorf("a key of a person keeps %v", got.Without(Scopes))
+	}
+	if got := everything.limit(Principal{ServiceAccountID: "robot"}); !got.Covers(ServiceAccountScopes) || len(got) != len(ServiceAccountScopes) {
+		t.Errorf("a key of a service account keeps %v", got.Without(ServiceAccountScopes))
 	}
 }
 

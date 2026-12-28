@@ -217,7 +217,7 @@ func (s *Server) listAPIKeys(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.APIKeys.List(rq.Context(), rq.Grant.OrgID, page)
+	list, err := s.APIKeys.List(rq.Context(), rq.Grant.OrgID, "", page)
 	if err != nil {
 		return err
 	}
@@ -245,7 +245,7 @@ func (s *Server) createAPIKey(rq *transport.Request) error {
 	if !in.ExpiresAt.Set {
 		return expiryRequired()
 	}
-	key, token, err := s.APIKeys.Create(rq.Context(), rq.Grant, rq.Principal.UserID,
+	key, token, err := s.APIKeys.Create(rq.Context(), rq.Grant,
 		apikeys.NewKey{Name: in.Name, Scopes: in.Scopes, ProjectID: in.ProjectID, BucketID: in.BucketID, ExpiresAt: in.ExpiresAt.Value, ShareLifetime: in.ShareLifetime})
 	if err != nil {
 		return err
@@ -255,6 +255,10 @@ func (s *Server) createAPIKey(rq *transport.Request) error {
 
 func expiryRequired() error {
 	return problem.InvalidField("expires_at", "is required; send null for a key that never expires")
+}
+
+func gracePeriod(seconds int64) time.Duration {
+	return time.Duration(min(max(seconds, -1), 1<<31)) * time.Second
 }
 
 func (s *Server) rotateAPIKey(rq *transport.Request) error {
@@ -268,8 +272,7 @@ func (s *Server) rotateAPIKey(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	grace := time.Duration(min(max(in.GracePeriodSeconds, -1), 1<<31)) * time.Second
-	key, token, err := s.APIKeys.Rotate(rq.Context(), rq.Grant.OrgID, rq.Principal.UserID, id, grace)
+	key, token, err := s.APIKeys.Rotate(rq.Context(), rq.Grant.OrgID, rq.Principal.UserID, id, gracePeriod(in.GracePeriodSeconds))
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
@@ -145,6 +146,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		TwoStep:       twoStep,
 		Passkeys:      keyStore,
 		Tenancy:       tenancy.New(pool),
+		Access:        access.New(pool),
 		APIKeys:       keys,
 		Buckets:       bucketService,
 		Objects:       a.objects,

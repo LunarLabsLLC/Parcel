@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/netip"
 	"time"
 
@@ -62,6 +63,8 @@ func ActorFrom(ctx context.Context) Actor {
 	switch {
 	case !ok:
 		return Actor{Type: "system", Name: "Parcel"}
+	case p.ServiceAccountID != "":
+		return Actor{Type: "service_account", ID: &p.ServiceAccountID, Name: p.ServiceAccountName}
 	case p.APIKey != nil && p.APIKey.S3:
 		return Actor{Type: "s3_key", ID: &p.APIKey.ID, Name: p.APIKey.Name}
 	case p.APIKey != nil:
@@ -76,8 +79,10 @@ func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 	if e.Actor != nil {
 		actor = *e.Actor
 	}
-	if e.Metadata == nil {
-		e.Metadata = map[string]any{}
+	metadata := map[string]any{}
+	maps.Copy(metadata, e.Metadata)
+	if p, _ := authz.PrincipalFrom(ctx); actor.Type == "service_account" && p.APIKey != nil {
+		metadata["used_key"] = map[string]any{"id": p.APIKey.ID, "name": p.APIKey.Name}
 	}
 	info := reqctx.From(ctx)
 	_, err := tx.Exec(ctx, `
@@ -86,7 +91,7 @@ func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 			resource_type, resource_id, resource_name, metadata, ip, user_agent, request_id
 		) VALUES (nullif($1, '')::uuid, nullif($2, '')::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		e.OrgID, e.ProjectID, e.Action, actor.Type, actor.ID, actor.Name,
-		e.Resource.Type, e.Resource.ID, e.Resource.Name, e.Metadata, info.IP(), info.UserAgent, info.RequestID)
+		e.Resource.Type, e.Resource.ID, e.Resource.Name, metadata, info.IP(), info.UserAgent, info.RequestID)
 	if err != nil {
 		return fmt.Errorf("record audit event %s: %w", e.Action, err)
 	}
