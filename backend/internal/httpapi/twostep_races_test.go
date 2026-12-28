@@ -90,6 +90,24 @@ func TestAnEndedSessionChangesNoMethod(t *testing.T) {
 	}
 }
 
+func TestAnEndedSessionSetsNoPassword(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	first := object{"new_password": "another long password"}
+	r := in.changesDuring(func() response { return mira.send("POST", "/me/password", first) }, mira.userID, `DELETE FROM sessions WHERE user_id = $1`, mira.userID)
+	r.is(401, "unauthenticated")
+	if n := in.count(`SELECT count(*) FROM users WHERE id = $1 AND password_hash IS NOT NULL`, mira.userID); n != 0 {
+		t.Error("a session that ended set the first password")
+	}
+	in.visitor().refused(401, "invalid_credentials", "POST", "/auth/login", object{"email": mira.email, "password": "another long password"})
+
+	zoe := in.register("zoe", nil)
+	change := object{"current_password": secret, "new_password": "another long password"}
+	in.changesDuring(func() response { return zoe.send("POST", "/me/password", change) }, zoe.userID, `DELETE FROM sessions WHERE user_id = $1`, zoe.userID).is(401, "unauthenticated")
+	zoe.want(200, "POST", "/auth/login", zoe.credentials())
+}
+
 func TestASecondStepWhileThingsChange(t *testing.T) {
 	t.Parallel()
 	password := object{"current_password": secret, "new_password": "another long password"}

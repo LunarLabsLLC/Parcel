@@ -430,6 +430,9 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		return err
 	}
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := twostep.LockOwn(ctx, tx, principal); err != nil {
+			return err
+		}
 		changed, err := tx.Exec(ctx, `
 			UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now()
 			WHERE id = $1 AND password_hash IS NOT DISTINCT FROM $3`, userID, hash, stored)
