@@ -17,6 +17,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 type Visibility string
@@ -372,17 +373,22 @@ type Usage struct {
 }
 
 func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) error {
-	changed, err := tx.Exec(ctx, `
+	var orgID string
+	err := tx.QueryRow(ctx, `
 		UPDATE buckets SET used_bytes = used_bytes + $2, reserved_bytes = reserved_bytes + $3, object_count = object_count + $4
-		WHERE id = $1 AND ($2::bigint + $3::bigint <= 0 OR quota_bytes IS NULL OR used_bytes + reserved_bytes + $2 + $3 <= quota_bytes)`,
-		bucketID, delta.Used, delta.Reserved, delta.Objects)
+		WHERE id = $1 AND ($2::bigint + $3::bigint <= 0 OR quota_bytes IS NULL OR used_bytes + reserved_bytes + $2 + $3 <= quota_bytes)
+		RETURNING organization_id::text`,
+		bucketID, delta.Used, delta.Reserved, delta.Objects).Scan(&orgID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return QuotaExceeded()
+	}
 	if err != nil {
 		return fmt.Errorf("adjust bucket usage: %w", err)
 	}
-	if changed.RowsAffected() == 0 {
-		return QuotaExceeded()
+	if delta.Used+delta.Reserved <= 0 {
+		return nil
 	}
-	return nil
+	return quotas.Check(ctx, tx, orgID)
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
@@ -397,19 +403,31 @@ func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
 	return nil
 }
 
-func (s *Service) Remaining(ctx context.Context, bucketID string) (int64, bool, error) {
-	var remaining *int64
-	err := s.pool.QueryRow(ctx, `SELECT quota_bytes - used_bytes - reserved_bytes FROM buckets WHERE id = $1`, bucketID).Scan(&remaining)
+type Room struct {
+	Bytes    int64
+	Exceeded error
+}
+
+func (s *Service) Rooms(ctx context.Context, bucketID string) ([]Room, error) {
+	var bucket, organization *int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT b.quota_bytes - b.used_bytes - b.reserved_bytes,
+			CASE WHEN q.quota_bytes IS NOT NULL THEN q.quota_bytes - organization_counted_bytes(b.organization_id) END
+		FROM buckets b LEFT JOIN organization_quotas q ON q.organization_id = b.organization_id WHERE b.id = $1`, bucketID).Scan(&bucket, &organization)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, false, problem.NotFound("bucket")
+		return nil, problem.NotFound("bucket")
 	}
 	if err != nil {
-		return 0, false, fmt.Errorf("read quota: %w", err)
+		return nil, fmt.Errorf("read quotas: %w", err)
 	}
-	if remaining == nil {
-		return 0, false, nil
+	var rooms []Room
+	if bucket != nil {
+		rooms = append(rooms, Room{Bytes: max(0, *bucket), Exceeded: QuotaExceeded()})
 	}
-	return max(0, *remaining), true, nil
+	if organization != nil {
+		rooms = append(rooms, Room{Bytes: max(0, *organization), Exceeded: quotas.Exceeded()})
+	}
+	return rooms, nil
 }
 
 func QuotaExceeded() error {

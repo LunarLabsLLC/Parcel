@@ -36,7 +36,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 89 {
+	if len(routes) < 90 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -147,7 +147,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
 		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "s3_access_keys": "organization_id = $1", "bucket_attachments": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
 		"roles": "organization_id = $1", "teams": "organization_id = $1", "team_members": "organization_id = $1", "service_accounts": "organization_id = $1", "project_access": "organization_id = $1",
-		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
+		"organization_quotas": "organization_id = $1", "upload_reservations": "organization_id = $1", "objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
 		var sum string

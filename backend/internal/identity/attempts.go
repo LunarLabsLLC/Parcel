@@ -21,7 +21,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
 const (
@@ -77,7 +76,7 @@ func newAttempt() NewAttempt {
 func (s *Service) StartSignIn(ctx context.Context, providerID, invitationToken, currentSession string) (string, NewAttempt, error) {
 	invitation := hashOf(invitationToken)
 	if invitation != nil {
-		if _, err := tenancy.New(s.pool).PreviewInvitation(ctx, invitation); err != nil {
+		if _, err := s.organizations.PreviewInvitation(ctx, invitation); err != nil {
 			return "", NewAttempt{}, err
 		}
 	}

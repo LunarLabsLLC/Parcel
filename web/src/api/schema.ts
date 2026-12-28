@@ -525,6 +525,24 @@ export interface paths {
         patch: operations["updateOrganization"];
         trace?: never;
     };
+    "/orgs/{org}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["getOrganizationUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/roles": {
         parameters: {
             query?: never;
@@ -1851,6 +1869,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/organizations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listOrganizationQuotas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organizations/{organization_id}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setOrganizationQuota"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organizations/{organization_id}/recount": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["recountOrganization"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/moderation/summary": {
         parameters: {
             query?: never;
@@ -2019,6 +2089,7 @@ export interface components {
             current_case?: components["schemas"]["ModerationCaseDetail"];
             current_policy?: components["schemas"]["ModerationPolicy"];
             current_role?: components["schemas"]["Role"];
+            current_organization?: components["schemas"]["InstanceOrganization"];
             current_suspension?: components["schemas"]["Suspension"];
         };
         Sha256: string;
@@ -2339,7 +2410,62 @@ export interface components {
             suspended: boolean;
             suspension_notice: string | null;
             requires_two_step: boolean;
+            quota_reached: boolean;
             created_at: string;
+        };
+        QuotaState: "no_limit" | "ok" | "near_limit" | "reached";
+        StorageUse: {
+            quota_bytes: number | null;
+            used_bytes: number;
+            reserved_bytes: number;
+            object_count: number;
+            state: components["schemas"]["QuotaState"];
+        };
+        ProjectUse: {
+            id: string;
+            slug: string;
+            name: string;
+            bucket_count: number;
+            used_bytes: number;
+            reserved_bytes: number;
+            object_count: number;
+        };
+        OrganizationUsage: {
+            total: components["schemas"]["StorageUse"];
+            data: components["schemas"]["ProjectUse"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        InstanceOrganization: {
+            id: string;
+            slug: string;
+            name: string;
+            kind: "personal" | "team";
+            owners: {
+                user_id: string;
+                name: string;
+            }[];
+            suspended: boolean;
+            project_count: number;
+            quota_bytes: number | null;
+            used_bytes: number;
+            reserved_bytes: number;
+            object_count: number;
+            state: components["schemas"]["QuotaState"];
+            created_at: string;
+        };
+        InstanceOrganizationList: {
+            new_organization_quota_bytes: number | null;
+            data: components["schemas"]["InstanceOrganization"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        SetOrganizationQuotaRequest: {
+            quota_bytes: number | null;
+            expected_quota_bytes: number | null;
+        };
+        OrganizationRecount: {
+            organization: components["schemas"]["InstanceOrganization"];
+            buckets_counted: number;
+            buckets_corrected: number;
         };
         OrganizationList: {
             data: components["schemas"]["Organization"][];
@@ -4261,6 +4387,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Organization"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOrganizationUsage: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationUsage"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7165,6 +7316,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IdentityProviderTest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listOrganizationQuotas: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                search?: string;
+                state?: components["schemas"]["QuotaState"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceOrganizationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setOrganizationQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrganizationQuotaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceOrganization"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    recountOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationRecount"];
                 };
             };
             default: components["responses"]["Problem"];

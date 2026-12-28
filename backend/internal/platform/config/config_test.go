@@ -57,6 +57,8 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_CLOUDFLARE_ATTESTATION":   "yes",
 		"PARCEL_ATTACH_TRUSTED_ENDPOINTS": "https://s3.example.com, https://key:hunter2@storage.internal",
 		"PARCEL_OIDC_PRIVATE_ORIGINS":     "https://id.example.com/realms/main",
+
+		"PARCEL_NEW_ORGANIZATION_QUOTA_BYTES": "0",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
@@ -66,7 +68,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_REGISTRATION", "PARCEL_TRUSTED_PROXIES", "PARCEL_SECRET_KEY_PREVIOUS", "PARCEL_SESSION_TTL",
 		"PARCEL_CLAMAV_ADDR", "PARCEL_HASH_PROVIDER", "PARCEL_PUBLIC_EXPOSURE", "PARCEL_CLOUDFLARE_ATTESTATION",
 		"PARCEL_ATTACH_ENDPOINTS", "PARCEL_ATTACH_TRUSTED_ENDPOINTS has an entry, number 2,",
-		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,",
+		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,", "PARCEL_NEW_ORGANIZATION_QUOTA_BYTES",
 	} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s:\n%v", name, err)

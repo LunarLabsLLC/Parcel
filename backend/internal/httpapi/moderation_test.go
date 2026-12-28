@@ -621,7 +621,7 @@ func TestAbuseReportsAreRateLimited(t *testing.T) {
 
 func adminRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.InstanceAdmin })
-	if len(routes) < 18 {
+	if len(routes) < 21 {
 		in.t.Fatalf("only %d instance routes found", len(routes))
 	}
 	return routes

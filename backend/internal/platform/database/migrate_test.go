@@ -257,3 +257,29 @@ func TestRolesMadeByHandDoNotStopTheUpgrade(t *testing.T) {
 		t.Error("a custom role can have the key of Project Member")
 	}
 }
+
+func TestOrganizationsKeepTheirRoomWithTheQuotasMigration(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0017")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id)
+		INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count)
+		SELECT organization_id, id, name, 'private', 1000, 700, 50, 3 FROM project, unnest(ARRAY['one', 'two']) name`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT concat_ws(' ', (SELECT count(*) FROM organization_quotas), (SELECT count(*) FROM upload_reservations), organization_counted_bytes(o.id),
+			(SELECT string_agg(concat_ws('/', quota_bytes, used_bytes, reserved_bytes, object_count), ' ') FROM buckets),
+			quota_state(NULL, 1500), quota_state(1876, 1500), quota_state(1875, 1500), quota_state(1500, 1500), quota_state(1, 0))
+		FROM organizations o`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "0 0 1500 1000/700/50/3 1000/700/50/3 no_limit ok near_limit reached ok"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
@@ -35,6 +36,7 @@ type Organization struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	RequiresTwoStep bool `json:"requires_two_step"`
+	QuotaReached    bool `json:"quota_reached"`
 }
 
 type RoleRef struct {
@@ -52,20 +54,22 @@ type OrganizationAccess struct {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	quotas *quotas.Service
 }
 
-func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func New(pool *pgxpool.Pool, quotaService *quotas.Service) *Service {
+	return &Service{pool: pool, quotas: quotaService}
 }
 
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
-	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL`
+	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
+	EXISTS (SELECT 1 FROM organization_quotas q WHERE q.organization_id = o.id AND quota_state(q.quota_bytes, organization_counted_bytes(o.id)) = 'reached')`
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
 	var o Organization
-	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep)
+	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep, &o.QuotaReached)
 }
 
 func (s *Service) ListOrganizations(ctx context.Context, p authz.Principal, page paging.Page) (paging.List[Organization], error) {
@@ -114,7 +118,7 @@ func (s *Service) AccessOf(ctx context.Context, p authz.Principal) ([]Organizati
 	access, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationAccess, error) {
 		var a OrganizationAccess
 		err := row.Scan(&a.Organization.ID, &a.Organization.Slug, &a.Organization.Name, &a.Organization.Kind,
-			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep,
+			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep, &a.Organization.QuotaReached,
 			&a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions, &a.TwoStepSetupNeeded)
 		if p.APIKey != nil {
 			a.Permissions = a.Permissions.Intersect(p.APIKey.Scopes).Intersect(authz.Scopes)
@@ -163,7 +167,7 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 	var org Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		if org, err = insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
+		if org, err = s.insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
 		}
 		return recordOrg(ctx, tx, "organization.create", org)
@@ -178,7 +182,7 @@ func slugTaken() error {
 	return problem.Conflict("slug_taken", "This slug is already in use.")
 }
 
-func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
+func (s *Service) insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
 	rows, err := tx.Query(ctx, `
 		INSERT INTO organizations AS o (slug, name, kind, personal_user_id)
 		VALUES ($1, $2, $3, CASE WHEN $3 = 'personal' THEN $4::uuid END)
@@ -196,7 +200,7 @@ func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string)
 	if err != nil {
 		return Organization{}, fmt.Errorf("add owner: %w", err)
 	}
-	return org, nil
+	return org, s.quotas.Start(ctx, tx, org.ID)
 }
 
 func reserved(slug string) bool {
@@ -210,7 +214,7 @@ func reserved(slug string) bool {
 
 var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-func CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email string) (Organization, error) {
+func (s *Service) CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email string) (Organization, error) {
 	local, _, _ := strings.Cut(email, "@")
 	base := strings.Trim(notSlug.ReplaceAllString(local, "-"), "-")
 	if len(base) > 36 {
@@ -226,7 +230,7 @@ func CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email
 	if taken || reserved(base) {
 		base += "-" + strings.ToLower(rand.Text()[:8])
 	}
-	return insertOrg(ctx, tx, userID, name, base, KindPersonal)
+	return s.insertOrg(ctx, tx, userID, name, base, KindPersonal)
 }
 
 func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (Organization, error) {

@@ -42,7 +42,8 @@ info:
     exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
     is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
     `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again. Changing a
-    custom role works the same way, with `role_changed` and `current_role`.
+    custom role works the same way, with `role_changed` and `current_role`. Setting the quota of an organization needs the
+    quota you read, `expected_quota_bytes`, and answers `quota_changed` with `current_organization`.
 
     **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
     quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
@@ -86,6 +87,14 @@ info:
     visibility and bucket, and limits that hold for everyone. A request outside the limits answers `422`
     `share_policy_violation` with the fields in `errors`. Without settings a link ends after 30 days, and no link may live
     longer until the organization raises `max_expires_in_seconds`. An expired link never deletes its file.
+
+    **Quotas.** A bucket and an organization can each have a storage quota, and an upload has to fit in both. Stored files
+    count, and so does the room that uploads under way have reserved: the parts of unfinished multipart uploads, and the
+    announced size of uploads in one request. An upload without an announced size reserves its room while its bytes arrive.
+    Replacing a file counts the difference. An upload that does not fit answers `507` `quota_exceeded` for the bucket or
+    `organization_quota_exceeded` for the organization, naming the one with less room. A change that does not need more
+    room always works, also above a quota that was lowered. Only the operator of the instance sets the quota of an
+    organization. Reading, downloading, sharing and deleting never depend on a quota.
 
     **Attached buckets.** A bucket can show the files of a bucket in other S3-compatible storage without copying them.
     Parcel keeps an index and reads the files on demand. Such a bucket is read-only: uploads, changes and deletions of
@@ -143,6 +152,7 @@ tags:
   - name: audit
   - name: moderation
   - name: authentication
+  - name: quotas
 security:
   - session: []
   - apiKey: []
@@ -883,6 +893,28 @@ paths:
       x-parcel-permission: org:delete
       responses:
         "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/usage:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getOrganizationUsage
+      tags: [quotas]
+      summary: Read how much an organization stores
+      description: |
+        `total` covers the whole organization on every page. `data` holds its projects, the largest first. Attached buckets
+        are left out, because Parcel stores nothing for them. The numbers of each bucket are in the list of buckets. If
+        projects change their size between two pages, a project can be missing or appear twice.
+      x-parcel-permission: bucket:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The totals and one page of projects.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationUsage" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/roles:
     parameters:
@@ -3333,6 +3365,82 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/IdentityProviderTest" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations:
+    get:
+      operationId: listOrganizationQuotas
+      tags: [quotas]
+      summary: List every organization with its use and quota
+      description: |
+        The newest come first. An administrator sees how much an organization stores, and never what: no names of projects,
+        buckets or files.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - name: search
+          in: query
+          description: Part of the name or of the slug.
+          schema: { type: string, maxLength: 100 }
+        - name: state
+          in: query
+          schema: { $ref: "#/components/schemas/QuotaState" }
+      responses:
+        "200":
+          description: One page of organizations.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceOrganizationList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/quota:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    put:
+      operationId: setOrganizationQuota
+      tags: [quotas]
+      summary: Set or remove the quota of an organization
+      description: |
+        A quota below the current use deletes nothing. New uploads are refused until the use is below it, and uploads that
+        have reserved their room may finish.
+
+        If the quota is not `expected_quota_bytes` any more, the answer is `409` `quota_changed` with
+        `current_organization`, and nothing is done.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetOrganizationQuotaRequest" }
+      responses:
+        "200":
+          description: The organization with its new quota.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceOrganization" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/recount:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    post:
+      operationId: recountOrganization
+      tags: [quotas]
+      summary: Count the use of an organization again
+      description: |
+        For use after an accident, such as a change by hand in the database. It counts files, parts and reserved room of one
+        bucket after the other and corrects wrong numbers. Uploads to the bucket that is being counted wait.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Counted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OrganizationRecount" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/moderation/summary:
     get:
       operationId: getModerationSummary
@@ -3783,6 +3891,10 @@ components:
           description: The role as it is now. Only with `role_changed`.
           allOf:
             - $ref: "#/components/schemas/Role"
+        current_organization:
+          description: The organization as it is now. Only with `quota_changed`.
+          allOf:
+            - $ref: "#/components/schemas/InstanceOrganization"
         current_suspension:
           description: The suspension as it is now. Only with `suspension_changed`.
           allOf:
@@ -4595,7 +4707,7 @@ components:
     Organization:
       type: object
       additionalProperties: false
-      required: [id, slug, name, kind, suspended, suspension_notice, requires_two_step, created_at]
+      required: [id, slug, name, kind, suspended, suspension_notice, requires_two_step, quota_reached, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4609,7 +4721,105 @@ components:
           description: The operator of the instance has blocked access to this organization and its files.
         suspension_notice: { type: [string, "null"], description: What the operator tells the members about a suspension. }
         requires_two_step: { type: boolean, description: Whether members need two-step sign-in to open this organization. }
+        quota_reached:
+          type: boolean
+          description: Whether the organization has used up its storage quota, so that uploads to all its buckets are refused.
         created_at: { type: string, format: date-time }
+    QuotaState:
+      type: string
+      enum: [no_limit, ok, near_limit, reached]
+      description: |
+        `near_limit` begins at 80% of the quota and `reached` at 100%. Stored and reserved bytes count. An upload that is
+        larger than the room that is left is refused before `reached`.
+    StorageUse:
+      type: object
+      additionalProperties: false
+      required: [quota_bytes, used_bytes, reserved_bytes, object_count, state]
+      properties:
+        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        used_bytes: { type: integer, format: int64, description: Size of finished objects. }
+        reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
+        object_count: { type: integer, format: int64 }
+        state: { $ref: "#/components/schemas/QuotaState" }
+    ProjectUse:
+      type: object
+      additionalProperties: false
+      required: [id, slug, name, bucket_count, used_bytes, reserved_bytes, object_count]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        bucket_count: { type: integer, format: int64, description: Without attached buckets. }
+        used_bytes: { type: integer, format: int64 }
+        reserved_bytes: { type: integer, format: int64 }
+        object_count: { type: integer, format: int64 }
+    OrganizationUsage:
+      type: object
+      additionalProperties: false
+      required: [total, data, next_cursor]
+      properties:
+        total: { $ref: "#/components/schemas/StorageUse" }
+        data: { type: array, items: { $ref: "#/components/schemas/ProjectUse" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    InstanceOrganization:
+      type: object
+      additionalProperties: false
+      required:
+        [id, slug, name, kind, owners, suspended, project_count, quota_bytes, used_bytes, reserved_bytes, object_count, state, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [personal, team] }
+        owners:
+          type: array
+          description: The members with the role Owner, the one who joined first at the start.
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, name]
+            properties:
+              user_id: { type: string, format: uuid }
+              name: { type: string }
+        suspended: { type: boolean }
+        project_count: { type: integer, format: int64 }
+        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        used_bytes: { type: integer, format: int64, description: Size of finished objects. }
+        reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
+        object_count: { type: integer, format: int64 }
+        state: { $ref: "#/components/schemas/QuotaState" }
+        created_at: { type: string, format: date-time }
+    InstanceOrganizationList:
+      type: object
+      additionalProperties: false
+      required: [new_organization_quota_bytes, data, next_cursor]
+      properties:
+        new_organization_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: |
+            The quota that new organizations and personal workspaces get. It comes from
+            `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES` in the configuration of the server. Null means that they get none.
+        data: { type: array, items: { $ref: "#/components/schemas/InstanceOrganization" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    SetOrganizationQuotaRequest:
+      type: object
+      additionalProperties: false
+      required: [quota_bytes, expected_quota_bytes]
+      properties:
+        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        expected_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_bytes` of the organization that you read.
+    OrganizationRecount:
+      type: object
+      additionalProperties: false
+      required: [organization, buckets_counted, buckets_corrected]
+      properties:
+        organization: { $ref: "#/components/schemas/InstanceOrganization" }
+        buckets_counted: { type: integer }
+        buckets_corrected: { type: integer, description: Buckets whose numbers were wrong. }
     OrganizationList:
       type: object
       additionalProperties: false
@@ -5529,7 +5739,10 @@ components:
         visibility: { $ref: "#/components/schemas/Visibility" }
         quota_bytes: { type: [integer, "null"], format: int64 }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
-        reserved_bytes: { type: integer, format: int64, description: Parts of unfinished multipart uploads. Counts toward the quota. }
+        reserved_bytes:
+          type: integer
+          format: int64
+          description: Parts of unfinished multipart uploads, and room for uploads that are under way. Counts toward the quota.
         object_count: { type: integer, format: int64 }
         public_base_url:
           type: [string, "null"]

@@ -231,24 +231,35 @@ type sending struct {
 
 func (tn tenant) startPart(upload string, number, length int) sending {
 	tn.in.t.Helper()
+	return tn.hold(fmt.Sprintf("%s/parts/%d", upload, number), length, 1)
+}
+
+func (c *client) hold(target string, length, first int) sending {
+	c.in.t.Helper()
 	reader, writer := io.Pipe()
-	req := tn.request("PUT", fmt.Sprintf("%s/parts/%d", upload, number), reader)
+	req := c.request("PUT", target, reader)
 	req.ContentLength = int64(length)
 	s := sending{body: writer, answer: make(chan response, 1)}
 	go func() {
-		res, err := tn.http.Do(req)
+		res, err := c.http.Do(req)
 		if err != nil {
-			s.answer <- response{t: tn.in.t, Response: &http.Response{}}
+			s.answer <- response{t: c.in.t, Response: &http.Response{}}
 			return
 		}
 		defer res.Body.Close()
 		body, _ := io.ReadAll(res.Body)
-		s.answer <- response{t: tn.in.t, Response: res, body: body}
+		s.answer <- response{t: c.in.t, Response: res, body: body}
 	}()
-	if _, err := writer.Write([]byte("x")); err != nil {
-		tn.in.t.Fatal(err)
+	if _, err := io.WriteString(writer, strings.Repeat("x", first)); err != nil {
+		c.in.t.Fatal(err)
 	}
 	return s
+}
+
+func (s sending) finish(rest int) response {
+	_, _ = io.WriteString(s.body, strings.Repeat("x", rest))
+	s.body.Close()
+	return <-s.answer
 }
 
 func TestPartsAreReservedBeforeTheyAreStored(t *testing.T) {

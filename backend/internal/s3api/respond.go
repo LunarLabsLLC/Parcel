@@ -142,6 +142,8 @@ var faults = map[string]struct {
 	"invalid_text":             {http.StatusBadRequest, "InvalidArgument"},
 	"share_policy_violation":   {http.StatusForbidden, "AccessDenied"},
 	"parts_changed":            {http.StatusConflict, "OperationAborted"},
+
+	"organization_quota_exceeded": {http.StatusForbidden, "QuotaExceeded"},
 }
 
 func (c *call) explain(err error) *fault.Fault {

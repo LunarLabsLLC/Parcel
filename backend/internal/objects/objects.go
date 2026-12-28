@@ -440,15 +440,35 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if u.Length > limit.bytes {
 		return Object{}, false, limit.exceeded
 	}
-	source := bufio.NewReaderSize(&limitedReader{source: u.Body, limit: limit}, 32<<10)
+	limited := &limitedReader{source: u.Body, limit: limit}
+	source := bufio.NewReaderSize(limited, 32<<10)
 	head, err := source.Peek(policy.SniffBytes)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) {
+		u.Length = limited.read
+	} else if err != nil {
 		return Object{}, false, uploadFailure(err)
 	}
 	if err := p.CheckContent(head); err != nil {
 		return Object{}, false, err
 	}
 	storageKey := newStorageKey(loc)
+	if limit.reserved {
+		room := &reservation{service: s, loc: loc, key: u.Key, storageKey: storageKey, most: limit.bytes}
+		if u.Length >= 0 {
+			err = room.cover(ctx, u.Length)
+		} else {
+			err = room.follow(ctx, limited.read)
+		}
+		if err != nil {
+			return Object{}, false, err
+		}
+		defer func() {
+			if err != nil {
+				room.release(ctx)
+			}
+		}()
+		limited.follow = func(read int64) error { return room.follow(ctx, read) }
+	}
 	if _, err := s.pool.Exec(ctx, `INSERT INTO storage_cleanup (storage_key, not_before) VALUES ($1, $2)`, storageKey, time.Now().Add(uploadLease)); err != nil {
 		return Object{}, false, fmt.Errorf("lease storage key: %w", err)
 	}
@@ -470,7 +490,12 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		key: u.Key, contentType: contentType, cacheControl: u.CacheControl, metadata: u.Metadata, condition: u.Condition, storageKey: storageKey,
 		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + hex.EncodeToString(digest.Sum(nil)) + `"`,
 		clientChecksum: clientChecksum,
-		settle:         func(ctx context.Context, tx pgx.Tx) error { return releaseLease(ctx, tx, storageKey) },
+		settle: func(ctx context.Context, tx pgx.Tx) (int64, error) {
+			if err := releaseLease(ctx, tx, storageKey); err != nil {
+				return 0, err
+			}
+			return takeReservation(ctx, tx, storageKey)
+		},
 	})
 }
 
@@ -482,7 +507,7 @@ type commit struct {
 	checksum, completedFrom                          []byte
 	clientChecksum                                   *ClientChecksum
 	condition                                        Condition
-	settle                                           func(context.Context, pgx.Tx) error
+	settle                                           func(context.Context, pgx.Tx) (freed int64, err error)
 }
 
 func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Object, created bool, err error) {
@@ -500,7 +525,8 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := errors.Join(p.CheckDeclaredType(c.contentType), p.CheckSize(c.size)); err != nil {
 			return err
 		}
-		if err := c.settle(ctx, tx); err != nil {
+		freed, err := c.settle(ctx, tx)
+		if err != nil {
 			return err
 		}
 		previous, err := s.find(ctx, tx, loc, c.key, "FOR UPDATE")
@@ -511,7 +537,7 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage := buckets.Usage{Used: c.size - previous.Size}
+		usage := buckets.Usage{Used: c.size - previous.Size, Reserved: -freed}
 		if created {
 			usage.Objects = 1
 		} else {
@@ -674,6 +700,7 @@ func newStorageKey(loc Location) string {
 type byteLimit struct {
 	bytes    int64
 	exceeded error
+	reserved bool
 }
 
 func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, freed, requested int64) (byteLimit, error) {
@@ -686,13 +713,16 @@ func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, f
 	if p.MaxObjectBytes != nil && *p.MaxObjectBytes < limit.bytes {
 		limit = byteLimit{bytes: *p.MaxObjectBytes, exceeded: p.CheckSize(*p.MaxObjectBytes + 1)}
 	}
-	remaining, limited, err := s.buckets.Remaining(ctx, loc.BucketID)
+	rooms, err := s.buckets.Rooms(ctx, loc.BucketID)
 	if err != nil {
 		return byteLimit{}, err
 	}
-	if limited && remaining+freed < limit.bytes {
-		limit = byteLimit{bytes: remaining + freed, exceeded: buckets.QuotaExceeded()}
+	for _, room := range rooms {
+		if room.Bytes+freed < limit.bytes {
+			limit = byteLimit{bytes: room.Bytes + freed, exceeded: room.Exceeded}
+		}
 	}
+	limit.reserved = len(rooms) > 0
 	return limit, nil
 }
 
@@ -700,6 +730,7 @@ type limitedReader struct {
 	source io.Reader
 	limit  byteLimit
 	read   int64
+	follow func(read int64) error
 }
 
 func (l *limitedReader) Read(p []byte) (int, error) {
@@ -707,6 +738,11 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	l.read += int64(n)
 	if l.read > l.limit.bytes {
 		return 0, l.limit.exceeded
+	}
+	if l.follow != nil {
+		if err := l.follow(l.read); err != nil {
+			return 0, err
+		}
 	}
 	return n, err
 }

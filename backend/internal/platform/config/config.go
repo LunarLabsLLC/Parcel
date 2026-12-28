@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -58,6 +59,8 @@ type Config struct {
 	Moderation        Moderation
 	Attachments       Attachments
 	OIDCPrivate       []string
+
+	NewOrganizationQuota int64
 }
 
 type Attachments struct {
@@ -137,6 +140,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		RateLimit:         float64(l.integer("PARCEL_RATE_LIMIT_PER_SECOND", 100, 1, 100000)),
 		LogLevel:          l.level("PARCEL_LOG_LEVEL"),
 		LogFormat:         l.oneOf("PARCEL_LOG_FORMAT", "json", "text"),
+
+		NewOrganizationQuota: l.integer("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES", 0, 1, math.MaxInt64),
 	}
 	c.ContentURL = c.PublicURL
 	if l.str("PARCEL_CONTENT_URL", "") != "" {

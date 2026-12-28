@@ -47,22 +47,23 @@ type User struct {
 const userColumns = `id::text, email, name, instance_admin, created_at, password_changed_at`
 
 type Service struct {
-	pool         *pgxpool.Pool
-	hasher       *password.Hasher
-	registration config.Registration
-	setupToken   string
-	sessionTTL   time.Duration
-	providers    *providers.Store
-	openid       *openid.Client
-	twoStep      *twostep.Store
-	passkeys     *passkeys.Store
-	log          *slog.Logger
-	claimed      atomic.Bool
+	pool          *pgxpool.Pool
+	organizations *tenancy.Service
+	hasher        *password.Hasher
+	registration  config.Registration
+	setupToken    string
+	sessionTTL    time.Duration
+	providers     *providers.Store
+	openid        *openid.Client
+	twoStep       *twostep.Store
+	passkeys      *passkeys.Store
+	log           *slog.Logger
+	claimed       atomic.Bool
 }
 
-func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, twoStep *twostep.Store, keys *passkeys.Store, log *slog.Logger) *Service {
+func New(pool *pgxpool.Pool, organizations *tenancy.Service, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, twoStep *twostep.Store, keys *passkeys.Store, log *slog.Logger) *Service {
 	return &Service{
-		pool: pool, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
+		pool: pool, organizations: organizations, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
 		providers: store, openid: client, twoStep: twoStep, passkeys: keys, log: log,
 	}
 }
@@ -155,7 +156,7 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, b
 	if err != nil {
 		return User{}, NewSession{}, err
 	}
-	if _, err := tenancy.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
+	if _, err := s.organizations.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
 		return User{}, NewSession{}, err
 	}
 	if in.invitation != nil {
@@ -187,7 +188,7 @@ func (s *Service) mayRegister(ctx context.Context, in newAccount) error {
 		}
 	case mode == string(config.RegistrationOpen):
 	case in.invitation != nil:
-		preview, err := tenancy.New(s.pool).PreviewInvitation(ctx, in.invitation)
+		preview, err := s.organizations.PreviewInvitation(ctx, in.invitation)
 		if err != nil {
 			return err
 		}

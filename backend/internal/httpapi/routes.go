@@ -274,6 +274,7 @@ func (s *Server) register() {
 
 	const org = "/orgs/{org}"
 	s.handle("GET "+org, can(authz.OrgRead), s.getOrganization)
+	s.handle("GET "+org+"/usage", can(authz.BucketRead), s.getOrganizationUsage)
 	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
 	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
 	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
@@ -404,6 +405,11 @@ func (s *Server) register() {
 
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
 	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
+
+	const organizations = "/admin/organizations"
+	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)
+	s.handle("PUT "+organizations+"/{organization_id}/quota", instanceAdmin, s.setOrganizationQuota)
+	s.handle("POST "+organizations+"/{organization_id}/recount", instanceAdmin, s.recountOrganization)
 
 	const moderation = "/admin/moderation"
 	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)

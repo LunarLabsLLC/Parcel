@@ -41,6 +41,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
@@ -60,6 +61,7 @@ type Services struct {
 	Access        *access.Service
 	APIKeys       *apikeys.Service
 	KeyNotices    *notices.Service
+	Quotas        *quotas.Service
 	Buckets       *buckets.Service
 	Objects       *objects.Service
 	Shares        *shares.Service

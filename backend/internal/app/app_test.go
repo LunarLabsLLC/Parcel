@@ -51,6 +51,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 		"PARCEL_DATABASE_URL": databasetest.New(t).Config().ConnString(),
 		"PARCEL_SECRET_KEY":   strings.Repeat("k", 32),
 		"PARCEL_STORAGE_PATH": t.TempDir(),
+		"PARCEL_REGISTRATION": "open",
 	}
 	cfg, err := config.Load(func(name string) (string, bool) { v, ok := env[name]; return v, ok })
 	if err != nil {
@@ -67,7 +68,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 		writer.Close()
 	}()
 	addresses := map[string]string{}
-	announced := ""
+	announced, warned := "", false
 	lines := bufio.NewScanner(logs)
 	for len(addresses) < 2 && lines.Scan() {
 		var line struct {
@@ -78,6 +79,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		announced += line.SetupToken
+		warned = warned || strings.Contains(line.Msg, "PARCEL_NEW_ORGANIZATION_QUOTA_BYTES")
 		if line.Msg == "listening" {
 			addresses[line.Server] = "http://" + line.Addr
 		}
@@ -88,6 +90,9 @@ func TestRunServesObservesAndStops(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, logs) }()
 	if len(announced) < 20 {
 		t.Errorf("no setup token was announced for an empty instance")
+	}
+	if !warned {
+		t.Error("nothing warns about open registration without a quota for new organizations")
 	}
 	if status, body := get(t, addresses["api"]+"/readyz", ""); status != http.StatusOK {
 		t.Errorf("readyz = %d %s", status, body)
