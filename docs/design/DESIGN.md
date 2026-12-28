@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.18 |
+| Version | 0.19 |
 | Last reviewed | 2026-12-27 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
@@ -310,6 +310,7 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)) |
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
+| `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route |
 | `/s/{link}`, on the content address | The public page of a share link, with `/raw`, `/download` and `/oembed` under it ([section 15.11](#1511-public-share-page)). The server renders it and the router never draws it |
 | `/:org/:project/storage/-/restricted` | Restricted objects of a project ([section 15.24](#1524-restricted-objects-of-a-project)). A bucket name has at least three characters and starts with a letter or digit, so `-` is never a bucket |
 | `/admin/…` | Instance scope. Every page needs a sign-in from the last hour ([section 15.23](#1523-sign-in-again-for-instance-administration)) |
@@ -338,7 +339,7 @@ Phase 2 adds settings at three levels. Each lives at exactly one, and the other 
 | A project's sharing settings: its bucket for quick shares, its own values where the organization allows, and stricter limits | Members with `shares.settings.manage` on the project | Project, Sharing, Settings (section 15.37) | Everyone who creates links reads the tab, and each dialog starts from it |
 | How long the links of one key live | The key's creator, or a member with `shares.settings.manage` | The key ([section 15.13](#1513-api-credentials)) | The column "Links expire" of the upload keys |
 | What a device uploads: the bucket, and file names, folder and whether a link is made where they differ from the project's settings | Whoever sets the device up, with `api_key:create` and `shares.create`, inside the settings above | Project, Sharing, Upload tools. A choice that differs is written into the device's set-up file | The key in the list of credentials, with its bucket |
-| A person's password, passkeys, authenticator app and connected providers | That person | Account, Sign-in and security | An owner sees only whether two-step sign-in is on |
+| A person's password, passkeys, authenticator app and connected providers | That person | Account, Sign-in and security | An owner sees only whether two-step sign-in is on. **0.19.** An instance administrator can reset a person's two-step sign-in and nothing more, on the page People ([section 15.38](#1538-people)), and the person is told |
 
 Rules:
 
@@ -1337,10 +1338,11 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 | Wrong code | "That code did not work. Codes change every 30 seconds. Enter the one your app shows now." beside the field, which keeps focus with its text selected |
 | Wrong recovery code | "That recovery code did not work, or was used before." |
 | The passkey prompt was closed or failed | "No passkey was used." The stage button stays |
-| Too many attempts | "Too many attempts. Try again at 14:04.", the time from `Retry-After` |
+| Too many attempts | "Too many attempts. Try again at 14:04.", the time from `Retry-After`. **0.19.** Only the codes of the authenticator app wait. "Use a passkey" and "Use a recovery code" stay and work meanwhile |
 | The step took longer than the server allows | The sign-in form, with "This sign-in took too long and was stopped. Start again." |
 
 - After a sign-in with a recovery code, Sign-in and security opens with a `caution` callout: "You signed in with a recovery code. 6 of 10 are left."
+- **0.19.** Sign-in and security opens in the same way after the sign-in that follows two events the person may not know of: an administrator reset their two-step sign-in, or somebody entered wrong codes until the account had to wait. Both notices, and the rule for showing each one once, are in [section 15.31](#1531-sign-in-and-security).
 - "Remember this device" is not offered.
 
 **Passkey as the whole sign-in.** Where the server offers it, a secondary button "Sign in with a passkey", with `finger-scan`, is the first button under the divider. A passkey signs in without a password and without a second step: the device holds the key and checks the person. The button is absent in a browser that cannot use passkeys.
@@ -1966,7 +1968,7 @@ Instance administration affects every organization. It must be impossible to mis
 | Storage | Drivers and their backends: type, endpoint, capacity used and free, object count, status. Credentials are write-only fields. Integrity and garbage-collection jobs with last run and result |
 | Edge | Edge nodes: name, region, version, status, last heartbeat, load. Enrolment of a new node shows the exact command with a one-time token |
 | Organizations | Every organization: name, owner, projects, storage used against quota, status. Suspend with a reason that members will see. Quota editing. The list and the quota are briefed in [section 15.36](#1536-usage-and-quotas) |
-| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin |
+| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin. **0.19.** The contract has one part of this: finding one account by its email address and resetting its two-step sign-in. That part is briefed in [section 15.38](#1538-people) and ships alone. The list and the other actions wait for the contract |
 | Moderation | Reported and flagged objects, decisions, suspensions, scanners and the policy. [Section 15.19](#1519-moderation). The only page of this scope in the contract today |
 | Authentication | Sign-in methods, registration policy, password and session policy, single sign-on providers. Methods and providers are briefed in [section 15.30](#1530-single-sign-on) |
 | Mail and notifications | Delivery settings with a "Send test message" that reports the real result |
@@ -3150,6 +3152,8 @@ Password
 - **Title** "Sign in again" in `title-2`, and one sentence: "Instance administration needs a sign-in from the last hour."
 - **Account.** The email address of the signed-in account, as text and not as a field. Nobody changes accounts inside this dialog, and the request sends that address. The form still carries it, so a password manager offers the right entry.
 - **Password.** One field with show and hide and the Caps Lock notice. Focus starts in it and `Enter` submits. Paste works.
+- **0.19. Second step.** On an account with two-step sign-in the right password answers `401` `second_step_required` and opens no session. The dialog then shows the second step and stays a dialog: the title "Enter your code", and the field, the links to the account's other methods and the answers of the second step in [section 15.1](#151-authentication), starting with the method the server names first. "I cannot use any of these" is absent: the person is signed in, and nothing here is lost by leaving. The secondary button stays. The old session lasts until the step is passed, so leaving at this point signs nobody out. Passing it ends the old session and starts the new one, as under "After it". This holds for every dialog that follows this section: the account's ([section 15.31](#1531-sign-in-and-security)) and the organization's ([section 15.32](#1532-requiring-two-step-sign-in)).
+- **0.19. A passkey instead.** Where the sign-in screen offers "Sign in with a passkey", the dialog has the link "Use a passkey" under the password field. A passkey is the whole sign-in and takes no second step. The browser may offer passkeys of other accounts of this instance, and the server signs in the account that the chosen passkey belongs to. So the interface compares the account of the new session with the one that was signed in. Where they differ, the open decision is dropped and never sent, and the app is loaded again for the account that is now signed in, with the toast "You are now signed in as jon@example.org."
 - **Buttons.** "Exit admin" is secondary and leaves the scope for the place the person came from. "Sign in" is the primary button, which is ink in this scope. `Esc` and the scrim do nothing, because no page behind the dialog can be used.
 - **After it.** The server ends the old session and starts a new one, so a copied cookie stops working and never gains the hour. The dialog closes and focus returns to where it was. Requests for reading that were refused are sent again.
 - **A decision is never sent again by itself.** When a decision was refused, its dialog is still open under this one with its note, its notice and its typed confirmation, and the person presses the confirming button again.
@@ -3161,6 +3165,7 @@ Password
 | --- | --- |
 | Pending | The button is pending and keeps its width. The field is read only. "Signing in" is announced |
 | `401` `invalid_credentials` | "The password is wrong." beside the field, which keeps focus with its text selected. The account is fixed here, so the message may name the password |
+| `401` `second_step_required` | **0.19.** Not an error. The dialog goes on to the second step |
 | `403` `account_disabled` | The account was disabled since the last sign-in. The dialog shows the label, the sentence and the message of the disabled state in [section 15.1](#151-authentication), and one button, "Go to sign-in" |
 | `429` | "Too many attempts. Try again at 14:04.", the time from `Retry-After`. The button stays enabled |
 | No response | "Not sent. Check your connection and try again." |
@@ -4129,9 +4134,14 @@ Authentik       Provider    ⊖ Off         0           —                ⋯
 | Client ID | In `code` |
 | Client secret | Write-only. A saved secret reads "Stored. Enter a new one to replace it." and is never returned |
 | Redirect address | A value Parcel generated, as a read-only field with a copy button and the line "Enter this address at the provider." |
+| Sign-in time | **0.19.** On a saved provider only: a status label and one sentence from `requires_auth_time`, with no control. Nobody sets it in this form. The two wordings are under this table |
 | Test | "Test provider" asks the server to try the provider and saves nothing. The checks are the server's, shown as the rows of the connection test in [section 15.29](#1529-attached-buckets): a status icon, a word and the server's sentence when one failed. **0.15.** The three checks are "Read discovery document", "Read signing keys" and "Check client credentials", each "Passed", "Failed" or "Not run". A change to any field removes the result |
 
 - "Save provider" is the primary button. A provider is saved as "Off", and turning it on is a second step from its row, so a half-entered provider never reaches the sign-in screen. **0.15.** The form says it before saving: "New providers start off. Turn this one on from Sign-in methods after saving." Turning a provider on asks nothing.
+- **0.19. Sign-in time.** A provider can tell Parcel when it last checked a person, in the claim `auth_time`. Parcel records that a provider has sent it, and from then on a sign-in without it does not count as recent. The fact stands under "Redirect address" as a label "Sign-in time", a status label and one sentence in `small`. It is text and never a disabled field: nothing here can be changed.
+  - `requires_auth_time` is true: "Reported" (`success`, `tick-circle`), and "Keycloak tells Parcel when it last checked a person, and Parcel now needs that with every sign-in. A sign-in without it does not count as recent, so keep `auth_time` turned on at Keycloak. Only removing this provider resets this, and that also removes every connection to it."
+  - It is false: "Not reported" (neutral, `minus-circle`), and "Keycloak has not told Parcel when it last checked a person. Someone it still remembers can open pages that need a recent sign-in without signing in again. Turn `auth_time` on at Keycloak if it leaves it out."
+  - The claim's name is in `code`. The page offers no way to reset the fact, and turning the provider off and on or a new secret does not change it. What a removal costs is in the confirmation of Remove. The fact is not a column of "Sign-in methods": it is about one provider's set-up and not about its state today.
 - **Turn off and Remove** confirm with the numbers the server gives. Remove takes typing the provider's name when the second number is above zero. **0.15.** The titles are `Turn off "Keycloak"?` and `Remove "Keycloak"?`. The first paragraph reads "58 accounts are connected to Keycloak. 12 people have no other way to sign in and will be locked out until they get one.", with its second sentence in semibold, or "58 accounts are connected to Keycloak. Everyone has another way to sign in." This replaces the wording of 0.8, "58 accounts sign in with Keycloak. 12 of them…". The second paragraph says what ends: "Sessions started with Keycloak will end, except your current session.", and for Remove also "This also removes every connection to the provider." The confirming button is `danger-solid`.
 - **Turning off passwords** is the same confirmation, and it is refused while the administrator who asks has no other way to sign in. **0.15.** The contract cannot turn passwords off (question 33), so the row "Password" has no menu.
 - **Set in the server's configuration.** Where the server reads its providers from its configuration and offers no API to change them, the page is the table alone. "Add provider" and the row menus are absent, and a neutral callout says: "Sign-in providers are set in the server's configuration. Change them there." with the variable's name when the server reports it. Question 33 decides which form ships. **0.15.** The server manages providers through the API, so the form above ships and this one is not built.
@@ -4229,8 +4239,8 @@ Set up an authenticator app
 Save your recovery codes
 Each code signs you in once, if you lose your phone or your passkey. They cannot be shown again.
 
-    4f7k-29pd      x8m2-qq41
-    r0vz-71hc      9dn3-k2ws
+    4f7k-29pd-x8m2-qq41      r0vz-71hc-9dn3-k2ws
+    b6ty-0wq3-m4ne-55ja      1hx9-zc27-ufk8-d3mp
     …five rows of two…
 
 [ Copy codes ]   [ Download as .txt ]
@@ -4241,19 +4251,48 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
 - The codes are in `code`, in two columns, as a list for assistive technology. The sheet cannot be closed by the scrim or `Esc`. "Done" is enabled after the box is ticked. Nothing moves.
 - The page then shows how many are left and never the codes. Three or fewer take the `caution` tone: "2 of 10 left".
 - "Create new codes" confirms first: "The 7 codes you have left stop working." Then the sheet.
+- **0.19. The form of a code.** Ten codes, each of four groups of four lower-case letters and digits with hyphens, as in the sketch, which showed two groups until this version. Two columns of five where both fit, and one column on a phone. A code is never broken across two lines and never cut. "Copy codes" and the file hold the ten codes alone, one on a line, hyphens included. At sign-in a code is accepted with or without its hyphens.
+- **0.19. Order of the first sheet.** The codes come once, in the answer that turns two-step sign-in on, so the sheet is the first thing after it. After the first authenticator app the set-up dialog becomes the sheet, and "Done" returns to the page. After the first passkey the order is: the browser's prompt, the sheet, the dialog that names the passkey, the page. The page then has one `success` callout, "Two-step sign-in is on.", with the sentence about ended sessions. A method added while two-step sign-in is on brings no codes and no sheet.
+- **0.19. A sheet that is lost.** The browser's own warning before leaving is on while the sheet is open. If the page is left or loaded again all the same, the codes are gone and nothing can show them. The page then reads "10 of 10 left", and "Create new codes" gives a set the person has seen.
 
 **Passkeys**
 
 - A table: name, created, last used. The row menu has Rename and Remove.
-- "Add passkey" starts the browser's own prompt. Parcel draws nothing over it. Afterwards a dialog asks for a name, filled in with the system and the browser as the browser reports them, and editable.
+- "Add passkey" starts the browser's own prompt. Parcel draws nothing over it. Afterwards a dialog asks for a name, filled in with the system and the browser as the browser reports them, and editable. **0.19.** The passkey is saved as soon as the prompt ends, under the suggested name, and the dialog opens only after that: until it is saved, the device holds a passkey that the account does not know. The dialog is "Name this passkey": one field of 1 to 100 characters with the suggestion selected, the line "A name helps you tell your passkeys apart.", "Skip" and the primary button "Save name". "Skip", `Esc` and the scrim close it and keep the suggestion. A rename that fails keeps the dialog with the server's sentence, and the passkey stays under the suggestion. Where the browser reports nothing to build a name from, the suggestion is "Passkey" and the date: "Passkey, 27 Dec 2026". "Rename" in the row menu opens the same dialog with the title "Rename passkey" and "Cancel" in place of "Skip".
 - A passkey signs in alone where the server allows that. Otherwise it is a second step. The sentence under "Two-step sign-in" says which.
+- **0.19. A passkey that cannot be used.** While `usable` is false the passkey is no way to sign in and no second step, and its row says so: the status label "Cannot be used" (`caution`, `warning`) under the name, and "Last used" as it was. The passkey carries no reason, so the sentence follows `passkeys` in `GET /auth/config`.
+  - Passkeys work here, and this one does not: under the label, in `caption`, "Made for another address of this instance. Remove it and add a new one."
+  - Passkeys do not work here: every passkey is in this state, and one `caution` callout under the heading says it once: "Passkeys do not work on storage.acme.dev at the moment. Only its operator can change that." It gives no address (open decision 11). "Add passkey" is absent. The table stays, so the person can still rename and remove.
+  - The sentence under "Two-step sign-in" counts only what can be used. Two-step sign-in can stay on with nothing that can: then the status label is "On" still, and a `caution` callout in that group reads "None of your methods works here at the moment. You can sign in with a recovery code only, and 7 of 10 are left.", with "Set up an authenticator app" as its button. With no code left it ends "and none is left." in the `danger` tone, and names the operator as the second step of section 15.1 does.
 
 **Changing these**
 
 - Adding or removing a method, creating new codes and connecting a provider need a recent sign-in. When the server asks for one, a dialog asks for the password, or for a passkey on an account without a password. It follows [section 15.23](#1523-sign-in-again-for-instance-administration) in every rule, without the scope line. The interface asks only on the server's answer and keeps no clock. **0.15.** The sentence of the dialog is "This change needs a sign-in from the last hour. Sign in again, then retry the change." An account that signs in through a provider only has neither a password nor a passkey. Its dialog has one button for each connected provider, "Continue with Keycloak". The way to the provider is a full page load and loses what was typed, which is why the sentence says to retry. Where no connected provider is on: "No connected provider is available. Contact the operator of storage.acme.dev." **0.17.** That dialog cannot offer a sign-in, so it never asks for one. Its sentence is "This change needs a sign-in from the last hour." alone, without "Sign in again, then retry the change.", and the line about the operator follows.
-- **Remove** names the method and its effect: `Remove authenticator app?` and "You will sign in with your password alone." or "You will sign in with your passkey or your password alone." The second button is `danger-solid`.
+- **0.19.** On an account with two-step sign-in that dialog goes on to the second step after the password, or takes a passkey as the whole sign-in. Both are briefed once, in section 15.23.
+- **Remove** names the method and its effect: `Remove authenticator app?` and "You will sign in with your password alone." or "You will sign in with your passkey or your password alone." The second button is `danger-solid`. **0.19.** A passkey's title names it: `Remove passkey "YubiKey 5C"?`. Every removal adds what else ends: "Other sessions that you opened with it are signed out." Removing the last method adds, in semibold: "This turns two-step sign-in off, and your recovery codes stop working." The results are "Authenticator app removed." and `Passkey "YubiKey 5C" removed.`, and for the last method "Two-step sign-in is off.", each a `success` callout at the top of the page.
+- **0.19. Removal that is refused.** While `can_remove` is false, "Remove" is disabled and the reason stands under the row in `caption`, tied to the control. The field gives no reason, and the contract knows two, so the interface tells them apart from the page. Where an organization requires two-step sign-in and this is the person's last method, the reason is the line of "Required by" above. In every other case the passkey is the only way to sign in: "This is your only way to sign in. Add another one first." An authenticator app is never the only way to sign in, so only the first reason applies to it. Where the server refuses a removal that the page allowed, with `409` `last_sign_in_method` or `two_step_required_by_organization`, the confirmation stays open and shows the server's sentence.
+- **0.19. Replace the authenticator app.** An account has one. Its row gets a menu in place of the single "Remove": "Replace" and, last and in `danger-text`, "Remove". "Replace" opens the set-up dialog with the title "Replace your authenticator app", the first line "For a new phone or a new app. The app you use now works until you enter a code from the new one.", and "Replace" as its primary button. The right code ends the old app in that moment. No recovery codes sheet follows, because the codes stay as they are. The result is "Authenticator app replaced." with the sentence about ended sessions. "Replace" stays enabled while "Remove" is disabled and while an organization requires two-step sign-in: it is how a person changes phones without being shut out.
+- **0.19. A set-up that was stopped.** A key works for 10 minutes and only in the session that asked for it. The dialog shows no countdown. When the code is answered with `409` `setup_stopped`, the two steps give way to a `caution` callout in the same dialog: "This set-up took too long and was stopped. Start again." and, under it, "Nothing was changed. Scan the new code, and delete the old entry in your app." "Start again" is the primary button, and it asks for a new key. When replacing, the second line starts "Your current app still works." The same answer comes after the person had to sign in again in the middle, because the new session does not own the key. For a passkey, whose prompt must be answered within 5 minutes, the line under "Add passkey" reads "This took too long, so no passkey was added. Try again." and, in `caption`, "Your device may have kept a passkey for storage.acme.dev that does not work. You can delete it in the settings of your device."
 - **0.15. Password.** "Change password" asks for the current password and the new one, with the server's minimum length under the field. "Add password", on an account without one, asks for the new one only. Under the fields: "This signs you out of every other session." On an account with a connected provider a second sentence names each one: "Keycloak stays connected and still signs in to this account.", or "Keycloak and Authentik stay connected and still sign in to this account." A new password does not close that way in, and a person who changes it after a scare must know which ways stay. The result is a `success` callout at the top of the page: "Password changed." or "Password added." **0.16.** A connected provider that is turned off gets a sentence of its own, after the one for the providers that are on: "Keycloak stays connected and can sign in again if turned on.", or "Keycloak and Authentik stay connected and can sign in again if turned on."
-- Where the server ends the person's other sessions after a change, the result says so: "Other sessions were signed out."
+- Where the server ends the person's other sessions after a change, the result says so: "Other sessions were signed out." **0.19.** The answer counts them in `ended_sessions`, and the sentence gives the number, where the one above gave none: "1 other session was signed out." or "3 other sessions were signed out." It is the second sentence of the result's callout. Zero adds nothing, and neither does an answer without the field. The session the person is using is never among them.
+- **0.19. Notices at the top of the page.** Two events are told to the person here, because nothing else tells them. Each is a `caution` callout above the first group, and neither can be closed.
+
+  ```text
+  ⚠ An administrator reset your two-step sign-in
+    On 26 Jan 2027, 14:02 UTC. Your authenticator app, passkeys and recovery codes were removed.
+    If you did not ask for this, change your password. Then set up two-step sign-in again.
+
+  ⚠ Someone entered wrong codes for your account
+    On 24 Jan 2027, 09:31 UTC, from Firefox on Linux at 203.0.113.7.
+    They had already entered your password. If this was not you, change your password now.
+    If it was you, nothing needs doing.
+  ```
+
+  - **Reset**, while `reset_at` is set. On an account without a password the last line is "If you did not ask for this, tell the operator of storage.acme.dev. Then set up two-step sign-in again." It gives no address (open decision 11). The server clears the notice when two-step sign-in is on again, or after 30 days.
+  - **Wrong codes**, while `wrong_codes` is set. The server keeps it for 30 days. The third line follows what the account has: "They had already entered your password.", "They had already signed in at Keycloak.", or "They had already entered your password or signed in at Keycloak.", with "change your password now", "check your account at Keycloak" or both. The address is in `code`, and the words "at" and the address are absent while `ip` is null.
+  - **The device is never the text that was sent.** `user_agent` comes from whoever tried, so it could be written to read like a message from Parcel. The interface shows the browser and the system it recognises in it, "Firefox on Linux", and "an unknown browser" for everything else. The raw value is shown nowhere on this page.
+  - The order is fixed: the reset, the wrong codes, then the recovery-code notice of section 15.1.
+  - **After the sign-in.** The interface reads this page's data once after each sign-in. A reset or a wait that this browser has not shown yet opens Sign-in and security in place of the page that was asked for, once. It remembers the time of the newest notice it has shown for the account, and signing out must not make it forget. The callout stays on the page either way. Question 50 asks the server to keep this, so that one notice is shown once and not once in each browser.
 
 | State | Design |
 | --- | --- |
@@ -4262,6 +4301,7 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
 | The browser cannot create passkeys | "Add passkey" is disabled, with "This browser cannot create passkeys." beside it |
 | The passkey prompt was closed or failed | A line under the button: "No passkey was added." |
 | That passkey is already on the account | The server's sentence, under the button |
+| Passkeys stopped working here after the page was read | **0.19.** `409` `passkeys_unavailable`: the server's sentence under the button. The page is read again and shows the passkeys that cannot be used |
 | Signed in with a recovery code | A `caution` callout at the top of the page, with the number left and "Create new codes" |
 | No recovery codes left | The row reads "None left", `danger`, with "Create new codes" as a secondary button |
 | An account with a provider and no password | **0.15.** The Password group reads "No password set" and offers "Add password", where 0.8 said "No password. You sign in with Keycloak." and "Set a password". The providers table under it says how the person signs in |
@@ -4314,7 +4354,8 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
 - The result replaces the question: "acme now requires two-step sign-in." The table stays, under the heading "Shut out until they set it up".
 - **Stop requiring it** is a secondary button on the page, with one confirmation: `Stop requiring two-step sign-in for "acme"?` and "Members can again open acme with a password alone. Nobody's own two-step sign-in is turned off." Its confirming button is the standard primary one. Nothing is destroyed.
 - Both changes are in the audit log, in the plain words "Required two-step sign-in" and "Stopped requiring two-step sign-in".
-- Whether a sign-in through a provider meets the requirement is the server's rule (question 34). The first sentence of the dialog says what counts, in one of two fixed wordings, and the interface never works it out.
+- Whether a sign-in through a provider meets the requirement is the server's rule (question 34). The first sentence of the dialog says what counts, in one of two fixed wordings, and the interface never works it out. **0.19.** The server's answer is `provider_sign_in_counts`, and it is false: Parcel cannot see whether a provider asked for a second step. The wording for false stands where the instance has a provider that is on, as the first paragraph of the review: "Signing in with Keycloak does not count. Every member needs a passkey or an authenticator app in Parcel, also those who use a second step at Keycloak." With two or more providers it starts "Signing in with a provider does not count." and ends "at their provider." The same paragraph stands under the status on the page, in `small`, so an owner reads it before the review. The state of a member below gains one sentence for the same case: "A second step at Keycloak does not count here." No wording for true is written while the server cannot answer true.
+- **0.19. Sign in again.** Requiring it and stopping it need a sign-in from the last hour. On `403` `recent_sign_in_required` the account's dialog of [section 15.31](#1531-sign-in-and-security) opens over the review or the confirmation, with its sentence "This change needs a sign-in from the last hour. Sign in again, then retry the change." It has no scope line, because the decision is the organization's own. Whoever can send this change uses two-step sign-in, so the dialog always goes on to a second step or takes a passkey ([section 15.23](#1523-sign-in-again-for-instance-administration)). "Cancel" returns to the review. After the sign-in the review is still open with the numbers and names the owner read, and the owner presses its button again: a decision is never sent again by itself. Where the way led through a provider, the page was loaded again, and the owner opens the review again. If the members changed meanwhile, the server says so with `members_changed`, as in the table below.
 
 **In Members.** The table of [section 15.14](#1514-organization-settings) gains the column "Two-step sign-in" for those who may manage members: "On" (`success`) or "Off" (neutral), and "Shut out" (`caution`, `warning`) for a member without it while it is required. A filter "Without two-step sign-in" joins the toolbar. Nothing else about a member's sign-in is shown: not the method, not the device and not the date.
 
@@ -4327,7 +4368,7 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
                                   Set up a passkey or an authenticator app to open this organization.
                                   Your other organizations are not affected.
 
-                                  [ Set up two-step sign-in ]     Switch organization
+                                  [ Set up two-step sign-in ]   Switch organization   Leave organization
 ```
 
 - The status label "Set-up needed" (`caution`, `warning`), a `title-2` heading that names the organization, two sentences, the primary button and "Switch organization" as a link.
@@ -4335,6 +4376,7 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
 - In the switcher and in the organization chooser such an organization carries the status label "Set-up needed" after its name. It can still be chosen, which is how a member reads why.
 - An invitation to such an organization says so before it is accepted: "acme requires two-step sign-in. You will set it up after you join."
 - The sidebar keeps the switcher and the account menu. The project areas are absent, as in the suspended state.
+- **0.19. Leaving.** A member who will not set it up can leave, and this state is the one page of the organization that is open to them, so the way out is here: the link "Leave organization" after "Switch organization", in `text-secondary`. The server lets a member remove themselves while it keeps them out. The link asks once: `Leave "acme"?` and "You lose your access to acme and its projects. API keys that you created there stop working. To come back, an owner must invite you again." The confirming button is "Leave organization", `danger-solid`. Afterwards the app opens the person's personal organization with the toast "You left acme." The only owner cannot leave: on `409` `last_owner` the dialog stays, shows the server's sentence "An organization needs at least one owner." and keeps "Cancel" alone.
 
 | State | Design |
 | --- | --- |
@@ -4342,6 +4384,8 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
 | Error | Section 13. A failed list never reads as "Every member uses two-step sign-in" |
 | Permission denied | A member who cannot change the setting reads the status and its sentence. The button and the table are absent, and one line says that owners decide |
 | The count changed while the dialog was open | The server's refusal, as a `caution` callout: "Not saved. The members changed while this dialog was open." with the list read again and the button to press once more |
+| Recent sign-in needed | **0.19.** The dialog under "Sign in again" above |
+| The owner's own two-step sign-in went off while the review was open | **0.19.** `409` `own_two_step_off`: the review closes, and the page shows the disabled button with its reason and link |
 | Not configured | An instance that offers no second step has no Security page |
 | Offline | The button is disabled with the reason. The table stays, marked stale |
 
@@ -4957,6 +5001,75 @@ Still refused, when the settings changed after the form opened. No URL is shown,
 | Suspended, set-up needed | Section 13 |
 | Offline | The selects are disabled with the reason, and the choices are kept. **0.14.** The selects and "Folder" take `bg-disabled` and `text-disabled`, so that none looks as if it worked. The reason is the shell's callout, "Connection lost…" (section 13), and the page adds no second callout. One line in `small`, `text-secondary`, above the table: "Your choices are kept. You can save them when Parcel is connected again." |
 
+### 15.38 People
+
+**0.19.** **Question:** Someone cannot get past their second step. Which account is theirs, and what does a reset do to it? **Template:** Form, in the instance scope. **Route:** `/admin/people`. Phase 2.
+
+The contract holds one part of the page "People" of [section 15.18](#1518-instance-administration): finding one account by its whole email address, and resetting its two-step sign-in. There is no list of accounts, and the page does not look as if one were missing. All five markers of section 15.18 are present, the buttons are ink, and the sidebar row is "People" with the icon `people`.
+
+```text
+▮ Instance administration · storage.acme.dev                                           Exit admin
+
+Instance / People
+
+Find an account
+Email address
+[ jon@acme.dev                              ]   [ Find account ]
+Enter the whole address. Each search is recorded.
+
+Jon Abel
+jon@acme.dev
+
+Status                 ✓ Active
+Two-step sign-in       ✓ On
+Instance administrator No
+Created                12 Nov 2026
+
+[ Reset two-step sign-in ]
+```
+
+- **Find.** One field and the primary button "Find account". `Enter` sends it. The search is for the whole address and nothing else: no list, no suggestions, no search while typing. Every request is recorded, and a partial search would show which addresses have accounts.
+- **One request for one press.** The address is never part of the route, and the page never looks an account up by itself: not when it loads, not on a reload, not when the window gets focus again and not after an error. A reload shows the empty form. The field asks the browser not to save or offer earlier entries, so that it builds no list of the people an administrator looked up. The result is dropped on leaving the page.
+- **The result** is the name in `title-3` with the address under it, then four facts: "Status" ("Active", `success`, `tick-circle`, or "Disabled", neutral, `minus-circle`), "Two-step sign-in" ("On", `success`, `tick-circle`, or "Off", neutral, `minus-circle`), "Instance administrator" ("Yes" or "No") and "Created". It shows nothing else about the person's sign-in: not the methods, not the devices, not the number of recovery codes and not the last sign-in. A reset needs none of it.
+- **The action** is "Reset two-step sign-in", a secondary button under the facts. It is the only action of the page.
+
+```text
+▮ Instance administration · storage.acme.dev
+
+Reset two-step sign-in for jon@acme.dev?
+
+This removes Jon Abel's authenticator app, every passkey and the recovery codes, and signs
+them out everywhere. They then sign in with their password or provider alone.
+Organizations that require two-step sign-in keep them out until they set it up again.
+
+Make sure that Jon Abel asked for this. After the reset, anyone who has their
+password, or their sign-in at a provider, gets into the account.
+
+Jon Abel sees a notice about this reset when they next sign in.
+
+                                          Cancel   [ Reset two-step sign-in ]
+```
+
+- **Confirmation.** A dialog of `--pc-layout-dialog-md` with the scope line. The title names the address, the first paragraph says what is removed, the second is in semibold, and the third says that the person is told. The confirming button is `danger-solid`. Nothing is typed: the administrator typed the address a moment ago. The dialog has no field for a reason, because the server stores none.
+- **Result.** The dialog closes and a `success` callout stands above the form: "Reset two-step sign-in for jon@acme.dev. They are signed out everywhere and sign in with their password or provider alone." The interface does not look the account up again, which would be a second record. It sets the fact to "Off" itself, and the button takes the state of the first row below.
+
+| Answer | Design |
+| --- | --- |
+| The account does not use two-step sign-in | The button is disabled, and beside it: "This account does not use two-step sign-in." Where the result was older than the truth, `409` `two_step_off` closes the dialog with the same sentence, and the fact reads "Off" |
+| `409` `last_sign_in_method` | The dialog stays and shows a `danger` callout with the server's sentence: "A passkey is the only way to sign in to this account, so resetting it would lock the person out." Under it: "Nothing was changed." The confirming button is absent. The result does not say this in advance, because the account does not carry it |
+| The account is the administrator's own | The button is absent. In its place: "This is your account. Change your own two-step sign-in in Sign-in and security.", with the link. A reset would end the session that asks for it. The server does not refuse this today (question 50), so the interface must not offer it |
+| Nobody has this address | Under the field, in `small`: "No account has the address jon@acme.dev." The address is the one that was typed, as text. An earlier result is removed |
+| `404` at the reset | The account was deleted meanwhile. The dialog closes, the result is removed, and a `caution` callout reads "This account no longer exists." |
+| Recent sign-in needed | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration), over the form or over the confirmation. The search and the reset are never sent again by themselves: the administrator presses the button once more |
+| Finding | The button is pending and keeps its width, the field is read only, and "Finding account" is announced |
+| Error, no response | "The search did not finish. Try again." under the field. It is not repeated by itself |
+| Not an administrator | The permission state of the instance scope |
+| Offline | Both buttons are disabled with the reason. The result stays |
+
+- **Not here:** the records of searches and resets. The server keeps them, and no request reads them yet (question 50), so the page links to no audit log.
+- **Accessibility.** After a search the focus moves to the name of the account, and the result is announced as "Account found". "No account has the address" is tied to the field and announced. The facts are a description list. The confirmation is modal, and its title is its name.
+- **Phone.** The button stands under the field at full width. The facts keep label and value on one line. The dialog is a sheet from the bottom edge.
+
 ---
 
 ## 16. Implementation notes
@@ -5066,6 +5179,7 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
 47. **Share links to attached objects.** Asked: whether a share link to an object of an attached bucket follows `shareable` as a signed URL does, which refusal a create gets when it is false, and what the links of a bucket do when the operator withdraws the trust. And for a public bucket whose trust is withdrawn: whether `public_base_url` is `null`. Answered, and built and tested on a trial merge of both branches: it follows `shareable`, which is true while the operator trusts the endpoint and `share_attached_files` of the bucket, or else of its project, allows it. Until somebody with `shares.settings.manage` turns that on it is off, and an organization cannot turn it on for all projects. Otherwise a create gets `403`, with `attachment_not_trusted` or `attachment_sharing_off`. When either ends, the links stop serving but do not end: `status` stays, `reach` is `members_only`, no download is counted, and the same links open again when both hold again, unless their time ran out meanwhile. A visitor gets "Not available", the same `404` as for a missing file, on share links and signed URLs: no visitor can act on the reason. `public_base_url` is `null` while `visibility` stays `public`. An upload with a link and a ShareX configuration for an attached bucket get `409` `bucket_read_only`. `members_only` needs a word in the list of links. Section 15.37 needs two more rules: `share_attached_files` for a project and a bucket, and `require_revocable_links` for an organization, which a project can only turn on. With the second one, creating a signed URL gets `403` `presigned_links_off`, and those from before stop working. A signed URL for a download also needs `shares.create` now, for every bucket, and one for an upload still needs `object:write` alone. Without the right it gets `403` `permission_denied`, so viewers should not be offered "Create signed URL". **0.13.** Briefed: the two rules, the bucket's own choice and the form "Create signed URL" in [section 15.37](#1537-sharing-policy-and-settings), the label "Members only" in [section 15.25](#1525-sharing) and the second reason in [section 15.29](#1529-attached-buckets).
 48. **What a detach ends, counted.** Asked: the share links to the bucket's objects and the API keys limited to the bucket, as further counts of `dependents`. Answered, and built and tested on the same trial merge: `getBucketDependents` holds `s3_keys`, `api_keys` and `share_links`. The keys are those that work, neither revoked nor expired. The links are those that have not ended, also while `shareable` is false. A detach deletes all of them. The dialog of section 15.29 draws a line for each count that is there.
 49. **What a visitor of a stopped signed URL reads.** The sharing settings can stop a signed URL that exists: `403` with `presigned_links_off`, `unprotected_links_off` or `object_password_protected`. As built on 27 Dec 2026 a browser gets the problem document for these, and not a notice page. Asked: the notice of [section 15.22](#1522-closed-links) for a browser, with a sentence that gives a visitor no reason they cannot act on. Until then no page is briefed for it. Answered, built and tested: yes, a browser gets a fourth notice in the layout of section 15.22, with `403`, the heading "This link no longer works", the sentence "Ask whoever sent it for a new one." and no link. These are the words section 15.22 drafted for decision 15. The page is the same, byte for byte, for all these codes, so it never says which rule applied, that a password exists or what the file is called. A program still gets the problem document with its code, which tells whoever holds a valid signed URL the reason. A signed upload always gets the problem document. A signed URL that has more time left than a shortened limit allows answers `403` `share_policy_violation` and gets the same page. The owner closed decision 15 with yes: an expired or wrong signature gets this page too, because the visitor can do the same thing. A preview address is not a link to share and keeps the problem document.
+50. **0.19. What the pages of two-step sign-in still need.** Read against the contract on the branch `feat/sign-on`, commit `addc9f8`, not merged. Asked: (a) the reason beside `can_remove` false, and for a passkey with `usable` false the reason as well, since the interface now reads both from the rest of the page; (b) a way to mark a reset and a wait after wrong codes as shown, or both on `Me`, so that a notice opens the page once for the account and the sign-in needs no second read; (c) a refusal for an administrator who resets their own account, which the server allows today; (d) a request that reads the records of look-ups and resets, which today are in the database only; (e) `ended_sessions` in the answers of the two removals, which answer `204`; (f) a way back for an account whose only passkey is lost, which a reset refuses. Until then: the reasons follow sections 15.31 and 15.38, the browser remembers which notice it showed, the page "People" offers no reset of one's own account and links to no audit log, and a removal names no number.
 
 ---
 
@@ -5127,6 +5241,11 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.16.** Sign-on, after the second review: the page "Sign in again" on an account with a password and on one without, and its two sentences above the sign-in form after the session ended; in the account, a connected provider that is turned off, and the same provider as the only way to sign in, with its reason; the sign-in-again dialog of that account, with "No connected provider is available."; the dialog "Sign in again" after the session ended in the workspace, on an account without a password; a connection that reads "Never used"; and a provider's form with the kind "Google".
 - Sign-in and security: two-step sign-in off and on, the set-up dialog in a dark theme with its code on white, the recovery codes sheet, two codes left, a passkey being named, a method that cannot be removed because an organization requires it, and the connected providers with the only way to sign in.
 - Requiring two-step sign-in: the page before and after, the review dialog with three and with fourteen members shut out, the set-up state of a member, and the switcher with such an organization.
+- **0.19.** Sign-in and security, the states of the contract: the notice of a reset on an account with a password and on one without; the notice of wrong codes with an address, without one and with an unknown browser; both notices together; a passkey that cannot be used, alone and while passkeys do not work on the instance; two-step sign-in on with no method that works; a passkey that is the only way to sign in, with its reason; the menu of the authenticator app; "Replace your authenticator app"; a set-up that was stopped, when setting up and when replacing; a passkey that took too long; "Name this passkey" and "Rename passkey"; the recovery codes sheet with ten codes of four groups at 1440, 390 and 320; the page after the first passkey, with "Two-step sign-in is on." and three ended sessions; the confirmation that removes the last method; and a result with one ended session.
+- **0.19.** Sign in again with two-step sign-in: the second step inside the account's dialog and inside the instance's, with a wrong code and while the codes wait; "Use a passkey" in the dialog; the toast after a passkey of another account; and the second step of the sign-in screen while the codes wait, with its two links.
+- **0.19.** Single sign-on: a provider's page with "Reported" and with "Not reported".
+- **0.19.** Requiring two-step sign-in: the page and the review with the paragraph about providers, with one provider and with two; the set-up state with "Leave organization" and the sentence about the provider; `Leave "acme"?` and its refusal for the only owner; and the sign-in-again dialog over the review.
+- **0.19.** People: the empty form; a result with two-step sign-in on, with it off, of a disabled account and of the administrator's own account; nobody has the address; the confirmation; the result of a reset; the refusal `last_sign_in_method`; the sign-in-again dialog over the confirmation; and finding, error and offline.
 - Roles: the list, a built-in role, a custom role with cells the editor may not give, the confirmation of a change with its two lists, and a held role that cannot be deleted.
 - Teams: the list, a team's two tabs, the inspector of a member with four sources, and the project's access table with a person who has two sources.
 - Service accounts: the list, an account's page with an API key and an S3 access key, a disabled account, and the typed delete.
@@ -5290,3 +5409,4 @@ Closed:
 | 2026-12-27 | 0.16 | After the [second visual review of the sign-on pages](reviews/fable-signon-visual-review-2.md), on the branch `feat/sign-on-web`, which is not merged. No new brief. Section 15.1: the answer `sign_in_not_recent` gets a row in the return table and the page "Sign in again", with "Keycloak did not ask you to sign in again. Sign out of Keycloak, then try again.", the stage button "Sign in" on an account with a password, the provider buttons, and "Cancel" as a link at the foot. A provider button keeps `space-2` above and below its text. Section 15.30: a connected provider that is turned off keeps its row in the account, with "Off" under its name and without "Connect", and an account whose only provider is off reads "Keycloak is turned off, so this account has no way to sign in. Add a password." A row of either table grows only for a name that needs a second line, where 0.15 said every row has one height, and a header cell never wraps. Section 15.31: the password dialogs say of a turned-off provider "Keycloak stays connected and can sign in again if turned on." Section 17: the list of sign-on captures is longer. |
 | 2026-12-27 | 0.17 | After the addendum to the [second visual review of the sign-on pages](reviews/fable-signon-visual-review-2.md) (N23, N24), on the branch `feat/sign-on-web`, which is not merged. No new brief. Section 15.30: under an issuer that the kind "Google" fixed, the sentence is "Google's address is fixed.", where the build said "Use the provider's HTTPS address." Section 15.31: where no connected provider is on, the sign-in-again dialog says "This change needs a sign-in from the last hour." alone, because it cannot offer a sign-in, and the line about the operator follows. |
 | 2026-12-27 | 0.18 | After the second addendum to the [second visual review of the sign-on pages](reviews/fable-signon-visual-review-2.md) (N26). No new brief. Section 7.3 gains one rule: interface text uses typographic apostrophes and quotation marks, mono values keep the straight ones, and this document writes both straight. |
+| 2026-12-27 | 0.19 | Before the pages of two-step sign-in and passkeys are built, against the contract on the branch `feat/sign-on`, commit `addc9f8`, which is not merged, and the two security reviews on that branch (OIDC review 3 and two-step review 1). Section 15.30: a provider's page says whether the provider reports the sign-in time (`requires_auth_time`), as "Reported" or "Not reported", read only. Section 15.31: the notices of a reset by an administrator and of wrong codes, which also open the page after the next sign-in; a passkey that cannot be used; removal that is refused, with its two reasons; the number of ended sessions; "Replace" for the authenticator app; a set-up that was stopped; the passkey is saved before it is named; codes of four groups, and the order of the first recovery codes sheet. Sections 15.23 and 15.1: the sign-in-again dialogs go on to the second step or take a passkey, and the codes of the app wait alone. Section 15.32: "Leave organization" for a member who is shut out, the wording for `provider_sign_in_counts` false, and the sign-in-again dialog over the review. New section 15.38, People, at `/admin/people`: find one account by its email address and reset its two-step sign-in. Question 50 lists what the contract cannot support yet. Section 17.1 gains the captures. |
