@@ -890,8 +890,8 @@ paths:
       tags: [members]
       summary: Remove a member, or leave
       description: |
-        Members can always remove themselves. Removing someone else needs `member:manage`. The last owner cannot be
-        removed. API keys created by the member stop working.
+        Members can always remove themselves, also while `two_step_required` keeps them out. Removing someone else needs
+        `member:manage`. The last owner cannot be removed. API keys created by the member stop working.
       x-parcel-permission: org:read
       responses:
         "204": { description: Removed. }

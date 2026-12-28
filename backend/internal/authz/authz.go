@@ -52,6 +52,10 @@ func (p Principal) ID() string {
 	return p.UserID
 }
 
+func (p Principal) IsSessionOf(userID string) bool {
+	return p.APIKey == nil && p.UserID == userID
+}
+
 func (p Principal) SignedInRecently() bool {
 	return time.Since(p.SignedInAt) <= recentSignIn
 }
@@ -86,6 +90,7 @@ type Target struct {
 	Org     string
 	Project string
 	Bucket  string
+	Leaving bool
 }
 
 type Grant struct {
@@ -176,7 +181,7 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (G
 	if suspended {
 		return Grant{}, problem.Forbidden("organization_suspended", "The operator of this instance has suspended this organization.")
 	}
-	if shutOut {
+	if shutOut && !target.Leaving {
 		return Grant{}, problem.Forbidden("two_step_required", "This organization requires two-step sign-in. Set up a passkey or an authenticator app to open it.")
 	}
 	if (target.Project != "" && grant.ProjectID == "") || (target.Bucket != "" && grant.BucketID == "") {

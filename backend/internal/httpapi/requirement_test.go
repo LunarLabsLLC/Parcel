@@ -106,6 +106,32 @@ func TestRequiringTwoStepSignIn(t *testing.T) {
 	}
 }
 
+func TestAMemberWhoIsShutOutCanLeave(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	member, other := owner.join("mira", "admin"), owner.join("zoe", "viewer")
+	made := member.want(201, "POST", "/orgs/"+owner.org+"/api-keys", object{"name": "ci", "scopes": []string{"org:read"}, "project_id": nil, "expires_at": nil})
+	owner.setsUpApp()
+	owner.requires()
+	membership := func(c *client) string { return "/orgs/" + owner.org + "/members/" + c.userID }
+	member.refused(403, "two_step_required", "DELETE", membership(other), nil)
+	member.refused(403, "two_step_required", "PATCH", membership(member), object{"role_id": owner.role("viewer")})
+	in.keyClient(made.str("token")).refused(403, "permission_denied", "DELETE", membership(member), nil)
+	in.tenant("stranger").refused(404, "not_found", "DELETE", membership(member), nil)
+	member.want(204, "DELETE", membership(member), nil)
+	member.refused(404, "not_found", "GET", "/orgs/"+owner.org, nil)
+	other.refused(403, "two_step_required", "GET", "/orgs/"+owner.org, nil)
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE action = 'member.remove' AND actor_id = $1 AND organization_id = $2`, member.userID, owner.org); n != 1 {
+		t.Errorf("leaving was recorded %d times", n)
+	}
+
+	in.exec(`DELETE FROM authenticator_apps WHERE user_id = $1`, owner.userID)
+	owner.refused(403, "two_step_required", "GET", "/orgs/"+owner.org, nil)
+	owner.refused(409, "last_owner", "DELETE", membership(owner.client), nil)
+}
+
 func TestOnlyOwnersRequireTwoStepSignIn(t *testing.T) {
 	t.Parallel()
 	in := start(t)

@@ -162,8 +162,7 @@ func (s *Server) removeMember(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	leaving := rq.Principal.APIKey == nil && userID == rq.Principal.UserID
-	if err := s.Tenancy.RemoveMember(rq.Context(), rq.Grant, userID, leaving); err != nil {
+	if err := s.Tenancy.RemoveMember(rq.Context(), rq.Grant, userID, rq.Principal.IsSessionOf(userID)); err != nil {
 		return err
 	}
 	return rq.NoContent()

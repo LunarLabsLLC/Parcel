@@ -41,6 +41,7 @@ type access struct {
 	permissions authz.Set
 	sessionOnly bool
 	recent      bool
+	leaving     bool
 }
 
 var (
@@ -62,6 +63,11 @@ func (a access) withSession() access {
 
 func (a access) withRecentSignIn() access {
 	a.sessionOnly, a.recent = true, true
+	return a
+}
+
+func (a access) orLeaving() access {
+	a.leaving = true
 	return a
 }
 
@@ -137,7 +143,10 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
 	if r.access.audience == members {
-		target := authz.Target{Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket")}
+		target := authz.Target{
+			Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket"),
+			Leaving: r.access.leaving && principal.IsSessionOf(req.PathValue("user_id")),
+		}
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
 		}
@@ -254,7 +263,7 @@ func (s *Server) register() {
 	s.handle("GET "+org+"/roles", can(authz.MemberRead), s.listRoles)
 	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
 	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)
-	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead), s.removeMember)
+	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead).orLeaving(), s.removeMember)
 	s.handle("GET "+org+"/invitations", can(authz.MemberManage), s.listInvitations)
 	s.handle("POST "+org+"/invitations", can(authz.MemberManage), s.createInvitation, returnsSecretOnce)
 	s.handle("DELETE "+org+"/invitations/{invitation_id}", can(authz.MemberManage), s.revokeInvitation)
