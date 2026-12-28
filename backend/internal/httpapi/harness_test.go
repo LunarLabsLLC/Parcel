@@ -258,7 +258,7 @@ func (r response) items(path, field string) []string {
 func (c *client) request(method, target string, body io.Reader, headers ...string) *http.Request {
 	c.in.t.Helper()
 	if strings.HasPrefix(target, "/") {
-		target = appOrigin + httpapi.Prefix + target
+		target = c.in.env["PARCEL_PUBLIC_URL"] + httpapi.Prefix + target
 	}
 	req, err := http.NewRequestWithContext(c.in.t.Context(), method, target, body)
 	if err != nil {

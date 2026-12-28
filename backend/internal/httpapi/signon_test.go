@@ -118,7 +118,7 @@ func (c *client) attemptCookie() string {
 
 func (c *client) cookie(name string) string {
 	c.in.t.Helper()
-	origin, err := url.Parse(appOrigin)
+	origin, err := url.Parse(c.in.env["PARCEL_PUBLIC_URL"])
 	if err != nil {
 		c.in.t.Fatal(err)
 	}
