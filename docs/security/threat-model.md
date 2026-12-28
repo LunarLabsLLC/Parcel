@@ -160,7 +160,7 @@ Passwords are guessed, or a session, key or secret leaks.
 - *Using a code again.* A code of the app and a recovery code work once, also with several requests at the same moment. A passkey challenge works once, for five minutes, in one browser.
 - *A fake page.* A passkey answers only for the host name of this instance. Parcel checks the origin, the host, the signature and that the device checked the person.
 - *A copied passkey.* If its counter does not go up, it is refused and the log names it.
-- *A lost device.* Removing a passkey or the app, or replacing the app, ends the other sessions that it opened, and a sign-in with it that is running.
+- *A lost device.* Removing a passkey or the app, or replacing the app, ends the other sessions that it opened or that added it, and a sign-in with it that is running.
 - *Shutting the owner out.* Recovery codes and passkeys work while the app has to wait. The only way to sign in cannot be removed. A passkey of an old host name does not count as one.
 - *A change during a sign-in.* A new password, a removed passkey, a reset and a disabled account stop a sign-in that is running. A session that has ended can no longer add or remove a way to sign in or set a password, even if its request is already running.
 - *Going around the requirement of an organization.* The authorizer refuses every session of a member without two-step sign-in, at each request. Such a member cannot make new keys, and previews from before stop. Only owners change the requirement, only with a recent sign-in.
