@@ -122,14 +122,10 @@ export function Identity({
       <Tile icon={icon} size="xs" />
       <div className="grow stack tight">
         <div className="row tight wrap">
-          <Name value={item.name} />
+          <Name value={item.name} wrap />
           {mark}
         </div>
-        {item.description && (
-          <small className={children ? "truncate wide" : undefined} title={item.description}>
-            {item.description}
-          </small>
-        )}
+        {item.description && <small>{item.description}</small>}
         {children}
       </div>
     </div>

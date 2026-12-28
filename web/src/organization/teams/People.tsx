@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Actions, Button, Combo, Empty, Field, Form, Panel, type Action } from "@parcel/ui";
+import { Actions, Button, Combo, Empty, Field, Form, Notice, Panel, type Action } from "@parcel/ui";
 import { api, collection, members, refresh, useCollection, useOnline, type Schema } from "../../api/client";
 import { Result } from "../../api/Feedback";
 import { Confirm } from "../../shell/List";
@@ -87,12 +87,16 @@ export function People({ team, scope }: Props) {
   ) : null;
   return (
     <>
-      {gone ? (
-        <div role="alert" className="error">
-          {job.variables?.person.name} is no longer a member of {member.organization.name}.
+      {job.error && (
+        <div className="content">
+          {gone ? (
+            <Notice>
+              {job.variables?.person.name} is no longer a member of {member.organization.name}.
+            </Notice>
+          ) : (
+            refused(job.error)
+          )}
         </div>
-      ) : (
-        refused(job.error)
       )}
       <Result query={query} layout="table">
         {(data) => {

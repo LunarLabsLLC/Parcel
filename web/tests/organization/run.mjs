@@ -34,6 +34,8 @@ const templates = new Set([
   "personal-old-secret",
   "account-old-secrets",
   "closed-link-stopped",
+  "activity-signed-upload",
+  "account-activity-key",
   "role-copy-admin",
   "teams",
   "team-members",
@@ -76,6 +78,7 @@ async function check(label, view = p, audit = view) {
           "account-key-limit": /Acme has reached the limit of 10 working/,
           "account-expiry-refused": /A key must expire within/,
           "account-disabled-meanwhile": /This service account is disabled\./,
+          "account-s3-create": /A tool has to list with this prefix, or a longer one/,
           "account-s3-refused": /The account cannot delete/,
           "provider-reason": /This is your only way to sign in/,
           "passkeys-member": /Passkeys do not work on/,
@@ -87,8 +90,27 @@ async function check(label, view = p, audit = view) {
             .getByText(focus)
             .first()
             .evaluate((el) => el.scrollIntoView({ block: "center" }));
+        if (label === "account-activity" && page.viewportSize().width <= 390) {
+          const row = page.getByRole("button").filter({ hasText: "Uploaded object" });
+          assert.ok(
+            await row.evaluate(
+              (el) =>
+                el.scrollWidth <= el.clientWidth &&
+                el.querySelector("time").getBoundingClientRect().left >= 0,
+            ),
+          );
+        }
         if (label === "member-give" || label === "member-remove")
           await button(page.getByRole("dialog").last(), "Cancel").click({ trial: true, timeout: 2200 });
+        if (
+          ["account-keys", "account-old-secrets", "account-ten-keys"].includes(label) &&
+          page.viewportSize().width === 1440
+        ) {
+          assert.equal(
+            await page.getByText(/^PCL[A-Z0-9]+$/).evaluate((el) => el.getClientRects().length),
+            1,
+          );
+        }
         if (label.startsWith("account-secret")) await page.mouse.move(0, 0);
         if (label.startsWith("key-lifetime") && label !== "key-lifetime-recent")
           await page
@@ -120,6 +142,8 @@ async function check(label, view = p, audit = view) {
         "project-access",
         "project-credentials",
         "account-keys",
+        "account-old-secrets",
+        "account-ten-keys",
         "account-access",
         "account-activity",
       ].includes(label)
@@ -364,6 +388,9 @@ try {
   await check("account-s3-prefix");
   await field("Prefix").fill("builds/");
   await p.getByRole("checkbox", { name: "Read objects" }).press("Space");
+  assert.equal(await p.getByText(/A tool has to list with this prefix/).count(), 0);
+  await p.getByRole("checkbox", { name: "List objects" }).press("Space");
+  await p.getByText(/A tool has to list with this prefix, or a longer one/).waitFor();
   await check("account-s3-create");
   await button(p, "Create key").click();
   await button(dialog, "Show").waitFor();

@@ -147,7 +147,13 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
         (remove.assigned ? (
           <Panel title={'Role "' + remove.name + '" is in use'} close={close} compact>
             <div className="stack">
-              <p>{holders(remove, "have")} Give them another role first.</p>
+              <p>
+                {holders(remove, "have")} Give{" "}
+                {remove.holders.service_accounts === 1 && !remove.holders.members && !remove.holders.teams
+                  ? "it"
+                  : "them"}{" "}
+                another role first.
+              </p>
               <p>Members, Teams, Service accounts and the Access page of each project show who has it.</p>
               <div className="actions">
                 <Button onPress={close}>Close</Button>

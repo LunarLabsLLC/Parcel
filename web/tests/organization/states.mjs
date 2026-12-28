@@ -14,7 +14,7 @@ export async function states(ctx) {
     find,
     custom,
     free,
-    team,
+    second,
     account,
     accountPath,
     people,
@@ -38,6 +38,7 @@ export async function states(ctx) {
   const membership = me.organizations.find((m) => m.organization.id === org.id);
   const all = membership.permissions;
   const members = (await post("/members")).data;
+  const team = await post("/teams/" + ctx.team.id);
   const teamMembers = (await post("/teams/" + team.id + "/members")).data;
   const projectAccess = await post("/projects/" + project.id + "/access");
   const serviceKeys = await post(accountPath + "/keys");
@@ -249,6 +250,7 @@ export async function states(ctx) {
     ]) {
       await goto(rolesPath + "/" + r.key, "Permissions");
       await click("Delete role");
+      if (label === "in-use") await wait("1 service account has it. Give it another role first.");
       await modal("role-delete-" + label);
     }
   });
@@ -320,8 +322,10 @@ export async function states(ctx) {
   await section("team-gone", async () => {
     await refuse(teamPath + "/members/*", "not_found", "Member not found.", 404);
     await goto(platform, "Lead");
+    await answer(teamPath + "/members", list([]));
     await menu("Actions for " + jon.name, "Remove from team");
     await wait(jon.name + " is no longer a member of Acme.");
+    await wait("Nobody is in this team yet.");
     await check("team-member-gone");
   });
   await section("team-stopped", async () => {
@@ -369,6 +373,7 @@ export async function states(ctx) {
   await section("team-access", async () => {
     await goto(platform + "/access", "Web assets");
     await rowMenu("Web assets", "Remove access");
+    await role(p, "heading", 'Remove Platform\'s access to "Web assets"?').waitFor();
     await modal("team-remove-access");
     await goto(platform, "Lead");
     await menu("Team actions", "Delete team");
@@ -415,6 +420,10 @@ export async function states(ctx) {
       ]),
     );
     await goto(platform, "Lead");
+    await p
+      .getByText(/access to 1 project/)
+      .first()
+      .waitFor();
     await click("Team actions");
     await role(p, "menuitem", "Edit details").waitFor();
     await check("team-lead");
@@ -423,7 +432,27 @@ export async function states(ctx) {
     await modal("team-step-down");
     await click("Cancel", dialog);
     await menu("Actions for " + user.name, "Leave team");
+    await dialog
+      .getByText(/You lose the access it gave you in 1 project, and you stop leading it\./)
+      .waitFor();
     await modal("team-leave");
+  });
+  await section("team-leave-empty", async () => {
+    await as(limited);
+    const path = "/teams/" + second.id;
+    for (const lead of [true, false]) {
+      await answer(path, { ...second, member_count: 1, you_lead: lead });
+      await answer(
+        path + "/members",
+        list([{ user_id: user.id, name: user.name, email: user.email, lead, added_at: now }]),
+      );
+      await goto(teams + "/" + second.id, user.name);
+      await menu("Actions for " + user.name, "Leave team");
+      await dialog
+        .getByText(lead ? /You stop leading this team\./ : /You will no longer be a member of this team\./)
+        .waitFor();
+      await modal(lead ? "team-leave-empty-lead" : "team-leave-empty-member");
+    }
   });
   await section("team-lead-id", async () => {
     await as(["org:read"]);
@@ -460,6 +489,7 @@ export async function states(ctx) {
     });
     await person(ada.id);
     await option("What they can do in a project", "Web assets");
+    assert.equal(await role(p, "link", "Platform").count(), 1);
     await check("member-sources");
     await click("Give access");
     await modal("member-give");
@@ -610,11 +640,30 @@ export async function states(ctx) {
       .waitFor();
     await check("account-notices-error");
   });
+  await section("account-hidden", async () => {
+    const project_id = randomUUID();
+    const bucket_id = randomUUID();
+    await answer(accountPath + "/keys", list([{ ...key, project_id }]));
+    await answer(accountPath + "/s3-keys", list([{ ...s3, project_id, bucket_id }]));
+    await goto(direct, "ci-upload");
+    await wait("A project you cannot open");
+    await wait("A bucket you cannot open");
+    await wait("builds/");
+    for (const id of [project_id, bucket_id]) assert.equal(await p.getByText(id).count(), 0);
+    await check("account-hidden");
+  });
   await section("account-stopped", async () => {
     await answer(accountPath, { ...account, working_key_count: 0, working_s3_key_count: 0 });
-    await answer(accountPath + "/keys", list([{ ...key, revoked_at: now }]));
-    await answer(accountPath + "/s3-keys", list([{ ...s3, expires_at: later(-2) }]));
+    await answer(
+      accountPath + "/keys",
+      list([{ ...key, revoked_at: now, previous_secret_expires_at: later(1) }]),
+    );
+    await answer(
+      accountPath + "/s3-keys",
+      list([{ ...s3, expires_at: later(-2), previous_secret_expires_at: later(1) }]),
+    );
     await goto(direct, "No key of ci-release works. Whatever used it has stopped.");
+    assert.equal(await p.getByText(/The old secret works until/).count(), 0);
     await check("account-none-working");
   });
   await section("account-activity", async () => {
@@ -626,12 +675,18 @@ export async function states(ctx) {
       created_at: now,
       action: "object.upload",
       resource: { type: "object", id: randomUUID(), name: "builds/desktop-1.2.1.zip" },
+      metadata: { used_key: { id: key.id, name: key.name } },
     };
     await p.route("**/api/v1" + base + "/audit-events?*actor_id=*", (r) =>
       r.fulfill({ json: list([upload]) }),
     );
     await goto(direct + "/activity", "Uploaded object");
     await check("account-activity");
+    await text(p, "Uploaded object").first().click();
+    await wait(key.name);
+    await wait(key.id);
+    assert.equal(await text(p, "Key prefix").count(), 0);
+    await check("account-activity-key");
   });
   await section("account-form", async () => {
     const cfg = await api(p, "/auth/config");
@@ -677,6 +732,7 @@ export async function states(ctx) {
     await check("personal-old-secret");
     await goto("/acme/web-assets/sharing/tools", name);
     await rowMenu(name, "Rotate");
+    await role(p, "heading", 'Rotate API key "Desktop uploads"?').waitFor();
     await dialog.getByText(/Rotating now ends it at once/).waitFor();
     await dialog.getByText(/The old key stops working at once, and so does every URL/).waitFor();
     await check("personal-rotate-again");
@@ -686,6 +742,19 @@ export async function states(ctx) {
     await click("Cancel", dialog);
     await rowMenu(name, "Revoke");
     await modal("personal-revoke");
+    const expired = { ...rotated.api_key, expires_at: later(-1) };
+    const revoked = {
+      ...rotated.api_key,
+      id: randomUUID(),
+      prefix: "pcl_" + randomUUID().slice(0, 8) + "ab",
+      name: "Release uploads",
+      revoked_at: now,
+    };
+    await answer("/api-keys", list([expired, revoked]));
+    await goto(projectPath, "Expired");
+    await wait("Revoked");
+    assert.equal(await p.getByText(/The old secret works until/).count(), 0);
+    await check("personal-stopped");
   });
   await section("signed-link", async () => {
     const policy = "/admin/moderation/policy";
@@ -695,29 +764,42 @@ export async function states(ctx) {
     const visitor = await ctx.page();
     try {
       const path = "/api/v1" + base + "/projects/" + project.id + "/buckets/" + ctx.bucket.id;
-      const origin = new URL(p.url()).origin;
       const file = "builds/receipt.txt";
-      const saved = await p.request.put(path + "/objects/content?key=" + encodeURIComponent(file), {
-        data: Buffer.from("Receipt"),
-        headers: { Origin: origin, "Idempotency-Key": randomUUID(), "Content-Type": "text/plain" },
-      });
-      assert.ok(saved.ok(), "Object upload status " + saved.status());
       const expires_at = new Date(Date.now() + 1800000).toISOString();
       const { api_key, token } = await post("/api-keys", {
-        name: "Automation",
-        scopes: ["object:read", "shares.create"],
+        name: "Release uploads",
+        scopes: ["object:read", "object:write", "shares.create"],
         project_id: project.id,
         bucket_id: ctx.bucket.id,
         expires_at,
       });
-      const response = await visitor.request.post(path + "/presign", {
-        headers: { Authorization: "Bearer " + token, "Idempotency-Key": randomUUID() },
-        data: { method: "GET", key: file, expires_in_seconds: 3600 },
+      const presign = async (method) => {
+        const response = await visitor.request.post(path + "/presign", {
+          headers: { Authorization: "Bearer " + token, "Idempotency-Key": randomUUID() },
+          data: { method, key: file, expires_in_seconds: 3600 },
+        });
+        if (!response.ok()) throw Error("Presign " + response.status() + " " + (await response.json()).code);
+        const signed = await response.json();
+        assert.equal(new URL(signed.url).searchParams.get("signer"), api_key.prefix);
+        assert.ok(Date.parse(signed.expires_at) <= Date.parse(expires_at));
+        return signed;
+      };
+      const write = await presign("PUT");
+      const saved = await visitor.request.put(write.url, { data: Buffer.from("Receipt") });
+      assert.ok(saved.ok(), "Signed upload status " + saved.status());
+      const [event] = (await post("/audit-events?action=object.upload&limit=1")).data;
+      assert.equal(event.actor.type, "signed_url");
+      assert.deepEqual(event.metadata.used_key, {
+        id: api_key.id,
+        name: api_key.name,
+        prefix: api_key.prefix,
       });
-      if (!response.ok()) throw Error("Presign " + response.status() + " " + (await response.json()).code);
-      const signed = await response.json();
-      assert.ok(new URL(signed.url).searchParams.has("signer"));
-      assert.ok(Date.parse(signed.expires_at) <= Date.parse(expires_at));
+      await goto("/acme/web-assets/activity?event=" + event.id, "Event details");
+      await wait(api_key.name);
+      await wait(api_key.prefix);
+      await wait(api_key.id);
+      await check("activity-signed-upload");
+      const signed = await presign("GET");
       assert.equal((await visitor.request.get(signed.url)).status(), 200);
       await post("/api-keys/" + api_key.id, undefined, "DELETE");
       const error = await visitor.request.get(signed.url);
@@ -752,7 +834,7 @@ export async function states(ctx) {
         await option("Keep the old key working", "1 day");
       }
       await dialog.getByText(/The old key stops working on .* and so does every URL/).waitFor();
-      await click("Rotate", dialog);
+      await click("Rotate key", dialog);
       await button(dialog, "Show").waitFor();
       await dialog.getByText(/The old secret works until/).waitFor();
       await check("account-secret-rotate-" + label);
@@ -782,8 +864,14 @@ export async function states(ctx) {
     await click("Disable service account", dialog);
     await dialog.waitFor({ state: "hidden" });
     await wait("Stopped");
+    assert.equal(await p.getByText(/The old secret works until/).count(), 0);
     await check("account-disabled");
     await menu("Service account actions", "Enable");
+    await dialog
+      .getByText(/^Expires \d+ \w+ \d{4}$/)
+      .first()
+      .waitFor();
+    assert.equal(await dialog.getByText(/^Expires \d+ \w+ \d{4}$/).count(), 2);
     await modal("account-enable");
     await exceeds(accountPath + "/enable");
     await click("Enable service account", dialog);
@@ -869,7 +957,7 @@ export async function states(ctx) {
       });
       await goto(accounts, "Mark as seen");
       await click("Rotate");
-      await click("Rotate", dialog);
+      await click("Rotate key", dialog);
       await wait(detail);
       await check("account-" + label);
     }
@@ -879,7 +967,12 @@ export async function states(ctx) {
       accountPath + "/keys",
       list([
         key,
-        ...Array.from({ length: 9 }, (_, i) => ({ ...key, id: randomUUID(), name: "release-" + (i + 1) })),
+        ...Array.from({ length: 9 }, (_, i) => ({
+          ...key,
+          id: randomUUID(),
+          name: "release-" + (i + 1),
+          prefix: "pcl_" + randomUUID().slice(0, 8) + "ab",
+        })),
       ]),
     );
     await goto(direct, "release-7");

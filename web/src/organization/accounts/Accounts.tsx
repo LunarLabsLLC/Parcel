@@ -96,9 +96,11 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
   if (!read && (id || !manage)) return <Denied permission="member:read" />;
   if (id && problem(query.error)?.status === 404)
     return (
-      <Unavailable back={() => go(root)} label="Service accounts">
-        This service account no longer exists.
-      </Unavailable>
+      <div className="content">
+        <Unavailable back={() => go(root)} label="Service accounts">
+          This service account no longer exists.
+        </Unavailable>
+      </div>
     );
   return (
     <>

@@ -7,6 +7,8 @@ export type Key =
 export type KeyProps = { scope: Scope; account: Schema["ServiceAccount"] };
 export const changesAccess = (scopes: string[]) => accessScopes.some((s) => scopes.includes(s));
 export const kind = (k: Key) => ("access_key_id" in k ? "S3 access key" : "API key");
+export const bucketHint = (name?: string | null) =>
+  "This key cannot list buckets. Give the tool the bucket’s name" + (name ? ", " + name : "") + ".";
 export function useAccountKeys(
   org: string,
   service_account_id: string,

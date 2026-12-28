@@ -29,7 +29,7 @@ type Props = { scope: Scope; holder?: Holder; project?: Project; rows: Grant[] }
 const grantPath = (org: string, project: string, access_id: string) => ({
   path: { org, project, access_id },
 });
-export function useHolderProjects(org: string, type: Holder["type"], id: string, enabled = true) {
+function useHolderProjects(org: string, { type, id }: Holder) {
   return useCollection(
     collection<Schema["HolderAccess"]>(
       directory(org) + (type === "team" ? "/teams/" : "/service-accounts/") + id + "/projects",
@@ -44,11 +44,10 @@ export function useHolderProjects(org: string, type: Holder["type"], id: string,
               signal,
             }),
     ),
-    enabled,
   );
 }
 export function HolderProjects({ scope, holder }: { scope: Scope; holder: Holder }) {
-  const list = useHolderProjects(scope.member.organization.id, holder.type, holder.id);
+  const list = useHolderProjects(scope.member.organization.id, holder);
   return (
     <Result query={list} layout="table">
       {(rows) => <GrantTable scope={scope} holder={holder} rows={rows} />}
@@ -233,7 +232,7 @@ export function GrantTable(props: Props) {
       )}
       {remove && (
         <Confirm
-          title={"Remove " + target(remove).name + "'s access to \"" + at(remove).slug + '"?'}
+          title={"Remove " + target(remove).name + "'s access to \"" + at(remove).name + '"?'}
           action="Remove access"
           close={() => ask(undefined)}
           failure={(e) => refused(e)}

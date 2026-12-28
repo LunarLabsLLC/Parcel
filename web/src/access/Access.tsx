@@ -137,8 +137,8 @@ export function Access({ w }: { w: Workspace }) {
                           <div className="row">
                             <Tile icon="key" />
                             <div className="grow stack tight">
-                              <Name value={k.name} />
-                              <PreviousSecret until={k.previous_secret_expires_at} />
+                              <Name value={k.name} wrap />
+                              <PreviousSecret item={k} />
                             </div>
                           </div>
                         ),
@@ -158,7 +158,7 @@ export function Access({ w }: { w: Workspace }) {
                       },
                       {
                         label: "Limited to",
-                        width: "10.5rem",
+                        width: "9rem",
                         hide: "phone",
                         render: (k) =>
                           k.project_id ? (
@@ -229,7 +229,7 @@ export function Access({ w }: { w: Workspace }) {
           <Panel title={visibleName(selected.name)} close={close}>
             <div className="row">
               <KeyStatus item={selected} />
-              <PreviousSecret until={selected.previous_secret_expires_at} />
+              <PreviousSecret item={selected} />
               <code>{selected.prefix}</code>
               <Copy value={selected.prefix} label="Copy prefix" />
             </div>

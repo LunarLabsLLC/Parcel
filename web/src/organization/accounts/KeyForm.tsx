@@ -9,7 +9,7 @@ import { Submit } from "../../shell/Submit";
 import { problem, refused, useChange } from "../Actions";
 import { lifetime, useRoles } from "../data";
 import { project } from "../roles/rights";
-import { changesAccess, useAccountKeys, useBuckets, type Key, type KeyProps } from "./keyData";
+import { bucketHint, changesAccess, useAccountKeys, useBuckets, type Key, type KeyProps } from "./keyData";
 
 type S3 = Schema["ServiceAccountS3Scope"];
 type Type = Schema["ServiceAccountScope"];
@@ -198,8 +198,7 @@ export default function KeyForm({
   );
   if (secret) {
     const data = "s3_key" in secret ? secret : null;
-    const bucketName =
-      data && (buckets.items.find((b) => b.id === data.s3_key.bucket_id)?.name ?? data.s3_key.bucket_id);
+    const bucketName = data && buckets.items.find((b) => b.id === data.s3_key.bucket_id)?.name;
     return (
       <Reveal
         token={"token" in secret ? secret.token : secret.secret_access_key}
@@ -209,9 +208,7 @@ export default function KeyForm({
           close();
         }}
       >
-        <PreviousSecret
-          until={("s3_key" in secret ? secret.s3_key : secret.api_key).previous_secret_expires_at}
-        />
+        <PreviousSecret item={"s3_key" in secret ? secret.s3_key : secret.api_key} />
         {data && (
           <>
             <div className="stack tight">
@@ -232,7 +229,7 @@ export default function KeyForm({
                   ),
               )}
             </div>
-            <p>This key cannot list buckets. Give the tool the bucket’s name, {bucketName}.</p>
+            <p>{bucketHint(bucketName)}</p>
             <strong>Secret access key</strong>
           </>
         )}
@@ -277,10 +274,10 @@ export default function KeyForm({
             ) : currentKey.revoked_at ? (
               <Notice>A revoked key cannot be rotated.</Notice>
             ) : null)}
-          <PreviousSecret until={currentKey?.previous_secret_expires_at} warning />
+          {!stopped && <PreviousSecret item={currentKey} warning />}
           {stopped}
           {error}
-          <Submit close={close} action="Rotate" disabled={disabled} pending={job.isPending} />
+          <Submit close={close} action="Rotate key" disabled={disabled} pending={job.isPending} />
         </Form>
       </Panel>
     );

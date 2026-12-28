@@ -23,11 +23,11 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
   if (secret)
     return (
       <Reveal rotated token={secret.token} done={close}>
-        <PreviousSecret until={secret.api_key.previous_secret_expires_at} />
+        <PreviousSecret item={secret.api_key} />
       </Reveal>
     );
   return (
-    <Panel title={'Rotate key "' + visibleName(item.name) + '"?'} close={close} locked={job.isPending}>
+    <Panel title={'Rotate API key "' + visibleName(item.name) + '"?'} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {
@@ -45,7 +45,7 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
         ) : (
           <Failure error={job.error} permission="api_key:create" />
         )}
-        <PreviousSecret until={item.previous_secret_expires_at} warning />
+        <PreviousSecret item={item} warning />
         <Submit action="Rotate key" close={close} disabled={!online} pending={job.isPending} />
       </Form>
     </Panel>

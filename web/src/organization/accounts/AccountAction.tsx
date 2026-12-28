@@ -83,7 +83,7 @@ export default function AccountAction({
                               <small>
                                 {enable ? (
                                   <>
-                                    Expires <Time value={k.expires_at} />
+                                    Expires <Time day value={k.expires_at} />
                                   </>
                                 ) : (
                                   <>Last used {k.last_used_at ? <Time value={k.last_used_at} /> : "never"}</>

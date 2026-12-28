@@ -9,7 +9,7 @@ import { Clear, Confirm, Filter } from "../../shell/List";
 import { usePage } from "../../shell/location";
 import { Details, Identity, problem, refused, toast } from "../Actions";
 import { amount, directory, orgRoot, teamList, type Scope } from "../data";
-import { HolderProjects, useHolderProjects } from "../grants/Grants";
+import { HolderProjects } from "../grants/Grants";
 import { People, usePeople } from "./People";
 import nav from "../../admin/Admin.module.css";
 
@@ -28,12 +28,6 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
   const manager = member.permissions.includes("team:manage");
   const people = usePeople(org, id ?? "", !!id && !!current.data);
   const leads = people.data?.filter((p) => p.lead) ?? [];
-  const projects = useHolderProjects(
-    org,
-    "team",
-    id ?? "",
-    !!id && !!current.data && (manager || !!current.data?.you_lead),
-  );
   const online = useOnline();
   const createRequest = useSubmission<Schema["CreateTeamRequest"]>();
   const [edit, set] = useState<Team | "new">();
@@ -56,9 +50,11 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
   ) : null;
   if (id && problem(current.error)?.status === 404)
     return (
-      <Unavailable back={() => go(root)} label="Teams">
-        This team no longer exists.
-      </Unavailable>
+      <div className="content">
+        <Unavailable back={() => go(root)} label="Teams">
+          This team no longer exists.
+        </Unavailable>
+      </div>
     );
   return (
     <>
@@ -78,7 +74,7 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
                       {amount(people.data?.length ?? team.member_count, "member")}
                       {!!leads.length &&
                         " · led by " + new Intl.ListFormat("en").format(leads.map((m) => m.name))}
-                      {!!projects.data?.length && " · access to " + amount(projects.data.length, "project")} ·
+                      {!!team.project_count && " · access to " + amount(team.project_count, "project")} ·
                       created <Time day value={team.created_at} />
                     </small>
                     {team.description && <p className="small">{team.description}</p>}
@@ -94,7 +90,7 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
                     <Link to={base} activeOptions={{ exact: true, includeSearch: false }}>
                       Members {people.data?.length ?? team.member_count}
                     </Link>
-                    <Link to={base + "/access"}>Project access {projects.data?.length}</Link>
+                    <Link to={base + "/access"}>Project access {team.project_count}</Link>
                   </nav>
                 )}
                 {access ? (

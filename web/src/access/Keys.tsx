@@ -8,14 +8,26 @@ import { Confirm } from "../shell/List";
 import s from "./Access.module.css";
 type Key = Schema["ApiKey"];
 const day = 86400000;
+type Lifetime = Pick<Key, "expires_at" | "created_at" | "last_used_at" | "revoked_at">;
+function keyStatus(k: Partial<Lifetime>) {
+  const remaining = k.expires_at ? (Date.parse(k.expires_at) - Date.now()) / day : Infinity;
+  if (k.revoked_at) return "Revoked";
+  if (remaining <= 0) return "Expired";
+  if (remaining <= 14) return "Expiring";
+  const used = k.last_used_at ?? k.created_at;
+  return used && Date.now() - Date.parse(used) > 90 * day ? "Unused" : "Active";
+}
 export function PreviousSecret({
-  until,
+  item,
   warning = false,
 }: {
-  until?: Schema["PreviousSecretEnd"];
+  item?: Partial<Lifetime & Pick<Key, "previous_secret_expires_at">>;
   warning?: boolean;
 }) {
+  const until = item?.previous_secret_expires_at;
   if (!until || Date.parse(until) <= Date.now()) return null;
+  const status = keyStatus(item);
+  if (status !== "Active" && status !== "Expiring") return null;
   const time = date(until, true);
   return warning ? (
     <Notice tone="caution">
@@ -26,18 +38,11 @@ export function PreviousSecret({
     <small>The old secret works until {time}.</small>
   );
 }
-export function KeyStatus({
-  item: k,
-}: {
-  item: Pick<Key, "expires_at" | "created_at" | "last_used_at" | "revoked_at">;
-}) {
-  const remaining = k.expires_at ? (Date.parse(k.expires_at) - Date.now()) / day : Infinity;
-  if (k.revoked_at) return <Status>Revoked</Status>;
-  if (remaining <= 0) return <Status>Expired</Status>;
-  if (remaining <= 14) return <Status tone="caution">Expiring</Status>;
-  if (Date.now() - Date.parse(k.last_used_at ?? k.created_at) > 90 * day)
-    return <Status tone="caution">Unused</Status>;
-  return <Status tone="success">Active</Status>;
+export function KeyStatus({ item }: { item: Lifetime }) {
+  const status = keyStatus(item);
+  if (status === "Active") return <Status tone="success">{status}</Status>;
+  if (status === "Expiring" || status === "Unused") return <Status tone="caution">{status}</Status>;
+  return <Status>{status}</Status>;
 }
 export const expiry = [
   { id: "30", label: "30 days" },

@@ -135,6 +135,13 @@ export function MemberAccess({
                 new Map(rows.map((r) => [r.project.id, r.project.name])),
                 ([id, label]) => ({ id, label }),
               );
+              const sources = new Map<string, typeof rows>();
+              for (const row of rows) {
+                const id = row.team?.id ?? "direct";
+                const grants = sources.get(id);
+                if (grants) grants.push(row);
+                else sources.set(id, [row]);
+              }
               const ref = data.pages[0].role;
               const active = [
                 ...new Map(
@@ -163,23 +170,24 @@ export function MemberAccess({
                   {!rows.length && ref.key === "project-member" && (
                     <Notice tone="caution">No project is open to {person.name}.</Notice>
                   )}
-                  {rows.map((r) => (
-                    <div className="stack tight" key={r.id}>
-                      <strong>
-                        {r.team ? (
-                          <Link to={root + "/teams/" + r.team.id}>{r.team.name}</Link>
-                        ) : (
-                          "Given directly"
-                        )}
-                      </strong>
-                      <div className="row wrap">
-                        {role(r.role)}
-                        <Link to={"/" + orgPath(member.organization) + "/" + r.project.slug}>
-                          {r.project.name}
-                        </Link>
+                  {Array.from(sources, ([id, grants]) => {
+                    const team = grants[0].team;
+                    return (
+                      <div className="stack tight" key={id}>
+                        <strong>
+                          {team ? <Link to={root + "/teams/" + team.id}>{team.name}</Link> : "Given directly"}
+                        </strong>
+                        {grants.map((r) => (
+                          <div className="row wrap" key={r.id}>
+                            {role(r.role)}
+                            <Link to={"/" + orgPath(member.organization) + "/" + r.project.slug}>
+                              {r.project.name}
+                            </Link>
+                          </div>
+                        ))}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                   {query.hasNextPage && <ListStatus query={query} count={rows.length} />}
                   {!!choices.length && (
                     <>

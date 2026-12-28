@@ -64,11 +64,21 @@ export function initials(name: string) {
   const [first, second] = name.trim().split(/\s+/);
   return (second ? first[0] + second[0] : first.slice(0, 2)).toUpperCase();
 }
-export function Name({ value, code = false, title }: { value: string; code?: boolean; title?: string }) {
+export function Name({
+  value,
+  code = false,
+  title,
+  wrap,
+}: {
+  value: string;
+  code?: boolean;
+  title?: string;
+  wrap?: boolean;
+}) {
   const text = visibleName(value);
   if (!code)
     return (
-      <span className="truncate grow" title={text}>
+      <span className={wrap ? undefined : "truncate grow"} title={text}>
         {text}
       </span>
     );

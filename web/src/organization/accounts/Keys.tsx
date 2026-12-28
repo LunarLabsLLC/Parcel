@@ -1,4 +1,12 @@
-import { changesAccess, kind, useAccountKeys, useBuckets, type Key, type KeyProps } from "./keyData";
+import {
+  bucketHint,
+  changesAccess,
+  kind,
+  useAccountKeys,
+  useBuckets,
+  type Key,
+  type KeyProps,
+} from "./keyData";
 import { lazy, Suspense, useState } from "react";
 import { Button, Empty, Loading, Name, Notice, Panel, Status, Time, Tile, Tag, date } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
@@ -31,14 +39,29 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
   const [inspect, open] = useState<Key>();
   const [key, rotate] = useState<Key>();
   const disabled = !!account.disabled_at;
-  const { items, projects } = useBuckets(org, !creating && read);
-  const bucket = (id: string) => items.find((b) => b.id === id)?.name ?? id;
-  const limit = (k: Key) =>
-    k.bucket_id
-      ? bucket(k.bucket_id) + ("access_key_id" in k && k.prefix ? "/" + k.prefix : "")
-      : k.project_id
-        ? (projects.find((p) => p.id === k.project_id)?.name ?? k.project_id)
-        : "Whole organization";
+  const { items, projects, waiting, failure } = useBuckets(org, !creating && read);
+  const bucket = (id: string) => items.find((b) => b.id === id)?.name;
+  const missing = waiting ? "Loading…" : failure ? "Unavailable" : undefined;
+  const limit = (k: Key) => {
+    if (!k.project_id && !k.bucket_id) return "Whole organization";
+    const name = k.bucket_id ? bucket(k.bucket_id) : projects.find((p) => p.id === k.project_id)?.name;
+    const s3 = "access_key_id" in k;
+    return (
+      <>
+        {name ?? (
+          <span className="muted">
+            {missing ?? (s3 ? "A bucket you cannot open" : "A project you cannot open")}
+          </span>
+        )}
+        {s3 && k.prefix && (
+          <>
+            {" "}
+            · <code>{k.prefix}</code>
+          </>
+        )}
+      </>
+    );
+  };
   const accessTag = <Tag tone="caution">Changes access</Tag>;
   const create = manage ? (
     <Button
@@ -81,9 +104,11 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                 <Header>{create}</Header>
                 <div className={"table-scroll " + s.keys}>
                   {!disabled && !account.working_key_count && !account.working_s3_key_count && (
-                    <Notice tone="caution">
-                      No key of {account.name} works. Whatever used it has stopped.
-                    </Notice>
+                    <div className="content">
+                      <Notice tone="caution">
+                        No key of {account.name} works. Whatever used it has stopped.
+                      </Notice>
+                    </div>
                   )}
                   <Table
                     label="Keys"
@@ -94,45 +119,49 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                     columns={[
                       {
                         label: "Name",
-                        width: "11rem",
                         render: (k) => (
                           <div className="row">
                             <Tile icon="key" />
                             <div className="grow stack tight">
                               <Name value={k.name} />
                               <small className="phone">{kind(k)}</small>
-                              <PreviousSecret until={k.previous_secret_expires_at} />
+                              {!disabled && <PreviousSecret item={k} />}
                               {changesAccess(k.scopes) && <div>{accessTag}</div>}
                             </div>
                           </div>
                         ),
                         sort: (k) => k.name,
                       },
-                      { label: "Kind", render: kind, sort: kind, hide: "phone" },
+                      { label: "Kind", width: "6.75rem", render: kind, sort: kind, hide: "phone" },
                       {
                         label: "Key",
+                        width: "10.5rem",
                         hide: "phone",
                         render: (k) => <code>{"access_key_id" in k ? k.access_key_id : k.prefix}</code>,
                       },
                       {
                         label: "Limited to",
+                        width: "16%",
                         render: (k) => <div>{limit(k)}</div>,
                         hide: "tablet",
                       },
                       {
                         label: "Last used",
+                        width: "6rem",
                         render: (k) => (k.last_used_at ? <Time value={k.last_used_at} /> : "Never"),
                         sort: (k) => k.last_used_at ?? "",
                         hide: "tablet",
                       },
                       {
                         label: "Expires",
+                        width: "6.5rem",
                         render: (k) => <Time day value={k.expires_at} />,
                         sort: (k) => k.expires_at,
                         hide: "phone",
                       },
                       {
                         label: "Status",
+                        width: "6.25rem",
                         render: (k) =>
                           disabled && !k.revoked_at && Date.parse(k.expires_at) > Date.now() ? (
                             <Status>Stopped</Status>
@@ -178,7 +207,7 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                     )}
                     <code>{"access_key_id" in inspect ? inspect.access_key_id : inspect.prefix}</code>
                     <p>Expires {date(inspect.expires_at, true)}</p>
-                    <PreviousSecret until={inspect.previous_secret_expires_at} />
+                    {!disabled && <PreviousSecret item={inspect} />}
                     <div className="row wrap">
                       {inspect.scopes.map((s) => (
                         <code key={s}>{s}</code>
@@ -187,10 +216,7 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                     {"access_key_id" in inspect && (
                       <>
                         <code>{endpoint?.endpoint}</code>
-                        <p>
-                          This key cannot list buckets. Give the tool the bucket’s name,{" "}
-                          {bucket(inspect.bucket_id)}.
-                        </p>
+                        <p>{bucketHint(bucket(inspect.bucket_id))}</p>
                       </>
                     )}
                   </Panel>

@@ -284,7 +284,7 @@ export default function Tools({ w, closed }: Props) {
                           <Tile icon="monitor" size="xs" tone="coral" />
                           <div className="grow stack tight">
                             <Name value={k.name} />
-                            <PreviousSecret until={k.previous_secret_expires_at} />
+                            {!missing(k) && <PreviousSecret item={k} />}
                           </div>
                         </div>
                       ),

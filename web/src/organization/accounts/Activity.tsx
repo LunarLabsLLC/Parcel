@@ -3,7 +3,8 @@ import { Empty, Panel, Time } from "@parcel/ui";
 import { usePages, type Schema } from "../../api/client";
 import { actionLabel } from "../../api/audit";
 import { Result } from "../../api/Feedback";
-import { EventRow } from "../../activity/Events";
+import s from "../../activity/Activity.module.css";
+import { EventFields, EventRow, keyFields } from "../../activity/Events";
 import { ListStatus } from "../../shell/List";
 export default function Activity({ org, id }: { org: string; id: string }) {
   const by = usePages(org, { actor_id: id }),
@@ -21,7 +22,7 @@ export default function Activity({ org, id }: { org: string; id: string }) {
             ).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
             return (
               <>
-                <div className="scroll">
+                <div className={s.body}>
                   {events.length ? (
                     events.map((e) => <EventRow key={e.id} e={e} recent open={() => show(e)} />)
                   ) : (
@@ -49,6 +50,7 @@ export default function Activity({ org, id }: { org: string; id: string }) {
                       {selected.actor.name} · {selected.resource.name}
                     </p>
                     <Time value={selected.created_at} absolute />
+                    <EventFields fields={keyFields(selected.metadata.used_key)} />
                   </Panel>
                 )}
               </>
