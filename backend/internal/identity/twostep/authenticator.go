@@ -67,6 +67,9 @@ func (s *Store) StartApp(ctx context.Context, principal authz.Principal) (Setup,
 		INSERT INTO sign_in_method_setups (session_id, method, sealed_secret, expires_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (session_id, method) DO UPDATE SET sealed_secret = EXCLUDED.sealed_secret, expires_at = EXCLUDED.expires_at`,
 		principal.SessionID, AuthenticatorApp, s.vault.Seal(principal.UserID, setup.Key), setup.ExpiresAt)
+	if _, ended := database.ForeignKeyViolation(err); ended {
+		return Setup{}, authz.Unauthenticated()
+	}
 	if err != nil {
 		return Setup{}, fmt.Errorf("keep authenticator set-up: %w", err)
 	}

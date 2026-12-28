@@ -161,6 +161,9 @@ func (s *Store) StartAdding(ctx context.Context, principal authz.Principal) (any
 		INSERT INTO sign_in_method_setups (session_id, method, ceremony, expires_at) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (session_id, method) DO UPDATE SET ceremony = EXCLUDED.ceremony, expires_at = EXCLUDED.expires_at`,
 		principal.SessionID, twostep.Passkey, ceremony, ceremony.Expires)
+	if _, ended := database.ForeignKeyViolation(err); ended {
+		return nil, authz.Unauthenticated()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("keep passkey challenge: %w", err)
 	}
