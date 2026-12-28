@@ -196,6 +196,9 @@ func (s *Service) GiveProjectAccess(ctx context.Context, grant authz.Grant, hold
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO project_access (organization_id, project_id, role_id, `+column+`) VALUES ($1, $2, $3, $4) RETURNING id::text`,
 			grant.OrgID, grant.ProjectID, role.ID, holder.ID).Scan(&id); err != nil {
+			if _, gone := database.ForeignKeyViolation(err); gone {
+				return problem.NotFound("project")
+			}
 			return fmt.Errorf("give project access: %w", err)
 		}
 		if given, err = findAccess(ctx, tx, grant, id); err != nil {

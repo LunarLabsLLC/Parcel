@@ -222,6 +222,16 @@ func (in *NewKey) place(ctx context.Context, db database.Querier, grant authz.Gr
 	return limited, err
 }
 
+func (in NewKey) withoutPlace(err error) error {
+	if _, gone := database.ForeignKeyViolation(err); !gone {
+		return err
+	}
+	if in.BucketID != nil {
+		return problem.NotFound("bucket")
+	}
+	return problem.NotFound("project")
+}
+
 func insert(ctx context.Context, tx pgx.Tx, orgID string, by owner, in NewKey) (Key, string, error) {
 	if err := settings.CheckKeyLifetime(ctx, tx, orgID, in.ProjectID, in.ShareLifetime); err != nil {
 		return Key{}, "", err
@@ -233,7 +243,7 @@ func insert(ctx context.Context, tx pgx.Tx, orgID string, by owner, in NewKey) (
 			VALUES ($1, $2, $3, nullif($4, '')::uuid, nullif($5, '')::uuid, $6, $7, $8, $9, $10, $11) RETURNING *
 		) SELECT `+keyColumns+` FROM k `+keyOwner,
 		orgID, in.ProjectID, in.BucketID, by.userID, by.serviceAccountID, in.Name, prefix, token.Hash(full), in.Scopes, in.ExpiresAt, in.ShareLifetime))
-	return key, full, err
+	return key, full, in.withoutPlace(err)
 }
 
 func checkNew(grant authz.Grant, in *NewKey, allowed authz.Set) error {

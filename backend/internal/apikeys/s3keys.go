@@ -155,7 +155,7 @@ func (s *Service) insertS3(ctx context.Context, tx pgx.Tx, orgID string, by owne
 			VALUES ($1, $2, $3, $4, $5, nullif($6, '')::uuid, nullif($7, '')::uuid, $8, $9, $10, $11, $12) RETURNING *
 		) SELECT `+s3KeyColumns+` FROM k `+keyOwner,
 		id, orgID, in.ProjectID, in.BucketID, in.Prefix, by.userID, by.serviceAccountID, in.Name, accessKeyID, s.vault.Seal(id, secret), in.Scopes, in.ExpiresAt))
-	return key, secret, err
+	return key, secret, in.withoutPlace(err)
 }
 
 func (k S3Key) terms() map[string]any {

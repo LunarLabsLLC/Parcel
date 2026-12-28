@@ -319,7 +319,7 @@ func (s *Service) Create(ctx context.Context, object objects.Object, loc objects
 			RETURNING id::text`,
 			strings.ToLower(rand.Text()[:16]), hash, in.ExpiresAt, in.MaxDownloads, in.ShowSender, in.Embed, grant.UserID,
 			object.ID, loc.OrgID, loc.BucketID, keyID, grant.ServiceAccountID).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if _, gone := database.ForeignKeyViolation(err); gone || errors.Is(err, pgx.ErrNoRows) {
 			return problem.NotFound("object")
 		}
 		if err != nil {

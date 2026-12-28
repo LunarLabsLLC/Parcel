@@ -415,3 +415,58 @@ func TestAcceptingAnInvitationWhileItIsSentAgain(t *testing.T) {
 		answers[1].is(409, "already_member")
 	}
 }
+
+func TestSomethingNewInAProjectThatIsDeleted(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", harmless)
+	account := owner.within("/service-accounts/" + owner.serviceAccount("ci", owner.role("developer")))
+	team, reads := owner.team("Design"), authz.Set{authz.ObjectRead}
+	short := func(name string) tenant {
+		short := owner
+		short.project = owner.want(201, "POST", owner.within("/projects"), object{"name": name, "slug": name}).str("id")
+		short.bucket = owner.want(201, "POST", owner.within("/projects/"+name+"/buckets"), object{"name": name, "visibility": "private"}).str("id")
+		return short
+	}
+	for i, r := range []struct {
+		path, gone string
+		body       func(tenant) object
+	}{
+		{"/projects/{project}/access", "projects", func(tenant) object {
+			return object{"holder": object{"type": "team", "id": team}, "role_id": owner.role("viewer")}
+		}},
+		{"/api-keys", "projects", func(tn tenant) object {
+			return object{"name": "late", "scopes": reads, "project_id": tn.project, "expires_at": nil}
+		}},
+		{"/api-keys", "buckets", func(tn tenant) object {
+			return object{"name": "late", "scopes": reads, "bucket_id": tn.bucket, "expires_at": nil}
+		}},
+		{"/s3-keys", "buckets", func(tn tenant) object {
+			return object{"name": "late", "scopes": reads, "bucket_id": tn.bucket, "expires_at": nil}
+		}},
+		{account[len(owner.within("")):] + "/keys", "projects", func(tn tenant) object {
+			return owner.serviceKeyBody(reads, object{"project_id": tn.project})
+		}},
+		{account[len(owner.within("")):] + "/s3-keys", "buckets", func(tn tenant) object {
+			return object{"name": "late", "scopes": reads, "bucket_id": tn.bucket}
+		}},
+	} {
+		place := short(fmt.Sprintf("short-%d", i))
+		path, body, held := owner.within(strings.ReplaceAll(r.path, "{project}", place.project)), r.body(place), place.bucket
+		if r.gone == "projects" {
+			in.exec(`DELETE FROM buckets WHERE id = $1`, place.bucket)
+			held = place.project
+		}
+		answer := in.changesWhile(func() response { return owner.send("POST", path, body) }, r.gone, held, `DELETE FROM `+r.gone+` WHERE id = $1`, held)
+		answer.is(404, "not_found")
+	}
+	id, token := owner.key(authz.Set{authz.ObjectRead, authz.SharesCreate}, nil)
+	in.changesWhile(func() response {
+		return in.keyClient(token).send("POST", owner.sharing(""), object{"bucket_id": owner.bucket, "key": "a.txt"})
+	}, "buckets", owner.bucket, `DELETE FROM api_keys WHERE id = $1`, id).is(404, "not_found")
+	if n := in.count(`SELECT (SELECT count(*) FROM project_access) + (SELECT count(*) FROM api_keys) + (SELECT count(*) FROM s3_access_keys) + (SELECT count(*) FROM share_links)`); n != 0 {
+		t.Errorf("%d new things in a place that is gone", n)
+	}
+}
