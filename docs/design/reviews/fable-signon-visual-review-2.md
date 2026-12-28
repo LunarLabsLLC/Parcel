@@ -196,3 +196,57 @@ At 1440 light, 768 light and 1024 dark the capture shows the tooltip "Show passw
 ## Summary
 
 N1 to N8 are fixed, and so is N10. The 47 new states cover what review 1 asked for, and 298 of the 560 files show no regression. One new page has a fault that is small in code and plain to the eye: "Sign in again" on the stage, where two dialog buttons stand 4 px out of line (N14). Fix it, capture `return-not-recent-password` again, and the approval is whole. N15 to N18 can go in the same change.
+
+## Addendum: the condition
+
+Date: 27 Dec 2026. Reviewed: `feat/sign-on-web` at `9470007`, which stands on `86ef2c9`, the commit that brings DESIGN.md 0.16 onto the branch. 608 captures, 76 states, in the same folder. Against DESIGN.md 0.16.
+
+**The condition is closed. The sign-on pages are APPROVED.**
+
+Three new findings, N22 to N24, should be fixed. None of them holds the approval back.
+
+### What I looked at
+
+- All eight files of each of the ten states asked for, 80 files: `return-not-recent-password`, `security-long`, `login-providers`, `provider-pending`, and the six new states `only-provider-off`, `recent-provider-off`, `return-not-recent-expired`, `workspace-expired-provider`, `security-never-used` and `create-google`. At full size, cropped to the part of the page that holds the content. `create-google` above 390 at about 80 %.
+- A sweep of the 70 earlier states. The captures are not in git, so I compared the new files with the sheets of my own review: every file at 390, light and dark, pixel by pixel, and every file at 1440 light at 60 %. 100 of 140 and 51 of 70 are identical. The others are the states the fixes changed, `denied` (below), and values that move: the clock, "46 s ago", the id in the redirect address.
+- Nothing was built or run by me. The capture files carry times from 21:05 to 21:20, after the last change under `web/src` and `packages/ui/src` (20:57).
+
+### Status
+
+| Finding | Status | Seen |
+| --- | --- | --- |
+| N14 | **Closed** | `return-not-recent-password`, all eight files. The stage button "Sign in" at the full width of the column, then "or", "Continue with Dex", and "Cancel" as a link at the foot. No pair of small buttons and no offset (`Stage.module.css:85`, `Continue.tsx:207-209`) |
+| N15 | Fixed | `security-long`, all eight. "Last used" stands on one line with "45 s ago" under it (`Methods.module.css:52`). At 768 the long name takes three lines and the row grows. Nothing is cut |
+| N16 | Fixed | `login-providers`, all eight, and `register-providers` at 390 light and 1440 dark. The button with two lines is 58 px tall, with `space-2` above and below the text (`Stage.module.css:178-180`) |
+| N17 | Fixed | The words of 0.16, see below |
+| N18 | Captured | All six states have their eight files. N22 to N24 come from them |
+| N19 | Closed in the files | `provider-pending`, all eight: no tooltip. The flow now hovers the eye, presses "Continue with Dex", moves the pointer away and fails if a tooltip is still there (`flows.mjs:109-117`). I did not watch it in a browser |
+
+### The words against 0.16
+
+All four match word for word.
+
+- "Dex did not ask you to sign in again. Sign out of Dex, then try again." (`attempt.ts:35`), and with a password "Or enter your Parcel password." (`Continue.tsx:205`). After the session ended the two sentences stand above the sign-in form (`return-not-recent-expired`).
+- "Dex is turned off, so this account has no way to sign in. Add a password." (`Security.tsx:139`), with "Off" under the name, no "Connect" and a disabled "Disconnect" (`only-provider-off`).
+- "Dex stays connected and can sign in again if turned on." (`Security.tsx:230`), unchanged.
+- The ending "Add a password or a passkey." does not apply: this build offers no passkeys.
+
+### New findings
+
+**N22. "Never used" at 390 is drawn as body text.** Should fix. `security-never-used-390-light.png` and `security-never-used-390-dark.png`. "Never used" is larger and darker than "Connected 28 Dec 2026" above it. In every other row the last line is `caption` in `text-secondary`, as in "Last used 46 s ago". The phone style is given only to a cell that holds a time (`Methods.module.css:97-102`). Fix: the same style for the cell without one. The six wider files are right.
+
+**N23. The hint under a fixed issuer asks for an address.** Should fix. `create-google`, all eight files. With the kind "Google" the issuer is filled in and cannot be typed in, and the line under it still reads "Use the provider's HTTPS address." (`ProviderForm.tsx:113`). Say "Google's address is fixed."
+
+**N24. The dialog tells a locked-out person to sign in again.** Should fix. `recent-provider-off`, all eight files. The dialog reads "This change needs a sign-in from the last hour. Sign in again, then retry the change." and the callout under it says "No connected provider is available. Contact the operator of parcel.localhost:4173." The second sentence asks for what the dialog cannot offer. Where no connected provider is on, the dialog says "This change needs a sign-in from the last hour." alone, and the callout follows. The build follows 0.15 here (`Security.tsx:188`, `SignInAgain.tsx:21`). The brief did not think of this case.
+
+**N25. A fixed issuer is hard to read.** Note, not from this change. `create-google` and `edit`, at 1440 light and dark. The address is drawn in the kit's disabled style. Sampled from the files it is `#BAABB7` on `#EDE4EA` in light, about 1.8 to 1, and `#897A87` on `#352D36` in dark, about 3.3 to 1. Review 2 passed it in `edit` under N10. An operator has to read this address and compare it with the provider's. A value that is fixed and must be read should be read-only text in `text-secondary`, not a disabled field. It is a matter for the kit and its own issue.
+
+**`denied` changed, and is right.** Seen at 390 and 1440 light and at 768 dark. The page "Permission required" now stands inside the workspace, with "Kilgore Trout / Research / Authentication" above it. No source file of that page changed. The flow now gives the test account a project, "Research", and with a project the shell is drawn. The bare page of an account without a project is no longer captured. Reviews 1 and 2 saw it.
+
+### DESIGN.md
+
+0.16 holds. N23 and N24 would be two lines of a 0.17: the hint under a fixed issuer, and the dialog's sentence where no connected provider is on. I have not written them.
+
+### Next
+
+N22 to N24 are three small changes and need no third review. I can look at the 24 recaptured files of `security-never-used`, `create-google` and `recent-provider-off` when they exist.
