@@ -160,7 +160,7 @@ Everyone can add an authenticator app or a passkey to their own account. The web
 1. `GET /api/v1/admin/accounts?email=mira@example.com`
 2. `DELETE /api/v1/admin/accounts/{id}/two-step`
 
-The person signs in with the password or provider alone and sets it up again. If you are the only administrator, use the database:
+The person signs in with the password or provider alone and sets it up again. Both steps are in the audit log, and `reset_at` in `GET /api/v1/me/two-step` tells the person. If you are the only administrator, use the database:
 
 ```sh
 docker compose exec -T postgres psql -U parcel parcel \

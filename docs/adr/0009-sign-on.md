@@ -141,7 +141,7 @@ An owner can require two-step sign-in. No other role can, and no key. Changing i
 
 ### Locked out
 
-An instance administrator can reset the two-step sign-in of an account: `DELETE /admin/accounts/{account_id}/two-step`. That removes every method, ends every session and is in the audit log. The password stays, so an administrator cannot enter the account that way. Someone with access to the database can do the same with `reset_two_step`.
+An instance administrator can reset the two-step sign-in of an account: `DELETE /admin/accounts/{account_id}/two-step`. That removes every method, ends every session and is in the audit log, like the look-up of the account by its address. The person sees the reset in their own settings until they turn two-step sign-in on again. The password stays, so an administrator cannot enter the account that way. Someone with access to the database can do the same with `reset_two_step`.
 
 ### Two things at the same moment
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func (tn tenant) requirement() string { return "/orgs/" + tn.org + "/two-step" }
@@ -280,6 +281,11 @@ func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 		t.Errorf("found %d accounts", n)
 	}
 	admin.refused(422, "validation_failed", "GET", "/admin/accounts?email=mira", nil)
+	p.refused(403, "instance_admin_required", "GET", "/admin/accounts?email=mira@example.test", nil)
+	lookedUp := in.text(`SELECT string_agg(concat_ws(' ', actor_id, resource_id, resource_name, metadata::text), ', ' ORDER BY created_at) FROM audit_events WHERE action = 'account.look_up'`)
+	if want := admin.userID + " " + p.userID + ` mira@example.test {"found": true}, ` + admin.userID + `  {"found": false}`; lookedUp != want {
+		t.Errorf("recorded = %s, want %s", lookedUp, want)
+	}
 	reset := func(id string) string { return "/admin/accounts/" + id + "/two-step" }
 	admin.refused(404, "not_found", "DELETE", reset(admin.want(200, "GET", "/admin/authentication", nil).str("new_provider.id")), nil)
 	p.refused(403, "instance_admin_required", "DELETE", reset(p.userID), nil)
@@ -290,7 +296,8 @@ func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 	b := in.visitor()
 	p.signs(b, b.challenge("/auth/passkey")).is(401, "passkey_refused")
 	p.want(200, "POST", "/auth/login", app.credentials())
-	if r := p.want(200, "GET", twoStep, nil); r.value("on") != false || r.value("recovery_codes") != nil {
+	r := p.want(200, "GET", twoStep, nil)
+	if at, err := time.Parse(time.RFC3339, r.str("reset_at")); err != nil || time.Since(at) > time.Minute || r.value("on") != false || r.value("recovery_codes") != nil {
 		t.Errorf("after = %s", r.body)
 	}
 	recorded := in.text(`SELECT actor_id::text || ' ' || resource_id::text || ' ' || metadata::text FROM audit_events WHERE action = 'account.two_step_reset'`)
@@ -298,6 +305,10 @@ func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 		t.Errorf("recorded = %s", recorded)
 	}
 	admin.refused(409, "two_step_off", "DELETE", reset(p.userID), nil)
+	p.setsUpApp()
+	if r := p.want(200, "GET", twoStep, nil); r.value("on") != true || r.value("reset_at") != nil {
+		t.Errorf("on again = %s", r.body)
+	}
 
 	only := in.register("zoe", nil).addsPasskey()
 	in.exec(`UPDATE users SET password_hash = NULL, password_changed_at = NULL WHERE id = $1`, only.userID)

@@ -2330,7 +2330,9 @@ paths:
       operationId: findAccounts
       tags: [authentication]
       summary: Find an account by its email address
-      description: The list holds the account with exactly this address, or nothing.
+      description: |
+        The list holds the account with exactly this address, or nothing. Each look-up is in the audit log. It names the
+        account, and not the address when nobody has it.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3207,7 +3209,7 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -3257,6 +3259,12 @@ components:
                 ip: { type: [string, "null"] }
                 user_agent: { type: string }
             - type: "null"
+        reset_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When an administrator reset two-step sign-in, if that was during the last 30 days. Null once it is on again. Tell the
+            person after the sign-in that follows, because they may not have asked for it.
     Passkey:
       type: object
       additionalProperties: false

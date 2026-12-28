@@ -238,18 +238,28 @@ type Account struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-func (s *Service) WithEmail(ctx context.Context, email string) ([]Account, error) {
+func (s *Service) WithEmail(ctx context.Context, email string) (found []Account, err error) {
 	var fields validate.Fields
 	email = fields.Email("email", email)
 	if err := fields.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at FROM users WHERE email = $1`, email)
-	if err != nil {
-		return nil, fmt.Errorf("find account: %w", err)
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Account])
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at FROM users WHERE email = $1`, email)
+		if err != nil {
+			return fmt.Errorf("find account: %w", err)
+		}
+		if found, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Account]); err != nil {
+			return fmt.Errorf("find account: %w", err)
+		}
+		looked := audit.Entry{Action: "account.look_up", Resource: audit.Resource{Type: "account"}, Metadata: map[string]any{"found": len(found) > 0}}
+		if len(found) > 0 {
+			looked.Resource.ID, looked.Resource.Name = &found[0].ID, found[0].Email
+		}
+		return audit.Record(ctx, tx, looked)
+	})
+	return found, err
 }
 
 type SignIn struct {

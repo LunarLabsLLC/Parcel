@@ -1668,6 +1668,7 @@ export interface components {
                 ip: string | null;
                 user_agent: string;
             } | null;
+            reset_at: string | null;
         };
         Passkey: {
             id: string;

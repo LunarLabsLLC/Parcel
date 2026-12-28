@@ -25,6 +25,7 @@ const (
 	Passkey          = "passkey"
 	RecoveryCode     = "recovery_code"
 
+	reset     = "account.two_step_reset"
 	waited    = "account.two_step_wait"
 	newsLasts = 30 * 24 * time.Hour
 )
@@ -174,6 +175,7 @@ type Status struct {
 	RequiredBy       []Organization `json:"required_by"`
 	UsedRecoveryCode bool           `json:"used_recovery_code"`
 	WrongCodes       *WrongCodes    `json:"wrong_codes"`
+	ResetAt          *time.Time     `json:"reset_at"`
 	OtherWayIn       bool           `json:"-"`
 }
 
@@ -205,8 +207,15 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 		return status, err
 	}
 	wrong, err := s.lately(ctx, principal.UserID, waited)
+	if err != nil {
+		return status, err
+	}
 	if wrong != nil {
 		status.WrongCodes = &WrongCodes{At: wrong.CreatedAt, IP: wrong.IP, UserAgent: wrong.UserAgent}
+	}
+	ended, err := s.lately(ctx, principal.UserID, reset)
+	if ended != nil {
+		status.ResetAt = &ended.CreatedAt
 	}
 	return status, err
 }
@@ -263,7 +272,7 @@ func (s *Store) Reset(ctx context.Context, accountID string) error {
 		if err := account.KeepsAWayIn(ctx, tx, s.passkeyHost, "A passkey is the only way to sign in to this account, so resetting it would lock the person out."); err != nil {
 			return err
 		}
-		return account.Record(ctx, tx, "account.two_step_reset", map[string]any{"methods": methods})
+		return account.Record(ctx, tx, reset, map[string]any{"methods": methods})
 	})
 }
 
