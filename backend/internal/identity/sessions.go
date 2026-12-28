@@ -132,7 +132,9 @@ func (s *Service) EndOtherSessions(ctx context.Context, principal authz.Principa
 }
 
 func (s *Service) DeleteExpired(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-authz.IdleTimeout))
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < now() OR last_seen_at < $1 FOR UPDATE SKIP LOCKED)`,
+		time.Now().Add(-authz.IdleTimeout))
 	if err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
 	}

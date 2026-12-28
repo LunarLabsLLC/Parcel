@@ -1,11 +1,13 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestFirstAccountNeedsSetupToken(t *testing.T) {
@@ -328,4 +330,27 @@ func TestEndingAllOtherSessions(t *testing.T) {
 	session := phone.sessionID()
 	in.changesDuring(func() response { return phone.send("DELETE", "/me/sessions", nil) }, mira.userID, `DELETE FROM sessions WHERE id = $1`, session).is(401, "unauthenticated")
 	laptop.want(200, "GET", "/me", nil)
+}
+
+func TestTheCleanupSkipsSessionsInUse(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe, rita := in.register("mira", nil), in.register("zoe", nil), in.register("rita", nil)
+	in.exec(`UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE user_id = ANY ($1::uuid[])`, []string{mira.userID, zoe.userID})
+	left := func(want int) {
+		t.Helper()
+		if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = ANY ($1::uuid[])`, []string{mira.userID, zoe.userID, rita.userID}); n != want {
+			t.Errorf("%d sessions are left, want %d", n, want)
+		}
+	}
+	release := in.holds(`sessions WHERE user_id = $1`, mira.userID)
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	in.app.Maintain(ctx)
+	left(2)
+	release()
+	in.app.Maintain(t.Context())
+	left(1)
+	rita.want(200, "GET", "/me", nil)
 }
