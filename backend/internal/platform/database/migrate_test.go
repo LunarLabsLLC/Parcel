@@ -154,3 +154,49 @@ func TestTheUpgradeDoesNotReadTheAuditLogForEachAccount(t *testing.T) {
 		t.Errorf("the upgrade read %d audit events one after another for %d accounts: %v", read, accounts, err)
 	}
 }
+
+func TestNobodysAccessChangesWithTheRolesMigration(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0014")
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO roles (key, name, permissions) VALUES ('owner', 'Owner', '{org:read,member:manage}'), ('viewer', 'Viewer', '{org:read}');
+		INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team');
+		INSERT INTO users (email, name) VALUES ('olive@example.test', 'Olive'), ('vera@example.test', 'Vera'), ('mallory@example.test', 'Mallory');
+		INSERT INTO roles (organization_id, key, name, permissions) SELECT id, 'viewer', 'Lookalike', '{org:read}' FROM organizations;
+		INSERT INTO roles (organization_id, key, name, permissions) SELECT id, 'linker', 'Linker', '{org:read,shares.create}' FROM organizations;
+		INSERT INTO memberships (organization_id, user_id, role_id) SELECT o.id, u.id, r.id FROM organizations o
+			JOIN (VALUES ('olive@example.test', 'Owner'), ('vera@example.test', 'Viewer'), ('mallory@example.test', 'Lookalike')) v (email, role) ON true
+			JOIN users u USING (email) JOIN roles r ON r.name = v.role;
+		INSERT INTO invitations (organization_id, email, role_id, token_hash, invited_by, expires_at)
+			SELECT o.id, 'guest@example.test', r.id, 'hash', u.id, now() + interval '1 day' FROM organizations o, users u, roles r WHERE u.name = 'Olive' AND r.name = 'Linker';
+		INSERT INTO api_keys (organization_id, created_by, name, prefix, secret_hash, scopes) SELECT o.id, u.id, 'forever', 'pcl_a', 'hash', '{org:read}' FROM organizations o, users u WHERE u.name = 'Olive'`); err != nil {
+		t.Fatal(err)
+	}
+	access := func() (state string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `
+			SELECT string_agg(line, E'\n' ORDER BY line) FROM (
+				SELECT u.email || ' ' || r.name || ' ' || r.permissions::text AS line FROM memberships m JOIN users u ON u.id = m.user_id JOIN roles r ON r.id = m.role_id
+				UNION ALL SELECT i.email || ' ' || r.name || ' ' || i.expires_at FROM invitations i JOIN roles r ON r.id = i.role_id
+				UNION ALL SELECT k.name || ' ' || k.scopes::text || ' ' || k.created_by || ' ' || coalesce(k.expires_at::text, 'never') FROM api_keys k
+			) lines`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	before := access()
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	if after := access(); after != before || strings.Count(after, "\n") != 4 {
+		t.Errorf("access before:\n%s\nafter:\n%s", before, after)
+	}
+	var extra, imitations int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM project_permissions),
+		(SELECT count(*) FROM roles WHERE organization_id IS NOT NULL AND key IN ('owner', 'admin', 'developer', 'viewer'))`).Scan(&extra, &imitations); err != nil || extra != 0 || imitations != 0 {
+		t.Errorf("%d people have access to single projects and %d roles have the key of a built-in role: %v", extra, imitations, err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE roles SET key = 'owner' WHERE name = 'Linker'`); err == nil {
+		t.Error("a custom role can have the key of a built-in role")
+	}
+}
