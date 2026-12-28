@@ -474,7 +474,7 @@ try {
     await text(p, "Share links").waitFor();
     await p
       .locator("label")
-      .filter({ has: p.locator('[aria-label="shares.create"]') })
+      .filter({ has: p.locator('[aria-label="Share links, Create"]') })
       .click();
     await heading(p, "Links this key creates");
     await capture("key-create");

@@ -1,4 +1,4 @@
-import { Button, Check, Choose, Field, Icon, Notice, Segments, date } from "@parcel/ui";
+import { Check, Choose, Field, Icon, Notice, Segments, date } from "@parcel/ui";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useState, useRef } from "react";
 import type { Bucket, Schema } from "../api/client";
@@ -413,25 +413,4 @@ export function ClosedNotice() {
     </div>
   );
 }
-export function Submit({
-  close,
-  action,
-  pending,
-  disabled,
-}: {
-  close: () => void;
-  action: string;
-  pending?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="actions">
-      <Button isDisabled={pending} onPress={close}>
-        Cancel
-      </Button>
-      <Button type="submit" variant="primary" pending={pending} isDisabled={disabled}>
-        {action}
-      </Button>
-    </div>
-  );
-}
+export { Submit } from "../shell/Submit";

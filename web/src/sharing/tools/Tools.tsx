@@ -15,7 +15,7 @@ import {
   type Schema,
 } from "../../api/client";
 import { Failure, Result } from "../../api/Feedback";
-import { KeyStatus, Reveal, RevokeKey, expiry } from "../../access/Keys";
+import { PreviousSecret, KeyStatus, Reveal, RevokeKey, expiry } from "../../access/Keys";
 import { usePage, type Workspace } from "../../shell/location";
 import { BucketChoice, Expires, Limit, useUploadFields } from "../Fields";
 import { Creator, Expiration } from "../links/Label";
@@ -282,7 +282,10 @@ export default function Tools({ w, closed }: Props) {
                       render: (k) => (
                         <div className="row">
                           <Tile icon="monitor" size="xs" tone="coral" />
-                          <Name value={k.name} />
+                          <div className="grow stack tight">
+                            <Name value={k.name} />
+                            {!missing(k) && <PreviousSecret item={k} />}
+                          </div>
                         </div>
                       ),
                     },

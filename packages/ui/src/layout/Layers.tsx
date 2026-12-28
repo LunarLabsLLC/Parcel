@@ -195,10 +195,18 @@ export function useMedia(query: string) {
   );
 }
 
-export function Inspector({ title, close, children, tile, actions }: PanelProps) {
+export function Inspector({
+  title,
+  close,
+  children,
+  tile,
+  actions,
+  covered,
+}: PanelProps & { covered?: boolean }) {
   const [width, setWidth] = useState(360);
   const dock = useMedia("(min-width: 64rem)");
   const size = (value: number) => setWidth(Math.max(320, Math.min(480, value)));
+  if (!dock && covered) return null;
   return dock ? (
     <aside
       className={s.inspector}

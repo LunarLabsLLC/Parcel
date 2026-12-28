@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Button, Field, Form, Notice, Panel, Status, Time } from "@parcel/ui";
 import {
   ApiError,
@@ -150,59 +150,63 @@ export default function Security({ user }: { user: Schema["User"] }) {
                       const only = c && !item.can_disconnect;
                       const active = save.variables === item && busy;
                       return (
-                        <tr key={item.id}>
-                          <th scope="row">
-                            {item.name}
-                            {!item.enabled && (
-                              <small>
-                                <Status>Off</Status>
-                              </small>
-                            )}
-                          </th>
-                          <td>
-                            {c ? <ProviderEmail email={c.email} /> : "Not connected"}
-                            {only && (
-                              <small id={item.id}>
-                                {item.enabled
-                                  ? "This is your only way to sign in. Add a password first."
-                                  : `${item.name} is turned off, so this account has no way to sign in. Add a password.`}
-                              </small>
-                            )}
-                          </td>
-                          <td>
-                            {c && (
-                              <>
-                                <span className="phone">Connected </span>
-                                <Time value={c.connected_at} day />
-                              </>
-                            )}
-                          </td>
-                          <td className={s.lastUsed}>
-                            {c &&
-                              (c.last_used_at ? (
+                        <Fragment key={item.id}>
+                          <tr>
+                            <th scope="row">
+                              {item.name}
+                              {!item.enabled && (
+                                <small>
+                                  <Status>Off</Status>
+                                </small>
+                              )}
+                            </th>
+                            <td>{c ? <ProviderEmail email={c.email} /> : "Not connected"}</td>
+                            <td>
+                              {c && (
                                 <>
-                                  <span className="phone">Last used </span>
-                                  <Time value={c.last_used_at} inline />
+                                  <span className="phone">Connected </span>
+                                  <Time value={c.connected_at} day />
                                 </>
-                              ) : (
-                                "Never used"
-                              ))}
-                          </td>
-                          <td>
-                            <Button
-                              size="sm"
-                              aria-describedby={only ? item.id : undefined}
-                              isDisabled={!online || !!only || busy}
-                              pending={active && !c}
-                              onPress={() => {
-                                open(c ? item : undefined);
-                                if (!c) save.mutate(item);
-                              }}
-                            >
-                              {c ? "Disconnect" : "Connect"}
-                            </Button>
-                          </td>
-                        </tr>
+                              )}
+                            </td>
+                            <td className={s.lastUsed}>
+                              {c &&
+                                (c.last_used_at ? (
+                                  <>
+                                    <span className="phone">Last used </span>
+                                    <Time value={c.last_used_at} inline />
+                                  </>
+                                ) : (
+                                  "Never used"
+                                ))}
+                            </td>
+                            <td>
+                              <Button
+                                size="sm"
+                                aria-describedby={only ? item.id : undefined}
+                                isDisabled={!online || !!only || busy}
+                                pending={active && !c}
+                                onPress={() => {
+                                  open(c ? item : undefined);
+                                  if (!c) save.mutate(item);
+                                }}
+                              >
+                                {c ? "Disconnect" : "Connect"}
+                              </Button>
+                            </td>
+                          </tr>
+                          {only && (
+                            <tr className={s.reason}>
+                              <td colSpan={5}>
+                                <small id={item.id}>
+                                  {item.enabled
+                                    ? "This is your only way to sign in. Add a password first."
+                                    : `${item.name} is turned off, so this account has no way to sign in. Add a password.`}
+                                </small>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })}
                   </tbody>

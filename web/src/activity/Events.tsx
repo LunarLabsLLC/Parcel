@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Button, Name, Tile, Time, iso, visibleName } from "@parcel/ui";
+import { Button, Copy, Name, Tile, Time, date, iso, visibleName } from "@parcel/ui";
 import { usePages, type Schema } from "../api/client";
 import { Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
@@ -8,6 +8,29 @@ import { actor } from "./Actor";
 import s from "./Activity.module.css";
 
 type Event = Schema["AuditEvent"];
+export function keyFields(key: unknown) {
+  if (!key || typeof key !== "object") return;
+  return {
+    Key: "name" in key && typeof key.name === "string" ? key.name : null,
+    "Key prefix": "prefix" in key && typeof key.prefix === "string" ? key.prefix : null,
+    "Key ID": "id" in key && typeof key.id === "string" ? key.id : null,
+  };
+}
+export function EventFields({ fields }: { fields?: Record<string, string | null | undefined> }) {
+  if (!fields) return null;
+  return Object.entries(fields).map(
+    ([key, value]) =>
+      value && (
+        <div key={key}>
+          <small>{key}</small>
+          <div className="row">
+            <code className="grow">{key === "Time" ? date(value, true) : visibleName(value)}</code>
+            <Copy label={"Copy " + key} value={key === "Time" ? iso(value) : value} />
+          </div>
+        </div>
+      ),
+  );
+}
 export function EventRow({
   e,
   open,

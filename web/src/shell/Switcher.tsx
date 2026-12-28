@@ -16,6 +16,7 @@ import {
   type Glyph,
   Loading,
 } from "@parcel/ui";
+import { teamList } from "../organization/data";
 import { projectList } from "../api/client";
 import { Failure } from "../api/Feedback";
 import { orgPath, policyPath, usePage, type Workspace } from "./location";
@@ -47,6 +48,16 @@ export default function Switcher({
     queries: members.map((m) => ({
       ...projectList(m.organization.id),
       enabled: !m.organization.suspended && !m.two_step_setup_needed,
+    })),
+  });
+  const led = useQueries({
+    queries: members.map((m) => ({
+      ...teamList(m.organization.id),
+      enabled:
+        m.organization.kind === "team" &&
+        !m.organization.suspended &&
+        !m.two_step_setup_needed &&
+        !m.permissions.includes("member:read"),
     })),
   });
   const palette = !!links.length;
@@ -169,6 +180,21 @@ export default function Switcher({
       };
     });
     if (o.kind === "team") {
+      for (const [id, label, icon] of [
+        ["members", "Members", "people"],
+        ["teams", "Teams", "profile-2user"],
+        ["roles", "Roles", "user-tag"],
+        ["service-accounts", "Service accounts", "cpu"],
+      ] as const) {
+        if (
+          !m.permissions.includes("member:read") &&
+          !(id === "service-accounts" && m.permissions.includes("service_account:manage")) &&
+          !(id === "teams" && led[i].data?.some((t) => t.you_lead))
+        )
+          continue;
+        const href = "/" + orgPath(o) + "/-/" + id;
+        options.push({ id: href, href, label, icon, detail: o.name, current: location.pathname === href });
+      }
       const href = "/" + orgPath(o) + "/-/security";
       options.push({
         id: href,

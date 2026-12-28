@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
   Button,
-  Copy,
   Empty,
   Field,
   Form,
@@ -11,7 +10,6 @@ import {
   Combo,
   Panel,
   date,
-  iso,
   visibleName,
 } from "@parcel/ui";
 import { useState } from "react";
@@ -20,7 +18,7 @@ import { OperatorMessage, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
 import { actionLabel, actions } from "../api/audit";
 import { sharingChanges } from "./sharing";
-import { EventRow } from "./Events";
+import { EventFields, EventRow, keyFields } from "./Events";
 import s from "./Activity.module.css";
 
 const filters = ["action", "actor_id", "resource_type", "since", "until"];
@@ -45,7 +43,7 @@ export function Activity({ w }: { w: Workspace }) {
     current?.resource.type === "share" && current.resource.id
       ? projects.data?.find((item) => item.id === current.project_id)
       : undefined;
-  const { notice, ...metadata } = current?.metadata ?? {};
+  const { notice, used_key, ...metadata } = current?.metadata ?? {};
   return (
     <div className={s.layout}>
       <div className={s.body}>
@@ -160,30 +158,22 @@ export function Activity({ w }: { w: Workspace }) {
               {visibleName(current.resource.name)}
             </Link>
           )}
-          {Object.entries({
-            Action: current.action,
-            Time: current.created_at,
-            Actor: current.actor.name,
-            "Actor ID": current.actor.id,
-            Resource: linked ? undefined : current.resource.name,
-            ...changes,
-            "Resource ID": current.resource.id,
-            Address: current.ip,
-            Client: current.user_agent,
-            "Request ID": current.request_id,
-            Details: !changes && Object.keys(metadata).length ? JSON.stringify(metadata, null, 2) : null,
-          }).map(
-            ([key, value]) =>
-              value && (
-                <div key={key}>
-                  <small>{key}</small>
-                  <div className="row">
-                    <code className="grow">{key === "Time" ? date(value, true) : visibleName(value)}</code>
-                    <Copy label={"Copy " + key} value={key === "Time" ? iso(value) : value} />
-                  </div>
-                </div>
-              ),
-          )}
+          <EventFields
+            fields={{
+              Action: current.action,
+              Time: current.created_at,
+              Actor: current.actor.name,
+              "Actor ID": current.actor.id,
+              ...keyFields(used_key),
+              Resource: linked ? undefined : current.resource.name,
+              ...changes,
+              "Resource ID": current.resource.id,
+              Address: current.ip,
+              Client: current.user_agent,
+              "Request ID": current.request_id,
+              Details: !changes && Object.keys(metadata).length ? JSON.stringify(metadata, null, 2) : null,
+            }}
+          />
         </Inspector>
       )}
     </div>

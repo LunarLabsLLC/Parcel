@@ -74,14 +74,16 @@ export function Field({
       </div>
       {hint && <Text slot="description">{hint}</Text>}
       {caps && <Text role="status">Caps Lock is on.</Text>}
-      <FieldError className="error">
-        {({ validationErrors }) => (
-          <>
-            <Icon name="danger" variant="bold" />
-            {error || validationErrors.join(" ")}
-          </>
-        )}
-      </FieldError>
+      {(!props.isInvalid || error) && (
+        <FieldError className="error">
+          {({ validationErrors }) => (
+            <>
+              <Icon name="danger" variant="bold" />
+              {error || validationErrors.join(" ")}
+            </>
+          )}
+        </FieldError>
+      )}
     </TextField>
   );
 }

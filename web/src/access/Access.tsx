@@ -1,15 +1,18 @@
+import { Scopes as ScopeFields } from "./Scopes";
+import { Link } from "@tanstack/react-router";
+import { orgPath } from "../shell/location";
 import { Table } from "@parcel/ui/table";
 import { ChangeExpiry, Lifetime, mayChange, keyDuration } from "./LinkExpiry";
 import { period, useRules } from "../sharing/rules";
 import { Expires } from "../sharing/Fields";
-import { KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
-import { useMemo, useState } from "react";
+import { PreviousSecret, KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
+import { lazy, Suspense, useMemo, useState } from "react";
 import {
   Button,
-  Check,
   Choose,
   Copy,
   Empty,
+  Loading,
   Field,
   Form,
   Name,
@@ -28,7 +31,6 @@ import {
   keys as keyList,
   useSingleMutation,
   useSubmission,
-  usePages,
   refresh,
   useCollection,
   useOnline,
@@ -36,11 +38,11 @@ import {
 } from "../api/client";
 import { Denied, Failure, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
-import { actionLabel } from "../api/audit";
 import { Header } from "../shell/Header";
 import { Clear, Filter } from "../shell/List";
 import s from "./Access.module.css";
 
+const KeyEvents = lazy(() => import("./KeyEvents"));
 type Key = Schema["ApiKey"];
 type Scope = Schema["Scope"];
 const day = 86400000;
@@ -107,7 +109,19 @@ export function Access({ w }: { w: Workspace }) {
               <Header>{create}</Header>
               <div className="toolbar">
                 <Filter label="Filter keys" />
-                <small className={s.note}>Project and organization keys</small>
+                <small className={s.note}>
+                  {w.member.organization.kind === "team" && w.can("member:read") ? (
+                    <>
+                      Keys of{" "}
+                      <Link to={"/" + orgPath(w.member.organization) + "/-/service-accounts"}>
+                        service accounts
+                      </Link>{" "}
+                      are on each account’s page.
+                    </>
+                  ) : (
+                    "Project and organization keys"
+                  )}
+                </small>
               </div>
               <div className={"table-scroll " + s.keys}>
                 {rows.length ? (
@@ -122,7 +136,10 @@ export function Access({ w }: { w: Workspace }) {
                         render: (k) => (
                           <div className="row">
                             <Tile icon="key" />
-                            <Name value={k.name} />
+                            <div className="grow stack tight">
+                              <Name value={k.name} wrap />
+                              <PreviousSecret item={k} />
+                            </div>
                           </div>
                         ),
                         sort: (k) => k.name,
@@ -141,7 +158,7 @@ export function Access({ w }: { w: Workspace }) {
                       },
                       {
                         label: "Limited to",
-                        width: "10.5rem",
+                        width: "9rem",
                         hide: "phone",
                         render: (k) =>
                           k.project_id ? (
@@ -212,6 +229,7 @@ export function Access({ w }: { w: Workspace }) {
           <Panel title={visibleName(selected.name)} close={close}>
             <div className="row">
               <KeyStatus item={selected} />
+              <PreviousSecret item={selected} />
               <code>{selected.prefix}</code>
               <Copy value={selected.prefix} label="Copy prefix" />
             </div>
@@ -242,7 +260,11 @@ export function Access({ w }: { w: Workspace }) {
                 </div>
               ))}
             </dl>
-            {w.can("audit:read") && <KeyEvents org={w.org} id={selected.id} />}
+            {w.can("audit:read") && (
+              <Suspense fallback={<Loading layout="table" />}>
+                <KeyEvents org={w.org} id={selected.id} />
+              </Suspense>
+            )}
             {canRevoke(selected) && (
               <div className="actions">
                 <Button variant="danger" icon="trash" isDisabled={!online} onPress={() => revoke(true)}>
@@ -256,47 +278,6 @@ export function Access({ w }: { w: Workspace }) {
   );
 }
 
-function KeyEvents({ org, id }: { org: string; id: string }) {
-  const events = usePages(org, { resource_type: "api_key", resource_id: id });
-  return (
-    <Result query={events} permission="audit:read">
-      {(data) => (
-        <div className="table-scroll">
-          <Table
-            label="Key events"
-            rows={data.pages.flatMap((page) => page.data)}
-            id={(event) => event.id}
-            empty="No events yet."
-            columns={[
-              { label: "Action", width: "44%", render: (event) => actionLabel(event.action) },
-              { label: "Actor", render: (event) => event.actor.name },
-              { label: "Time", render: (event) => <Time value={event.created_at} /> },
-            ]}
-          />
-        </div>
-      )}
-    </Result>
-  );
-}
-
-const groups: Record<string, Scope[]> = {
-  Organization: ["org:read", "org:update"],
-  Members: ["member:read"],
-  "API keys": ["api_key:read"],
-  "Audit log": ["audit:read"],
-  Projects: ["project:read", "project:create", "project:update", "project:delete"],
-  Buckets: ["bucket:read", "bucket:create", "bucket:update", "bucket:delete"],
-  Objects: ["object:read", "object:write", "object:delete"],
-  "Share links": [
-    "shares.create",
-    "shares.read.own",
-    "shares.read.all",
-    "shares.update.own",
-    "shares.update.all",
-    "shares.revoke.own",
-    "shares.revoke.all",
-  ],
-};
 function Create({ w }: { w: Workspace }) {
   const [name, setName] = useState("");
   const [limit, setLimit] = useState("project");
@@ -380,35 +361,14 @@ function Create({ w }: { w: Workspace }) {
           />
           <Choose label="Key expires" options={expiry} value={days} onChange={setDays} />
         </div>
-        <div className="stack">
-          <h3>Permissions</h3>
-          {Object.entries(groups).map(([area, all]) => {
-            const permissions = all.filter(
-              (scope) =>
-                w.can(scope) &&
-                (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope)),
-            );
-            return permissions.length ? (
-              <div key={area} className={s.group}>
-                <b>{area}</b>
-                <div className={area === "Share links" ? s.scopes : "row wrap"}>
-                  {permissions.map((scope) => (
-                    <Check
-                      key={scope}
-                      aria-label={scope}
-                      isSelected={scopes.includes(scope)}
-                      onChange={(v) => setScopes(v ? [...scopes, scope] : scopes.filter((s) => s !== scope))}
-                    >
-                      {(scope.split(":")[1] ?? scope.slice(7).replaceAll(".", " ")).replace(/^./, (c) =>
-                        c.toUpperCase(),
-                      )}
-                    </Check>
-                  ))}
-                </div>
-              </div>
-            ) : null;
-          })}
-        </div>
+        <ScopeFields
+          scopes={scopes}
+          setScopes={setScopes}
+          can={(scope) =>
+            w.can(scope) &&
+            (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope))
+          }
+        />
         {share && (
           <div className="stack tight">
             <h3 style={{ marginBottom: "var(--pc-space-3)" }}>Links this key creates</h3>

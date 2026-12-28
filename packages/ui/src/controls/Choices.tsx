@@ -9,6 +9,7 @@ import {
   Popover,
   Select,
   SelectValue,
+  Text,
   Button as Trigger,
   Radio,
   RadioGroup,
@@ -31,7 +32,15 @@ export function Check({ children, ...props }: CheckboxProps) {
     </Checkbox>
   );
 }
-export type Choice = { id: string; label: string; disabled?: boolean; descriptionId?: string; icon?: Glyph };
+export type Choice = {
+  id: string;
+  label: string;
+  detail?: string;
+  divider?: boolean;
+  disabled?: boolean;
+  descriptionId?: string;
+  icon?: Glyph;
+};
 type Options = {
   label: string;
   value: string;
@@ -70,7 +79,7 @@ export function Choose({
       {!hiddenLabel && <Label>{label}</Label>}
       <Trigger className={s.input}>
         {icon && <Icon name={icon} />}
-        <SelectValue className="truncate" />
+        <SelectValue className="truncate">{({ selectedText }) => selectedText || placeholder}</SelectValue>
         <Icon name="arrow-down4" />
       </Trigger>
       <Popover className="popup">
@@ -78,22 +87,31 @@ export function Choose({
           {(item) => (
             <ListBoxItem
               className="option"
+              data-divider={item.divider || undefined}
               id={item.id}
               textValue={item.label}
+              aria-label={item.detail ? item.label : undefined}
               isDisabled={item.disabled}
               aria-describedby={item.descriptionId}
             >
               {({ isSelected }) => (
                 <>
-                  {item.label}
+                  {item.detail ? (
+                    <span className="stack tight">
+                      {item.label}
+                      <small>{item.detail}</small>
+                    </span>
+                  ) : (
+                    item.label
+                  )}
                   {isSelected && <Icon name="tick" />}
                 </>
               )}
             </ListBoxItem>
           )}
         </ListBox>
-        {hint && <small className="option">{hint}</small>}
       </Popover>
+      {hint && <Text slot="description">{hint}</Text>}
       {error && (
         <FieldError className="error">
           <Icon name="danger" variant="bold" />
@@ -173,6 +191,7 @@ export function Combo({
         <ListBox<Choice> renderEmptyState={() => empty}>
           {(item) => (
             <ListBoxItem className="option" id={item.id} textValue={item.label}>
+              {item.icon && <Icon name={item.icon} />}
               {item.label}
             </ListBoxItem>
           )}

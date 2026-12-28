@@ -239,21 +239,23 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
             path: join(directory, state + "-" + label + "-" + colorScheme + ".png"),
             scale: "css",
             style:
-              name === "codes-leave"
-                ? '[role="dialog"] li code { visibility: hidden !important }'
+              name === "codes-leave" || name === "account-secret-leave"
+                ? '[role="dialog"] code { visibility: hidden !important }'
                 : undefined,
             mask:
-              name === "signed-url-created"
-                ? [page.getByRole("dialog").locator(".well code")]
-                : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
-                  ? [
-                      page
-                        .locator('[role="dialog"]')
-                        .locator(
-                          'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
-                        ),
-                    ]
-                  : [],
+              name.startsWith("account-secret-") && name !== "account-secret-leave"
+                ? [page.getByRole("dialog").locator("code")]
+                : name === "signed-url-created"
+                  ? [page.getByRole("dialog").locator(".well code")]
+                  : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
+                    ? [
+                        page
+                          .locator('[role="dialog"]')
+                          .locator(
+                            'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
+                          ),
+                      ]
+                    : [],
             maskColor: "#746675",
             animations: "disabled",
             caret: "hide",

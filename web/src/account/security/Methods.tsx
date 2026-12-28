@@ -273,6 +273,7 @@ export function Methods({
         )}
       </section>
       <Passkeys
+        admin={user.instance_admin}
         keys={keys}
         disabled={disabled}
         adding={busy && adding}

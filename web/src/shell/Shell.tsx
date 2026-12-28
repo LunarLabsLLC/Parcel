@@ -12,9 +12,20 @@ import {
   type Glyph,
   Loading,
   Notice,
+  Empty,
 } from "@parcel/ui";
-import { ApiError, api, client, dropAttempt, useConfig, useOnline, type Schema } from "../api/client";
-import { AdminDenied, Denied, Failure, Offline, OperatorMessage, PageFailure } from "../api/Feedback";
+import { teamList, useNotices, accountList, useRoles } from "../organization/data";
+import {
+  useCollection,
+  ApiError,
+  api,
+  client,
+  dropAttempt,
+  useConfig,
+  useOnline,
+  type Schema,
+} from "../api/client";
+import { AdminDenied, Denied, Failure, Offline, OperatorMessage, Owners, PageFailure } from "../api/Feedback";
 import { Logo } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
 import { usePreferences } from "../account/preferences";
@@ -26,11 +37,14 @@ const Switcher = lazy(() => import("./Switcher"));
 const Policy = lazy(() => import("../sharing/settings/Settings"));
 const Sharing = lazy(() => import("../sharing/Sharing"));
 const Requirement = lazy(() => import("../organization/Requirement"));
+const Teams = lazy(() => import("../organization/teams/Teams"));
+const Roles = lazy(() => import("../organization/roles/Roles"));
+const ServiceAccounts = lazy(() => import("../organization/accounts/Accounts"));
 const Members = lazy(() => import("../organization/Members"));
 const Blocked = lazy(() => import("../organization/Blocked"));
 const Security = lazy(() => import("../account/security/Security"));
 const Settings = lazy(() => import("../account/Settings").then((m) => ({ default: m.Settings })));
-const Access = lazy(() => import("../access/Access").then((m) => ({ default: m.Access })));
+const Access = lazy(() => import("../organization/grants/Project"));
 const Browser = lazy(() => import("../storage/browser/Browser").then((m) => ({ default: m.Browser })));
 const Restricted = lazy(() => import("../storage/restricted/Restricted"));
 const Buckets = lazy(() => import("../storage/buckets/Buckets").then((m) => ({ default: m.Buckets })));
@@ -77,12 +91,41 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const security = path === "/account/security";
   const account = security || path === "/account/appearance";
   const adminDenied = path === "/admin" || path.startsWith("/admin/");
-  const area = account ? path.slice("/account/".length) : path.slice(root.length + 1).split("/")[0];
+  const area =
+    organization && !account && !path.startsWith(root + "/")
+      ? ""
+      : account
+        ? path.slice("/account/".length)
+        : path.slice(root.length + 1).split("/")[0];
   const restricted = path === root + "/storage/-/restricted";
   const creating = path.endsWith("/access/create");
   const anchor = useRef<HTMLButtonElement | null>(null);
+  const [, detail] = path.slice(root.length + 1).split("/");
+  const org = member.organization.id;
+  const directory = organization && !account && member.organization.kind === "team";
+  const read = member.permissions.includes("member:read");
+  const teams = useCollection(teamList(org), directory && (!read || area === "teams"));
+  const accounts = useCollection(accountList(org), directory && read && area === "service-accounts");
+  const roles = useRoles(org, directory && read && area === "roles");
+  const alerts = useNotices(org, directory && member.permissions.includes("service_account:manage"));
+  const count = alerts.data?.pages[0].unseen;
+  const item =
+    area === "roles"
+      ? detail === "create"
+        ? "Create role"
+        : roles.data?.find((r) => r.key === detail)?.name
+      : area === "teams"
+        ? teams.data?.find((t) => t.id === detail)?.name
+        : area === "service-accounts"
+          ? path.endsWith("/keys/create")
+            ? "Create key"
+            : accounts.data?.find((a) => a.id === detail)?.name
+          : undefined;
   const orgPages: Area[] = [
     { id: "members", label: "Members", icon: "people", permission: "member:read" },
+    { id: "teams", label: "Teams", icon: "profile-2user", permission: "member:read" },
+    { id: "roles", label: "Roles", icon: "user-tag", permission: "member:read" },
+    { id: "service-accounts", label: "Service accounts", icon: "cpu", permission: "member:read" },
     { id: "sharing", label: "Sharing", icon: "link-2", permission: "shares.settings.manage" },
     { id: "security", label: "Security", icon: "password-check" },
   ];
@@ -90,6 +133,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const allowed = (item: Area) =>
     !item.permission ||
     !!can?.(item.permission) ||
+    (item.id === "access" && (can?.("project:grant") || can?.("member:read"))) ||
     (item.id === "sharing" &&
       !!(can?.("shares.read.all") || can?.("shares.create") || can?.("shares.settings.manage")));
   const links = account
@@ -100,7 +144,10 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
         ? orgPages.filter(
             (n) =>
               (n.id === "sharing" || member.organization.kind === "team") &&
-              (!n.permission || member.permissions.includes(n.permission)),
+              (!n.permission ||
+                member.permissions.includes(n.permission) ||
+                (n.id === "service-accounts" && member.permissions.includes("service_account:manage")) ||
+                (n.id === "teams" && teams.data?.some((t) => t.you_lead))),
           )
         : navigation.filter(allowed);
   const [dialog, show] = useState<Dialog>(null);
@@ -143,7 +190,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
           ? "Create API key"
           : restricted
             ? "Restricted objects"
-            : (bucket ?? page?.label ?? "Page unavailable");
+            : (item ?? bucket ?? page?.label ?? (organization && !area ? "Projects" : "Page unavailable"));
   useTitle(title + " · " + (account ? "Account" : (project?.name ?? member.organization.name)));
   useEffect(() => {
     if (project) localStorage.setItem("parcel.last." + me.user.id, root.slice(1));
@@ -312,6 +359,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
           >
             <Icon name={n.icon} variant={area === n.id ? "bold" : "linear"} size="md" />
             {!mini && n.label}
+            {!mini && n.id === "service-accounts" && !!count && <small>{count}</small>}
           </Link>
         ))}
       </div>
@@ -384,6 +432,14 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
                     <span className="wide">/</span>
                   </>
                 )}
+                {item && (
+                  <>
+                    <Link className="wide" to={root + "/" + area}>
+                      {page?.label}
+                    </Link>
+                    <span className="wide">/</span>
+                  </>
+                )}
                 {bucket && (
                   <>
                     <Link className="wide" to={root + "/storage"}>
@@ -436,7 +492,24 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
                 )}
               </div>
             ) : !project && member.organization.kind === "team" && area === "members" ? (
-              <Members member={member} />
+              <Members member={member} me={me} />
+            ) : directory && area === "teams" ? (
+              <Teams member={member} me={me} key={detail} id={detail} />
+            ) : directory && area === "roles" ? (
+              <Roles member={member} me={me} key={detail} id={detail} />
+            ) : directory && area === "service-accounts" ? (
+              <ServiceAccounts member={member} me={me} key={detail} id={detail} />
+            ) : organization && area === "" ? (
+              <Empty
+                icon="folder-2"
+                neutral
+                title={"No project is open to you in " + member.organization.name}
+                action={<Button onPress={() => go("/orgs")}>Choose organization</Button>}
+              >
+                <Owners organization={read ? org : ""} />
+              </Empty>
+            ) : organization && !page ? (
+              <Notice>Page unavailable.</Notice>
             ) : !project && member.organization.kind === "team" && area === "security" ? (
               <Requirement member={member} user={me.user} />
             ) : !project ? (

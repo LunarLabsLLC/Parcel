@@ -2,7 +2,7 @@ import { useRef, useEffect, useState, lazy, Suspense } from "react";
 import { flushSync } from "react-dom";
 import { CatchBoundary, Navigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Loading, Notice } from "@parcel/ui/core";
+import { Loading } from "@parcel/ui/core";
 import {
   client,
   ApiError,
@@ -13,7 +13,7 @@ import {
   type Schema,
   type Membership,
 } from "../api/client";
-import { AdminDenied, Failure, Offline, Result, PageFailure } from "../api/Feedback";
+import { AdminDenied, Failure, Offline, Unavailable, Result, PageFailure } from "../api/Feedback";
 import { Auth, Stage } from "../auth/Stage";
 import { Continue } from "../auth/providers/attempt";
 import { orgPath, usePage } from "./location";
@@ -158,7 +158,7 @@ export function App() {
     account ||
     member.organization.suspended ||
     member.two_step_setup_needed ||
-    (project === "-" && /\/-\/(sharing|members|security)$/.test(path))
+    (project === "-" && /\/-\/(sharing|members|security|teams|roles|service-accounts)(\/|$)/.test(path))
   )
     body = <Shell key={member.organization.id} workspace={{ me, member }} />;
   else if (path === "/welcome") body = <Welcome member={member} />;
@@ -224,12 +224,12 @@ function WorkspaceEntry({
             );
           if (!project && member.permissions.includes("project:create"))
             return <Navigate to="/welcome" search={{ org }} replace />;
+          if (!project) return <Shell workspace={{ me, member }} />;
           return (
             <main className="content">
-              <Notice>
-                {project ? "This project is unavailable." : "Ask an organization owner to create a project."}
-              </Notice>
-              <Button onPress={() => go("/orgs")}>Choose organization</Button>
+              <Unavailable back={() => go("/orgs")} label="Choose organization">
+                <p>This does not exist, or you do not have access to it.</p>
+              </Unavailable>
             </main>
           );
         }
@@ -252,7 +252,7 @@ function WorkspaceEntry({
                 member,
                 project: current,
                 base: projects(member.organization.id) + "/" + current.id,
-                can: (p) => member.permissions.includes(p),
+                can: (p) => current.permissions.includes(p),
               }}
             />
           </Suspense>

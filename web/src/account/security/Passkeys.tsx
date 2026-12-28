@@ -7,6 +7,7 @@ import table from "../../auth/providers/Methods.module.css";
 type Key = Schema["Passkey"];
 export function Passkeys({
   keys,
+  admin,
   disabled,
   adding,
   error,
@@ -15,6 +16,7 @@ export function Passkeys({
   reason,
 }: {
   keys: Key[];
+  admin: boolean;
   disabled: boolean;
   adding: boolean;
   error: Error | null;
@@ -25,6 +27,7 @@ export function Passkeys({
   const enabled = useConfig().data?.passkeys;
   const supported = supportsPasskeys(true);
   const issue = error instanceof ApiError ? error.problem : undefined;
+  const unavailable = issue?.code === "passkeys_unavailable";
   const expired = issue?.code === "setup_stopped";
   if (!enabled && !keys.length && !error) return null;
   return (
@@ -38,12 +41,14 @@ export function Passkeys({
         )}
       </div>
       {enabled && !supported && <small>This browser cannot create passkeys.</small>}
-      {enabled === false && keys.length > 0 && issue?.code !== "passkeys_unavailable" && (
+      {((enabled === false && keys.length > 0) || unavailable) && (
         <Notice tone="caution">
           Passkeys do not work on {location.host} at the moment. Only its operator can change that.
         </Notice>
       )}
+      {unavailable && admin && <small>{error?.message}</small>}
       {error &&
+        !unavailable &&
         (expired ? (
           <div role="alert">
             <p className="error">This took too long, so no passkey was added. Try again.</p>

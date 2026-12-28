@@ -1,7 +1,6 @@
 import { Button, Field, Form, Panel } from "@parcel/ui";
-import { useMutation } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
-import { useOnline } from "../api/client";
+import { useSingleMutation, useOnline } from "../api/client";
 import { Failure } from "../api/Feedback";
 import { useKeys, usePage } from "./location";
 import { usePreferences } from "../account/preferences";
@@ -63,6 +62,11 @@ export function Confirm({
   close,
   children,
   match,
+  failure,
+  primary,
+  plain,
+  disabled,
+  stop,
 }: {
   title: string;
   action: string;
@@ -70,35 +74,44 @@ export function Confirm({
   close: () => void;
   children: ReactNode;
   match?: string;
+  failure?: (error: Error) => ReactNode;
+  primary?: boolean;
+  plain?: boolean;
+  disabled?: boolean;
+  stop?: (error: Error) => boolean;
 }) {
   const online = useOnline();
   const [value, set] = useState("");
-  const job = useMutation({ mutationFn: run, onSuccess: close });
+  const job = useSingleMutation({ mutationFn: run, onSuccess: close });
+  const stopped = job.error && stop?.(job.error);
+  const blocked = !online || disabled || (!!match && value !== match);
   return (
     <Panel title={title} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          job.mutate();
+          if (!stopped && !blocked) job.mutate();
         }}
       >
-        {children}
+        {!stopped && children}
         {match && <Field label={"Type " + match + " to confirm"} value={value} onChange={set} isRequired />}
-        <Failure error={job.error} />
+        {failure && job.error ? failure(job.error) : <Failure error={job.error} />}
         <div className="actions">
           <Button onPress={close} isDisabled={job.isPending}>
-            Cancel
+            {stopped ? "Close" : "Cancel"}
           </Button>
-          <Button
-            type="submit"
-            variant="confirm"
-            icon="trash"
-            pending={job.isPending}
-            isDisabled={!online || (!!match && value !== match)}
-          >
-            {action}
-          </Button>
+          {!stopped && (
+            <Button
+              type="submit"
+              variant={primary ? "primary" : plain ? "secondary" : "confirm"}
+              icon={action.startsWith("Delete") ? "trash" : undefined}
+              pending={job.isPending}
+              isDisabled={blocked}
+            >
+              {action}
+            </Button>
+          )}
         </div>
       </Form>
     </Panel>

@@ -91,6 +91,15 @@
     border-color: var(--pc-accent-solid);
     color: var(--pc-accent-on-solid);
   }
+  &[data-disabled] {
+    color: var(--pc-text-disabled);
+    cursor: default;
+    > .indicator {
+      background: var(--pc-bg-disabled);
+      border-color: currentColor;
+      color: inherit;
+    }
+  }
 }
 .segments {
   display: inline-flex;

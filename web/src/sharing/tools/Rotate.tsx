@@ -1,14 +1,14 @@
-import { Choose, Form, Notice, Panel, date, visibleName } from "@parcel/ui";
+import { Form, Notice, Panel, visibleName } from "@parcel/ui";
 import { useState } from "react";
 import { ApiError, api, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
-import { Reveal } from "../../access/Keys";
+import { Reveal, PreviousSecret, Grace } from "../../access/Keys";
 import type { Workspace } from "../../shell/location";
 import { Submit } from "../Fields";
 type Key = Schema["ApiKey"];
 export default function Rotate({ w, item, close }: { w: Workspace; item: Key; close: () => void }) {
   const [grace, set] = useState("0");
-  const [token, reveal] = useState("");
+  const [secret, reveal] = useState<Schema["CreatedApiKey"]>();
   const online = useOnline();
   const job = useSingleMutation({
     mutationFn: async () => {
@@ -16,13 +16,18 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
         params: { path: { org: w.org, api_key_id: item.id } },
         body: { grace_period_seconds: Number(grace) },
       });
-      reveal(result.data!.token);
+      reveal(result.data);
     },
     onSettled: () => void refresh("/orgs/" + w.org + "/api-keys"),
   });
-  if (token) return <Reveal rotated token={token} done={close} />;
+  if (secret)
+    return (
+      <Reveal rotated token={secret.token} done={close}>
+        <PreviousSecret item={secret.api_key} />
+      </Reveal>
+    );
   return (
-    <Panel title={'Rotate key "' + visibleName(item.name) + '"?'} close={close} locked={job.isPending}>
+    <Panel title={'Rotate API key "' + visibleName(item.name) + '"?'} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {
@@ -30,24 +35,7 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
           job.mutate();
         }}
       >
-        <Choose
-          label="Keep the old key working"
-          value={grace}
-          onChange={set}
-          options={[
-            { id: "0", label: "Not at all" },
-            { id: "3600", label: "1 hour" },
-            { id: "86400", label: "1 day" },
-            { id: "604800", label: "7 days" },
-          ]}
-        />
-        <p>
-          The old key stops working{" "}
-          {grace === "0"
-            ? "immediately"
-            : "on " + date(new Date(Date.now() + Number(grace) * 1000).toISOString(), true)}
-          .
-        </p>
+        <Grace grace={grace} set={set} expires={item.expires_at} />
         {job.error &&
         (!(job.error instanceof ApiError) ||
           job.error.problem.code === "idempotency_secret_not_replayable") ? (
@@ -57,6 +45,7 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
         ) : (
           <Failure error={job.error} permission="api_key:create" />
         )}
+        <PreviousSecret item={item} warning />
         <Submit action="Rotate key" close={close} disabled={!online} pending={job.isPending} />
       </Form>
     </Panel>
