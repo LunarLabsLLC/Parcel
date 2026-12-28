@@ -241,3 +241,34 @@ func TestSignInsAndDisconnectsAtTheSameMoment(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAdministratorCannotCloseBothWaysIn(t *testing.T) {
+	t.Parallel()
+	first, second := openidtest.Start(t), openidtest.Start(t)
+	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+first.Issuer+","+second.Issuer)
+	admin := in.firstAccount()
+	one, two := admin.addProvider(first, "One"), admin.addProvider(second, "Two")
+	mira, phone := one.registers("mira"), in.visitor()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	mira.arrives(two.as("subject-mira", "mira@second.test", true).
+		Authorize(t, mira.want(200, "POST", "/me/providers/"+two.id+"/connect", nil).str("authorization_url")))
+	mira.wantStep("connected", mira.step())
+	phone.wantStep("signed_in", one.signIn(phone))
+
+	release := in.holds(`sessions WHERE provider_id = $1 AND id <> (SELECT id FROM sessions WHERE user_id = $2 ORDER BY created_at LIMIT 1)`, one.id, mira.userID)
+	var running sync.WaitGroup
+	var answers [2]response
+	off := object{"enabled": false}
+	running.Go(func() { answers[0] = mira.send("PATCH", identityProviders+"/"+one.id, off) })
+	in.wantWaiting(1)
+	running.Go(func() { answers[1] = mira.send("PATCH", identityProviders+"/"+two.id, off) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	if answers[0].StatusCode != 200 || answers[1].StatusCode != 409 {
+		t.Errorf("turning both off = %d and %d %s", answers[0].StatusCode, answers[1].StatusCode, answers[1].body)
+	}
+	if n := in.count(`SELECT count(*) FROM identity_providers WHERE enabled`); n != 1 {
+		t.Errorf("%d providers are on, want 1", n)
+	}
+}

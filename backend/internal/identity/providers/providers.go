@@ -304,6 +304,9 @@ func closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
 	if !ok {
 		return errors.New("nobody is signed in")
 	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, principal.UserID); err != nil {
+		return fmt.Errorf("lock account: %w", err)
+	}
 	var alternative bool
 	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, $2)`, principal.UserID, id).Scan(&alternative); err != nil {
 		return fmt.Errorf("check for another way to sign in: %w", err)
