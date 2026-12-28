@@ -1,19 +1,10 @@
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { fail } from "./states.mjs";
 import { register, security, dialog, field, api, sheet, owner, email } from "./fixture.mjs";
-export async function run({ page, setup, check: audit }) {
-  const p = await page();
-  const { pwd } = await register(p, setup);
-  for (let i = 0; i < 3; i++) {
-    const client = await page();
-    await client.goto("/login");
-    await api(client, "/auth/login", { email: owner, password: pwd });
-    await client.context().close();
-  }
-  await p.goto(security);
+
+export async function virtualKey(p) {
   await p.bringToFront();
   const session = await p.context().newCDPSession(p);
-  const check = (p, label) => audit(p, label, session);
   await session.send("WebAuthn.enable");
   await session.send("WebAuthn.addVirtualAuthenticator", {
     options: {
@@ -25,6 +16,21 @@ export async function run({ page, setup, check: audit }) {
       automaticPresenceSimulation: true,
     },
   });
+  return session;
+}
+
+export async function run({ page, setup, check: audit }) {
+  const p = await page();
+  const { pwd } = await register(p, setup);
+  for (let i = 0; i < 3; i++) {
+    const client = await page();
+    await client.goto("/login");
+    await api(client, "/auth/login", { email: owner, password: pwd });
+    await client.context().close();
+  }
+  await p.goto(security);
+  const session = await virtualKey(p);
+  const check = (p, label) => audit(p, label, session);
   await button(p, "Add passkey").click();
   await sheet(p, check, "codes-passkey");
   await heading(p, "Name this passkey");

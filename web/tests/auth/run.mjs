@@ -105,8 +105,8 @@ async function check(p, label, session) {
 try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
   if (suite) {
-    assert.ok(["flows", "passkeys", "states", "org", "exceptions", "enforcement"].includes(suite));
-    if (suite === "passkeys") assert.equal(engine.name(), "chromium");
+    assert.ok(["flows", "passkeys", "states", "org", "exceptions", "enforcement", "revoked"].includes(suite));
+    if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");
     const { run } = await import("./steps/" + suite + ".mjs");
     await run({ page, setup, check });
   } else await signOn({ page, dex, setup, expire, check });
