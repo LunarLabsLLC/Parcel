@@ -147,6 +147,12 @@ func (s *Server) registerAccount(rq *transport.Request) error {
 }
 
 func (s *Server) welcome(rq *transport.Request, status int, user identity.User, session identity.NewSession) error {
+	if unfinished := s.cookieValue(rq.Request, attemptCookie); unfinished != "" {
+		if err := s.Accounts.DropAttempt(rq.Context(), unfinished); err != nil {
+			return err
+		}
+		s.clearCookie(rq.W, attemptCookie)
+	}
 	s.setCookie(rq.W, sessionCookie, session.Token, session.ExpiresAt)
 	return s.writeMe(rq, status, user, authz.Principal{UserID: user.ID})
 }
@@ -189,9 +195,6 @@ func (s *Server) enter(rq *transport.Request, in identity.SignIn, err error) err
 		return problem.New(http.StatusUnauthorized, "second_step_required", "This account uses two-step sign-in. Finish with the second step.")
 	}
 	s.loginResults.WithLabelValues("accepted").Inc()
-	if s.cookieValue(rq.Request, attemptCookie) != "" {
-		s.clearCookie(rq.W, attemptCookie)
-	}
 	return s.welcome(rq, http.StatusOK, in.User, in.Session)
 }
 

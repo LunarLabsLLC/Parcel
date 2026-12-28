@@ -103,7 +103,6 @@ func (s *Server) registerWithProvider(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	s.clearCookie(rq.W, attemptCookie)
 	return s.welcome(rq, http.StatusCreated, user, session)
 }
 

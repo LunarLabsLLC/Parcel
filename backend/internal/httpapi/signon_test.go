@@ -260,14 +260,21 @@ func TestANewSignInEndsTheOldOne(t *testing.T) {
 	mira := in.register("mira", nil)
 	app := in.register("zoe", nil).setsUpApp()
 	for name, starts := range map[string]func(*client){
-		"a passkey":  func(b *client) { b.challenge("/auth/passkey") },
-		"a provider": func(b *client) { idp.departs(b) },
-		"a password": func(b *client) { b.refused(401, "second_step_required", "POST", "/auth/login", app.credentials()) },
+		"a passkey":                 func(b *client) { b.challenge("/auth/passkey") },
+		"a provider":                func(b *client) { idp.departs(b) },
+		"a password":                func(b *client) { b.refused(401, "second_step_required", "POST", "/auth/login", app.credentials()) },
+		"a password that is enough": func(b *client) { b.want(200, "POST", "/auth/login", mira.credentials()) },
+		"a new account": func(b *client) {
+			b.want(201, "POST", "/auth/register", object{"email": "next@example.test", "password": secret, "name": "Next"})
+		},
 	} {
 		b := in.visitor()
 		b.wantStep("connect", idp.as("subject-new", "new@provider.test", true).signIn(b))
 		old := "Cookie: parcel_sign_in=" + b.attemptCookie()
 		starts(b)
+		if b.cookie("parcel_session") != "" && b.attemptCookie() != "" {
+			t.Errorf("signing in with %s leaves the cookie of the old sign-in", name)
+		}
 		if r := in.visitor().send("POST", "/auth/attempt/connect", mira.credentials(), old); r.StatusCode != 409 || r.str("code") != "sign_in_stopped" {
 			t.Errorf("after starting with %s = %d %s", name, r.StatusCode, r.body)
 		}
