@@ -74,12 +74,13 @@ const browser = await engine.launch({
 });
 const problems = [];
 async function page() {
-  const p = await browser.newPage({
+  const context = await browser.newContext({
     baseURL,
     reducedMotion: "reduce",
     viewport: { width: 1440, height: 960 },
   });
-  p.setDefaultTimeout(9000);
+  context.setDefaultTimeout(9000);
+  const p = await context.newPage();
   p.on("pageerror", (e) => problems.push(e.name));
   return p;
 }

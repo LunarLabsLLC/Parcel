@@ -1,6 +1,15 @@
 import { useEffect, useState } from "react";
+import { useIsMutating } from "@tanstack/react-query";
 import { Button, Field, Form, Notice } from "@parcel/ui/core";
-import { ApiError, api, client, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import {
+  ApiError,
+  api,
+  client,
+  dropAttempt,
+  useOnline,
+  useSingleMutation,
+  type Schema,
+} from "../../api/client";
 import { Failure, OperatorMessage, Result } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { Auth, LoginForm, Stage } from "../Stage";
@@ -14,10 +23,10 @@ export default function Continue({ connected }: { connected: (name: string) => v
   const [next] = useState(() => loginDestination(sessionStorage.getItem("parcel.sign-in"), location.origin));
   const [step, set] = useState<"choose" | "login" | "register">("choose");
   const online = useOnline();
+  const busy = useIsMutating() > 0;
   const cancel = useSingleMutation({
     mutationFn: async () => {
-      await api.DELETE("/auth/attempt");
-      sessionStorage.removeItem("parcel.sign-in");
+      await dropAttempt();
       await go("/login", true);
     },
   });
@@ -31,7 +40,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
   const provider = result?.provider?.name;
   useEffect(() => {
     if (!result || result.step === "connect") return;
-    sessionStorage.removeItem("parcel.sign-in");
+    if (result.step === "signed_in" || result.step === "none") sessionStorage.removeItem("parcel.sign-in");
     if (result.step === "signed_in")
       void go(next?.split("?")[0] === "/login/continue" ? "/" : (next ?? "/"), true);
     if (result.step === "connected") void go("/account/security", true);
@@ -75,16 +84,21 @@ export default function Continue({ connected }: { connected: (name: string) => v
       }
       sub={<code>{location.host}</code>}
     >
+      <p>
+        <bdi>{provider}</bdi> signed you in as
+        {step === "choose" && name && (
+          <>
+            {" "}
+            <bdi>{name}</bdi>
+          </>
+        )}
+        <br />
+        <strong>
+          <bdi dir="ltr">{email}</bdi>
+        </strong>
+      </p>
       {step === "choose" ? (
         <>
-          <p>
-            {provider} signed you in as
-            <br />
-            <strong>
-              {name && name + " · "}
-              {email}
-            </strong>
-          </p>
           <p>
             This sign-in is not connected to a Parcel account. Parcel never connects accounts by email
             address.
@@ -110,7 +124,6 @@ export default function Continue({ connected }: { connected: (name: string) => v
             register.mutate(String(new FormData(e.currentTarget).get("name")).trim());
           }}
         >
-          <p>{email}</p>
           <Field
             label="Name"
             name="name"
@@ -137,14 +150,21 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </Form>
       )}
       <Failure error={cancel.error} />
-      <Button
-        variant="link"
-        pending={cancel.isPending}
-        isDisabled={!online || register.isPending}
-        onPress={() => (step === "choose" ? cancel.mutate() : set("choose"))}
-      >
-        {step === "choose" ? "Sign in another way" : "Back"}
-      </Button>
+      <div className={step === "choose" ? s.alternate : "row between"}>
+        {step !== "choose" && (
+          <Button variant="link" isDisabled={busy} onPress={() => set("choose")}>
+            Back
+          </Button>
+        )}
+        <Button
+          variant="link"
+          pending={cancel.isPending}
+          isDisabled={!online || busy}
+          onPress={() => cancel.mutate()}
+        >
+          {step === "choose" ? "Sign in another way" : "Cancel"}
+        </Button>
+      </div>
     </Stage>
   );
 }

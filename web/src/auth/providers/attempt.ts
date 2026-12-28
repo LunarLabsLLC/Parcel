@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, useGet, type Schema } from "../../api/client";
+import { api, dropAttempt, useGet, type Schema } from "../../api/client";
 
 export function useProviders() {
   return useGet("/me/providers", (signal) => api.GET("/me/providers", { signal }));
@@ -11,8 +11,7 @@ export function useAttempt() {
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const { data } = await api.GET("/auth/attempt", { signal });
-      if (data?.step === "refused" || data?.step === "connected")
-        await api.DELETE("/auth/attempt", { signal });
+      if (data?.step === "refused" || data?.step === "connected") await dropAttempt(signal);
       return data!;
     },
   });

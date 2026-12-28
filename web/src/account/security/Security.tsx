@@ -205,7 +205,14 @@ export default function Security({ user }: { user: Schema["User"] }) {
               {dialog === "password" ? (
                 <Result query={config} inline layout="form">
                   {({ password_min_length }) => (
-                    <PasswordFields current={!!changed} minimum={password_min_length} />
+                    <>
+                      <PasswordFields current={!!changed} minimum={password_min_length} />
+                      <p className="small muted">
+                        This signs you out of every other session.
+                        {list.data?.data.some((provider) => provider.connection) &&
+                          " You can still sign in through connected providers."}
+                      </p>
+                    </>
                   )}
                 </Result>
               ) : (
@@ -260,7 +267,6 @@ function PasswordFields({ current, minimum }: { current: boolean; minimum: numbe
         hint={`Use at least ${minimum} characters.`}
         isRequired
       />
-      <p className="small muted">This signs you out of every other session.</p>
     </>
   );
 }

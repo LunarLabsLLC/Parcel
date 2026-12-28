@@ -206,6 +206,11 @@ export function useGet<T>(key: string, load: Read<T>, enabled = true) {
     queryFn: async ({ signal }) => (await load(signal)).data!,
   });
 }
+export async function dropAttempt(signal?: AbortSignal) {
+  await api.DELETE("/auth/attempt", { signal });
+  sessionStorage.removeItem("parcel.sign-in");
+}
+
 export function useConfig(monitor = false) {
   useEffect(() => {
     if (!monitor) return;

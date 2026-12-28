@@ -14,6 +14,17 @@ async function signIn(page, email, password) {
   await button(page, "Sign in").click();
 }
 
+async function abandon(page, action) {
+  const cleared = page.waitForResponse(
+    (response) => response.url().endsWith("/api/v1/auth/attempt") && response.request().method() === "DELETE",
+  );
+  await action.click();
+  assert.equal((await cleared).status(), 204);
+  await page.waitForURL("**/login");
+  const attempt = await page.request.get("/api/v1/auth/attempt");
+  assert.equal((await attempt.json()).step, "none");
+}
+
 export async function signOn({ page, dex, setup, expire, check }) {
   const admin = await page();
   let password = randomUUID();
@@ -77,11 +88,17 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await check(visitor, "login");
   await start.click();
   await heading(visitor, "Connect Dex to Parcel");
+  await text(visitor, account).waitFor();
   await check(visitor, "connect");
-  await button(visitor, "Sign in another way").click();
-  await visitor.waitForURL("**/login");
+  await abandon(visitor, button(visitor, "Sign in another way"));
+  await start.click();
+  await button(visitor, "Sign in to my Parcel account").click();
+  await text(visitor, account).waitFor();
+  await check(visitor, "connect-password");
+  await abandon(visitor, button(visitor, "Cancel"));
   await start.click();
   await button(visitor, "Create a new account").click();
+  await text(visitor, account).waitFor();
   await label(visitor, "Name").fill("Kilgore Trout");
   await check(visitor, "register");
   await button(visitor, "Create account").click();
@@ -117,6 +134,9 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await text(visitor, "Password added.").waitFor();
   await check(visitor, "password-added");
   await button(visitor, "Change password").click();
+  await dialog(visitor)
+    .getByText(/still sign in through connected providers/)
+    .waitFor();
   await check(visitor, "change-password");
   await label(visitor, "Current password").fill(password);
   await label(visitor, "New password").fill(password + "2");
@@ -156,6 +176,17 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await returning.goto(adminPath);
   await heading(returning, "Permission required");
   await check(returning, "denied");
+  await returning.goto(security);
+  await button(returning, "Connect").waitFor();
+  const otherTab = await returning.context().newPage();
+  await otherTab.goto("/login");
+  await button(otherTab, "Continue with Dex").click();
+  await heading(otherTab, "Connect Dex to Parcel");
+  await button(returning, "Account").click();
+  await abandon(returning, role(returning, "menuitem", "Sign out"));
+  await otherTab.reload();
+  await otherTab.getByText(/This sign-in took too long/).waitFor();
+  await otherTab.close();
   const existing = await page();
   await existing.goto("/login?next=%2Faccount%2Fsecurity");
   await button(existing, "Continue with Dex").click();

@@ -13,7 +13,7 @@ import {
   Loading,
   Notice,
 } from "@parcel/ui";
-import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
+import { ApiError, api, client, dropAttempt, useConfig, useOnline, type Schema } from "../api/client";
 import { AdminDenied, Denied, Failure, Offline, OperatorMessage, PageFailure } from "../api/Feedback";
 import { Logo } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
@@ -104,11 +104,12 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
     mutationFn: async () => {
       const prefs = localStorage.getItem("parcel.preferences");
       await transfers.cancelAll();
-      try {
-        await api.POST("/auth/logout");
-      } catch (error) {
-        if (!(error instanceof ApiError && error.problem.status === 401)) throw error;
-      }
+      await Promise.all([
+        dropAttempt(),
+        api.POST("/auth/logout").catch((error) => {
+          if (!(error instanceof ApiError && error.problem.status === 401)) throw error;
+        }),
+      ]);
       client.clear();
       for (const key of Object.keys(localStorage))
         if (key.startsWith("parcel.last.") || key.startsWith("parcel.view.")) localStorage.removeItem(key);
