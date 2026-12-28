@@ -17,11 +17,11 @@ import (
 
 const DefaultGrace = 24 * time.Hour
 
-func (s *Service) ListOf(ctx context.Context, orgID, accountID string, page paging.Page) (paging.List[Key], error) {
-	if _, err := access.New(s.pool).ServiceAccount(ctx, orgID, accountID); err != nil {
+func (s *Service) ListOf(ctx context.Context, grant authz.Grant, accountID string, page paging.Page) (paging.List[Key], error) {
+	if _, err := access.New(s.pool).ServiceAccount(ctx, grant, accountID); err != nil {
 		return paging.List[Key]{}, err
 	}
-	return s.List(ctx, orgID, accountID, page)
+	return s.List(ctx, grant.OrgID, accountID, page)
 }
 
 func (s *Service) issue(ctx context.Context, grant authz.Grant, accountID string, change func(pgx.Tx, authz.Grant, access.ServiceAccount) error) error {
@@ -127,7 +127,7 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 }
 
 func (s *Service) RevokeFor(ctx context.Context, grant authz.Grant, accountID, keyID string) error {
-	account, err := access.New(s.pool).ServiceAccount(ctx, grant.OrgID, accountID)
+	account, err := access.New(s.pool).ServiceAccount(ctx, grant, accountID)
 	if err != nil {
 		return err
 	}

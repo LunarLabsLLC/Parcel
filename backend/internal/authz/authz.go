@@ -181,15 +181,15 @@ func require(held Set, anyOf []Permission) error {
 	if slices.ContainsFunc(anyOf, held.Has) {
 		return nil
 	}
-	return problem.Forbidden("permission_denied", fmt.Sprintf("This needs the %s permission.", join(anyOf)))
+	return problem.Forbidden("permission_denied", fmt.Sprintf("This needs the %s permission.", strings.Join(names(anyOf), " or ")))
 }
 
-func join(permissions []Permission) string {
+func names(permissions []Permission) []string {
 	names := make([]string, len(permissions))
 	for i, p := range permissions {
 		names[i] = string(p)
 	}
-	return strings.Join(names, " or ")
+	return names
 }
 
 type Authorizer struct {

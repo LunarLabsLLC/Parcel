@@ -97,7 +97,7 @@ func (s *Server) listServiceAccountS3Keys(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.APIKeys.ListS3Of(rq.Context(), rq.Grant.OrgID, id, page)
+	list, err := s.APIKeys.ListS3Of(rq.Context(), rq.Grant, id, page)
 	if err != nil {
 		return err
 	}

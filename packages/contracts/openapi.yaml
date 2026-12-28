@@ -4626,6 +4626,7 @@ components:
           type: object
           description: |
             Who has the role, in the organization or in a project. Each of them counts once, however often they have it.
+            Projects that the caller cannot reach do not count.
           additionalProperties: false
           required: [members, teams, service_accounts]
           properties:
@@ -4635,7 +4636,8 @@ components:
         assigned:
           type: integer
           description: |
-            How many members, open invitations, service accounts and project access entries use the role. It can be deleted at 0.
+            How many members, open invitations, service accounts and project access entries use the role. Entries in projects
+            that the caller cannot reach do not count, but deleting the role still answers `409` `role_in_use` because of them.
         updated_at: { type: string, format: date-time, description: The version of the role. }
         permissions:
           type: array
@@ -4700,7 +4702,7 @@ components:
         name: { type: string }
         description: { type: string }
         member_count: { type: integer }
-        project_count: { type: integer }
+        project_count: { type: integer, description: Projects that the caller can reach. }
         created_at: { type: string, format: date-time }
         you_lead: { type: boolean, description: The caller is a lead of this team. It counts only signed in. }
     TeamList:
@@ -4844,7 +4846,7 @@ components:
         role: { $ref: "#/components/schemas/RoleRef" }
         working_key_count: { type: integer, description: Keys that are neither revoked nor expired. They stop while the account is disabled. }
         working_s3_key_count: { type: integer, description: The same for S3 access keys. }
-        project_count: { type: integer }
+        project_count: { type: integer, description: Projects that the caller can reach. }
         last_used_at: { type: [string, "null"], format: date-time, description: When one of its keys was last used. }
         disabled_at: { type: [string, "null"], format: date-time, description: None of its keys work while this is set. }
         created_at: { type: string, format: date-time }

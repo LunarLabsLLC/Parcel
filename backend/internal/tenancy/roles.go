@@ -43,11 +43,11 @@ func (r RoleRef) Label() string {
 	return r.Name
 }
 
-const selectRoles = `
+var selectRoles = `
 	SELECT r.id::text, r.key, r.name, r.description, r.organization_id IS NULL, r.permissions, (
 			SELECT jsonb_build_object('members', count(DISTINCT user_id), 'teams', count(DISTINCT team_id), 'service_accounts', count(DISTINCT service_account_id))
 			FROM (
-				SELECT user_id, team_id, service_account_id FROM project_access WHERE role_id = r.id AND organization_id = $1
+				SELECT user_id, team_id, service_account_id FROM project_access a WHERE role_id = r.id AND organization_id = $1 AND ` + authz.Reached("a.project_id", 2) + `
 				UNION ALL SELECT user_id, NULL, NULL FROM memberships WHERE role_id = r.id AND organization_id = $1
 				UNION ALL SELECT NULL, NULL, id FROM service_accounts WHERE role_id = r.id AND organization_id = $1
 			) h
@@ -55,12 +55,12 @@ const selectRoles = `
 		(SELECT count(*) FROM memberships m WHERE m.role_id = r.id AND m.organization_id = $1)
 		+ (SELECT count(*) FROM invitations i WHERE i.role_id = r.id AND i.organization_id = $1 AND i.expires_at > now())
 		+ (SELECT count(*) FROM service_accounts s WHERE s.role_id = r.id AND s.organization_id = $1)
-		+ (SELECT count(*) FROM project_access a WHERE a.role_id = r.id AND a.organization_id = $1),
+		+ (SELECT count(*) FROM project_access a WHERE a.role_id = r.id AND a.organization_id = $1 AND ` + authz.Reached("a.project_id", 2) + `),
 		r.updated_at
 	FROM roles r WHERE (r.organization_id IS NULL OR r.organization_id = $1) `
 
-func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role], error) {
-	rows, err := s.pool.Query(ctx, selectRoles+`ORDER BY r.position, r.name, r.id`, orgID)
+func (s *Service) ListRoles(ctx context.Context, grant authz.Grant) (paging.List[Role], error) {
+	rows, err := s.pool.Query(ctx, selectRoles+`ORDER BY r.position, r.name, r.id`, grant.OrgID, grant.OnlyProjectsOf())
 	if err != nil {
 		return paging.List[Role]{}, fmt.Errorf("list roles: %w", err)
 	}
@@ -68,8 +68,8 @@ func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role
 	return paging.Whole(roles), err
 }
 
-func FindRole(ctx context.Context, db database.Querier, orgID, roleID string) (Role, error) {
-	rows, err := db.Query(ctx, selectRoles+`AND r.id = $2`, orgID, roleID)
+func FindRole(ctx context.Context, db database.Querier, grant authz.Grant, roleID string) (Role, error) {
+	rows, err := db.Query(ctx, selectRoles+`AND r.id = $3`, grant.OrgID, grant.OnlyProjectsOf(), roleID)
 	if err != nil {
 		return Role{}, fmt.Errorf("get role: %w", err)
 	}
@@ -81,7 +81,7 @@ func FindRole(ctx context.Context, db database.Querier, orgID, roleID string) (R
 }
 
 func RoleForGrant(ctx context.Context, db database.Querier, grant authz.Grant, roleID string) (Role, error) {
-	role, err := FindRole(ctx, db, grant.OrgID, roleID)
+	role, err := FindRole(ctx, db, grant, roleID)
 	if errors.Is(err, problem.NotFound("role")) {
 		return Role{}, problem.InvalidField("role_id", "is not a role in this organization")
 	}

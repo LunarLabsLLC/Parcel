@@ -25,6 +25,7 @@ permissions(key, project)   = permissions of its owner in the project ∩ scopes
 - To limit someone to some projects, give them the role Project Member and add project access.
 - **A project that someone was not given does not exist for them.** If neither their organization role nor their project access has any permission that counts in the project, the answer is `404`, the same as for a project that is not there. `403` is for someone who was given the project and lacks this one permission. This holds for everybody and in the S3 endpoint too, not only for one role.
 - The list of projects is empty for someone without a project. It is no error.
+- **Counts follow the lists.** The number of projects of a team or a service account, and who has a role, leave out projects that the caller cannot reach. Someone whose organization role has a permission that counts in projects reaches all of them.
 - The authorizer adds this up in its one query, at every request. Nothing is cached, so a change works with the next request.
 
 ### Custom roles
@@ -39,7 +40,8 @@ A custom role is a named set of the existing permissions. It belongs to one orga
 - A role in use cannot be deleted. Members, open invitations, service accounts and project access count as use.
 - An owner is only who has the built-in role Owner. A custom role with many permissions does not count for the last owner.
 - A change names the version that the person saw, as `expected_updated_at`. If the role changed since, nothing is saved and the answer is `409` `role_changed` with the role as it is now, as in the [moderation policy](0007-content-moderation.md).
-- A role says who has it: `holders` counts members, teams and service accounts, each once, whether they have it in the organization or in a project. `assigned` still counts every use, also open invitations.
+- A role says who has it: `holders` counts members, teams and service accounts, each once, whether they have it in the organization or in a project. `assigned` counts every use, also open invitations.
+- Deleting a role that is in use only in projects that the caller cannot reach still answers `409` `role_in_use`. That says that the role is used, but not where.
 
 ### Teams
 

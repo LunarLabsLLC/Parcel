@@ -102,7 +102,7 @@ func (s *Service) ProjectsOf(ctx context.Context, grant authz.Grant, holder auth
 	if holder.TeamID != "" {
 		_, err = findTeam(ctx, s.pool, grant, holder.TeamID)
 	} else {
-		_, err = findServiceAccount(ctx, s.pool, grant.OrgID, holder.ServiceAccountID)
+		_, err = findServiceAccount(ctx, s.pool, grant, holder.ServiceAccountID)
 	}
 	if err != nil {
 		return paging.List[HolderAccess]{}, err
@@ -132,12 +132,12 @@ func (s *Service) accessOf(ctx context.Context, grant authz.Grant, holder authz.
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.id::text, p.id::text, p.slug, p.name, r.id::text, r.key, r.name, t.id::text, t.name, a.created_at
 		FROM project_access a JOIN projects p ON p.id = a.project_id JOIN roles r ON r.id = a.role_id LEFT JOIN teams t ON t.id = a.team_id
-		WHERE a.organization_id = $1 AND (a.team_id = nullif($2, '')::uuid OR a.service_account_id = nullif($3, '')::uuid OR a.user_id = nullif($10, '')::uuid
-			OR a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.organization_id = $1 AND m.user_id = nullif($10, '')::uuid))
+		WHERE a.organization_id = $1 AND (a.team_id = nullif($2, '')::uuid OR a.service_account_id = nullif($3, '')::uuid OR a.user_id = nullif($8, '')::uuid
+			OR a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.organization_id = $1 AND m.user_id = nullif($8, '')::uuid))
 			AND ($4::timestamptz IS NULL OR (a.created_at, a.id) > ($4, $5::uuid))
-			AND ($7 OR EXISTS (SELECT 1 FROM project_permissions o WHERE o.organization_id = $1 AND o.project_id = a.project_id AND o.actor_id = $8 AND o.permissions && $9))
+			AND `+authz.Reached("a.project_id", 7)+`
 		ORDER BY a.created_at, a.id LIMIT $6`,
-		grant.OrgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1, grant.ReachesProjects(), grant.ActorID(), authz.InProject, holder.UserID)
+		grant.OrgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1, grant.OnlyProjectsOf(), holder.UserID)
 	if err != nil {
 		return paging.List[HolderAccess]{}, fmt.Errorf("list projects with access: %w", err)
 	}
@@ -280,7 +280,7 @@ func holderColumn(ctx context.Context, tx pgx.Tx, orgID string, holder Holder) (
 }
 
 func roleForProject(ctx context.Context, tx pgx.Tx, grant authz.Grant, roleID string) (tenancy.Role, error) {
-	role, err := tenancy.FindRole(ctx, tx, grant.OrgID, roleID)
+	role, err := tenancy.FindRole(ctx, tx, grant, roleID)
 	if errors.Is(err, problem.NotFound("role")) {
 		return tenancy.Role{}, problem.InvalidField("role_id", "is not a role in this organization")
 	}
@@ -314,7 +314,7 @@ func managedAccess(ctx context.Context, tx pgx.Tx, grant authz.Grant, accessID s
 	if err != nil {
 		return ProjectAccess{}, err
 	}
-	role, err := tenancy.FindRole(ctx, tx, grant.OrgID, access.Role.ID)
+	role, err := tenancy.FindRole(ctx, tx, grant, access.Role.ID)
 	if err != nil {
 		return ProjectAccess{}, err
 	}

@@ -69,7 +69,7 @@ func (s *Service) CreateRole(ctx context.Context, grant authz.Grant, name, descr
 			grant.OrgID, role.Name, role.Description, role.Permissions).Scan(&id); err != nil {
 			return fmt.Errorf("create role: %w", err)
 		}
-		if role, err = tenancy.FindRole(ctx, tx, grant.OrgID, id); err != nil {
+		if role, err = tenancy.FindRole(ctx, tx, grant, id); err != nil {
 			return err
 		}
 		return record(ctx, tx, "role.create", grant.OrgID, "role", role.ID, role.Name, map[string]any{"after": roleTerms(role)})
@@ -121,10 +121,14 @@ func (s *Service) DeleteRole(ctx context.Context, grant authz.Grant, roleID stri
 		if err != nil {
 			return err
 		}
+		inUse := problem.Conflict("role_in_use", "Members, invitations, service accounts or project access still use this role. Give them another one first.")
 		if role.Assigned > 0 {
-			return problem.Conflict("role_in_use", "Members, invitations, service accounts or project access still use this role. Give them another one first.")
+			return inUse
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM roles WHERE id = $1`, role.ID); err != nil {
+			if _, used := database.ForeignKeyViolation(err); used {
+				return inUse
+			}
 			return fmt.Errorf("delete role: %w", err)
 		}
 		return record(ctx, tx, "role.delete", grant.OrgID, "role", role.ID, role.Name, map[string]any{"before": roleTerms(role)})
@@ -132,7 +136,7 @@ func (s *Service) DeleteRole(ctx context.Context, grant authz.Grant, roleID stri
 }
 
 func managedRole(ctx context.Context, tx pgx.Tx, grant authz.Grant, roleID string) (tenancy.Role, error) {
-	role, err := tenancy.FindRole(ctx, tx, grant.OrgID, roleID)
+	role, err := tenancy.FindRole(ctx, tx, grant, roleID)
 	if err != nil {
 		return tenancy.Role{}, err
 	}

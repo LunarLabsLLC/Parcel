@@ -72,7 +72,7 @@ func (s *Server) deleteOrganization(rq *transport.Request) error {
 }
 
 func (s *Server) listRoles(rq *transport.Request) error {
-	roles, err := s.Tenancy.ListRoles(rq.Context(), rq.Grant.OrgID)
+	roles, err := s.Tenancy.ListRoles(rq.Context(), rq.Grant)
 	if err != nil {
 		return err
 	}

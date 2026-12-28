@@ -16,7 +16,7 @@ func (s *Server) listServiceAccounts(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Access.ListServiceAccounts(rq.Context(), rq.Grant.OrgID, page)
+	list, err := s.Access.ListServiceAccounts(rq.Context(), rq.Grant, page)
 	if err != nil {
 		return err
 	}
@@ -48,7 +48,7 @@ func (s *Server) getServiceAccount(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	account, err := s.Access.ServiceAccount(rq.Context(), rq.Grant.OrgID, id)
+	account, err := s.Access.ServiceAccount(rq.Context(), rq.Grant, id)
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (s *Server) listServiceAccountKeys(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.APIKeys.ListOf(rq.Context(), rq.Grant.OrgID, id, page)
+	list, err := s.APIKeys.ListOf(rq.Context(), rq.Grant, id, page)
 	if err != nil {
 		return err
 	}

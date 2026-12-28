@@ -40,7 +40,7 @@ const workingKeys = `%s k WHERE k.service_account_id = %s AND k.revoked_at IS NU
 var selectServiceAccounts = `
 	SELECT s.id::text, s.name, s.description, r.id::text, r.key, r.name, (SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, APIKeys, "s.id") + `),
 		(SELECT count(*) FROM ` + fmt.Sprintf(workingKeys, S3Keys, "s.id") + `),
-		(SELECT count(*) FROM project_access a WHERE a.service_account_id = s.id),
+		(SELECT count(*) FROM project_access a WHERE a.service_account_id = s.id AND ` + authz.Reached("a.project_id", 2) + `),
 		greatest((SELECT max(k.last_used_at) FROM api_keys k WHERE k.service_account_id = s.id), (SELECT max(k.last_used_at) FROM s3_access_keys k WHERE k.service_account_id = s.id)), s.disabled_at, s.created_at
 	FROM service_accounts s JOIN roles r ON r.id = s.role_id WHERE s.organization_id = $1 `
 
@@ -49,13 +49,13 @@ func scanServiceAccount(row pgx.CollectableRow) (ServiceAccount, error) {
 	return a, row.Scan(&a.ID, &a.Name, &a.Description, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.WorkingKeys, &a.WorkingS3, &a.Projects, &a.LastUsedAt, &a.DisabledAt, &a.CreatedAt)
 }
 
-func (s *Service) ListServiceAccounts(ctx context.Context, orgID string, page paging.Page) (paging.List[ServiceAccount], error) {
+func (s *Service) ListServiceAccounts(ctx context.Context, grant authz.Grant, page paging.Page) (paging.List[ServiceAccount], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[ServiceAccount]{}, err
 	}
-	rows, err := s.pool.Query(ctx, selectServiceAccounts+`AND ($2::timestamptz IS NULL OR (s.created_at, s.id) > ($2, $3::uuid)) ORDER BY s.created_at, s.id LIMIT $4`,
-		orgID, at, id, page.Limit+1)
+	rows, err := s.pool.Query(ctx, selectServiceAccounts+`AND ($3::timestamptz IS NULL OR (s.created_at, s.id) > ($3, $4::uuid)) ORDER BY s.created_at, s.id LIMIT $5`,
+		grant.OrgID, grant.OnlyProjectsOf(), at, id, page.Limit+1)
 	if err != nil {
 		return paging.List[ServiceAccount]{}, fmt.Errorf("list service accounts: %w", err)
 	}
@@ -68,12 +68,12 @@ func (s *Service) ListServiceAccounts(ctx context.Context, orgID string, page pa
 	}), nil
 }
 
-func (s *Service) ServiceAccount(ctx context.Context, orgID, accountID string) (ServiceAccount, error) {
-	return findServiceAccount(ctx, s.pool, orgID, accountID)
+func (s *Service) ServiceAccount(ctx context.Context, grant authz.Grant, accountID string) (ServiceAccount, error) {
+	return findServiceAccount(ctx, s.pool, grant, accountID)
 }
 
-func findServiceAccount(ctx context.Context, db database.Querier, orgID, accountID string) (ServiceAccount, error) {
-	rows, err := db.Query(ctx, selectServiceAccounts+`AND s.id = $2`, orgID, accountID)
+func findServiceAccount(ctx context.Context, db database.Querier, grant authz.Grant, accountID string) (ServiceAccount, error) {
+	rows, err := db.Query(ctx, selectServiceAccounts+`AND s.id = $3`, grant.OrgID, grant.OnlyProjectsOf(), accountID)
 	if err != nil {
 		return ServiceAccount{}, fmt.Errorf("get service account: %w", err)
 	}
@@ -125,7 +125,7 @@ func (s *Service) CreateServiceAccount(ctx context.Context, grant authz.Grant, n
 			grant.OrgID, account.Role.ID, account.Name, account.Description).Scan(&id); err != nil {
 			return fmt.Errorf("create service account: %w", err)
 		}
-		if account, err = findServiceAccount(ctx, tx, grant.OrgID, id); err != nil {
+		if account, err = findServiceAccount(ctx, tx, grant, id); err != nil {
 			return err
 		}
 		return account.record(ctx, tx, "service_account.create", grant.OrgID, map[string]any{"after": account.terms()})
@@ -161,7 +161,7 @@ func (s *Service) SetServiceAccountDisabled(ctx context.Context, grant authz.Gra
 		var err error
 		action := "service_account.disable"
 		if disabled {
-			account, err = findServiceAccount(ctx, tx, grant.OrgID, accountID)
+			account, err = findServiceAccount(ctx, tx, grant, accountID)
 		} else {
 			action = "service_account.enable"
 			account, err = ManagedServiceAccount(ctx, tx, grant, accountID)
@@ -194,7 +194,7 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, grant authz.Grant, a
 }
 
 func ManagedServiceAccount(ctx context.Context, tx pgx.Tx, grant authz.Grant, accountID string) (ServiceAccount, error) {
-	account, err := findServiceAccount(ctx, tx, grant.OrgID, accountID)
+	account, err := findServiceAccount(ctx, tx, grant, accountID)
 	if err != nil {
 		return ServiceAccount{}, err
 	}

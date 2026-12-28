@@ -3,6 +3,7 @@ package authz
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,6 +15,20 @@ type Holder struct {
 	TeamID           string
 	UserID           string
 	ServiceAccountID string
+}
+
+func Reached(projectID string, only int) string {
+	return fmt.Sprintf(`($%[2]d::uuid IS NULL OR EXISTS (
+		SELECT 1 FROM project_permissions o WHERE o.organization_id = $1 AND o.project_id = %[1]s AND o.actor_id = $%[2]d AND o.permissions && '{%[3]s}'))`,
+		projectID, only, strings.Join(names(InProject), ","))
+}
+
+func (g Grant) OnlyProjectsOf() *string {
+	if len(g.orgRole.Intersect(InProject)) > 0 {
+		return nil
+	}
+	actorID := g.ActorID()
+	return &actorID
 }
 
 func (g Grant) WithAccess(projectAccess Set) Set {

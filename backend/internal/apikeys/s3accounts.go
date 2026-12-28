@@ -18,11 +18,11 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
-func (s *Service) ListS3Of(ctx context.Context, orgID, accountID string, page paging.Page) (paging.List[S3Key], error) {
-	if _, err := access.New(s.pool).ServiceAccount(ctx, orgID, accountID); err != nil {
+func (s *Service) ListS3Of(ctx context.Context, grant authz.Grant, accountID string, page paging.Page) (paging.List[S3Key], error) {
+	if _, err := access.New(s.pool).ServiceAccount(ctx, grant, accountID); err != nil {
 		return paging.List[S3Key]{}, err
 	}
-	return s.ListS3(ctx, orgID, accountID, page)
+	return s.ListS3(ctx, grant.OrgID, accountID, page)
 }
 
 func (s *Service) CreateS3For(ctx context.Context, grant authz.Grant, accountID string, in NewKey) (S3Key, string, error) {
@@ -114,7 +114,7 @@ func (s *Service) RotateS3For(ctx context.Context, grant authz.Grant, accountID,
 }
 
 func (s *Service) RevokeS3For(ctx context.Context, grant authz.Grant, accountID, keyID string) error {
-	account, err := access.New(s.pool).ServiceAccount(ctx, grant.OrgID, accountID)
+	account, err := access.New(s.pool).ServiceAccount(ctx, grant, accountID)
 	if err != nil {
 		return err
 	}

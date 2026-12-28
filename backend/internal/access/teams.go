@@ -34,9 +34,9 @@ type TeamMember struct {
 	Lead    bool      `json:"lead"`
 }
 
-const selectTeams = `
+var selectTeams = `
 	SELECT t.id::text, t.name, t.description, (SELECT count(*) FROM team_members m WHERE m.team_id = t.id),
-		(SELECT count(*) FROM project_access a WHERE a.team_id = t.id), t.created_at,
+		(SELECT count(*) FROM project_access a WHERE a.team_id = t.id AND ` + authz.Reached("a.project_id", 3) + `), t.created_at,
 		EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = nullif($2, '')::uuid AND m.lead) AS you_lead
 	FROM teams t WHERE t.organization_id = $1 `
 
@@ -46,10 +46,10 @@ func (s *Service) ListTeams(ctx context.Context, grant authz.Grant, page paging.
 		return paging.List[Team]{}, err
 	}
 	rows, err := s.pool.Query(ctx, selectTeams+`
-		AND ($3::timestamptz IS NULL OR (t.created_at, t.id) > ($3, $4::uuid))
-		AND (NOT $6 OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = nullif($2, '')::uuid AND m.lead))
-		ORDER BY t.created_at, t.id LIMIT $5`,
-		grant.OrgID, grant.UserID, at, id, page.Limit+1, grant.AsLead)
+		AND ($4::timestamptz IS NULL OR (t.created_at, t.id) > ($4, $5::uuid))
+		AND (NOT $7 OR EXISTS (SELECT 1 FROM team_members m WHERE m.team_id = t.id AND m.user_id = nullif($2, '')::uuid AND m.lead))
+		ORDER BY t.created_at, t.id LIMIT $6`,
+		grant.OrgID, grant.UserID, grant.OnlyProjectsOf(), at, id, page.Limit+1, grant.AsLead)
 	if err != nil {
 		return paging.List[Team]{}, fmt.Errorf("list teams: %w", err)
 	}
@@ -67,7 +67,7 @@ func (s *Service) Team(ctx context.Context, grant authz.Grant, teamID string) (T
 }
 
 func findTeam(ctx context.Context, db database.Querier, grant authz.Grant, teamID string) (Team, error) {
-	rows, err := db.Query(ctx, selectTeams+`AND t.id = $3`, grant.OrgID, grant.UserID, teamID)
+	rows, err := db.Query(ctx, selectTeams+`AND t.id = $4`, grant.OrgID, grant.UserID, grant.OnlyProjectsOf(), teamID)
 	if err != nil {
 		return Team{}, fmt.Errorf("get team: %w", err)
 	}
