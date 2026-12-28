@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.21 |
+| Version | 0.22 |
 | Last reviewed | 2026-12-28 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
@@ -215,7 +215,7 @@ Instance                      one Parcel deployment: sign-in providers, the quot
       └─ Share links          each opens one object
 ```
 
-Three kinds of actor work in an organization: a person, a service account and a team. A team is never signed in; it only carries grants for the people in it. They are told apart by shape everywhere: a person is a round avatar, a service account is a square tile with `cpu`, a team is a square tile with `people`.
+Three kinds of actor work in an organization: a person, a service account and a team. A team is never signed in; it only carries grants for the people in it. They are told apart by shape everywhere: a person is a round avatar, a service account is a square tile with `cpu`, a team is a square tile with `profile-2user`. **0.22.** Versions before gave a team `people`, which the sidebar rows Members and People carry.
 
 The API names these `orgs` and `projects`. The interface says "organization" and "project". The screen that older notes call workspace selection is the organization chooser ([section 15.3](#153-organization-chooser)).
 
@@ -228,7 +228,7 @@ There are four scopes. Each has its own sidebar content inside the same shell, a
 | Scope | Entered from | Sidebar header shows | Sidebar content |
 | --- | --- | --- | --- |
 | Project | Default after sign-in | Organization tile, `organization / project` | The eleven project areas below |
-| Organization | Switcher, "Organization settings" | Organization tile and name, "Back to project" row | Projects, Members, Teams, Roles, Service accounts, API credentials, Sharing, Security, Usage and quotas, Audit log, General, in that order. Teams, Service accounts, Security and Usage and quotas each join when the server has them. Sharing is there for a person with `shares.settings.manage` |
+| Organization | Switcher, "Organization settings" | Organization tile and name, "Back to project" row | Projects, Members, Teams, Roles, Service accounts, API credentials, Sharing, Security, Usage and quotas, Audit log, General, in that order. Teams, Service accounts, Security and Usage and quotas each join when the server has them. Sharing is there for a person with `shares.settings.manage`. **0.22.** Members, Teams, Roles and Service accounts are there for a person with `member:read`, with the icons `people`, `profile-2user`, `user-tag` and `cpu`. A personal organization has no Members and no Teams ([section 15.33](#1533-roles), rule 11). A lead of a team who lacks `member:read` has Teams alone, with the teams they lead ([section 15.34](#1534-teams-and-project-access)). "Service accounts" carries the count of the notices about keys that the person has not seen ([section 15.35](#1535-service-accounts)) |
 | Account | Account menu | The person's avatar and name, "Back" row | Profile, Sign-in and security, Sessions, Appearance, Accessibility, Notifications |
 | Instance | Account menu, instance admins only | Instance host name, "Exit admin" row | See [section 15.18](#1518-instance-administration) |
 
@@ -306,7 +306,8 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/:org/:project/assets`, `/cdn/:zone`, `/registries/:repository/:package/:version`, `/releases/:release`, `/sharing`, `/analytics`, `/activity`, `/access`, `/settings` | Project areas |
 | `/:org/:project/sharing`, `/sharing/links/:link`, `/sharing/tools`, `/sharing/settings` | Sharing: the links, one link, upload tools ([sections 15.25](#1525-sharing) to [15.27](#1527-upload-tools)) and the project's sharing settings ([section 15.37](#1537-sharing-policy-and-settings)). `:link` is the link's id, never its public address |
 | `/:org/:project/storage/-/attach` | Attach a bucket ([section 15.29](#1529-attached-buckets)) |
-| `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general` |
+| `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general`. **0.22.** `:team` and `:account` are the server's IDs. `:role` is the role's key: `owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID. No key is `create`, so `roles/create` is the page that makes a role |
+| `/:org/:project/access`, `/access/create`, `/access/people` | **0.22.** Access of a project: the keys, the page that creates one, and who has access ([section 15.34](#1534-teams-and-project-access)) |
 | `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)) |
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
@@ -333,7 +334,9 @@ Phase 2 adds settings at three levels. Each lives at exactly one, and the other 
 | Which endpoints a bucket may be attached from, and whether its objects may leave the organization | Instance administrator | The server's configuration | The refusal in the attach form, and "Members only" on the bucket's page ([section 15.29](#1529-attached-buckets)) |
 | Whether the S3 endpoint is on, and its address | Instance administrator | The server's configuration | The connection details of a bucket ([section 15.28](#1528-s3-access)) |
 | Requiring two-step sign-in in an organization | Owners of the organization | Organization, Security ([section 15.32](#1532-requiring-two-step-sign-in)) | A member without it gets the set-up state for that organization only |
-| Custom roles, teams, service accounts, grants | Members with the permission, in the organization | Organization scope ([sections 15.33](#1533-roles) to [15.35](#1535-service-accounts)) | Read-only pages, or none where the role cannot read them |
+| **0.22.** The longest life of a key of a service account | Owners of the organization | Organization, Security (section 15.32) | The limit under "Key expires", where a key is made or rotated ([section 15.35](#1535-service-accounts)) |
+| **0.22.** Who is in one team, and its name and description | Members with `team:manage`, and the leads of that team | The team's page ([section 15.34](#1534-teams-and-project-access)) | The team, read only, with `member:read` |
+| Custom roles, teams, service accounts and project access | Members with `role:manage`, `team:manage`, `service_account:manage` and `project:grant`. **0.22.** The last one can also be held in one project alone | Organization scope ([sections 15.33](#1533-roles) to [15.35](#1535-service-accounts)), and Access in a project | Read-only pages with `member:read`, or none without it |
 | The quota of a bucket | Members with `bucket:update` | The bucket | The bar in the bucket list |
 | The sharing policy: how long links live, who can open them, how uploads are named, and whether projects and members may choose differently | Members with `shares.settings.manage` in the organization | Organization, Sharing ([section 15.37](#1537-sharing-policy-and-settings)) | The value and "Set by" the organization, in the project's settings and beside each control it fixes |
 | A project's sharing settings: its bucket for quick shares, its own values where the organization allows, and stricter limits | Members with `shares.settings.manage` on the project | Project, Sharing, Settings (section 15.37) | Everyone who creates links reads the tab, and each dialog starts from it |
@@ -767,8 +770,9 @@ Names below were confirmed to exist in the set. Confirm each glyph by eye when a
 | Single sign-on | `security-user` | Two-step sign-in | `password-check` |
 | Role | `user-tag` | Service account | `cpu` |
 | Opens in a new tab | `export-arrow2` | Sign-in and security | `lock` |
+| Team | `profile-2user` | | |
 
-The eight from `shield-security` to `slash` were confirmed against the server for version 0.3. The eight after them were confirmed for version 0.8, each in linear, bold and bulk. A team is `people` and a passkey is `finger-scan`, which the table already had. `flag` is the area and the act of reporting. It is never the status of an object: an object under review takes the `warning` icon of section 6.4. Version 0.9 adds no icon. A rule that a level above fixed takes `lock`, the link of an upload key takes `key`, and the callout on someone else's link takes `info-circle`. The three were looked up on the server again, each in linear, bold and bulk. Version 0.11 corrects the chevrons. In the set they do not share a number: the four are `arrow-down4`, `arrow-up3`, `arrow-left3` and `arrow-right4`. `arrow-up4` is an arrow in a circle and `arrow-left4` an arrow in a square, and neither is a chevron. The four were looked up on the server in the linear style. Version 0.11 also adds `export-arrow2`, a box with an arrow leaving it, for a link that opens in a new tab. It is never `export-arrow`, which is Upload. It was looked up on the server in the linear style. Version 0.15 adds no icon. "Sign-in and security" in the account scope takes `lock`, which the table had. "Authentication" in the instance scope is single sign-on and takes `security-user`.
+The eight from `shield-security` to `slash` were confirmed against the server for version 0.3. The eight after them were confirmed for version 0.8, each in linear, bold and bulk. A team is `people` and a passkey is `finger-scan`, which the table already had. `flag` is the area and the act of reporting. It is never the status of an object: an object under review takes the `warning` icon of section 6.4. Version 0.9 adds no icon. A rule that a level above fixed takes `lock`, the link of an upload key takes `key`, and the callout on someone else's link takes `info-circle`. The three were looked up on the server again, each in linear, bold and bulk. Version 0.11 corrects the chevrons. In the set they do not share a number: the four are `arrow-down4`, `arrow-up3`, `arrow-left3` and `arrow-right4`. `arrow-up4` is an arrow in a circle and `arrow-left4` an arrow in a square, and neither is a chevron. The four were looked up on the server in the linear style. Version 0.11 also adds `export-arrow2`, a box with an arrow leaving it, for a link that opens in a new tab. It is never `export-arrow`, which is Upload. It was looked up on the server in the linear style. Version 0.15 adds no icon. "Sign-in and security" in the account scope takes `lock`, which the table had. "Authentication" in the instance scope is single sign-on and takes `security-user`. Version 0.22 gives a team `profile-2user`, two heads, where the sentence above says `people`. `people` stays the icon of the sidebar rows Members and People, which would otherwise stand beside Teams with the same icon. It was looked up on the server in linear, bold and bulk.
 
 Status icons are listed in [section 6.4](#64-accent-and-status-never-share-a-shape).
 
@@ -969,7 +973,7 @@ Not every value is a tag. Plain text is the default; a tag is for a value people
 
 ### 11.10 Toast
 
-- Bottom right on desktop, bottom centre on a phone. Width `--pc-layout-toast` (360 px). `bg-inverse`, `text-inverse`, radius `md`, `--pc-shadow-2`.
+- **0.22.** Bottom centre at every width. Width `--pc-layout-toast` (360 px), or the window less its margins where that is narrower. `bg-raised`, 1 px `border-default`, `text-primary` in `small`, radius `md`, `--pc-shadow-2`. On a phone it moves to the top edge while a sheet is open, so that it never covers the buttons of the sheet. Versions before asked for the bottom right on `bg-inverse`. Every toast is built as written here, as the [second visual review of two-step sign-in](reviews/fable-two-step-visual-review-2.md) recorded (N29), and the page now follows the build.
 - Confirms a finished action or offers Undo. Closes after 5 s; stays while hovered or focused.
 - At most three stacked; older ones collapse.
 - A failure is never reported only by a toast. The failed thing shows its own error in place.
@@ -1057,6 +1061,7 @@ Tables are the main surface of the product.
 - **Opening.** `Enter` or a double click opens the row: its page where it has one, otherwise its details in the inspector. A single click focuses the row and fills the inspector where the template has one.
 - **Live data.** New rows do not push the list while someone is reading. A "3 new" control at the top inserts them.
 - **Long values** truncate in the middle for keys and digests and at the end for prose, with the full value in a tooltip.
+- **0.22. A row's reason.** A sentence that belongs to one row, such as why one of its controls is disabled or why the server refused a change to it, runs under the whole row at the full width of the table, in `caption`, and is tied to the control for assistive technology. It never stands inside a column. Version 0.20 said this for the table of passkeys, and it holds for every table.
 
 ### 12.3 Keyboard
 
@@ -1254,6 +1259,8 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 - Focus starts in the first empty field. `Enter` submits. Paste works in every field. Passwords have show and hide and a Caps Lock notice, and the stated minimum length comes from the server.
 - Errors appear beside the field and say the fix. Nothing shakes and nothing is cleared. A wrong sign-in never says which of the two values was wrong.
 - The second step of a two-step sign-in is the next step on the same stage: the heading changes and the mark stays where it is. See "Second step" below.
+- **0.22. "Signing in".** After the last step of a sign-in the stage stays while the session and the list of projects are read. The heading reads "Signing in", the address stays under it and the mark does not move. It takes the place of the loading state of [section 13](#13-states) on the way into the workspace, so nothing else is drawn between the stage and the workspace. It never stands between the password and the second step: there the stage button is pending and the heading stays until the next step is ready to show.
+- **0.22. A change of window size.** The place of the mark follows the window as it is. After the window changed size, a later step takes the place that belongs to the new size and keeps no distance from the old one.
 - **Invitation.** The page reads the token from the URL fragment and then clears the fragment. It shows the organization, the role and the invited email address before asking for anything. If an account with that address exists it offers sign-in; otherwise it offers to create the account.
 - **First run.** On an instance with no account yet, registration asks for the setup token together with the first account's details, and links to the self-hosting guide for where the operator finds it.
 - States: instance unreachable ("Cannot reach storage.acme.dev"), registration by invitation only (says so and offers sign-in), invitation expired or already used, too many attempts (says when to try again).
@@ -1853,6 +1860,8 @@ Token   ••••••••••••••••••••••••
   The sheet cannot be dismissed by the scrim or `Esc`. "Done" is enabled after the box is ticked. Nothing on the page moves or animates.
 - **Rotate** replaces the secret. Only the person who created a key can rotate it, because the key acts as them; for anyone else the action is absent and the row names the creator. The dialog asks how long the old secret keeps working: not at all, which is the default, or a period of up to seven days. The confirmation states when the old secret stops working, and the new token is revealed once in the same sheet.
 - **Revoke** acts after one confirmation that names the key and when it was last used.
+- **0.22. Keys of a service account** follow [section 15.35](#1535-service-accounts). They always expire: 90 days from now unless something else is chosen, and never beyond the longest life the organization allows. A person with `service_account:manage` who holds the key's scopes rotates them, and the old secret keeps working for one day unless something else is chosen.
+- **0.22. Leaving the sheet.** Leaving while a key or a token is shown asks once, in a dialog of the kit and never in the browser's own box: "Leave without storing this key?", "It cannot be shown again.", "Cancel" and "Leave". The second sentence is the sheet's own, and no sheet says it in other words. The recovery codes sheet has the same dialog ([section 15.31](#1531-sign-in-and-security)).
 - **Link expiry of a key**, since version 0.9. A key that carries `shares.create` has a lifetime for the links it creates, apart from its own expiry ([section 15.37](#1537-sharing-policy-and-settings)).
 
   | Where | Design |
@@ -1879,20 +1888,20 @@ Token   ••••••••••••••••••••••••
 | Page | Content |
 | --- | --- |
 | Projects | Table of projects: name, slug, description, created. "Create project" asks for a name, a slug and an optional description |
-| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke. Since phase 2: the column "Two-step sign-in" ([section 15.32](#1532-requiring-two-step-sign-in)), and an inspector that lists where a member's access comes from ([section 15.34](#1534-teams-and-project-access)) |
+| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke. Since phase 2: the column "Two-step sign-in" ([section 15.32](#1532-requiring-two-step-sign-in)), and an inspector that lists where a member's access comes from ([section 15.34](#1534-teams-and-project-access)). **0.22.** As built the page has the table and the filter for two-step sign-in, and no control that writes. Changing a role and removing a member come with the inspector, in section 15.34 |
 | Teams | Named groups of members, and their grants on projects. [Section 15.34](#1534-teams-and-project-access) |
-| Roles | The built-in roles with their permissions as a read-only matrix of areas against actions. Since phase 2 also custom roles, in the same matrix made editable. [Section 15.33](#1533-roles) |
+| Roles | The built-in roles with their permissions, read only. Since phase 2 also custom roles. **0.22.** The permissions are a grouped list, the one of "Create API key", and no longer a matrix. [Section 15.33](#1533-roles) |
 | Service accounts | Actors without a password that own keys. [Section 15.35](#1535-service-accounts) |
 | API credentials | [Section 15.13](#1513-api-credentials) |
 | Sharing | The organization's sharing policy: how long links live, who can open them, how uploads are named, and whether projects and members may choose differently. Since version 0.9. [Section 15.37](#1537-sharing-policy-and-settings) |
-| Security | Whether the organization requires two-step sign-in. [Section 15.32](#1532-requiring-two-step-sign-in) |
+| Security | Whether the organization requires two-step sign-in. **0.22.** And the longest life of a key of a service account. [Section 15.32](#1532-requiring-two-step-sign-in) |
 | Usage and quotas | What the organization stores against the quota its operator set, per project and per bucket. [Section 15.36](#1536-usage-and-quotas) |
 | Audit log | Dated list: time with offset, actor, action, resource, project, address. Filters for the fields the API can search. Each event opens its full record. Export |
 | General | Name and slug, with what changes when the slug does, and deletion |
 
 - A new invitation's link is shown once, to copy, because its token cannot be read back later. The sheet says whether Parcel also sent it by email.
 - Role changes apply on selection and offer Undo. Removing a member says what they will lose and which API keys they created.
-- The last owner cannot be removed or demoted; the control is disabled and says why.
+- The last owner cannot be removed or demoted; the control is disabled and says why. **0.22.** It is disabled on the server's word alone, and until the server gives it in advance the refusal `409` `last_owner` says why ([section 15.34](#1534-teams-and-project-access)).
 - A personal organization cannot be shared or deleted. Its Members page says so in one line in place of the table, and General has no deletion.
 - "Danger zone" is not used as a heading. Deletion sits last on General under the plain heading "Delete organization".
 - Deleting a team organization is a typed confirmation that lists its projects, buckets, total size and members.
@@ -1929,6 +1938,23 @@ Token   ••••••••••••••••••••••••
   | `api_key.update` | "Changed link expiry of API key" | The details give the period before and after, and "Follow the project" for none |
 
   The row of an act on someone else's link names the owner after the resource, "q4-report.pdf · Jon Abel's link", so that it can be read without opening the event. A link that an upload key made has the key as its actor, with `key`. Parcel records nothing about a visitor, and no event names one.
+- **0.22. Roles, teams, project access and service accounts.** The actions are those of ADR 0010. The resource is the role, the team, the project or the account, by name, and it leads to its page. The details show one row for each value that differs between `before` and `after`. For a role they are two lists, "Added" and "Removed", with the permissions by group and label as in [section 15.33](#1533-roles).
+
+  | Action | Plain words |
+  | --- | --- |
+  | `role.create`, `role.update`, `role.delete` | "Created role", "Changed role", "Deleted role" |
+  | `team.create`, `team.update`, `team.delete` | "Created team", "Changed team", "Deleted team" |
+  | `team.member_add`, `team.member_remove` | "Added member to team", "Removed member from team". The row names both: "Jon Abel · Platform" |
+  | `team.lead_add`, `team.lead_remove` | "Made lead of team", "Removed lead of team". The row names both, as above |
+  | `project_access.create`, `project_access.update`, `project_access.delete` | "Gave project access", "Changed project access", "Removed project access". The row names who and the role: "Platform · Admin" |
+  | `service_account.create`, `service_account.update`, `service_account.delete` | "Created service account", "Changed service account", "Deleted service account" |
+  | `service_account.disable`, `service_account.enable` | "Disabled service account", "Enabled service account" |
+  | `service_account.settings_update` | "Changed the longest life of service account keys". The details show both numbers of days |
+  | `api_key.create`, `api_key.rotate`, `api_key.revoke`, with a service account in the details | The words they have, and the row names the account after the key: "ci-main · key of ci-release" |
+  | `s3_key.create`, `s3_key.rotate`, `s3_key.revoke`, with a service account in the details | "Created S3 access key" and "Revoked S3 access key", which exist, and "Rotated S3 access key". The row names the account in the same way |
+  | `api_key.expires_soon`, `s3_key.expires_soon` | "API key expires soon", "S3 access key expires soon". The row names the key, its account and the days left: "ci-upload · key of ci-release · 14 days". The actor is the system, with `setting-2` |
+
+  An actor of the type `service_account` is the account's square `cpu` tile and its name, and the details name the key that was used. **Provisional:** the shape of `before` and `after` for each event, a filter for the type of actor, and the actor of the two events about a key that expires soon (question 52 k).
 - Filters: actor, action, resource type and time range, as far as the API can search them. Each is a picker with human labels; nobody types an action identifier or an actor id.
 - The page states its scope as a control, this project or the whole organization, and the request carries it. It never filters one loaded page and presents the result as complete.
 - The inspector shows the full event: request id, address, client and the event's recorded details.
@@ -3845,6 +3871,7 @@ Region              us-east-1                                    ⧉
 - **Two lists, one table.** The page reads `listApiKeys` and `listS3Keys` and shows them in one table, newest first, with the column "Kind" and its filter: API key or S3 access key. Each list is paged on its own. A row is shown only when both lists are loaded as far back as its creation time, so the order never changes when more rows load. With a kind chosen in the filter, only that list is read.
 - A row of an S3 key: the kind "S3 access key", the access key ID whole in `code` with a copy button in the column that holds an API key's prefix, "Limited to" with the project or the bucket, and Last used, Expires and Status as for an API key.
 - **No Rotate.** The row menu and the key's page have no "Rotate" for an S3 key. It is absent and not disabled, because no request stands behind it. In its place the key's page has one line: "An S3 access key cannot be rotated. Create a new key, then revoke this one." with "Create S3 access key", which opens the create page with this key's scopes and limit filled in.
+- **0.22. An S3 access key of a service account** differs in four ways ([section 15.35](#1535-service-accounts)): it is for one bucket and can be for one prefix in it, listing is a scope of its own, it always expires, and it is rotated. It cannot list buckets.
 - "Change link expiry" is absent for an S3 key.
 - **Revoke.** The confirmation reads: "Requests and presigned URLs signed with this key stop working at once. This cannot be undone." A person revokes their own keys. Someone else's key needs `api_key:revoke`, and without it "Revoke" is absent.
 - The caution rules for unused and expiring keys are those of section 15.13.
@@ -4177,7 +4204,7 @@ Authentik    Not connected                                             Connect
 | The person cancelled at the provider | "Not connected. The sign-in at Authentik was cancelled." |
 | The provider did not answer | **0.15.** "Authentik did not answer. Try again." It never says "sign in another way": the person is signed in |
 | This account is connected to another sign-in there already | **0.15.** "This account is already connected to another sign-in at Authentik." |
-| It is the only way to sign in | "Disconnect" is disabled, with the reason: "This is your only way to sign in. Add a password or a passkey first." **0.15.** The reason stands under the address in "Signed in there as", in `caption`, where 0.8 said beside the button, and is tied to the button for assistive technology. While passkeys are not offered it ends "Add a password first." **0.16.** Where that provider is turned off, the account has no way to sign in at all, and the reason says it: "Keycloak is turned off, so this account has no way to sign in. Add a password." It ends "Add a password or a passkey." where passkeys are offered. Adding one needs a recent sign-in, and where the sign-in is too old the dialog of [section 15.31](#1531-sign-in-and-security) sends the person to the operator |
+| It is the only way to sign in | "Disconnect" is disabled, with the reason: "This is your only way to sign in. Add a password or a passkey first." **0.15.** The reason stands under the address in "Signed in there as", in `caption`, where 0.8 said beside the button, and is tied to the button for assistive technology. **0.22.** It runs under the whole row and not inside that column, as every reason of a row does ([section 12.2](#122-behaviour)). While passkeys are not offered it ends "Add a password first." **0.16.** Where that provider is turned off, the account has no way to sign in at all, and the reason says it: "Keycloak is turned off, so this account has no way to sign in. Add a password." It ends "Add a password or a passkey." where passkeys are offered. Adding one needs a recent sign-in, and where the sign-in is too old the dialog of [section 15.31](#1531-sign-in-and-security) sends the person to the operator |
 | The instance has no providers | The group is absent |
 
 ### 15.31 Sign-in and security
@@ -4257,7 +4284,7 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
 - "Create new codes" confirms first: "The 7 codes you have left stop working." Then the sheet.
 - **0.19. The form of a code.** Ten codes, each of four groups of four lower-case letters and digits with hyphens, as in the sketch, which showed two groups until this version. Two columns of five where both fit, and one column on a phone. A code is never broken across two lines and never cut. "Copy codes" and the file hold the ten codes alone, one on a line, hyphens included. At sign-in a code is accepted with or without its hyphens.
 - **0.19. Order of the first sheet.** The codes come once, in the answer that turns two-step sign-in on, so the sheet is the first thing after it. After the first authenticator app the set-up dialog becomes the sheet, and "Done" returns to the page. After the first passkey the order is: the browser's prompt, the sheet, the dialog that names the passkey, the page. The page then has one `success` callout, "Two-step sign-in is on.", with the sentence about ended sessions. A method added while two-step sign-in is on brings no codes and no sheet.
-- **0.19. A sheet that is lost.** The browser's own warning before leaving is on while the sheet is open. If the page is left or loaded again all the same, the codes are gone and nothing can show them. The page then reads "10 of 10 left", and "Create new codes" gives a set the person has seen.
+- **0.19. A sheet that is lost.** The browser's own warning before leaving is on while the sheet is open. If the page is left or loaded again all the same, the codes are gone and nothing can show them. The page then reads "10 of 10 left", and "Create new codes" gives a set the person has seen. **0.22.** Leaving inside the app while the sheet is open asks once, in a dialog of the kit: "Leave without storing these recovery codes?", "They cannot be shown again.", "Cancel" and "Leave". The second sentence is the sheet's own. The build said "You won't be able to see them again." there, and one fact gets one wording.
 
 **Passkeys**
 
@@ -4266,7 +4293,7 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
 - A passkey signs in alone where the server allows that. Otherwise it is a second step. The sentence under "Two-step sign-in" says which.
 - **0.19. A passkey that cannot be used.** While `usable` is false the passkey is no way to sign in and no second step, and its row says so: the status label "Cannot be used" (`caution`, `warning`) under the name, and "Last used" as it was. The passkey carries no reason, so the sentence follows `passkeys` in `GET /auth/config`.
   - Passkeys work here, and this one does not: under the label, in `caption`, "Made for another address of this instance. Remove it and add a new one." **0.20.** A row's reason, this one and the one of a removal that is refused, runs under the whole row at the full width of the table. It never stands inside the column "Name", where the build wrapped it in about 160 px.
-  - Passkeys do not work here: every passkey is in this state, and one `caution` callout under the heading says it once: "Passkeys do not work on storage.acme.dev at the moment. Only its operator can change that." It gives no address (open decision 11). "Add passkey" is absent. The table stays, so the person can still rename and remove.
+  - Passkeys do not work here: every passkey is in this state, and one `caution` callout under the heading says it once: "Passkeys do not work on storage.acme.dev at the moment. Only its operator can change that." It gives no address (open decision 11). "Add passkey" is absent. The table stays, so the person can still rename and remove. **0.22.** The callout stands in every case, also after the server refused with a reason. The server's sentence, "Passkeys need https and a host name in the address of this instance.", is written for the operator. It is shown under the callout, in `caption`, to an administrator of the instance alone, who can act on it. Everyone else reads the callout. The build hid the callout while the server's sentence stood, which left a member with a sentence they cannot act on.
   - The sentence under "Two-step sign-in" counts only what can be used. Two-step sign-in can stay on with nothing that can: then the status label is "On" still, and a `caution` callout in that group reads "None of your methods works here at the moment. You can sign in with a recovery code only, and 7 of 10 are left.", with "Set up an authenticator app" as its button. With no code left it ends "and none is left." in the `danger` tone, and names the operator as the second step of section 15.1 does.
 
 **Changing these**
@@ -4321,7 +4348,7 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
 | The browser cannot create passkeys | "Add passkey" is disabled, with "This browser cannot create passkeys." beside it |
 | The passkey prompt was closed or failed | A line under the button: "No passkey was added." |
 | That passkey is already on the account | The server's sentence, under the button |
-| Passkeys stopped working here after the page was read | **0.19.** `409` `passkeys_unavailable`: the server's sentence under the button. The page is read again and shows the passkeys that cannot be used |
+| Passkeys stopped working here after the page was read | **0.19.** `409` `passkeys_unavailable`: the server's sentence under the button. The page is read again and shows the passkeys that cannot be used. **0.22.** The page then shows the callout, and the server's sentence only to an administrator of the instance, as written under "Passkeys" |
 | Signed in with a recovery code | A `caution` callout at the top of the page, with the number left and "Create new codes" |
 | No recovery codes left | The row reads "None left", `danger`, with "Create new codes" as a secondary button |
 | An account with a provider and no password | **0.15.** The Password group reads "No password set" and offers "Add password", where 0.8 said "No password. You sign in with Keycloak." and "Set a password". The providers table under it says how the person signs in |
@@ -4398,6 +4425,25 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
 - The sidebar keeps the switcher and the account menu. The project areas are absent, as in the suspended state.
 - **0.19. Leaving.** A member who will not set it up can leave, and this state is the one page of the organization that is open to them, so the way out is here: the link "Leave organization" after "Switch organization", in `text-secondary`. The server lets a member remove themselves while it keeps them out. The link asks once: `Leave "acme"?` and "You lose your access to acme and its projects. API keys that you created there stop working. To come back, an owner must invite you again." The confirming button is "Leave organization", `danger-solid`. Afterwards the app opens the person's personal organization with the toast "You left acme." The only owner cannot leave: on `409` `last_owner` the dialog stays, shows the server's sentence "An organization needs at least one owner." and keeps "Cancel" alone. **0.20.** "Leave organization" is the kit's link, in `text-secondary`, with the same underline as "Switch organization" beside it and no style of its own. The build drew it grey and without an underline, which reads as disabled.
 
+**Keys of service accounts. 0.22.** The page has a second setting, under a divider: the longest life of a key of a service account ([section 15.35](#1535-service-accounts)). Owners decide it, because someone who makes keys must not be able to lift the limit on them.
+
+```text
+Keys of service accounts
+Every key of a service account expires. Whoever makes one chooses when, up to this limit.
+
+Longest life   [ 180 ] days                                                         [ Save ]
+               Between 1 and 366. Counts for keys that are made or rotated from now on.
+               Keys that exist keep their date.
+```
+
+- One number field with the unit "days" after it, from 1 to 366, and "Save", a default button that is disabled until the number differs. An organization that set nothing has 366, and the field shows it.
+- A new key starts at 90 days, or at the limit where that is less. The start value is Parcel's and is no setting.
+- Saving needs `org.security.manage` and a sign-in from the last hour, with the dialog under "Sign in again" above. It answers with the toast "Saved". It has no review, because it ends no key and shuts nobody out.
+- A number outside 1 to 366 reads "Between 1 and 366 days." beside the field.
+- Everyone else with `member:read` reads one sentence in place of the field, "A key of a service account in acme lives 180 days at most.", and the line that owners decide.
+- The change is in the audit log ([section 15.16](#1516-activity)).
+- **Provisional:** the names of the request and of its field, and the lowest number it takes (question 52 o).
+
 | State | Design |
 | --- | --- |
 | Loading | Skeleton of the status and eight rows |
@@ -4406,112 +4452,247 @@ API keys, upload keys, S3 access keys and service accounts are not affected.
 | The count changed while the dialog was open | The server's refusal, as a `caution` callout: "Not saved. The members changed while this dialog was open." with the list read again and the button to press once more |
 | Recent sign-in needed | **0.19.** The dialog under "Sign in again" above |
 | The owner's own two-step sign-in went off while the review was open | **0.19.** `409` `own_two_step_off`: the review closes, and the page shows the disabled button with its reason and link |
-| Not configured | An instance that offers no second step has no Security page |
+| Not configured | An instance that offers no second step has no section for it. **0.22.** Its Security page is "Keys of service accounts" alone |
 | Offline | The button is disabled with the reason. The table stays, marked stale |
 
 ### 15.33 Roles
 
-**Question:** What may each role do, and can I make one that fits? **Template:** List, and a Form per role. **Route:** `/:org/-/roles`. Phase 2.
+**Question:** What may each role do, and can I make one that fits? **Template:** List, and a Form per role. **Route:** `/:org/-/roles`, `/:org/-/roles/:role` and `/:org/-/roles/create`. Phase 2.
 
-A role is a named set of permissions. Four are built in and cannot be changed. An organization adds its own ([ADR 0004](../adr/0004-tenancy-and-authz.md#permissions-and-roles)). The checks treat both kinds the same, and so does every place that offers a role.
+**0.22, draft.** Sections 15.33 to 15.35 are written again for GitHub issue #25. They follow ADR 0010, "Custom roles, teams and service accounts", on the branch `feat/roles-teams-service-accounts`, which is not merged. The record was accepted at commit `864d4b5` and changed at `27f6287` for the owner's decisions of 28 Dec 2026: notices before a key of a service account expires, a built-in role Project Member, S3 access keys for service accounts, leads of teams, and a way to disable a service account. The contract on that branch follows the decisions step by step. At `dae4caa` it has who holds a role and the check of a role's version, and nothing yet of leads, of Project Member, of S3 access keys, of notices or of disabling. Its names and codes are quoted here as provisional, and what it lacks is named as the ADR names it. Version 0.8 sketched these pages before that decision, and none of them is built. A sentence marked **Provisional** waits for the contract and names its part of question 52 ([section 16.4](#164-questions-for-the-feasibility-review)). Where it says "until then", that is what is built now. Where it does not, the element is left out until the answer (open decision 21).
+
+A role is a named set of permissions. Five are built in: Owner, Admin, Developer, Viewer and Project Member. They come from the code and cannot be changed or deleted. An organization adds its own. The checks treat both kinds the same, and so does every place that offers a role.
+
+**Rules for sections 15.33 to 15.35**
+
+1. **One look.** A list page is laid out as Members is, and a page that is saved is laid out as the sharing policy is ([section 15.37](#1537-sharing-policy-and-settings)): the primary button in the page header, at most one line of filters, one table, and nothing in a card. A page with tabs keeps its title block above them. No page of these sections has a layout of its own.
+2. **Built from what exists.** No component is new in the kit. Two parts are lifted out of their page and shared, never copied: the permission list of "Create API key" and the table of Members.
+
+   | Part | Exists as | Used here for |
+   | --- | --- | --- |
+   | Table with a row menu, sorting and columns that hide by width | `Table` of the kit, as the keys list uses it | Roles, teams, service accounts, project access, the keys of an account |
+   | Table of people | `List` in `web/src/organization/Members.tsx` | Members of a team, with its columns chosen by a property |
+   | Filter field, "No … match", "Load more" | `Filter`, `Clear`, `ListStatus` | Every list that can pass one screen |
+   | Loading, error and permission states | `Result`, `Failure`, `Denied`, `Owners` | Every page and tab |
+   | Page header button | `Header` | The one primary button of each page |
+   | Dialog and sheet | `Panel` | Create team, create service account, add members, give access, every review |
+   | Confirmation, typed where asked | `Confirm` | Delete role, delete team, remove access, delete service account |
+   | Inspector | `Inspector` | A member's access |
+   | Permission list | The groups of "Create API key" in `web/src/access/Access.tsx` | A role's permissions, and the scopes of a key as today |
+   | Review of a save | The dialog of the sharing policy | Saving a role that is in use |
+   | Create key page, reveal sheet, revoke, rotate, key status | `Access.tsx`, `Reveal`, `RevokeKey`, `Rotate`, `KeyStatus` | Keys of a service account |
+   | Role select and person search | `Choose`, `Combo` | Every place a role or a person is chosen |
+
+3. **Who may do what.** ADR 0010 adds four permissions, and Admin and Owner have them.
+
+   | To | Needs |
+   | --- | --- |
+   | Read roles, teams, service accounts and who has access to a project | `member:read` |
+   | Create, change and delete custom roles | `role:manage` |
+   | Create, change and delete teams, add and remove their members, name a team's lead, read a team's project access | `team:manage` |
+   | Add and remove the members of one team, and change its name and description | Being the lead of that team ([section 15.34](#1534-teams-and-project-access)) |
+   | Give, change and remove access to a project | `project:grant`, in the organization role or in that project |
+   | Create, change, disable, enable and delete service accounts, make and rotate their keys, read an account's project access | `service_account:manage` |
+   | Read the keys of service accounts | `api_key:read` |
+   | Revoke a key of a service account | `service_account:manage` or `api_key:revoke` |
+   | Read the notices of keys that expire soon | `service_account:manage`, and everything the account can do |
+   | Set the longest life of a key of a service account | `org.security.manage`, which owners alone have, and a sign-in from the last hour ([section 15.32](#1532-requiring-two-step-sign-in)) |
+
+   A person who may read and not change sees the same page with its buttons and menus absent. A person without `member:read` has none of these pages in the sidebar, and a direct link shows the permission state of [section 13](#13-states). The lead of a team is the one exception, and section 15.34 has it. Inside a project every control follows the `permissions` the server sends with that project. The membership carries the permissions of the organization role alone, and they decide the organization pages.
+4. **Nobody gets more than they have.** ADR 0010 has six rules for this, and the server checks each one again when the change is made. The interface follows them in three ways.
+   - **It compares only where the comparison is the whole rule.** That is the set of a role against the person's own set: when a role is chosen for someone, and when a box of a role is ticked. A role the person may not give is disabled in its select and reads "Admin · has permissions you do not have". A box is covered under "A role's page".
+   - **Everything else is the server's.** Whether a person may add to a team, remove a member, change a service account or make a key for it depends on everything that team, member or account can do in each of its projects. The interface does not work that out. **Provisional:** each role, team, member, service account, key and project access says what the caller may do with it, as `can_remove` does for a passkey (question 52 c). A control that would be refused is then disabled, with the reason under its row. Until then the control is there for everyone with the permission, and the refusal is shown.
+   - **A refusal is the server's sentence.** It stands under the row it belongs to ([section 12.2](#122-behaviour)) or above the buttons of the dialog, in the failure state these pages already have, and "Nothing was changed." follows it. The dialog stays open, what was typed is kept, and the interface ticks or switches nothing by itself.
+
+   | Answer | Where | What the person reads |
+   | --- | --- | --- |
+   | `403` `role_exceeds_your_own` | A role chosen for a member, an invitation, a service account or a project, and the save of a role | The server's sentence: "The Admin role has permissions you do not have." |
+   | `409` `last_owner` | The role of the last owner is changed, or they are removed or leave | "An organization needs at least one owner." and under it "Make someone else an owner first." |
+   | `409` `limit_reached` | A create, an add, a give | Rule 6 |
+   | `403` `role_exceeds_your_own`, for everything the other side can do | Adding to a team, removing from it, deleting it, changing or deleting a service account, removing a member | The server's sentence |
+   | `403` `own_access` | Giving, changing or removing one's own project access | The server's sentence. Nobody is offered access for themselves: the person's own name is not among the choices of "Give access", and a `caption` under the field says "You are not in this list. Nobody gives access to themselves." |
+   | `409` `access_exists` | Giving access to a team, member or service account that got a role in that project meanwhile | The state table of [section 15.34](#1534-teams-and-project-access) |
+   | `403` `scopes_exceed_your_own` | Making or rotating a key of a service account | The server's sentence above the buttons ([section 15.35](#1535-service-accounts)) |
+   | `409` `role_in_use` | Deleting a role | "Delete", below |
+
+   **Provisional:** these are the codes the contract has so far. The decisions of 28 Dec 2026 add refusals that have no code yet: a key life beyond the organization's longest, an S3 scope beyond the account's access, an act on a disabled account, and what a team's lead may not do (question 52 d). An answer the interface does not know is shown in the server's sentence, in the same place.
+
+5. **Read only is text.** A set of permissions that the person cannot change is a list of words with an icon each: `tick` and `text-primary` for what the role has, `minus` and `text-tertiary` for what it lacks. It is never a row of disabled checkboxes, which are too faint for a page that is read more often than it is changed. Assistive technology reads "Objects, Write, held" and "Objects, Delete, not held".
+6. **Limits.** ADR 0010 sets them: 50 custom roles, 100 teams and 100 service accounts in an organization, 500 members in a team, 10 working API keys and 10 working S3 access keys of a service account, 200 teams, members and service accounts with access to one project, and 200 projects for one team, member or service account. One more answers `409` `limit_reached`. No page holds these numbers. **Provisional:** each list carries its limit and its count (question 52 i). At the limit the create button is then disabled, and the reason stands beside it: "acme has 50 custom roles, the most Parcel allows. Delete one first." Until then the button stays enabled, as [section 11.1](#111-button) prefers, and the refusal shows the server's sentence in the dialog or on the page, with what was typed kept.
+7. **A save that got no answer** reads "Parcel got no answer. The role may have been saved.", with the noun of the page, and the page reads its data again. It never says "Not saved". **Provisional:** these requests take an `Idempotency-Key`, so a repeat applies nothing twice (question 52 j). **A thing that changed meanwhile.** The save of a role names the version the person saw, as `expected_updated_at`. Where the role changed since, nothing is saved, and the answer is `409` `role_changed` with the role as it is now in `current_role`, as the moderation policy answers. The page of a role has that state. A team and a service account have no such check. Their page reads them again when a review or a confirmation opens, as the sharing policy did before question 42.
+8. **Sign in again.** ADR 0010 asks for a session on the paths of service accounts, of their keys and of the notices, so no API key reaches them. It asks for a sign-in from the last hour in one place, the longest life of a key ([section 15.32](#1532-requiring-two-step-sign-in)). On `403` `recent_sign_in_required` the account's dialog of [section 15.31](#1531-sign-in-and-security) opens over the page, and the request is never sent again by itself.
+9. **Offline, suspended and set-up needed** are the states of section 13 as built. Offline, a list stays readable, every control that writes is disabled with that reason, and a role that is being edited keeps its ticks under the line "Your choices are kept. You can save them when Parcel is connected again."
+10. **Phone, keyboard and names.** Below `md` a table keeps the name and the status, and the other values move to the row's page or inspector ([section 12.4](#124-small-screens)). A dialog is a sheet. Every checkbox is named by its group and its label, "Objects, Delete". A result is announced in its own words: "Role saved", "3 members added".
+11. **A personal organization** has one member and no teams. **Provisional:** whether it has Roles and Service accounts, which are useful for the keys of one person's automation (question 52 l). Until then its sidebar is what it is today.
+12. **What a person cannot see is not there.** A project is absent for someone who has no permission in it, from their organization role or from project access: from the sidebar and the project list, from every count, from the command palette, and from every list that names projects. This holds for a member with the role Project Member in every project they were not given, and for everybody else in the same place. The interface draws the names and the numbers the server sent and adds nothing that points at the rest: no "and 3 more", no "2 of 12 projects", no empty row and no disabled row. A link to such a project shows what a project that does not exist shows, "This does not exist, or you do not have access to it.", and never the permission state with the owners by name, which would say that the project exists. ADR 0010 decides this for everybody, and for the S3 endpoint too: `404` for a project that someone was not given, and `403` for someone who was given it and lacks the one permission. The list of projects of someone without a project is empty, and that is no error. **Provisional:** every count the server sends is cut to what the caller can see, and no refusal names a project the caller cannot see (question 52 q).
+
+**The list**
 
 ```text
-acme / Roles                                                                        [ Create role ]
-Role             Kind        Permissions   Members   Teams   Service accounts
-▣ Owner          Built in    21            2         —       —
-▣ Admin          Built in    20            3         1       0
-▣ Developer      Built in    14            8         2       3
-▣ Viewer         Built in    7             1         0       0
-▣ Release bot    Custom      5             0         0       2                                    ⋯
+acme / Roles                                                                          [ Create role ]
+Role                           Permissions   Held by
+▣ Owner           Built in     33            2 members
+▣ Admin           Built in     31            3 members
+▣ Developer       Built in     17            8 members · 1 team · 3 service accounts
+▣ Viewer          Built in     5             1 member
+▣ Project Member  Built in     1             4 members · 1 service account
+▣ Docs editor     Custom       12            2 teams                                                ⋯
+▣ Release bot     Custom       4             2 service accounts                                     ⋯
 ```
 
-- Every role is a row: a 20 px neutral tile with `user-tag`, the name at 600, the kind as a tag ("Built in" or "Custom"), the number of permissions, and how many members, teams and service accounts hold it. The built-in roles come first, from the strongest down, then the custom ones by name.
-- Opening a row leads to the role. The menu of a custom role has Edit, Duplicate and, last, Delete. A built-in role has only "Duplicate as a custom role".
+- A row is a 20 px neutral tile with `user-tag`, the name at 600, the tag "Built in" or "Custom", and the number of permissions. A description, where the role has one, stands under the name in `caption`, on one line. The built-in roles come first, from the strongest down, then the custom ones by name. The list is at most 55 rows and is never paged or filtered.
+- **Held by.** A role says who has it. `holders` counts members, teams and service accounts, each once, whether they have the role in the organization or in a project, and the cell names the kinds that are not zero. `assigned` counts every use, open invitations too. So a role with no holder and an `assigned` above zero reads "Open invitations only", and a role with neither reads "Nobody". The contract has both at `dae4caa`, with `members`, `teams` and `service_accounts` inside `holders`. A member who has the role through a team alone counts under the team. A role can be deleted when `assigned` is 0.
+- Opening a row leads to the role. The menu of a custom role has "Duplicate" and, last, "Delete". A built-in role has "Duplicate" alone. The menu is absent without `role:manage`.
+
+**Project Member**
+
+**0.22.** The fifth built-in role is for a member who works in some projects and has no business in the others. Such a member finds and opens only the projects they were given, directly or through a team. Every other project is absent for them, as rule 12 says.
+
+- **Its page** is read only, as every built-in role is. Under "Built-in roles cannot be changed." stands one more line: "A member with this role sees only the projects they are given. Give access on a project's Access page, or add the member to a team that has it." It has `org:read` and nothing else, so it reaches a project only through project access. It cannot read members, teams, service accounts, keys or the audit log, because each of them says something about other projects, and it cannot make API keys. An organization that wants one of these for such members makes a custom role.
+- **Where a role is chosen**, the hint under the select reads "Sees only the projects they are given." while Project Member is chosen. The role alone opens nothing, so the member's inspector says what is missing and offers "Give access" ([section 15.34](#1534-teams-and-project-access)).
+- **A service account** can have it too, since ADR 0010 keeps Owner alone from a service account. It is the role for an account that should reach two projects and no others.
+- **What that member sees.** The sidebar, the project list, every count and the command palette hold their projects alone. With none, the work area shows "Nothing to open" (section 15.34). The organization scope has no Members, Teams, Roles or Service accounts for them, by rule 3. A team they lead is the one exception (section 15.34).
+- **Changing a member to Project Member** takes every project away that only the old role opened. It applies on selection and offers Undo, as every change of a role does, and the inspector then reads "Only the projects below" on its first line.
 
 **A role's page**
 
 ```text
-acme / Roles / Release bot                                               [ Save changes ]
+acme / Roles / Release bot                                                    [ Save changes ]
 
-Name          [ Release bot                    ]      Key   release-bot
-Description   [ Uploads build output            ]
-Held by       2 service accounts
+Name           [ Release bot                    ]
+Description    [ Publishes release builds       ]
+Role ID        3f2a9c1e-8d04-4b7a-9e61-52c0a1f8b771  ⧉
+Held by        2 service accounts
 
-Permissions          Read     Create    Change    Delete    Manage
-Organization          ☑         ·         ☐         ☐ ⓘ       ·
-Members               ☑         ·         ·         ·         ☐ ⓘ
-API keys              ☐         ☐         ·         ☐         ·
-Audit log             ☐         ·         ·         ·         ·
-Projects              ☑         ☐         ☐         ☐         ·
-Buckets               ☑         ☐         ☐         ☐         ·
-Objects               ☑         ☑         ·         ☐         ·
-Share links, own      ☐         ☐         ☐         ☐         ·
-Share links, all      ☐         ·         ☐         ☐         ☐
+Permissions
+Organization        Read, every role has it     ☐ Update
+Members             ☐ Read    ☐ Manage
+Roles               ☐ Manage
+Teams               ☐ Manage
+Service accounts    ☐ Manage
+API keys            ☐ Read    ☐ Create    ☐ Revoke
+Audit log           ☐ Read
+Projects            ☑ Read    ☐ Create    ☐ Update    ☐ Delete    ☐ Give access
+Buckets             ☑ Read    ☐ Create    ☐ Update    ☐ Delete
+Objects             ☑ Read    ☑ Write     ☐ Delete
+Share links         ☐ Create
+                    ☐ Read own    ☐ Update own    ☐ Revoke own
+                    ☐ Read all    ☐ Update all    ☐ Revoke all    ☐ Manage settings
 
-Can       Read the organization, its members, projects and buckets. Read and write objects.
-Cannot    Delete anything. Manage members or keys. Read the audit log.
+In a project, only Projects, Buckets, Objects and Share links count.
 ```
 
-- **The matrix is the server's list.** Rows are areas and columns are actions, both in the server's order and under its labels. A cell is a checkbox where that permission exists and empty where it does not. The interface draws what the server lists and holds no list of its own, so a permission of a later phase appears without a change here (question 30).
-- **Share links take two rows**, since version 0.9, because seven of their eight permissions come in pairs. The column "Delete" stands for revoking in these two rows, and the checkbox is named "Share links, own, Revoke".
+- **0.22. The matrix of version 0.8 is gone.** The permissions are the list that "Create API key" has: a group for each area, and in it a labelled checkbox for each permission. The permissions do not fit a grid of areas against five actions, because Write, Revoke, Manage and "Give access" are no columns, and a list needs no column that stands for something else. One component draws both pages.
+- **Groups and labels.** The table below is the order and the wording. **Provisional:** the server lists every permission with its group, its label and its order (question 52 a), and the interface then draws that list. Until then the interface holds this table, as "Create API key" holds its groups today. A permission it does not know gets a group named after the part before the colon or the first dot, in sentence case, after the known groups, and the rest of its name as its label. So a permission of a later phase appears without a change here.
 
-  | Row | Read | Create | Change | Delete | Manage |
-  | --- | --- | --- | --- | --- | --- |
-  | Share links, own | `shares.read.own` | `shares.create` | `shares.update.own` | `shares.revoke.own` | None |
-  | Share links, all | `shares.read.all` | None | `shares.update.all` | `shares.revoke.all` | `shares.settings.manage` |
+  | Group | Permissions and labels, in order |
+  | --- | --- |
+  | Organization | `org:read` Read, `org:update` Update, `org:delete` Delete, `org.security.manage` Manage security |
+  | Members | `member:read` Read, `member:manage` Manage |
+  | Roles | `role:manage` Manage |
+  | Teams | `team:manage` Manage |
+  | Service accounts | `service_account:manage` Manage |
+  | API keys | `api_key:read` Read, `api_key:create` Create, `api_key:revoke` Revoke |
+  | Audit log | `audit:read` Read |
+  | Projects | `project:read` Read, `project:create` Create, `project:update` Update, `project:delete` Delete, `project:grant` Give access |
+  | Buckets | `bucket:read` Read, `bucket:create` Create, `bucket:update` Update, `bucket:delete` Delete |
+  | Objects | `object:read` Read, `object:write` Write, `object:delete` Delete |
+  | Share links | `shares.create` Create. Then a line for the person's own links: `shares.read.own` Read own, `shares.update.own` Update own, `shares.revoke.own` Revoke own. Then a line for everyone's: `shares.read.all` Read all, `shares.update.all` Update all, `shares.revoke.all` Revoke all, `shares.settings.manage` Manage settings |
 
-  One `caption` line under the two rows: "'All' includes a person's own links. Every change or revocation of someone else's link is in the audit log." A role with "all" and without "own" still reaches the person's own links, so the "own" box is drawn as it is stored and is never ticked or disabled by the interface. Whether the server lists the two rows itself is question 30.
-- It is the read-only matrix that Roles always showed, made editable. A built-in role shows it with every checkbox disabled and the line "Built-in roles cannot be changed. Duplicate this one to make your own."
-- **Nobody gives what they lack.** A cell for a permission the editor does not hold is disabled, with the reason on focus and on hover: "You do not have this permission yourself." A permission that only the Owner role may hold is disabled for everyone, with "Only owners can do this."
-- The interface ticks nothing on its own. A set the server refuses comes back with its sentence beside the matrix.
-- **Can and Cannot** read the set back in two lines, as the summary of an API key does ([section 15.13](#1513-api-credentials)). They change as boxes are ticked.
-- **Key.** Made from the name on creation, shown in `code`, and fixed afterwards. The name can change.
-- **Create role** is the same page, empty, with one more field at the top: "Start from", a select of every role. It fills in the matrix with that role's set, cut down to what the editor may give.
-- The matrix is a grid for the keyboard: arrow keys move between cells and `Space` ticks. Each checkbox is named by its row and its column, "Objects, Delete".
-- Below `lg` the matrix becomes a list of areas, each with its actions as a row of labelled checkboxes. The columns do not shrink until their labels are cut.
+- Under "Share links", in `caption`: "'All' includes a person's own links. Every change or revocation of someone else's link is in the audit log." A role with "all" and without "own" still reaches the person's own links, so each box is drawn as it is stored.
+- **What a custom role always has, and never.** Every custom role has `org:read`. It is no checkbox: the group reads "Read, every role has it" with `lock`. `org:delete` and `org.security.manage` stay with owners, so a custom role does not show them, and a `caption` under the group says "Deleting the organization and its security setting stay with owners." The page of Owner shows both as held.
+- **What counts in a project.** One `caption` line under the list, always: "In a project, only Projects, Buckets, Objects and Share links count." A role is also given for one project ([section 15.34](#1534-teams-and-project-access)), and its other permissions do nothing there.
+- **A box the person may not tick.** A permission the person does not hold is a disabled checkbox. One sentence under the list names all of them and is tied to each: "You cannot give what you do not have yourself: Members, Manage." The interface ticks nothing by itself.
+- **A role the person may not change.** Changing a role needs every permission it has now and every one it has afterwards. A custom role that holds a permission the person lacks is therefore read only for them, in the form of rule 5, under the line "This role has permissions you do not have, so you cannot change it." The same form, under "Built-in roles cannot be changed.", shows a built-in role to everyone. Its header button is "Duplicate role", a default button, for a person with `role:manage`.
+- **Name.** Used once in the organization, whatever its case, and never the name of a built-in role. A name that is taken reads "A role with this name exists." beside the field. **Provisional:** the code of that refusal (question 52 b).
+- **Description** is optional, one line, at most 500 characters. It says what the role is for, and the list and every role select show it.
+- **Role ID** is a read-only value in `code` with a copy button, for people who call the API. The key of a custom role is `custom-` and that ID, so it is the last part of the route and is shown nowhere else. No field of the page asks for a key.
+- **Held by** is the cell of the list as a line of text.
+- "Save changes" is the primary button in the page header. It is disabled until something differs.
 
-**Saving a role that is held** confirms with what changes and for whom:
+**Create role** is the same page at `/:org/-/roles/create`, empty, with one more field under the name: "Start from", a select of "Nothing" and every role. It fills in the list with that role's set, cut down to what the person may give. Where something was cut, a `caption` under the select says so: "Started from Admin, without 2 permissions you do not have." The primary button is "Create role". It leads to the new role's page, with the toast "Role created". "Duplicate" opens this page with "Start from" set and the name "Release bot copy".
+
+**Saving a role**
+
+- A role nobody uses, and a change of the name alone, are saved at once, with the toast "Role saved".
+- A role that is in use opens a review first, in the dialog of the sharing policy:
 
 ```text
 Save changes to "Release bot"?
 
-2 service accounts get these rights at once.
-Added      Delete objects
-Removed    Change buckets
+2 service accounts get these rights with their next request. Their keys change with them.
+
+Added      Objects, Delete
+Removed    Buckets, Update
 
                                                 Cancel   [ Save changes ]
 ```
 
-**Delete.** A role that nobody holds is deleted after one confirmation. A role that is held cannot be deleted, and the server refuses. The dialog then has no destructive button: `Role "Release bot" is still held`, the holders as links, and "Close".
+- The first sentence names who is touched, by kind, from "Held by": "8 members, the members of 1 team and 3 service accounts get these rights with their next request."
+- "Added" and "Removed" list the permissions by group and label. A list with nothing in it is absent.
+- **The person's own role.** Where the role is the organization role of the person who edits it, a `caution` callout stands above the buttons: "This is your own role. What you remove, you lose too."
+- `403` `role_exceeds_your_own` leaves the review open with the server's sentence and "Nothing was changed."
 
-**Choosing a role.** Wherever a role is chosen (Members, invitations, grants, service accounts), custom roles are in the same select, after the built-in ones and a separator. A role the person may not give is disabled there, with the reason.
+**Delete.** A role nobody uses is deleted after one confirmation: `Delete role "Release bot"?`, "Nobody has it. Deleting it cannot be undone." and the button "Delete role". A role in use cannot be deleted, and members, open invitations, service accounts and project access all count as use. The dialog then has no destructive button:
+
+```text
+Role "Release bot" is in use
+
+2 service accounts have it. Give them another role first.
+
+                                                                 Close
+```
+
+The sentence comes from "Held by". A role that open invitations alone use reads "It is in open invitations. Withdraw them, or invite with another role, first." **Provisional:** the holders as a list the dialog can link (question 52 b). Until then the dialog names where to look: "Members, Teams, Service accounts and the Access page of each project show who has it."
+
+**Choosing a role.** Wherever a role is chosen (Members, invitations, project access, service accounts), custom roles are in the same select, after the built-in ones and a separator. The hint under the select is the description of the role that is chosen. A role the person may not give is disabled there, as rule 4 says. A service account is never offered Owner, which it cannot have, and project access is never Owner either.
 
 | State | Design |
 | --- | --- |
-| Loading | Skeleton of the table, or of the matrix with its row and column heads |
-| Empty | The list always holds the four built-in roles. Under it, when there is no custom role: "No custom roles yet." |
+| Loading | The table skeleton for the list. The form skeleton for a role, with the group names of the permission list real |
+| Empty | The list always holds the five built-in roles. Under it, when there is no custom role: "No custom roles yet. A custom role gives exactly the permissions you tick." |
 | Error | Section 13. A failed save keeps every tick |
-| Permission denied | A member who cannot manage roles reads every role and its matrix. "Create role", Save and the menus are absent |
-| The role changed while it was open | The server's refusal as a `caution` callout: "Not saved. This role changed while you were editing." with what differs, and the matrix read again with the person's own ticks kept beside it |
-| Name or key taken | "A role with this name exists." beside the field |
-| Offline | The checkboxes are disabled with the reason, and the ticks are kept |
+| Permission denied | Without `member:read`: the permission state, with `member:read` and the owners by name. Without `role:manage`: every role in the form of rule 5, and no "Create role", no menu and no "Save changes" |
+| The role has permissions the person lacks | Read only, with its line |
+| Limit reached | Rule 6 |
+| The role changed while it was open | Rule 7, `409` `role_changed`. The `caution` callout "Not saved. This role changed while you were editing." above the list, the role of the answer in place of the old one, and the person's own ticks kept as unsaved choices where they still differ |
+| The role was deleted meanwhile | "This role no longer exists." in place of the form, with a link to Roles |
+| Name taken | Beside the field |
+| No answer | Rule 7 |
+| Offline | Rule 9 |
 
 ### 15.34 Teams and project access
 
-**Question:** Why can this person see that project? **Template:** List, and a Detail page per team. **Route:** `/:org/-/teams`. Phase 2.
+**Question:** Why can this person see that project? **Template:** List, and a Detail page per team. **Route:** `/:org/-/teams` and `/:org/-/teams/:team`, and in a project `/:org/:project/access/people`. Phase 2.
 
-A team is a named group of members. A grant gives a person, a team or a service account a role on one project. Grants only add: a person's rights on a project are their organization role, their own grants and the grants of their teams, together ([ADR 0004](../adr/0004-tenancy-and-authz.md#teams-and-project-membership)). There are no deny rules, so every answer to the question above is a short list, and this area exists to show that list.
+**0.22, draft.** Rewritten after ADR 0010 as it stands at `27f6287`. The rules of [section 15.33](#1533-roles) apply.
+
+Every member and every service account has exactly one organization role, and it holds in every project. **Project access** gives a team, a member or a service account one role in one project. It only adds, and there are no deny rules:
 
 ```text
-acme / Teams                                                                        [ Create team ]
-Team             Members   Projects                         Created
-▣ Platform       6         web-assets, mobile-builds        12 Mar 2026                           ⋯
-▣ Design         4         web-assets                       2 Apr 2026                            ⋯
-▣ Contractors    2         —                                19 Nov 2026                           ⋯
+permissions in a project = organization role + project access of the actor + project access of the actor's teams
 ```
 
-- A team is a thing and not a person: a square neutral tile with `people`, never a round avatar.
-- Columns: name, number of members, the projects it has grants on (the first two by name, then "+3"), created. "Create team" is a dialog with a name and an optional description.
+A team is a named group of members. It has no rights of its own until it gets access to a project, and it never has a role in the whole organization. Only people are in teams. A team can have leads, who look after who is in it. So every answer to the question above is a short list, and this area exists to show that list.
+
+- **The word is "project access".** The buttons are "Give access", "Change role" and "Remove access". The interface never says "grant", which is the name of the permission in code alone.
+- **To keep someone to some projects**, they get the role Project Member ([section 15.33](#1533-roles)), and project access where they should work. The line above a team's tables says so, where the question comes up.
+
+**The list**
+
+```text
+acme / Teams                                                                          [ Create team ]
+[ Filter teams…              ]
+Team             Leads            Members   Project access               Created
+▣ Platform       Mira Okafor      6         web-assets, mobile-builds    12 Mar 2026              ⋯
+▣ Design         Ada Brandt +1    4         web-assets                   2 Apr 2026               ⋯
+▣ Contractors    None             2         None                         19 Nov 2026              ⋯
+```
+
+- A team is a thing and not a person: a square neutral tile, never a round avatar. **0.22.** Its icon is `profile-2user`. Versions before gave it `people`, which Members and People carry in the sidebar ([section 9.4](#94-registry)).
+- Columns: name, leads, number of members, the projects it has access to (the first two by name, then "+3"), created. The description stands under the name in `caption`, on one line. The contract carries the two counts. **Provisional:** the names of the leads and of the first projects (question 52 e). Until then "Leads" is absent and "Project access" is the number, "2 projects". A team's project access is readable with `team:manage`, or as a lead of the team, so without both the column "Project access" is absent.
+- "Create team" is a dialog of `--pc-layout-dialog-sm` with the name and an optional description. It leads to the team's page. A name that is taken reads "A team with this name exists." beside the field.
+- The row menu has "Edit details" and, last, "Delete".
 
 **A team's page**
 
@@ -4519,81 +4700,184 @@ Team             Members   Projects                         Created
 acme / Teams / Platform                                                    [ Add members ]  [ ⋯ ]
 
 ▣ Platform
-Runs the delivery pipeline · 6 members · created 12 Mar 2026
+Builds and runs the delivery pipeline
+6 members · led by Mira Okafor · access to 2 projects · created 12 Mar 2026
+
+A team only adds access. To keep someone to some projects, give them the role Project Member.
 
 Members 6     Project access 2
 
-Person                          Organization role    Added
-◔ Mira Okafor  mira@acme.dev    Admin                12 Mar 2026                            Remove
-◔ Jon Abel     jon@acme.dev     Developer            14 Mar 2026                            Remove
+Person                                  Organization role    Added
+◔ Mira Okafor  mira@acme.dev    Lead    Admin                12 Mar 2026                        ⋯
+◔ Jon Abel     jon@acme.dev             Project Member       14 Mar 2026                        ⋯
 ```
 
-- **Members.** Person, their organization role and the date they were added. "Add members" opens a dialog with a combo box over the members of the organization, where several can be chosen. Only members can be added. Someone who is not a member is invited first, and the dialog says so with a link to Members.
-- Removing a member acts at once and offers Undo in a toast. It is one of the cases where undo is real.
-- **Project access.** A table of the team's grants: project, role, granted by and when, with "Change role" and "Remove" per row. "Grant access" is a dialog with a project and a role.
-- One line stands above both tables, always: "A team only adds access. To give someone less, give them a smaller organization role."
-- **Delete team** is in the page menu. Its confirmation counts what ends: `Delete team "Platform"?` and "6 members lose the access this team gave them on 2 projects. Their accounts and their organization roles stay." It takes no typing.
-
-**Where access comes from.** In Members, a row opens an inspector with the person's access as a list of sources:
+- The title block is a 32 px tile, the name in `title-2`, the description where there is one, and one line of facts. The line under it stands above both tabs, always. The page menu has "Edit details", a dialog with the name and the description, and "Delete team".
+- **Members.** The table of Members with the columns person, organization role and the date they were added. Leads stand first. **Provisional:** a member of a team carries their organization role (question 52 e). The contract has the name, the email and the date, and until it has more the column is absent. The primary button of this tab is "Add members".
+- **The row menu** has "Make lead" or "Remove as lead", and last "Remove from team". A person who may only remove has the one action "Remove" in the row, in place of a menu with one entry.
+- **Add members** is a dialog: a combo box over the members of the organization that searches as the person types, where each choice joins a list under the field and can be taken out again. Members of the team are not among the choices. The button counts: "Add 3 members". Under the list, where the team has project access: "They get this team's access to 2 projects with their next request." Only members can be added. A line at the foot says "Someone who is not a member of acme is invited first.", with a link to Members.
+- Adding someone needs everything the team can do in its projects. A refusal stands above the buttons with "Nobody was added.", and the list of choices stays.
+- **Remove from team** acts at once and offers Undo in a toast: `Removed Jon Abel from "Platform"`. It is one of the cases where undo is real. A refusal stands under the row.
+- **Project access.** A table of what the team was given: project, role and the date, with "Change role" and "Remove access" in each row menu. The primary button of this tab is "Give access", for a person with `project:grant`. The tab needs `team:manage`, or being a lead of the team, and is absent without both.
+- **Give access** is a dialog with two fields. From a team's page they are "Project", a select of the projects the person can see, and "Role". Under the role, in `caption`: "In a project, only the role's permissions for projects, buckets, objects and share links count." A project the team already has access to is not among the choices. Its role is changed in its row.
+- **Change role** is the role select in the row. It applies on selection and offers Undo, as a member's role does ([section 15.14](#1514-organization-settings)).
+- **Remove access** asks first, because it can stop the work of several people at once:
 
 ```text
-◔ Jon Abel
+Remove Platform's access to "web-assets"?
+
+Its 6 members lose the rights of Admin there with their next request. What they have from
+their organization role, from another team or directly stays.
+
+                                                    Cancel   [ Remove access ]
+```
+
+- **Delete team** confirms with what ends: `Delete team "Platform"?` and "6 members lose the access this team gave them in 2 projects. Their accounts and their organization roles stay." It takes no typing.
+- Someone who leaves the organization leaves its teams. The dialog that removes a member says so ("Members", below).
+
+**A team's leads**
+
+**0.22.** A team can have leads. Being a lead is a mark on a person's place in that one team. It is no role and no permission, and it gives nothing in a project. A team can have several leads or none, and a team without one is looked after by the people with `team:manage`.
+
+| A lead of a team can | A lead cannot, without `team:manage` |
+| --- | --- |
+| Read the team, its members and its project access | Read another team because of it |
+| Change its name and description | Create or delete a team |
+| Add members of the organization, and remove members | Make anyone a lead, or remove another lead |
+
+- **The mark.** A lead's row in the tab Members carries the tag "Lead" after the name. The line of facts says "led by Mira Okafor", or "led by Mira Okafor and 1 other". The list of teams has the column "Leads", which reads "None" in `text-tertiary` for a team without one. In a member's inspector the line of a team they lead carries the tag too.
+- **Making a lead** is for a person with `team:manage`, in the row menu of a member of the team: "Make lead", or "Remove as lead". It applies at once, with the toast `Mira Okafor now leads "Platform"` and Undo.
+- **Stepping down.** A lead can give up their own mark and nobody else's: the menu of their own row has "Step down as lead". It asks first, because only a person with `team:manage` can give the mark back: `Step down as lead of "Platform"?`, "You stay in the team. Someone who manages teams has to make you a lead again.", and the button "Step down".
+- **What a lead has** on the page of a team they lead: "Add members" in the header, "Remove" for every member who is no lead, "Edit details" in the page menu, and the tab "Project access" to read. The dialogs and the confirmations are the ones above.
+- **What a lead does not have.** No "Delete team", no "Make lead", no "Remove" on another lead, no "Create team", and nothing on a team they do not lead. These controls are absent and not disabled, as for everyone without the permission. "Give access", "Change role" and "Remove access" follow `project:grant` for a lead as for anybody.
+- **A lead passes on only what the team has**, and has all of it as a member of the team. Rule 4 of section 15.33 is checked all the same, and a refusal stands above the buttons with "Nobody was added."
+- **A lead who cannot read members.** The list of members needs `member:read`, which a Project Member lacks. Such a lead has Teams in the sidebar, with the teams they lead alone, and no Members. In "Add members" the combo box gives way to a field "Member ID", in `code`, with the help "Your role cannot search the members of acme. Paste the ID of a member. Someone who can read Members finds it in that member's details." Its button is "Add member". **Provisional:** a lead can search the members of the organization by name to add them (question 52 r). That is the better form, and the combo box then stays for every lead.
+- **Leaving.** Whoever leaves the team, or the organization, is no lead any more. Removing oneself from a team asks first and offers no Undo, for a lead and for everyone else: `Leave "Platform"?`, "You lose the access it gave you in 2 projects, and you stop leading it.", and the button "Leave team". The second half of the sentence is for a lead alone.
+- Being a lead works only signed in. No API key acts as one.
+
+**Why someone has access**
+
+This is the answer to the question of this section, and it is shown in three places: for one member, for one service account and for one project. In each the list is the server's. The interface adds no line and merges none, and it never works out a set of permissions from roles by itself.
+
+**A member.** In Members a row opens the inspector:
+
+```text
+◔ Jon Abel                                                                          ⋯   ✕
 jon@acme.dev · joined 14 Mar 2026
 
 Access
-Organization role       Developer                    every project
-Team Platform           Admin                        web-assets
-Team Platform           Developer                    mobile-builds
-Granted to Jon          Viewer                       internal-packages
+From                    Role          Where
+Organization role       Developer     Every project               Change role
+Team Platform           Admin         web-assets
+Team Platform           Developer     mobile-builds
+Given directly          Viewer        internal-packages
 
-On web-assets Jon has the rights of Developer and Admin together.
+What Jon can do in   [ web-assets ▾ ]
+Developer and Admin together.
+
+Projects     ✓ Read       ✓ Update     ✓ Delete     – Give access
+             Developer    Developer    Admin · Team Platform
+Buckets      ✓ Read       ✓ Create     ✓ Update     ✓ Delete
+             Developer    Developer    Developer    Admin · Team Platform
 ```
 
-- Each line is one source: its kind, the role and where it applies. A team is a link to its page.
-- The sentence at the foot appears when a project is chosen in the select above the list, and it names the roles that add up. It names roles and counts no permissions.
-- The list is the server's (question 36). The interface adds no line and merges none.
+- **Access** is one line for each source: where it comes from, the role and where it holds. A team and a project are links, and so is a role. "Organization role" is always the first line and holds in "Every project". For a role that opens no project by itself, Project Member first of all, it reads "Only the projects below". With nothing below, a `caution` line stands under the list: "No project is open to Jon yet." The other lines follow by project.
+- **One request gives the sources of one member:** their organization role, and every project access with its source, which is direct or a team. It needs `member:read`. It leaves out the projects that the person who asks cannot reach, and the inspector adds no hint of them (rule 12 of section 15.33). **Provisional:** its names (question 52 f). Until it is in the contract the inspector shows the first line alone, and under it: "Access through teams, or given in one project, is on the Access page of each project." It never shows a list that looks complete and is not.
+- **What they can do in a project.** A select of the projects in the list above, and under it the roles that add up, by name. **Provisional:** the server gives the permissions the member has in that project, each with the sources that give it (question 52 f). They are drawn in the form of rule 5 of section 15.33, with the role and the team under each held permission in `caption`. Until then the sentence with the role names is all, and each role is a link to its page.
+- **What stops access that is listed.** The list says what was given. Where it does not hold at the moment, a `caution` callout stands above it and says why: "Shut out until they set up two-step sign-in. The access below holds again after that." for a member with `two_step` `shut_out`.
+- **The person's own row** carries the tag "You", and its inspector is titled "Your access". The request needs `member:read`, so a Project Member cannot read their own sources. **Provisional:** whether a person may read their own without it (question 52 f).
+- **Change role** is the role select on the first line, for a person with `member:manage`. It applies on selection and offers Undo.
+- **Give access** is a default button beside the heading "Access", for a person with `project:grant`. Its dialog is the one of a team's page, with "Project" and "Role". The person's own inspector does not have it.
+- **Member ID** is a read-only value in `code` with a copy button, at the foot of the inspector, for people who call the API and for a lead who adds by ID.
+- **The inspector menu** has "Remove from organization", for a person with `member:manage`, or "Leave organization" on the person's own row.
 
-**In a project.** Access, area 10 of the project navigation, gains a first table, "People, teams and service accounts":
+**Members, since 0.22.** The page has its table, its filter for two-step sign-in and no control that writes. With this version a row opens the inspector above, and two acts follow the rules of ADR 0010:
 
-| Column | Content |
+| Act | Design |
 | --- | --- |
-| Who | A round avatar for a person, a square tile for a team (`people`) or a service account (`cpu`), then the name |
-| Role here | The role or roles that apply on this project |
-| Through | "Organization role", "Team Platform" or "Granted here". One line per source, so someone with two sources has two lines in one row |
-| Since | The date of the grant, or the date they joined |
+| Change role | The chosen role shows with a spinner until the server answers. On a refusal the old role returns and the reason stands under the row |
+| Remove from organization | A confirmation: `Remove Jon Abel from "acme"?`, then "They lose their organization role, their place in 2 teams and their access to 1 project.", then "Their 3 API keys and 1 S3 access key are revoked at once, and stay revoked if they come back. To keep automation running, make keys for a service account first.", with a link to Service accounts. **Provisional:** the three numbers (question 52 f). A sentence without its number is left out. The button is "Remove member" |
+| Leave organization | The confirmation that exists for a member who is shut out ([section 15.32](#1532-requiring-two-step-sign-in)) |
+| The last owner | `409` `last_owner`, as rule 4 of section 15.33 words it. **Provisional:** the member says in advance that the role cannot be changed and that they cannot be removed, with the reason (question 52 c). The select and "Remove from organization" are then disabled with the reason under the row. Until then the refusal says it. The interface never counts the owners itself: the list of members is read in pages, and a count from a page is wrong |
+| A role or a removal the person may not make | The server's sentence under the row. Removing a member needs everything that member can do in each of their projects |
 
-- "Grant access" is the primary button for those who may manage members: a dialog with Who (a combo box over members, teams and service accounts) and Role.
-- Only a row that reads "Granted here" has "Change role" and "Remove". A right that comes from the organization role or from a team is changed where it comes from, and the row links there.
-- The table of credentials that was already on this page follows under it.
+Invitations are not part of this version. They gain one thing: custom roles in their role select, with rule 4. An invitation cannot name a team. The owner left that out for now.
+
+**A project.** Access, area 10 of the project navigation, gets two tabs. "Keys" is the page that exists, at the same route. "Who has access" is new, at `/:org/:project/access/people`:
+
+```text
+acme / web-assets / Access                                                        [ Give access ]
+
+Keys 12     Who has access 4
+
+[ Filter by name…            ]
+Who                        Kind               Role          Since
+▣ Platform                 Team · 6 members   Admin         12 Mar 2026                          ⋯
+▣ Design                   Team · 4 members   Developer     2 Apr 2026                           ⋯
+◔ Ada Brandt               Member             Viewer        3 May 2026                           ⋯
+▣ ci-release               Service account    Release bot   12 Mar 2026                          ⋯
+
+Members and service accounts whose organization role can read projects reach web-assets too.
+They are not in this list.
+```
+
+- The table is the project access of this project: who, the kind, the role and the date. A round avatar for a person, a square tile with `profile-2user` for a team and with `cpu` for a service account. It is at most 200 rows, read whole and sorted by a press on a header.
+- **The line under the table stands always**, because the table is not everyone who can open the project. **Provisional:** the server names who reaches the project by organization role, or counts them (question 52 g). The line then carries the number and a link to Members with that filter. Until then it is the sentence above.
+- "Give access" is the primary button for a person with `project:grant` in this project. Its dialog has "Who", a combo box over members, teams and service accounts, each drawn with its shape, and "Role". A role is compared with what the person can do in this project. Whoever has access already is not among the choices.
+- A person with `project:grant` whose organization role cannot read members has nobody to choose. The dialog says so in place of the field: "Your role cannot read the members of acme. Ask an owner for `member:read`."
+- The row menu has "Change role" and "Remove access", as on a team's page. Removing a member's or a service account's access confirms with one sentence: "Ada Brandt loses the rights of Viewer in web-assets. What they have from their organization role or a team stays."
+- The tab needs `member:read` or `project:grant`. Without both it is absent, and Access is the keys alone, as today.
+
+**Nothing to open.** A Project Member who has no project access yet signs in to an organization without a project they can see, and so does anyone else whose role opens none. Their list of projects is empty, and that is no error. The work area shows one neutral state, not the first-run state of a new organization: a 56 px neutral tile with `folder-2`, "No project is open to you in acme", and "Ask Mira Okafor for access to a project.", with the owners by name. There is no "Create project" unless the role has `project:create`. **Provisional:** how the app tells this from an organization that has no project (question 52 m). Until then the state is shown when the list of projects is empty and the role lacks `project:create`.
 
 | State | Design |
 | --- | --- |
-| Loading | Skeleton rows in each table |
-| Empty, no teams | A 56 px neutral tile with `people`. "No teams yet". "A team gives several members the same access to a project." Primary "Create team" |
-| Empty, a team without members or grants | One line in the tab, and the tab's own button |
-| Error | Section 13 |
-| Permission denied | A member who cannot manage members reads teams and their members. The buttons are absent. A role that cannot read members has no Teams in the sidebar |
-| Nobody gives what they lack | A role the person may not give is disabled in every role select, with the reason of [section 15.33](#1533-roles) |
+| Loading | Skeleton rows in each table. The inspector shows its header at once and skeleton lines under "Access" |
+| Empty, no teams | A 56 px neutral tile with `profile-2user`. "No teams yet". "A team gives several members the same access to a project." Primary "Create team" |
+| Empty, a team without members | In the tab: "Nobody is in this team yet." and "Add members" |
+| Empty, a team without project access | In the tab: "This team has no access yet, so being in it changes nothing." and "Give access" |
+| Empty, a project where nothing was given | In the tab: "Nobody was given access to web-assets alone." The line about organization roles stays under it |
+| Empty, no results | "No teams match." and "Clear filter" |
+| Error | Section 13. A tab that fails shows its own error with "Try again", and the other tab works |
+| Permission denied | Rule 3 of section 15.33. A member with `member:read` reads teams and their members without buttons |
+| Nobody gets more than they have | Rule 4 of section 15.33 |
+| Access was given meanwhile | `409` `access_exists`: "Platform has access to web-assets already." above the buttons, and the table read again |
+| A lead without `member:read` | "A team's leads", above: Teams with their teams alone, and "Member ID" in place of the combo box |
+| The person stopped being a lead meanwhile | The act is refused in the server's sentence, and the page reads again without its buttons |
+| A project the person cannot see | Rule 12 of section 15.33. It is in no list and no count, and no line says that something was left out |
+| Limit reached | Rule 6 of section 15.33. The words for a team that is full: "Platform has 500 members, the most Parcel allows." |
+| The team was deleted meanwhile | "This team no longer exists." in place of the page, with a link to Teams |
+| A member left meanwhile | Their row is gone at the next read. An act on it answers `404`: "Jon Abel is no longer a member of acme.", and the list reads again |
 | A personal organization | No Teams page. It has one member |
-| Offline | Controls that write are disabled with the reason |
+| Offline | Rule 9 of section 15.33 |
 
 ### 15.35 Service accounts
 
-**Question:** Which machines act in this organization, with what rights, and whose are they? **Template:** List, and a Detail page per account. **Route:** `/:org/-/service-accounts`. Phase 2.
+**Question:** Which machines act in this organization, with what rights, and when do their keys expire? **Template:** List, and a Detail page per account. **Route:** `/:org/-/service-accounts` and `/:org/-/service-accounts/:account`. Phase 2.
 
-A service account is an actor without a password. It belongs to the organization, holds a role like a member, and owns keys ([ADR 0004](../adr/0004-tenancy-and-authz.md#service-accounts-planned)). Its keys keep working when the person who made them leaves, which is the reason it exists.
+**0.22, draft.** Rewritten after ADR 0010 as it stands at `27f6287`, with the owner's decisions of 28 Dec 2026. The rules of [section 15.33](#1533-roles) apply.
+
+A service account is an actor that is not a person. It belongs to the organization and stays when people leave, which is the reason it exists. It has one organization role, which is never Owner, and it can have project access. It is in no team. It cannot sign in. It works only through its keys, which are API keys and S3 access keys, and every key expires.
 
 ```text
 acme / Service accounts                                                  [ Create service account ]
-Name               Role          Keys    Last used     Created by       Created        Status
-▣ ci-release       Release bot   2       4 min ago     ◔ Mira Okafor    12 Mar 2026    ✓ Active       ⋯
-▣ backup-nightly   Viewer        1       9 h ago       ◔ Jon Abel       2 Apr 2026     ✓ Active       ⋯
-▣ old-importer     Developer     0       94 d ago      ◔ Jon Abel       19 Jan 2026    ⊖ Disabled     ⋯
+
+⚠ Keys that expire soon                                                              Mark as seen
+nightly · API key of backup-nightly           expires in 2 days, on 30 Dec 2026, 14:02 UTC   Rotate
+ci-upload · S3 access key of ci-release       expires in 6 days, on 3 Jan 2027               Rotate
+
+[ Filter service accounts…   ]   ☐ Keys that expire soon
+Name               Role             Keys                    Last used     Created         Status
+▣ ci-release       Release bot      2 · expires in 6 d      4 min ago     12 Mar 2026     ✓ Active       ⋯
+▣ backup-nightly   Project Member   1 · expires in 2 d      9 h ago       2 Apr 2026      ✓ Active       ⋯
+▣ old-importer     Developer        1                       94 d ago      19 Jan 2026     ⊖ Disabled     ⋯
 ```
 
-- A service account is a thing: a square neutral tile with `cpu`. It never gets a round avatar, in any list, in Activity or in "Created by".
-- Columns: name, organization role, number of active keys, last use of any of its keys, who created it, created, status. An account whose keys were all unused for 90 days carries the caution status of [section 15.13](#1513-api-credentials).
-- **Create** is a dialog: a name, an optional description and an organization role. The role select follows [section 15.33](#1533-roles): nobody gives a role stronger than their own. The result leads to the account's page, where its first key is made.
+- A service account is a thing: a square neutral tile with `cpu`. It never gets a round avatar, in any list or in Activity.
+- Columns: name, organization role, keys, last use of any key, created, status. There is no "Created by": ADR 0010 keeps who made a thing in the audit log alone, and the account's Activity tab shows it. The description stands under the name in `caption`, on one line. The list is at most 100 rows and is read whole.
+- **Keys** is the number of keys of both kinds that are not revoked and not expired. Where one of them expires within 14 days, the cell adds the status label "expires in 6 d" (`caution`, `warning`), for the key that expires first. An account with none reads "No working key" in `text-tertiary`: it can do nothing. The checkbox "Keys that expire soon" keeps the accounts with such a label, as "Without two-step sign-in" does in Members. **Provisional:** the list counts both kinds and carries the nearest expiry (question 52 h). Until then the cell is the count the contract has, and the label and the checkbox are absent from the list. The notices above it and the account's page have both.
+- **Status** is "Active" (`success`, `tick-circle`) or "Disabled" (neutral, `minus-circle`).
+- **Create** is a dialog: a name, an optional description and an organization role. The role select follows [section 15.33](#1533-roles) and does not offer Owner. The result leads to the account's page, where its first key is made. A name that is taken reads "A service account with this name exists." beside the field.
 
 **An account's page**
 
@@ -4601,41 +4885,142 @@ Name               Role          Keys    Last used     Created by       Created 
 acme / Service accounts / ci-release                               [ Create key ]  [ ⋯ ]
 
 ▣ ci-release   ✓ Active
-Publishes release builds · Release bot · created 12 Mar 2026 by Mira Okafor
-It cannot sign in. It acts only through its keys.
+Publishes release builds · Release bot · created 12 Mar 2026
+It cannot sign in. It acts only through its keys, and every key expires.
 
 Keys 2     Access 3     Activity
 
-Name          Kind             Key          Limited to      Last used    Expires     Status
-ci-main       API key          pcl_4kd9…    web-assets      4 min ago    in 41 d     ✓ Active      ⋯
-ci-s3         S3 access key    PCLAK7Q2…    web-assets      1 h ago      in 41 d     ✓ Active      ⋯
+Name        Kind            Key          Limited to                     Last used   Expires               Status
+ci-main     API key         pcl_4kd9…    web-assets                     4 min ago   in 41 d               ✓ Active      ⋯
+ci-upload   S3 access key   PCLAK7Q2…    release-artifacts · builds/    1 h ago     in 6 d · 3 Jan 2027   ⚠ Expiring    ⋯
 ```
 
-- The line "It cannot sign in. It acts only through its keys." is always under the title block.
-- **Keys.** The table of section 15.13, limited to this account. "Create key" opens the create page of that section with one difference: the key acts as the service account and not as the person who makes it. The summary says so: "This key acts as ci-release, with at most the rights of Release bot."
-- **Rotate and Revoke** are open to everyone who may manage the account, because the key acts as nobody's person. This is the difference from a person's key, which only its creator rotates.
-- **Access.** The sources of [section 15.34](#1534-teams-and-project-access): the organization role and its grants on projects, with "Change role" and "Grant access".
-- **Activity.** The events of the audit log whose actor is this account, as the dated list of [section 15.16](#1516-activity).
-- **Disable** stops every key of the account at once and keeps them. Its confirmation names the keys. "Enable" brings them back.
-- **Delete** revokes every key with one confirmation, and so it is typed, as [section 11.4](#114-dialog-and-sheet) asks for every credential at once: `Delete service account "ci-release"?`, "Its 2 keys stop working at once and cannot be brought back. Its events stay in the audit log.", and the name to type.
+- The line "It cannot sign in. It acts only through its keys, and every key expires." is always under the title block.
+- **Keys.** The table of [section 15.13](#1513-api-credentials), limited to this account, with the column "Kind" and without "Acts as". The two kinds are two lists in one table, as a person's are in [section 15.28](#1528-s3-access). It needs `api_key:read`. The primary button of the tab is "Create key".
+- **Last used** is in every row, as a relative time with the absolute one in the tooltip. A key that was never used reads "Never".
+- **Limited to** names the project or the bucket of an API key, and the bucket and the prefix of an S3 access key.
+- **The page menu** has "Edit details", for the name and the description, then "Disable" or "Enable", and last "Delete".
+
+**Creating a key.** The create page of section 15.13, with its field "Kind" (section 15.28), and with these differences.
+
+- **It acts as the account.** The summary says so: "This key acts as ci-release. It never has more than ci-release has, and no more than you have now."
+- **It always expires.** "Key expires" offers "1 day", "7 days", "30 days", "90 days" and "One year", with "90 days" chosen. It never offers "No expiry". The owner prefers short keys, so the two short choices stand first, and the help under the field says what they spare: "A key for a day or a week causes no notice before it expires."
+- **The organization's longest life.** Owners can set a longest life under 366 days ([section 15.32](#1532-requiring-two-step-sign-in)). A choice beyond it is not offered. Where the longest life is none of the five, it is the last choice, in words: "120 days, the longest acme allows". Where it is under 90 days, it is the choice that starts chosen. Under the field, where a limit under 366 days is set: "acme allows 180 days at most." The summary names the date.
+- **Its scopes are the ones the person holds now**, as on the page for a person's key. A scope the account does not have at the moment is offered too and does nothing until the account gets it, and its checkbox says so in `caption`: "ci-release does not have this now."
+- **A key that can change access.** An API key of a service account can carry `member:manage`, `role:manage`, `team:manage` and `project:grant`, which no key of a person can. They stand in one group of the scopes, "Who has access", after the others. A key with one of them carries the tag "Changes access" in the caution tone, in the table and on its page, and its summary ends "It can change who has access to acme." No key changes the access of a service account, and none acts as the lead of a team.
+- **Reveal once**, in the sheet of section 15.13 or of section 15.28.
+
+**An S3 access key of a service account** is narrower than a person's. A person's is limited to a project or a bucket. This one is for exactly one bucket, for one prefix in it where wanted, and for the operations that are ticked:
+
+```text
+Bucket     [ release-artifacts ▾ ]
+Prefix     [ builds/                      ]
+           Ends with /. Empty means the whole bucket.
+
+What it can do
+☑ List objects    ☑ Read objects    ☐ Upload, replace and copy objects    ☐ Delete objects
+
+S3 tools can list and read objects in release-artifacts under builds/.
+```
+
+- **Bucket** is a select of the buckets the person can see, with the project of each in secondary text. It has no choice for a project or for several buckets. The help under it says "One key reaches one bucket. A second bucket gets a second key."
+- **Prefix** is a field in `code`, empty by default. It ends with `/`, so `team-a/` does not also reach `team-abc/`. A prefix without it reads "A prefix ends with /." beside the field, and the interface adds nothing by itself.
+- **What it can do** is four checkboxes for the scopes `object:list`, `object:read`, `object:write` and `object:delete`, and at least one is ticked. Listing is apart from reading here, which it is not in a person's key. Under them, in `caption`: "Copying also needs "Read objects" for the source. A presigned URL for a download also needs "Share links, Create" in the role of ci-release."
+- **A key never does more than its account.** Making it needs each scope from the person, and from the account in that project. Afterwards every request counts what the account may do at that moment. A refusal stands above the buttons in the server's sentence. **Provisional:** the server says for a bucket which of the four the account has (question 52 p). An operation the account lacks is then disabled with the reason: "ci-release cannot delete objects in release-artifacts."
+- **It cannot list buckets.** The reveal sheet and the key's page say so under the endpoint: "This key cannot list buckets. Give the tool the bucket's name, release-artifacts."
+- The key's page shows the bucket, the prefix and the operations, read only, in the form of rule 5 of section 15.33.
+
+**Before a key expires**
+
+The owner decided two notices, 14 days and 3 days before a key expires, in the app and in the audit log. Nothing is sent by email. A notice is for the people who manage the account: they have `service_account:manage` and everything the account can do.
+
+| What | For whom | Where | Design |
+| --- | --- | --- | --- |
+| The flag | Everyone who reads the keys | Every list of keys, and the cell "Keys" in the list of accounts | The status "Expiring" (`caution`, `warning`) for a working key in its last 14 days. In its last 3 days "Expires" gives the date and the time too: "in 2 d · 30 Dec 2026, 14:02 UTC" |
+| The notice | The people who manage the account | "Keys that expire soon", above the list of Service accounts | One row for each key: its name, its kind and its account, when it expires, and the one action "Rotate". Keys in their last 3 days stand first |
+| The count | The same people | The sidebar item "Service accounts" | The number of notices the person has not seen, after the label, as Moderation carries its open cases ([section 11.7](#117-status-badge-and-tag)) |
+| The event | Everyone with `audit:read` | Activity | [Section 15.16](#1516-activity) |
+
+- **"Mark as seen"** is the one action of the heading. It takes the rows shown and the count away, for this person alone. The flags stay for everyone. A key that was seen at 14 days comes back at 3.
+- Rotating or revoking a key ends its notice. A disabled account causes none. A key that was made for less than 14 days has no notice at 14, and one made for less than 3 has none.
+- With no notice the section is absent. It is never an empty heading.
+- **Provisional:** the fields of a notice, whether "seen" is sent for all of them or for each, and whether a notice stays after its key expired (question 52 n). Until then the section is built for one request that marks all, and a key that expired has no row.
+
+**Rotate, revoke, disable, delete**
+
+- **Rotate** gives a new secret and a new expiry, for both kinds of key. An S3 access key gets a new access key ID too, and the sheet shows both. Its dialog is the one that exists, with "Key expires" above "Keep the old key working". "Key expires" follows the rules above and starts at "90 days". "Keep the old key working" offers "Not at all", "1 hour", "1 day" and "7 days", and for a key of a service account it starts at "1 day". The sentence under it gives the time: "The old key stops working on 29 Dec 2026, 18:40 UTC." The old secret never works past the expiry the key had. Where that is sooner, the sentence names it.
+- Rotating is for a person with `service_account:manage` who holds the key's scopes, because they see the new secret. `403` `scopes_exceed_your_own` says so. This is the difference from a person's API key, which its creator alone rotates, and from a person's S3 access key, which is not rotated at all.
+- While an old secret still works, the key's row says so under its name, in `caption`: "The old secret works until 29 Dec 2026, 18:40 UTC." **Provisional:** the key carries that time (question 52 h). Until then the sentence is in the result of the dialog alone.
+- **Revoke** ends a key and its old secret at once. The confirmation names the key and when it was last used, and says "The key and its old secret stop working at once. This cannot be undone." It is for a person with `service_account:manage` or `api_key:revoke`. It takes away and shows no secret.
+- **Ten keys of each kind.** An account has at most 10 working API keys and 10 working S3 access keys. Rule 6 of section 15.33 has the refusal, and its words here are "ci-release has 10 working API keys, the most Parcel allows. Revoke one first."
+- **Disable** stops every key of the account at once and keeps them. It can be taken back.
+
+```text
+Disable "ci-release"?
+
+Its 2 keys stop working at once:
+ci-main      used 4 min ago
+ci-upload    used 1 h ago
+
+Nothing is deleted, and share links it made stay open. Enabling it makes these keys work
+again, except those that were revoked or have expired by then. Enabling needs everything
+ci-release can do.
+
+                                                   Cancel   [ Disable service account ]
+```
+
+- Disabling needs `service_account:manage` and nothing more, however strong the account is, because it only takes away. Enabling needs everything the account can do, and the last sentence of the dialog says so to a person who may not be able to take it back.
+- The confirming button is `danger-solid`: it stops whatever runs on these keys now. Nothing is typed.
+- **While it is disabled** the title block and the list carry the status badge "Disabled". A neutral callout stands under the title block: "Disabled since 28 Dec 2026. None of its keys works, and no key can be made or rotated.", with "Enable" as its action. A key that would work reads "Stopped" (neutral, `minus-circle`). A revoked or expired key keeps its word. "Create key" and "Rotate" are disabled with the reason "ci-release is disabled." "Revoke" stays, so that a key can be kept from coming back.
+- **Enable** asks too, because a key that leaked works again with the others:
+
+```text
+Enable "ci-release"?
+
+These keys work again at once:
+ci-main      expires in 41 d
+ci-upload    expires in 6 d
+
+Revoke a key first if it should stay stopped. 1 key that was revoked stays revoked.
+
+                                                    Cancel   [ Enable service account ]
+```
+
+- Its button is the primary button. With no key that would work, the list is replaced by "No key of ci-release works, so enabling it changes nothing until a key is made." A refusal, `403` `role_exceeds_your_own`, stands above the buttons with "Nothing was changed."
+- **Delete** revokes every key with one confirmation, and so it is typed, as [section 11.4](#114-dialog-and-sheet) asks for every credential at once: `Delete service account "ci-release"?`, "Its 2 keys stop working at once and cannot be brought back. Share links it made stay and have no owner then. Its events stay in the audit log.", and the name to type. Under it, for an account that is not disabled: "To stop it and keep it, disable it."
+
+**Access and Activity**
+
+- **Access.** The account's organization role with "Change role", and its project access as a table: project, role and date, with "Give access", "Change role" and "Remove access" as on a team's page ([section 15.34](#1534-teams-and-project-access)). It needs `service_account:manage`. A person who has `member:read` alone reads the role in the title block and no tab "Access".
+- Above the table of Access, always: "A key never has more than this, and each key is cut down to its own scopes."
+- **Activity.** The events of the audit log whose actor is this account, and the events about it, as the dated list of [section 15.16](#1516-activity). It needs `audit:read` and is absent without it.
 
 **Elsewhere**
 
-- **API credentials** ([section 15.13](#1513-api-credentials)). The column "Created by" becomes "Acts as": a round avatar for a person, a square tile for a service account.
-- **Activity.** A service account is one more shape among the actors: its square `cpu` tile and its name. A key of a service account shows the account, with the key's name in the details.
-- **Removing a member** who created keys now offers the way out before it happens: "3 keys act as Jon and stop working. To keep automation running, make keys for a service account first." with a link here.
+- **API credentials** ([section 15.13](#1513-api-credentials)). The column "Created by" becomes "Acts as": a round avatar for a person, a square tile for a service account. The key of a service account opens on the account's page.
+- **Activity.** A service account is one more shape among the actors: its square `cpu` tile and its name. What a key of it did names the account as the actor, with the key's name in the details.
+- **Removing a member** ends every key they made, and the dialog offers the way out before it happens ([section 15.34](#1534-teams-and-project-access)).
 
 | State | Design |
 | --- | --- |
-| Loading | Skeleton of the table, or of the title block and its tabs |
+| Loading | The table skeleton, or the title block and its tabs. The notices load apart from the list and take no room until they are there |
 | Empty, first use | A 56 px neutral tile with `cpu`. "No service accounts yet". "A service account holds keys for automation, so they keep working when people leave." Primary "Create service account" |
 | Empty, an account without keys | In the Keys tab: "This account has no key and can do nothing yet." and "Create key" |
-| Error | Section 13 |
-| Permission denied | Names the permission and who can grant it. A member who can read and not manage sees the lists without buttons |
-| Disabled | The status badge "Disabled" (neutral). Every key row reads "Stopped" with the same icon. "Create key" is disabled with the reason |
-| Name taken | "A service account with this name exists." beside the field |
-| A personal organization | The page is there. Automation is useful to one person too |
-| Offline | Controls that write are disabled with the reason |
+| Empty, every key expired or was revoked | The rows stay, each with its status. Above them, a `caution` callout: "No key of ci-release works. Whatever used it has stopped." |
+| Empty, no results | "No service accounts match." and "Clear filter". With the checkbox on: "No key expires within 14 days." |
+| Error | Section 13. A tab that fails shows its own error. Notices that fail show one line above the list, "The keys that expire soon could not be read.", with "Try again", and the list works |
+| Permission denied | Rule 3 of section 15.33. With `member:read` alone: the list, and a page with its title block and no tab. With `api_key:read`: the Keys tab, read only. Without `service_account:manage`: no notices and no count |
+| Nobody gets more than they have | Rule 4 of section 15.33. Changing an account, enabling it or making its key needs everything the account can do in each of its projects |
+| Disabled | The badge, the callout with "Enable", "Stopped" in the rows, and "Create key" and "Rotate" disabled with the reason |
+| A key in its last 14 days, and in its last 3 | "Before a key expires", above |
+| An expiry beyond the longest life | The choice is not offered. Where the limit got shorter while the page was open: the server's sentence under the field, and the choices read again |
+| S3 endpoint off | The kind "S3 access key" is disabled with the reason of section 15.28. The S3 access keys an account has keep their rows |
+| Limit reached | Rule 6 of section 15.33, for 100 accounts and for 10 keys of a kind |
+| Name taken | Beside the field |
+| The key was made and its secret is lost | **Provisional**, where creating takes an `Idempotency-Key` (question 52 j). The answer `409` `idempotency_secret_not_replayable` of section 15.13: "This API key was created. Its token cannot be shown again.", with "Find and revoke the key" |
+| The account was deleted meanwhile | "This service account no longer exists." in place of the page, with a link to Service accounts |
+| A personal organization | Rule 11 of section 15.33 |
+| Offline | Rule 9 of section 15.33 |
 
 ### 15.36 Usage and quotas
 
@@ -5166,14 +5551,14 @@ The answers to questions 10 to 15 are in the [moderation feasibility review](rev
 27. **A link and its object.** Answered: a link follows its object and ends when the object is deleted. Still asked: the number of links that open an object, for the two confirmations of section 15.25. Answered: the list with `bucket_id`, `key` and `status=active` is the links that open an object, and their number is the length of the list. With `limit=200`, a `next_cursor` means more than 200. The person needs `share:read`; without it the line is absent. Version 0.9: the whole number needs `shares.read.all`. With `shares.read.own` the list holds the person's own links, and the line says "of your share links".
 28. **Quick shares and snippets.** Answered: one request uploads a file or text and returns the link, with a random or a kept name, and it never replaces anything. Still asked: a folder for these uploads, which today go to the top of the bucket. Sharing settings of a project, so that the bucket and the defaults are not kept in each browser. A file name from the date and time. Answered: `folder` puts an upload into a folder, also in the ShareX file. It sorts and is no limit for the key. A name from the date is the client's: it sends `naming=original` and `filename`, since only it knows the person's time zone, and a taken name answers `412` `object_exists`. Settings for a project are not built. Until the owner asks for them, the choice stays in the browser and the popover says so. Version 0.9: the owner asked, and they are built for the organization and the project. `date_pattern` is a folder by date in UTC. [Section 15.37](#1537-sharing-policy-and-settings).
 29. **Upload keys.** Answered: `bucket_id` on an API key, the scope `share:upload`, and a request that returns the ShareX configuration with its key. The upload options travel in that file and are not kept with the key. Still asked: whether creating an API key accepts an `Idempotency-Key`, as the ShareX request does. An address with which a device can delete its own upload is not offered and not designed. Answered: yes, creating an API key accepts an `Idempotency-Key`, and so does the ShareX request. A repeat makes no second key, but it never returns the first one: it answers `409` `idempotency_secret_not_replayable`, because the secret is not stored. So the row "No answer" of section 15.27 cannot promise the same key. The text for all three tools: the key may have been created, so revoke it in the table and make a new one. Version 0.9: the scope of an upload key is `shares.create`, the lifetime of its links is kept with the key as `share_expires_in_seconds`, and options left out of the set-up follow the project's settings at each upload.
-30. **Permissions.** `share:read`, `share:write` and `share:upload` exist. Version 0.9: they are replaced by `shares.create`, `shares.read.own`, `shares.read.all`, `shares.update.own`, `shares.update.all`, `shares.revoke.own`, `shares.revoke.all` and `shares.settings.manage`, and the list below must give the two rows of section 15.33 for them. Asked: those for teams, roles, service accounts, attaching a bucket and the organization's security setting. And a list of every permission with its area, its action and its label, so that the matrix of section 15.33 draws the server's list.
+30. **Permissions.** **0.22.** Question 52 (a) takes this up after ADR 0010. `share:read`, `share:write` and `share:upload` exist. Version 0.9: they are replaced by `shares.create`, `shares.read.own`, `shares.read.all`, `shares.update.own`, `shares.update.all`, `shares.revoke.own`, `shares.revoke.all` and `shares.settings.manage`, and the list below must give the two rows of section 15.33 for them. Asked: those for teams, roles, service accounts, attaching a bucket and the organization's security setting. And a list of every permission with its area, its action and its label, so that the matrix of section 15.33 draws the server's list.
 31. **S3.** A value a member can read that says whether the endpoint is on, with its address, region and addressing. The S3 access key as a credential: the access key ID readable, the secret once, a kind in the list of credentials, and what Rotate does to the pair. Answered on the branch `feat/s3-endpoint-attached-buckets`, commit `58c8f4c`, not merged: `GET /auth/config` has `s3` with `endpoint`, `region` and `addressing`, or `null` while the endpoint is off. The region is `us-east-1` and the addressing is always `path`. S3 access keys have a list of their own at `/orgs/{org}/s3-keys`. Both lists have the newest first, so the interface shows them as one table with a column "Kind". `access_key_id` is always readable and the secret is shown once. The scopes are `bucket:read`, `object:read`, `object:write` and `object:delete`, and a key can be limited to a project or a bucket. There is no rotation: the interface has no "Rotate" for these keys and says "Create a new key, then revoke this one." Creating a key while the endpoint is off answers `409` `s3_endpoint_disabled`. Section 15.28 follows this.
 32. **Attached buckets.** The fields of an attach. A test that saves nothing, with named checks and their results. Whether the write test writes an object, and under which name. The state of the index: its time, its state, its error and the objects listed so far. Refresh now, new credentials, a change of mode. The refusal for a private address. The numbers for the detach confirmation: objects listed, share links, zones. And which of scanning, quotas, previews, signed URLs, share links and public visibility apply to an attached bucket. Answered on the same branch: the fields are `name`, `endpoint`, `region`, `bucket`, `prefix`, `path_style` (true unless sent), `access_key_id` and `secret_access_key`. `POST …/attached-buckets/test` saves nothing and runs three checks, `reach_endpoint`, `list_bucket` (which includes that the credentials were accepted) and `read_object`, each `passed`, `failed` or `not_run`, with a reason. There is no write test, because an attached bucket is read only and has no other mode. The refusal for a private address is the reason `private_address`, in `checks[].reason` of a test and in `errors[0].detail` of `422` `attachment_refused`; `endpoint_refused` is its sibling for an operator who allows listed endpoints only. The index is `sync_state` (`pending`, `syncing`, `ready`, `failed`), `last_error`, `synced_at`, `last_attempt_at`, `found_objects` and `skipped_objects`. Refresh is `POST {bucket}/attachment/sync`, new credentials are `PATCH {bucket}/attachment`, and a saved connection has no test of its own. Only the end of the access key ID is returned. The detach confirmation reads `object_count`, `public_base_url` and `GET {bucket}/dependents`, which counts the S3 access keys that are deleted with the bucket; there are no zones yet. What applies: scans, quarantine, reports and previews always; signed URLs and public visibility only while `shareable` is true, otherwise `403` `attachment_not_trusted`; quotas never; no SHA-256. An operator cannot turn attaching off, only narrow the endpoints. Section 15.29 follows this. Still asked: questions 47 and 48.
 33. **Sign-in providers.** Whether providers are managed through the API or only in the server's configuration, which decides the form of section 15.30. Fields, a test, the redirect address. What the server hands the app after the provider, at `/login/continue` or elsewhere: the step to show and the reason for a failure. The requests of the connect step: connect after a password, create an account from a provider's sign-in, and how an invitation survives the way to the provider and back. The list of a person's connected providers, and the refusal for the last way to sign in. Whether passwords can be turned off, as a value in `/auth/config`. Whether an account made through a provider has a password. Answered on the branch `feat/sign-on-web`, commit `b854869`, not merged: providers are managed through the API, with a name, a kind (`oidc` or `google`), an issuer, a client ID and a secret that is never returned. `GET /admin/authentication` gives a new provider its redirect address before it is saved, and a test of values that are not saved runs three checks, `read_discovery`, `read_keys` and `check_client`. `GET /auth/attempt` names the step, `none`, `connect`, `connected`, `refused` or `signed_in`, with the reason of a refusal, and `DELETE /auth/attempt` drops it. The connect step connects after a password, or creates an account that takes the provider's address and has no password. An invitation's token is sent to the server when the sign-in starts. `GET /me/providers` lists a person's providers with `can_disconnect`. `/auth/config` has no value for passwords, so they cannot be turned off. Sections 15.1, 15.30 and 15.31 follow this since 0.15.
 34. **Two-step sign-in.** What the sign-in answers when a second step is due, and which methods the account has. Enrolment of an authenticator app, and who draws the code to scan. Recovery codes: how many, the number left, new ones. Passkeys: registration, sign-in, and whether a passkey signs in alone. The recent sign-in before a change, with its code. The requirement of an organization: the code a member without it gets, what happens to sessions that are open when it starts, the field that tells owners whether a member has it on, and whether a provider's sign-in counts. Whether an administrator of the instance can reset a person's methods.
-35. **Roles.** Create, change and delete for custom roles. The number of members, teams and service accounts that hold a role. The refusal when a held role is deleted, with its holders. A description. A change that names the version it was made on.
-36. **Teams and grants.** Teams, their members and grants. For one member, the list of sources of access. For one project, everyone who reaches it with the source. Whether an invitation can name a team.
-37. **Service accounts.** Create, disable and delete. The actor kind in the audit log and in "Created by". Who may rotate and revoke its keys. Whether Delete revokes them.
+35. **Roles.** **0.22.** Answered in part by ADR 0010, and question 52 (b) holds what is left. Create, change and delete for custom roles. The number of members, teams and service accounts that hold a role. The refusal when a held role is deleted, with its holders. A description. A change that names the version it was made on.
+36. **Teams and grants.** **0.22.** Answered in part by ADR 0010, which calls a grant "project access", and questions 52 (e) to (g) hold what is left. An invitation cannot name a team. Teams, their members and grants. For one member, the list of sources of access. For one project, everyone who reaches it with the source. Whether an invitation can name a team.
+37. **Service accounts.** **0.22.** Answered in part by ADR 0010, and question 52 (h) holds what is left: there is no way to disable an account. Create, disable and delete. The actor kind in the audit log and in "Created by". Who may rotate and revoke its keys. Whether Delete revokes them.
 38. **Quotas.** The organization's quota, its stored and held bytes and its object count, and totals per project. The request with which an administrator of the instance sets a quota, with the version it was made on. The default for new organizations, and whether only the configuration sets it. The code when the quota is used up, and whether the organization then reports itself as read only.
 
 The answers to questions 19, 21 to 23 and 26 to 29 are from the server as it is built. The reasons are in [ADR 0008](../adr/0008-sharing.md), the fields in `packages/contracts/openapi.yaml`.
@@ -5201,6 +5586,25 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
 49. **What a visitor of a stopped signed URL reads.** The sharing settings can stop a signed URL that exists: `403` with `presigned_links_off`, `unprotected_links_off` or `object_password_protected`. As built on 27 Dec 2026 a browser gets the problem document for these, and not a notice page. Asked: the notice of [section 15.22](#1522-closed-links) for a browser, with a sentence that gives a visitor no reason they cannot act on. Until then no page is briefed for it. Answered, built and tested: yes, a browser gets a fourth notice in the layout of section 15.22, with `403`, the heading "This link no longer works", the sentence "Ask whoever sent it for a new one." and no link. These are the words section 15.22 drafted for decision 15. The page is the same, byte for byte, for all these codes, so it never says which rule applied, that a password exists or what the file is called. A program still gets the problem document with its code, which tells whoever holds a valid signed URL the reason. A signed upload always gets the problem document. A signed URL that has more time left than a shortened limit allows answers `403` `share_policy_violation` and gets the same page. The owner closed decision 15 with yes: an expired or wrong signature gets this page too, because the visitor can do the same thing. A preview address is not a link to share and keeps the problem document.
 50. **0.19. What the pages of two-step sign-in still need.** Read against the contract on the branch `feat/sign-on`, commit `addc9f8`, not merged. Asked: (a) the reason beside `can_remove` false, and for a passkey with `usable` false the reason as well, since the interface now reads both from the rest of the page; (b) a way to mark a reset and a wait after wrong codes as shown, or both on `Me`, so that a notice opens the page once for the account and the sign-in needs no second read; (c) a refusal for an administrator who resets their own account, which the server allows today; (d) a request that reads the records of look-ups and resets, which today are in the database only; (e) `ended_sessions` in the answers of the two removals, which answer `204`; (f) a way back for an account whose only passkey is lost, which a reset refuses. Until then: the reasons follow sections 15.31 and 15.38, the browser remembers which notice it showed, the page "People" offers no reset of one's own account and links to no audit log, and a removal names no number. **0.20.** Read again at `f337363`. (c) is answered: the server refuses with `403` `self_reset`, and section 15.38 hides the button. (e) is answered: both removals answer with `ended_sessions`, which also counts the sessions that added the method, so a removal names the number and the sentences of section 15.31 name both kinds of session. (b) is answered and being built: `GET /me/two-step` gains `notice_pending`, and one request marks the reset and the wait after wrong codes as shown. Neither was in the contract when this version was written, so section 15.31 gives the request no path, and the name of the field can still change. Asked with it: a newer reset or wait makes `notice_pending` true again. The browser remembers no notice any more. (a), (d) and (f) stand. **0.21.** Read again at `859beca`, after the final security review of the sign-on fixes (N25, N26, N29). (b) is in the contract: `notice_pending` and `POST /me/two-step/notices/seen`. Two things follow that review and were not in the contract yet: `through` in the body of that request, and `reset_at` that is set again while two-step sign-in is off.
 51. **0.21. Ending every other session at once.** The contract at `859beca` has `GET /me/sessions` and `DELETE /me/sessions/{session_id}`, and no request for all of them. Asked: one request that ends every session of the account but the one that asks. Answered: yes. The server adds `DELETE /me/sessions`, which ends them in one transaction and answers `200` with `ended_sessions`. It needs a session and no recent sign-in. Section 15.31 is written for it, and it was not in the contract yet. The Sessions group of [section 15.17](#1517-account) is not built, so the result links to no list.
+52. **0.22. What the pages of roles, teams and service accounts still need.** Read against ADR 0010 on the branch `feat/roles-teams-service-accounts`, which is not merged: the record as changed at `27f6287` for the owner's decisions of 28 Dec 2026, and the contract as far as `dae4caa`, which has the first two of them. The ADR settles the model, the four permissions, the rules against getting more than one has, the paths, the audit events and the limits, and sections 15.32 to 15.35 follow it. Its names are quoted there and can change until the contract has them. Asked of the contract:
+    - **(a) The list of permissions.** Each with its group, its label and its order. Whether a custom role may hold it, whether it counts in a project, and which a key of a person and a key of a service account may carry. `object:list` is a scope of an S3 access key alone, and the list should say so. Until then the interface holds the table of section 15.33.
+    - **(b) Roles.** Answered by the contract at `dae4caa`: `holders` with `members`, `teams` and `service_accounts`, `assigned`, a description, `expected_updated_at` and `409` `role_changed` with `current_role`, and `409` `role_in_use`. Open: the holders as a list that the dialog of a role in use can link, and the code for a name that is taken, also for a team and a service account.
+    - **(c) What the caller may do, said in advance.** On a role, a team, a member, a service account, a key and a project access: whether the caller may change it and remove it, with the reason where not, as `can_remove` and `can_disconnect` do. For a member this covers the last owner. For a service account it covers enabling, which needs more than disabling. Rule 3 of the ADR depends on every project of a team, member or account, and the interface should not work it out.
+    - **(d) The refusals.** The contract answers rules 3 to 5 with `role_exceeds_your_own`, `own_access`, `access_exists` and `scopes_exceed_your_own`. Open: the codes for a key life beyond the organization's longest, for a scope or a prefix of an S3 access key that goes beyond its account, for a key made or rotated on a disabled account, and for an act that a lead may not do. Whether adding oneself to a team is refused.
+    - **(e) Teams.** The names of each team's leads and of its first projects in the list. The organization role of each member of a team. `project_count` for a caller who cannot read a team's projects.
+    - **(f) One member's access.** Answered by the ADR: `GET /members/{user_id}/access` gives the organization role and every project access with its source. Open: its names. For one project, the permissions that member has, each with its sources. Whether a person reads their own sources without `member:read`. And for the confirmation that removes a member: the teams, the project access and the keys of both kinds that end.
+    - **(g) A project's access.** Whether its list names or counts who reaches the project by organization role alone. The date of each entry.
+    - **(h) Service accounts.** Answered by the ADR: disabling and enabling, S3 access keys, the start value of 90 days, the old secret of a rotation, and `expires_soon` in the lists of keys. Open: in the list of accounts, the keys of both kinds as one count, the nearest expiry and the last use. On a key, until when its old secret works. The date an account was disabled. The scopes a key of a service account may carry. Whether creating and rotating its keys take an `Idempotency-Key`, as creating a person's key does.
+    - **(i) Limits.** The limit and the count in each list, so that a button can say it before the press.
+    - **(j) Sending.** Answered in part: a session on the paths of service accounts, and a sign-in from the last hour for the longest life of a key. Open: an `Idempotency-Key` on every create and change.
+    - **(k) Audit.** The shape of `before` and `after` for each new event, a filter for the type of actor, and the actor of `api_key.expires_soon` and `s3_key.expires_soon`.
+    - **(l) A personal organization.** Whether it has roles and service accounts, and with them a Security page for the longest life of a key.
+    - **(m) No project to read.** Answered in part: the list of projects is empty and no error. Open: how the app tells that from an organization without a project.
+    - **(n) Notices.** The fields of a notice in `/key-notices`: the key, its kind, its account, its expiry, and whether it is the notice of 14 days or of 3. Whether `/key-notices/seen` takes all of them or each. Whether a notice stays after its key expired. A count of the unseen ones that the sidebar can read without the list.
+    - **(o) The longest life.** The names of `/service-account-settings` and of its field, the lowest number it takes, and whether its answer says who set it and when.
+    - **(p) S3 access keys of a service account.** For a bucket, which of the four scopes the account has, so that the form can disable the rest. Whether a key says which of its scopes its account lacks at the moment. The code for a prefix that does not end with `/`.
+    - **(q) What a limited caller is sent.** Whether every count is cut to the projects the caller can reach: `project_count` of a team and of a service account, and `holders` and `assigned` of a role. Whether a refusal can name a project the caller cannot see.
+    - **(r) Leads.** Whether a lead can search the members of the organization by name to add them, since the ADR gives a lead without `member:read` the ID alone. How the membership tells a person that they lead a team, so that the sidebar can show Teams without `member:read`. Whether a lead removes themselves from the team in one step.
 
 ---
 
@@ -5272,9 +5676,13 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.20.** Sign-in and security: the page as a pending notice opens it, and the page that was asked for after the next sign-in of the same account; the confirmation of a removal with "Other sessions that used it or added it are signed out."; a method that an organization requires, with the line of "Required by" once; a passkey that cannot be used and a refused removal, each with its reason under the whole row, at 1440 and 390; "Ask the operator" on the second step; and a title with "two-step sign-in" at 390 and 320.
 - **0.20.** Still owed from the 0.19 list, as the review found: the stage film; the notice of wrong codes that names a provider; the same notice with a known browser and no address; and `409` `two_step_required_by_organization` in the confirmation of a removal.
 - **0.21.** Sign-in and security: the result of a removal with one ended session and with none, each with "Sign out all other sessions"; the same result on an account without a password, and after the last method, where the codes are not named; the button while it works; its result with three sessions and with none; its failure; and the notice of a reset that has returned after two-step sign-in was turned off.
-- Roles: the list, a built-in role, a custom role with cells the editor may not give, the confirmation of a change with its two lists, and a held role that cannot be deleted.
-- Teams: the list, a team's two tabs, the inspector of a member with four sources, and the project's access table with a person who has two sources.
-- Service accounts: the list, an account's page with an API key and an S3 access key, a disabled account, and the typed delete.
+- **0.22.** Roles, in place of the list of 0.8: the list with the five built-in roles and custom ones, one of them unused and one in open invitations alone; a built-in role, read only; the page of Project Member with its line; a custom role being edited, with a box the person may not tick and its sentence; a custom role the person may not change; "Create role" started from Admin, with permissions cut; the review of a save with both lists, once with the callout for the person's own role and once refused with `role_exceeds_your_own`; a save answered with `409` `role_changed`, with the person's ticks kept; the delete of an unused role and of a role in use; a name that is taken; and the role's page at 390 and 320.
+- **0.22.** Teams, in place of the list of 0.8: the list with its leads, empty, and with a filter that matches nothing; a team's two tabs, each empty and each filled, once with more than 100 members; "Add members" with three people chosen and with a refusal; the toast with Undo; "Give access" from a team; "Remove access" for a team; `Delete team "…"?`; a team's page for a person with `member:read` alone; "Make lead" with its toast, and a team with two leads; the page as a lead reads it, with "Edit details" and no "Delete team"; "Step down as lead" and `Leave "…"?`; and Teams and "Add members" for a lead who cannot read members, with the field "Member ID".
+- **0.22.** Why someone has access: the inspector of a member with four sources and a project chosen, as far as question 52 (f) is answered, and until then the inspector with its one line and its sentence; the inspector of a Project Member with two projects, and with none and its line; "Give access" from the inspector; a member who is shut out; the person's own row; a change of role while it is pending, refused with `role_exceeds_your_own` and refused with `last_owner`; `Remove … from "acme"?`; the tab "Who has access" of a project with a team, a member and a service account, empty, and for a person without `project:grant`; "Give access" in a project with a role that is disabled, for a person who cannot read members, and refused with `access_exists`; "No project is open to you in acme"; and the link to a project that the person was not given, which reads as one that does not exist.
+- **0.22.** Service accounts, in place of the list of 0.8: the list with "Keys that expire soon" above it, with a key at 14 days and one at 3, and after "Mark as seen"; the count in the sidebar; the list with a disabled account and with one that has no working key; the create dialog; an account's page with a key of each kind; "Create key" at "90 days", with the organization's limit as its last choice, and with a scope the account does not have; the form of an S3 access key with a prefix, with a prefix that lacks its slash, and refused for a scope its account lacks; its sheet with the line about listing buckets; a key with "Changes access"; "Rotate" for each kind, starting at "1 day", and the row that names its old secret; "Revoke"; `Disable "…"?`, the page of a disabled account, `Enable "…"?` and its refusal; an account with ten API keys and the refusal of an eleventh; the Access tab; the typed delete; and the page for a person with `member:read` alone.
+- **0.22.** Organization, Security: the section "Keys of service accounts" as an owner changes it, with "Sign in again", with a number out of range, and as a member reads it.
+- **0.22.** For all three: `409` `limit_reached` on one create of each kind, a save that got no answer, and each list in compact density.
+- **0.22.** From the [second visual review of two-step sign-in](reviews/fable-two-step-visual-review-2.md): the leave dialog of the recovery codes sheet and of a key's sheet, each with "cannot be shown again"; the callout about passkeys as a member reads it and as an administrator of the instance reads it; and the reason of a provider's row under the whole row. The toast, the "Signing in" stage and the place of the mark after a change of window size are in the captures of that review and are not owed again.
 - Usage and quotas: no quota, below 80%, above it and used up, a project expanded to its buckets, the instance's list, and the change dialog with a quota below what is stored.
 
 Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
@@ -5357,7 +5765,18 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] The words are "two-step sign-in", "authenticator app", "passkey" and "recovery codes".
 - [ ] A setting of the instance has no control in an organization, and a page of the instance has its five markers.
 - [ ] A person is round, and a team and a service account are square, in every list.
-- [ ] The matrix of roles is the server's list, and no cell offers a permission its editor lacks.
+- [ ] A role's permissions are one grouped list, the same as on "Create API key", and no box offers a permission its editor lacks.
+- [ ] A set of permissions that cannot be changed is words with an icon each, never disabled checkboxes.
+- [ ] The interface compares a role's set with the person's own and nothing more. Every other rule against getting more than one has is the server's answer, shown in its words.
+- [ ] A list of someone's access is the server's, and it never looks complete when it is not.
+- [ ] The words are "project access" and "Give access", never "grant".
+- [ ] Nothing offers "No expiry" for a key of a service account, or a life beyond the organization's limit.
+- [ ] A notice about a key is a row on a page. It is never a dialog, and it never opens by itself.
+- [ ] A disabled service account offers no new key and no rotation, and enabling it names the keys that work again.
+- [ ] An S3 access key of a service account names one bucket, and its prefix ends with a slash.
+- [ ] A project that someone was not given is in no list and no count for them, and its link reads as a project that does not exist.
+- [ ] A lead has no control for another team, for another lead, or for deleting a team.
+- [ ] No page holds a limit. A number in a sentence about a limit is the server's.
 
 **Not allowed**
 
@@ -5373,7 +5792,7 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 
 ### 18.1 Changes that need a design review
 
-Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share. In phase 2: which links get the share page and which the download page, what "Not available" covers, that one revocation has Undo and several are confirmed, the words of two-step sign-in, the wording of the detach dialog, the connect step, the table of [section 4.7](#47-who-decides-what), and the shapes of the three kinds of actor. In sharing, since version 0.9: the labels and the order of the rules in [section 15.37](#1537-sharing-policy-and-settings), which changes a review marks "Looser", that a locked rule is a line and not a disabled control, that someone else's link is revoked only after a question, the two sentences every act on someone else's link shows first, and any control that would delete an object when a link expires.
+Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share. In phase 2: which links get the share page and which the download page, what "Not available" covers, that one revocation has Undo and several are confirmed, the words of two-step sign-in, the wording of the detach dialog, the connect step, the table of [section 4.7](#47-who-decides-what), and the shapes of the three kinds of actor. In roles and access, since version 0.22: the groups and labels of the permission list in [section 15.33](#1533-roles), that a set a person cannot change is text, the words "project access" and "Give access", which removals ask first, what a lead of a team has, where a notice about a key is shown, and that a project someone was not given is absent for them. In sharing, since version 0.9: the labels and the order of the rules in [section 15.37](#1537-sharing-policy-and-settings), which changes a review marks "Looser", that a locked rule is a line and not a disabled control, that someone else's link is revoked only after a question, the two sentences every act on someone else's link shows first, and any control that would delete an object when a link expires.
 
 A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.json` must come with the regenerated `tokens.css`, `accent.json` and `contrast.md` in the same change.
 
@@ -5394,7 +5813,7 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
 | 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
 | 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
-| 21 | Questions 19 to 48 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 21 | Questions 19 to 52 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
 | 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
 | 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
@@ -5412,6 +5831,8 @@ Closed:
 | 13 | A brief for public sharing | Written in version 0.5, and the Policy page is no longer held. The setting, its limit, its state, the attestation and the review are under "Public sharing" in [section 15.19](#1519-moderation); the area's callouts read `exposure`; the refusals an owner meets are in [section 15.21](#1521-moderation-states-in-the-workspace). The three reviews follow from screenshots. The two parts that waited for the server were closed with decision 16 |
 | 15 | A notice for a signed link whose signature is expired or wrong | Closed by the owner: yes. A browser gets "This link no longer works", the same page as for a link that the sharing rules stopped. A program keeps the problem document. [Section 15.22](#1522-closed-links) |
 | 16 | Questions 16 to 18 of [section 16.4](#164-questions-for-the-feasibility-review): the server's word on whether an attestation may be given, the number of public buckets for the review, and a member's knowledge of closed sharing before a refusal | Answered by the server and briefed in version 0.6. "Give attestation" follows `attestation_permitted`, and its reason is shown when it is false. The review reads the dry run as "Sharing after this change". The workspace reads `public_sharing` and disables what would be refused. Previews never close with sharing. The three reviews of these parts follow from screenshots |
+| 27 | The questions about the product that ADR 0010 left open | Closed by the owner on 28 Dec 2026. The two permissions of owners stay out of custom roles. A key of a service account starts at 90 days and lives 366 at most, or less where the organization says so, and never forever, with notices 14 and 3 days before it expires. Project Member is a built-in role. Service accounts get S3 access keys. A team can have leads. [Sections 15.32](#1532-requiring-two-step-sign-in) to [15.35](#1535-service-accounts) |
+| 28 | A way to disable a service account and enable it again | Closed by the owner on 28 Dec 2026: yes. Enabling brings back no key that was revoked or has expired. [Section 15.35](#1535-service-accounts) |
 
 ### 18.3 Change log
 
@@ -5438,3 +5859,4 @@ Closed:
 | 2026-12-27 | 0.19 | Before the pages of two-step sign-in and passkeys are built, against the contract on the branch `feat/sign-on`, commit `addc9f8`, which is not merged, and the two security reviews on that branch (OIDC review 3 and two-step review 1). Section 15.30: a provider's page says whether the provider reports the sign-in time (`requires_auth_time`), as "Reported" or "Not reported", read only. Section 15.31: the notices of a reset by an administrator and of wrong codes, which also open the page after the next sign-in; a passkey that cannot be used; removal that is refused, with its two reasons; the number of ended sessions; "Replace" for the authenticator app; a set-up that was stopped; the passkey is saved before it is named; codes of four groups, and the order of the first recovery codes sheet. Sections 15.23 and 15.1: the sign-in-again dialogs go on to the second step or take a passkey, and the codes of the app wait alone. Section 15.32: "Leave organization" for a member who is shut out, the wording for `provider_sign_in_counts` false, and the sign-in-again dialog over the review. New section 15.38, People, at `/admin/people`: find one account by its email address and reset its two-step sign-in. Question 50 lists what the contract cannot support yet. Section 17.1 gains the captures. |
 | 2026-12-28 | 0.20 | After the [first visual review of two-step sign-in](reviews/fable-two-step-visual-review-1.md) (N1 to N10), on the branch `feat/sign-on-web` at `e08b47b`, which is not merged. No new page. Section 15.32: every number of the review and of the page comes from `total` and `using`, the names are the ten the server sends, and "and 4 more" and "All 14 in Members" open Members with the filter on; "Leave organization" is the kit's link with its underline. Section 15.31: the server keeps which notice was shown (`notice_pending`, and one request that marks it), so a notice opens the page by itself once for the account; a removal says "Other sessions that used it or added it are signed out."; the line of "Required by" shows once; a row's reason runs under the whole row. Section 15.23: one order inside every sign-in-again dialog, with the links in a row above the buttons; "Use a passkey" only where the account has one that can be used; no dialog opens another page, and a recovery code used in one gets a toast. Section 13: "Your session ended. Sign in to continue." Section 15.1: the heading "Ask the operator". Section 7.3: no line breaks inside "two-step" or "sign-in". Question 50 records what the server answered, and section 17.1 lists the captures. |
 | 2026-12-28 | 0.21 | After the final security review of the sign-on fixes (N25, N26, N29), on the branch `feat/sign-on` at `859beca`, which is not merged. No new page. Section 15.31: the result of a removal never lets `ended_sessions` 0 read as "nobody else was signed in". It says "Other sessions may still be signed in." and offers "Sign out all other sessions", which ends them with one request, `DELETE /me/sessions`, and then gives the number. That request needs no recent sign-in, so no sign-in-again dialog opens over it. A sentence advises a new password and new recovery codes, each only where it applies. The confirmation is unchanged. The notice of a reset returns for the rest of its 30 days when two-step sign-in is turned off again, and does not open the page a second time. The request that marks notices as shown sends `through`, the time of the newest notice the page drew, as the exact string the server gave. Both notices can show at the same time. Question 50 is brought up to date, and question 51 records the request that ends every other session. |
+| 2026-12-28 | 0.22 | Draft, before the pages of custom roles, teams and service accounts are built (issue #25), after ADR 0010 on the branch `feat/roles-teams-service-accounts`, which is not merged: the record as changed at `27f6287` for the owner's decisions of 28 Dec 2026, and the contract as far as `dae4caa`. [Sections 15.33](#1533-roles) to [15.35](#1535-service-accounts) are written again. Twelve rules stand for all three: the pages take the look and the parts of Members and of the sharing policy, with no new component in the kit; who may do what, by the four new permissions; how the interface follows "nobody gets more than they have", with the refusals the contract has so far; a set of permissions that cannot be changed is text and never disabled checkboxes; limits, a save without an answer, offline and the phone; and a project that someone was not given is absent for them, in every list and count, and its link reads as a project that does not exist. Roles: the matrix of 0.8 gives way to the grouped list of "Create API key", with its groups and labels in a table; five roles are built in, and Project Member, the fifth, has `org:read` alone; a role has a description, and "Held by" from `holders`; a custom role always has `org:read` and never the two permissions of owners; a role with permissions the person lacks is read only; the review of a save names who is touched and warns on the person's own role; a save on a role that changed answers `409` `role_changed`; a role in use is not deleted. Teams and project access: the word is "project access" and the button "Give access"; a team has members and project access in two tabs; a team can have leads, who add and remove its members and change its name and description and nothing more, with "Make lead", "Step down as lead" and a field for a member's ID where a lead cannot read members; removing a member has Undo and removing access asks first; "Why someone has access" is the inspector of a member, the Access tab of a service account and a new tab "Who has access" in a project, each the server's list; Members gains the inspector, a change of role and a removal; a member with no project gets a state of its own. Service accounts: no "Created by"; API keys and S3 access keys, the second kind for one bucket, one prefix and four operations; every key expires, 90 days from now unless something else is chosen and never beyond the organization's longest life, which owners set on the Security page ([section 15.32](#1532-requiring-two-step-sign-in)); notices 14 and 3 days before, as rows above the list, a count in the sidebar and a flag in every list of keys; a rotation keeps the old secret for one day unless something else is chosen, and revoking ends both at once; "Disable" and "Enable", each with a confirmation that names the keys; ten working keys of each kind; and a tag for a key that can change access. A team's icon is `profile-2user`. Section 15.16 has the plain words for the new events. From the [second visual review of two-step sign-in](reviews/fable-two-step-visual-review-2.md): the "Signing in" stage and the place of the mark after a change of window size (15.1), one wording for a sheet that is left (15.13, 15.31), the callout about passkeys for members and the server's sentence for administrators (15.31), a row's reason under the whole row in every table (12.2, 15.30), and the toast as it is built (11.10). Question 52 lists what the contract still has to answer. Decisions 27 and 28 were opened and closed in this version. |
