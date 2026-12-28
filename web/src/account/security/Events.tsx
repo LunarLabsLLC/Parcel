@@ -1,9 +1,10 @@
 import { Button, Notice, date } from "@parcel/ui";
-import { useEffect } from "react";
-import { api, client, type Schema } from "../../api/client";
+import { useEffect, useRef } from "react";
+import { api, client, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { recoveryMessage, twoStep } from "../../auth/steps/account";
 import { twoStepSignIn } from "../../auth/steps/Terms";
 import { device } from "./device";
+import { newestNotice, sessions } from "./description";
 
 export function Events({
   state,
@@ -19,10 +20,11 @@ export function Events({
   disabled: boolean;
 }) {
   const { wrong_codes: wrong, reset_at: reset, used_recovery_code: used, recovery_codes: codes } = state;
+  const through = newestNotice(reset, wrong?.at);
   useEffect(() => {
-    if (!state.notice_pending || !(wrong || reset)) return;
+    if (!state.notice_pending || !through) return;
     void api
-      .POST("/me/two-step/notices/seen")
+      .POST("/me/two-step/notices/seen", { body: { through } })
       .then(() => {
         client.setQueryData<Schema["TwoStepSignIn"]>(twoStep.queryKey, (current) =>
           current?.reset_at === reset && current.wrong_codes?.at === wrong?.at
@@ -31,7 +33,7 @@ export function Events({
         );
       })
       .catch(() => {});
-  }, [state.notice_pending, wrong, reset]);
+  }, [state.notice_pending, through, wrong?.at, reset]);
   const { browser, system } = device(wrong?.user_agent ?? "");
   const names = providers.length
     ? new Intl.ListFormat("en", { type: "disjunction" }).format(providers)
@@ -87,5 +89,79 @@ export function Events({
         </Notice>
       )}
     </>
+  );
+}
+
+export type Removal = { passkey?: string; last: boolean; ended: number };
+
+export function Removed({ result, password }: { result: Removal; password: boolean }) {
+  const { passkey, last, ended } = result;
+  const online = useOnline();
+  const callout = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    callout.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  const signOut = useSingleMutation({
+    mutationFn: async () => (await api.DELETE("/me/sessions")).data!.ended_sessions,
+    onSuccess: () => refresh("/me/sessions"),
+  });
+  const condition = "If you did not add this " + (passkey ? "passkey" : "authenticator app") + " yourself, ";
+  const advice = [password && "change your password", !last && "create new recovery codes"]
+    .filter(Boolean)
+    .join(" and ");
+  return (
+    <div className="row between wrap" ref={callout}>
+      <div className="grow" style={{ flexBasis: "20rem" }}>
+        <strong>
+          {last ? (
+            "Two-step sign-in is off."
+          ) : passkey ? (
+            <>
+              Passkey “<bdi>{passkey}</bdi>” removed
+            </>
+          ) : (
+            "Authenticator app removed"
+          )}
+        </strong>
+        {signOut.isSuccess ? (
+          <>
+            <p>{signOut.data ? sessions(signOut.data) : "No other session was signed in."}</p>
+            {advice && (
+              <p>
+                {condition}
+                {advice}.
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              {ended
+                ? sessions(ended) + " Others may still be signed in."
+                : "Other sessions may still be signed in."}
+            </p>
+            <p>{condition}sign them out.</p>
+            {advice && <p>Then {advice}.</p>}
+          </>
+        )}
+      </div>
+      {!signOut.isSuccess && (
+        <div className="stack tight">
+          <Button
+            icon="logout"
+            pending={signOut.isPending}
+            isDisabled={!online}
+            onPress={() => signOut.mutate()}
+          >
+            Sign out all other sessions
+          </Button>
+          {signOut.isError && (
+            <p className="error" role="alert" style={{ contain: "inline-size" }}>
+              The other sessions were not signed out. Try again.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

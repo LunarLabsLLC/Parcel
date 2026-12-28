@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { fail } from "./states.mjs";
-import { register, security, dialog, field, api, sheet, owner, email } from "./fixture.mjs";
+import { register, security, dialog, field, api, sheet, owner, email, otherSessions } from "./fixture.mjs";
 
 export async function virtualKey(p) {
   await p.bringToFront();
@@ -23,12 +23,7 @@ export async function virtualKey(p) {
 export async function run({ page, setup, check: audit }) {
   const p = await page();
   const { pwd } = await register(p, setup);
-  for (let i = 0; i < 3; i++) {
-    const client = await page();
-    await client.goto("/login");
-    await api(client, "/auth/login", { email: owner, password: pwd });
-    await client.context().close();
-  }
+  await otherSessions(page, pwd, 3);
   await p.goto(security);
   const session = await virtualKey(p);
   const check = (p, label) => audit(p, label, session);
@@ -90,7 +85,13 @@ export async function run({ page, setup, check: audit }) {
   await button(dialog(p), "Remove").waitFor();
   await check(p, "passkey-remove");
   await button(dialog(p), "Remove").click();
-  await text(p, "Two-step sign-in is off. 1 other session was signed out.").waitFor();
+  await text(p, "Two-step sign-in is off.").waitFor();
+  await text(p, "1 other session was signed out. Others may still be signed in.").waitFor();
+  await text(p, "Then change your password.").waitFor();
   await check(p, "passkey-removed");
+  await button(p, "Sign out all other sessions").click();
+  await text(p, "No other session was signed in.").waitFor();
+  await text(p, "If you did not add this passkey yourself, change your password.").waitFor();
+  await check(p, "sessions-none");
   await session.detach();
 }

@@ -12,6 +12,7 @@ import { usePage } from "../../shell/location";
 import { device } from "./device";
 import { requiredBy, sessions, signInMethods } from "./description";
 import { Codes } from "./Codes";
+import type { Removal } from "./Events";
 import s from "./Security.module.css";
 import table from "../../auth/providers/Methods.module.css";
 
@@ -35,7 +36,7 @@ export function Methods({
   state: Schema["TwoStepSignIn"];
   user: Schema["User"];
   providers: string[];
-  message: (value: string) => void;
+  message: (value: string | Removal) => void;
   renew: boolean;
   closed: () => void;
 }) {
@@ -75,7 +76,7 @@ export function Methods({
     closed();
     message("");
   }
-  function finish(text: string) {
+  function finish(text: string | Removal) {
     job.reset();
     set(undefined);
     closed();
@@ -131,13 +132,11 @@ export function Methods({
                 })
               ).data!
             : (await api.DELETE("/me/two-step/authenticator-app")).data!;
-          finish(
-            (last
-              ? "Two-step sign-in is off."
-              : change.key
-                ? "Passkey “" + visibleName(change.key.name) + "” removed."
-                : "Authenticator app removed.") + sessions(data.ended_sessions),
-          );
+          finish({
+            passkey: change.key && visibleName(change.key.name),
+            last,
+            ended: data.ended_sessions,
+          });
           break;
         }
         case "name":

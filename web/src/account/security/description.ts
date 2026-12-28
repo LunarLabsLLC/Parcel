@@ -1,5 +1,13 @@
 import type { Schema } from "../../api/client";
 
+export function newestNotice(reset: string | null, wrong?: string) {
+  if (!reset || !wrong) return reset ?? wrong;
+  const difference = Date.parse(reset) - Date.parse(wrong);
+  if (difference) return difference > 0 ? reset : wrong;
+  const fraction = (time: string) => (time.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+  return fraction(reset) > fraction(wrong) ? reset : wrong;
+}
+
 export function sessions(n: number) {
   return n
     ? n === 1

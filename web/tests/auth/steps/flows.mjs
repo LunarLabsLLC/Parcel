@@ -1,4 +1,6 @@
+import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
+import { fail } from "./states.mjs";
 import {
   security,
   dialog,
@@ -11,9 +13,10 @@ import {
   signIn,
   enter,
   setupApp,
+  otherSessions,
 } from "./fixture.mjs";
 
-export async function run({ page, setup, check }) {
+export async function run({ page, setup, check, expire }) {
   const p = await page();
   const { pwd } = await register(p, setup);
   await p.goto("/account/appearance");
@@ -68,5 +71,40 @@ export async function run({ page, setup, check }) {
   await check(p, "app-remove-last");
   await button(dialog(p), "Remove").click();
   await text(p, "Two-step sign-in is off.").waitFor();
+  await text(p, "Other sessions may still be signed in.").waitFor();
+  await text(p, "If you did not add this authenticator app yourself, sign them out.").waitFor();
+  await text(p, "Then change your password.").waitFor();
   await check(p, "app-removed");
+  const signOut = button(p, "Sign out all other sessions");
+  const path = "/me/sessions";
+  await otherSessions(page, pwd, 4 - (await api(p, path)).data.length);
+  assert.equal((await api(p, path)).data.length, 4);
+  expire(true);
+  await fail(p, path, 503, "service_unavailable");
+  await signOut.click();
+  await text(p, "The other sessions were not signed out. Try again.").waitFor();
+  await check(p, "sessions-failed");
+  const gate = Promise.withResolvers();
+  let requests = 0;
+  await p.route("**/api/v1" + path, async (route) => {
+    assert.equal(route.request().method(), "DELETE");
+    requests++;
+    await gate.promise;
+    await route.continue();
+  });
+  const width = (await signOut.boundingBox()).width;
+  await signOut.click();
+  const pending = p.locator("button[data-pending]");
+  await pending.locator('[role="status"]').waitFor();
+  assert.equal((await pending.boundingBox()).width, width);
+  await check(p, "sessions-pending");
+  gate.resolve();
+  await text(p, "3 other sessions were signed out.").waitFor();
+  await text(p, "If you did not add this authenticator app yourself, change your password.").waitFor();
+  assert.equal(requests, 1);
+  assert.equal(await signOut.count(), 0);
+  const active = (await api(p, path)).data;
+  assert.equal(active.length, 1);
+  assert.ok(active[0].current);
+  await check(p, "sessions-three");
 }

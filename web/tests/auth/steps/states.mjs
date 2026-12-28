@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { availability, show } from "../states.mjs";
-import { security, dialog, field, register, api, enter, email } from "./fixture.mjs";
+import { security, dialog, field, register, api, enter, email, watchNotices } from "./fixture.mjs";
 
 const now = "2026-12-20T14:02:00Z";
 const provider = { id: randomUUID(), name: "Keycloak" };
@@ -123,31 +123,62 @@ export async function run({ page, setup, check }) {
     ip: "203.0.113.7",
     user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/123.0",
   };
+  const newest = "2026-12-20T14:02:00.123456Z";
+  await watchNotices(p);
+  const seen = p.waitForResponse((r) => r.url().endsWith(path + "/notices/seen"));
   await read(
     path,
-    { ...on, authenticator_app: app, reset_at: now, wrong_codes },
+    {
+      ...details,
+      reset_at: "2026-12-20T14:02:00.123455Z",
+      wrong_codes: { ...wrong_codes, at: newest },
+      notice_pending: true,
+    },
     "security-notices",
     /Firefox on Linux/,
   );
+  assert.equal((await seen).status(), 204);
+  assert.deepEqual(await p.evaluate(() => window.receipt), { through: newest });
   const manual = p.waitForResponse((r) => r.url().endsWith(path + "/notices/seen"));
   await fail(p, path + "/notices/seen", 503, "service_unavailable");
   await show(p, security, path, { ...on, notice_pending: true, wrong_codes: { ...wrong_codes, ip: null } });
-  assert.equal((await manual).status(), 503);
+  const failed = await manual;
+  assert.equal(failed.status(), 503);
+  assert.deepEqual(await p.evaluate(() => window.receipt), { through: now });
   await p.getByText(/Firefox on Linux\./).waitFor();
   assert.equal(await p.getByText(/Parcel could not finish/).count(), 0);
   await check(p, "security-wrong-no-address");
   const me = await api(p, "/me");
   const connection = { email: me.user.email, connected_at: now, last_used_at: now };
   const data = [{ ...provider, enabled: true, connection, can_disconnect: true }];
-  await p.route("**/api/v1/me/providers", (r) => r.fulfill({ json: { data, next_cursor: null } }), {
-    times: 2,
-  });
+  const providers = (r) => r.fulfill({ json: { data, next_cursor: null } });
+  await p.route("**/api/v1/me/providers", providers);
   const notice = { ...on, authenticator_app: app, passkeys: [], wrong_codes };
   await read(path, notice, "security-wrong-mixed", /entered your password or signed in at Keycloak/);
   const user = { ...me.user, password_changed_at: null };
   data[0].can_disconnect = false;
-  await p.route("**/api/v1/me", (r) => r.fulfill({ json: { ...me, user } }), { times: 1 });
+  const passwordless = (r) => r.fulfill({ json: { ...me, user } });
+  await p.route("**/api/v1/me", passwordless);
   await read(path, notice, "security-wrong-provider", /They had already signed in at Keycloak/);
+  const phone = { ...key, usable: true };
+  await show(p, security, path, { ...on, authenticator_app: app, passkeys: [phone] });
+  const remove = async (name, url, remaining) => {
+    await button(p, "Actions for " + name).click();
+    await role(p, "menuitem", "Remove").click();
+    await p.route("**/api/v1" + url, (r) => r.fulfill({ json: { ended_sessions: 0 } }), { times: 1 });
+    await p.route("**/api/v1" + path, (r) => r.fulfill({ json: remaining }), { times: 1 });
+    await button(dialog(p), "Remove").click();
+    await text(p, "Other sessions may still be signed in.").waitFor();
+  };
+  await remove("authenticator app", path + "/authenticator-app", { ...on, passkeys: [phone] });
+  await text(p, "Then create new recovery codes.").waitFor();
+  await check(p, "app-removed-provider");
+  await remove(key.name, "/me/passkeys/" + key.id, details);
+  await text(p, "Two-step sign-in is off.").waitFor();
+  assert.equal(await p.getByText(/^Then /).count(), 0);
+  await check(p, "passkey-removed-provider");
+  await p.unroute("**/api/v1/me", passwordless);
+  await p.unroute("**/api/v1/me/providers", providers);
   await read(
     path,
     { ...on, wrong_codes: { at: now, ip: null, user_agent: "Visit untrusted.example" } },

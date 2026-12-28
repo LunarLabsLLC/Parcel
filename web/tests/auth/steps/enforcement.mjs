@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
-import { security, dialog, field, owner, email, api, register, code, setupApp } from "./fixture.mjs";
+import {
+  security,
+  dialog,
+  field,
+  owner,
+  email,
+  api,
+  register,
+  code,
+  setupApp,
+  watchNotices,
+} from "./fixture.mjs";
 
 export async function run({ page, setup, check }) {
   const p = await page();
@@ -113,12 +124,17 @@ export async function run({ page, setup, check }) {
     await field(tab, "Password").fill(jon.pwd);
     await button(tab, "Sign in").click();
   };
+  await watchNotices(other);
   const seen = other.waitForResponse((r) => r.url().endsWith("/me/two-step/notices/seen"));
   await signIn(other);
   await text(other, "An administrator reset your two-step sign-in").waitFor();
   await other.getByText(/Then set up two-step sign-in again/).waitFor();
-  assert.equal((await seen).status(), 204);
-  assert.equal((await api(other, "/me/two-step")).notice_pending, false);
+  const acknowledged = await seen;
+  assert.equal(acknowledged.status(), 204);
+  const reset = await api(other, "/me/two-step");
+  assert.ok(reset.reset_at);
+  assert.deepEqual(await other.evaluate(() => window.receipt), { through: reset.reset_at });
+  assert.equal(reset.notice_pending, false);
   await check(other, "security-reset");
   const returning = await page();
   await signIn(returning);
@@ -128,8 +144,17 @@ export async function run({ page, setup, check }) {
   await returning.context().close();
   const app = await api(other, "/me/two-step/authenticator-app", {});
   await api(other, "/me/two-step/authenticator-app/confirm", { code: code(app.key) });
-  await api(other, "/me/two-step/authenticator-app", undefined, "DELETE");
   assert.equal((await api(other, "/me/two-step")).reset_at, null);
+  await other.reload();
+  await button(other, "Actions for authenticator app").click();
+  assert.equal(await text(other, "An administrator reset your two-step sign-in").count(), 0);
+  await role(other, "menuitem", "Remove").click();
+  await button(dialog(other), "Remove").click();
+  await text(other, "An administrator reset your two-step sign-in").waitFor();
+  const returned = await api(other, "/me/two-step");
+  assert.equal(returned.reset_at, reset.reset_at);
+  assert.equal(returned.notice_pending, false);
+  await check(other, "security-reset-returned");
   await p.goto("/acme/-/security");
   await require.click();
   await button(dialog(p), "Require two-step sign-in").click();

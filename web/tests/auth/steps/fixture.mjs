@@ -8,6 +8,16 @@ export const field = (p, label) => p.getByLabel(label, { exact: true });
 export const owner = "mira@example.org";
 export const email = "jon@example.org";
 
+export async function watchNotices(p) {
+  await p.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (request, options) => {
+      if (request.url?.endsWith("/me/two-step/notices/seen")) window.receipt = request.clone().json();
+      return send(request, options);
+    };
+  });
+}
+
 export async function api(p, path, data, method = data ? "POST" : "GET") {
   const r = await p.request.fetch("/api/v1" + path, {
     method,
@@ -74,6 +84,15 @@ export async function sheet(p, check, label) {
   await modal.getByText("I have stored the codes.").click();
   await button(modal, "Done").click();
   return list;
+}
+
+export async function otherSessions(page, password, count) {
+  for (let i = 0; i < count; i++) {
+    const client = await page();
+    await client.goto("/login");
+    await api(client, "/auth/login", { email: owner, password });
+    await client.context().close();
+  }
 }
 
 export async function signIn(p, mail, password) {

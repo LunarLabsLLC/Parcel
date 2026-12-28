@@ -54,7 +54,7 @@ const dex = {
   },
 };
 
-function expire() {
+function expire(all = false) {
   const updated = services(
     "exec",
     "-T",
@@ -63,7 +63,10 @@ function expire() {
     "-U",
     "parcel",
     "-c",
-    "UPDATE sessions SET authenticated_at = now()-interval '2 hours' WHERE provider_id IS NOT NULL AND user_id IN (SELECT id FROM users WHERE email='kilgore@kilgore.trout')",
+    "UPDATE sessions SET authenticated_at = now()-interval '2 hours'" +
+      (all
+        ? ""
+        : " WHERE provider_id IS NOT NULL AND user_id IN (SELECT id FROM users WHERE email='kilgore@kilgore.trout')"),
   );
   assert.match(updated, /UPDATE [1-9]/);
 }
@@ -93,7 +96,11 @@ async function prepare(page, name) {
     await page.getByRole("link", { name: /All .* in Members/ }).scrollIntoViewIfNeeded();
   if (name === "app-menu" && !(await page.getByRole("menu").isVisible()))
     await page.getByRole("button", { name: "Actions for authenticator app" }).click();
-  if (name.startsWith("passkey-") && !(await page.getByRole("dialog").count()))
+  if (
+    name.startsWith("passkey-") &&
+    !name.startsWith("passkey-removed") &&
+    !(await page.getByRole("dialog").count())
+  )
     await page.getByRole("heading", { name: "Passkeys", exact: true }).first().scrollIntoViewIfNeeded();
   if (name === "provider-pending") assert.equal(await page.getByRole("tooltip").isVisible(), false);
   if (name === "test-failed" || name === "edit")
@@ -114,7 +121,7 @@ try {
     assert.ok(["flows", "passkeys", "states", "org", "exceptions", "enforcement", "revoked"].includes(suite));
     if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");
     const { run } = await import("./steps/" + suite + ".mjs");
-    await run({ page, setup, check });
+    await run({ page, setup, check, expire });
   } else await signOn({ page, dex, setup, expire, check });
   assert.deepEqual(problems, []);
   console.log(engine.name(), "sign-on completed");

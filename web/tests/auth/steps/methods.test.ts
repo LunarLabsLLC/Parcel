@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { device } from "../../../src/account/security/device";
-import { sessions, signInMethods, requiredBy } from "../../../src/account/security/description";
+import { newestNotice, sessions, signInMethods, requiredBy } from "../../../src/account/security/description";
 import { showSecurity } from "../../../src/auth/steps/account";
 import type { Schema } from "../../../src/api/client";
 
@@ -42,4 +42,16 @@ test("only a pending notice or a recovery sign-in changes the sign-in destinatio
   expect(showSecurity(state)).toBe(false);
   state.used_recovery_code = true;
   expect(showSecurity(state)).toBe(true);
+});
+
+test("acknowledgements preserve the newest timestamp including fractions of a millisecond", () => {
+  const reset = "2026-12-26T12:00:00.123456Z";
+  const wrong = "2026-12-26T12:00:00.123457Z";
+  expect(newestNotice(null)).toBeUndefined();
+  expect(newestNotice(reset)).toBe(reset);
+  expect(newestNotice(null, wrong)).toBe(wrong);
+  expect(newestNotice(reset, wrong)).toBe(wrong);
+  expect(newestNotice(wrong, reset)).toBe(wrong);
+  expect(newestNotice(reset, "2026-12-26T12:00:00.123Z")).toBe(reset);
+  expect(newestNotice(reset, "2026-12-26T11:00:00-02:00")).toBe("2026-12-26T11:00:00-02:00");
 });

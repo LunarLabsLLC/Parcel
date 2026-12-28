@@ -13,7 +13,7 @@ import { Failure, Result } from "../../api/Feedback";
 import { useQuery } from "@tanstack/react-query";
 import { twoStep } from "../../auth/steps/account";
 import Recent from "../../auth/steps/Recent";
-import { Events } from "./Events";
+import { Events, Removed, type Removal } from "./Events";
 import { Methods } from "./Methods";
 import { refusal, useAttempt, useProviders } from "../../auth/providers/attempt";
 import { ProviderEmail } from "../../auth/providers/Providers";
@@ -33,7 +33,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
   const methods = useQuery(twoStep);
   const [renew, setRenew] = useState(false);
   const [dialog, setDialog] = useState<Action>();
-  const [message, setMessage] = useState<string>();
+  const [message, setMessage] = useState<string | Removal>();
   const changed = user.password_changed_at;
   const label = changed ? "Change password" : "Add password";
   const save = useSingleMutation({
@@ -71,7 +71,11 @@ export default function Security({ user }: { user: Schema["User"] }) {
     <div className="scroll">
       <div className="content form">
         {message !== undefined ? (
-          message && <Notice tone="success">{message}</Notice>
+          message && (
+            <Notice tone="success">
+              {typeof message === "string" ? message : <Removed result={message} password={!!changed} />}
+            </Notice>
+          )
         ) : (
           <Result inline query={attempt}>
             {(result) =>

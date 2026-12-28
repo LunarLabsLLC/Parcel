@@ -28,6 +28,8 @@ export async function run({ page, setup, check }) {
   await role(other, "menuitem", "Remove").click();
   await button(dialog(other), "Remove").click();
   await other.getByText(/1 other session was signed out/).waitFor();
+  await text(other, "Then change your password and create new recovery codes.").waitFor();
+  await check(other, "passkey-removed-one");
   await p.bringToFront();
   const stale = p.waitForResponse((r) => r.url().endsWith("/api/v1/me") && r.status() === 401);
   let requests = 0;
