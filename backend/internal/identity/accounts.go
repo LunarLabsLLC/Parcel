@@ -299,8 +299,8 @@ const (
 type arrival struct {
 	method       string
 	password     *string
-	passkeyID    *string
 	secondStep   *string
+	methodID     *string
 	providerID   *string
 	providerName string
 	replaces     string
@@ -332,19 +332,23 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arriv
 	if err := keepAccount(ctx, tx, userID); err != nil {
 		return SignIn{}, err
 	}
-	var usesTwoStep, disabled, passwordChanged, passkeyRemoved bool
+	var usesTwoStep, disabled, passwordChanged, methodRemoved bool
 	err := tx.QueryRow(ctx, `
 		SELECT uses_two_step(id), disabled_at IS NOT NULL, $2::text IS NOT NULL AND password_hash IS DISTINCT FROM $2,
 			$3::uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.id = $3 AND k.user_id = u.id)
-		FROM users u WHERE id = $1`, userID, by.password, by.passkeyID).Scan(&usesTwoStep, &disabled, &passwordChanged, &passkeyRemoved)
+				AND NOT EXISTS (SELECT 1 FROM authenticator_apps a WHERE a.id = $3 AND a.user_id = u.id)
+		FROM users u WHERE id = $1`, userID, by.password, by.methodID).Scan(&usesTwoStep, &disabled, &passwordChanged, &methodRemoved)
 	if err != nil {
 		return SignIn{}, fmt.Errorf("read account: %w", err)
 	}
 	if passwordChanged {
 		return SignIn{}, invalidCredentials()
 	}
-	if passkeyRemoved {
+	if methodRemoved && *by.secondStep == twostep.Passkey {
 		return SignIn{}, passkeys.Refused()
+	}
+	if methodRemoved {
+		return SignIn{}, twostep.InvalidCode()
 	}
 	if usesTwoStep && by.secondStep == nil {
 		next, err := awaitSecondStep(ctx, tx, userID, by)

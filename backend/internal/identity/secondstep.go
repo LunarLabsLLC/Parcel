@@ -86,10 +86,11 @@ func (s *Service) FinishWithCode(ctx context.Context, attemptSecret, method, cod
 	if err != nil {
 		return SignIn{}, err
 	}
-	if err := s.twoStep.Check(ctx, *a.userID, method, code); err != nil {
+	methodID, err := s.twoStep.Check(ctx, *a.userID, method, code)
+	if err != nil {
 		return SignIn{}, err
 	}
-	return s.finish(ctx, attemptSecret, *a.userID, arrival{secondStep: &method, replaces: replacedSession})
+	return s.finish(ctx, attemptSecret, *a.userID, arrival{secondStep: &method, methodID: methodID, replaces: replacedSession})
 }
 
 func (s *Service) finish(ctx context.Context, attemptSecret, userID string, proved arrival) (in SignIn, err error) {
@@ -98,7 +99,7 @@ func (s *Service) finish(ctx context.Context, attemptSecret, userID string, prov
 		if err != nil {
 			return err
 		}
-		by.method, by.passkeyID, by.secondStep, by.replaces = methodPasskey, proved.passkeyID, proved.secondStep, proved.replaces
+		by.method, by.secondStep, by.methodID, by.replaces = methodPasskey, proved.secondStep, proved.methodID, proved.replaces
 		if a.method != nil {
 			by.method = *a.method
 		}
@@ -164,5 +165,5 @@ func (s *Service) FinishWithPasskey(ctx context.Context, attemptSecret string, c
 		return SignIn{}, err
 	}
 	secondStep := twostep.Passkey
-	return s.finish(ctx, attemptSecret, userID, arrival{passkeyID: &passkeyID, secondStep: &secondStep, replaces: replacedSession})
+	return s.finish(ctx, attemptSecret, userID, arrival{secondStep: &secondStep, methodID: &passkeyID, replaces: replacedSession})
 }

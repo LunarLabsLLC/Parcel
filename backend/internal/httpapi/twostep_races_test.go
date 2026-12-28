@@ -31,6 +31,14 @@ func TestSignInsCannotOvertakeAChange(t *testing.T) {
 		zoe.userID, `SELECT reset_two_step($1)`, zoe.userID).is(409, "sign_in_stopped")
 	pending.refused(401, "unauthenticated", "GET", "/me", nil)
 
+	rita := in.register("rita", nil)
+	replaced := rita.setsUpApp()
+	rita.addsPasskey()
+	half, digits := rita.reachesSecondStep(), replaced.fresh()
+	in.changesDuring(func() response { return half.send("POST", "/auth/attempt/code", with("authenticator_app", digits)) },
+		rita.userID, `DELETE FROM authenticator_apps WHERE user_id = $1`, rita.userID).is(401, "invalid_code")
+	half.refused(401, "unauthenticated", "GET", "/me", nil)
+
 	key = in.register("rosa", nil).addsPasskey()
 	in.changesDuring(func() response { return key.signs(alone, challenges[alone]) }, key.userID, `SELECT reset_two_step($1)`, key.userID).is(401, "passkey_refused")
 	alone.refused(401, "unauthenticated", "GET", "/me", nil)

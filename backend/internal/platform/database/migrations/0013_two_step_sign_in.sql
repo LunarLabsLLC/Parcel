@@ -1,5 +1,6 @@
 CREATE TABLE authenticator_apps (
     user_id uuid PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
     sealed_secret bytea NOT NULL,
     last_step bigint NOT NULL,
     failures integer NOT NULL DEFAULT 0,
@@ -49,6 +50,7 @@ CREATE INDEX sign_in_method_setups_expires_idx ON sign_in_method_setups (expires
 
 ALTER TABLE sessions
     ADD COLUMN second_step text,
+    ADD COLUMN second_step_method_id uuid,
     ADD CONSTRAINT sessions_second_step CHECK (second_step IN ('authenticator_app', 'passkey', 'recovery_code'));
 
 ALTER TABLE sign_in_attempts

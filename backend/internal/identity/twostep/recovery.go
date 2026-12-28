@@ -65,7 +65,7 @@ func (s *Store) useRecoveryCode(ctx context.Context, userID, code string) error 
 		return fmt.Errorf("use recovery code: %w", err)
 	}
 	if used.RowsAffected() == 0 {
-		return invalidCode()
+		return InvalidCode()
 	}
 	return nil
 }

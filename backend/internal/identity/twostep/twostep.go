@@ -74,11 +74,11 @@ type Added struct {
 	EndedSessions int64    `json:"ended_sessions"`
 }
 
-func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Principal, method string) (Added, error) {
+func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Principal, method, methodID string) (Added, error) {
 	if a.UsesIt {
 		return Added{}, nil
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2 WHERE id = $1`, principal.SessionID, method); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2, second_step_method_id = $3 WHERE id = $1`, principal.SessionID, method, methodID); err != nil {
 		return Added{}, fmt.Errorf("mark session: %w", err)
 	}
 	ended, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, a.ID, principal.SessionID)
@@ -89,7 +89,10 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	return Added{RecoveryCodes: codes, EndedSessions: ended.RowsAffected()}, err
 }
 
-func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx) error {
+func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) error {
+	if _, err := a.endSessionsOf(ctx, tx, principal, methodID); err != nil {
+		return err
+	}
 	var uses bool
 	if err := tx.QueryRow(ctx, `SELECT uses_two_step($1)`, a.ID).Scan(&uses); err != nil {
 		return fmt.Errorf("check for other methods: %w", err)
@@ -116,6 +119,14 @@ func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx) error {
 		return fmt.Errorf("end sign-in attempts: %w", err)
 	}
 	return nil
+}
+
+func (a Account) endSessionsOf(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (int64, error) {
+	ended, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND second_step_method_id = $2 AND id <> $3`, a.ID, methodID, principal.SessionID)
+	if err != nil {
+		return 0, fmt.Errorf("end sessions of the method: %w", err)
+	}
+	return ended.RowsAffected(), nil
 }
 
 type Organization struct {
@@ -249,6 +260,6 @@ func SetupStopped() error {
 	return problem.Conflict("setup_stopped", "This set-up took too long and was stopped. Start again.")
 }
 
-func invalidCode() error {
+func InvalidCode() error {
 	return problem.New(http.StatusUnauthorized, "invalid_code", "That code did not work, or was used before.")
 }

@@ -216,7 +216,7 @@ func (s *Store) Add(ctx context.Context, principal authz.Principal, name string,
 		if err != nil {
 			return fmt.Errorf("save passkey: %w", err)
 		}
-		if added.Added, err = account.MethodAdded(ctx, tx, principal, twostep.Passkey); err != nil {
+		if added.Added, err = account.MethodAdded(ctx, tx, principal, twostep.Passkey, added.ID); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.passkey_add", map[string]any{"name": name})
@@ -266,7 +266,7 @@ func (s *Store) Remove(ctx context.Context, principal authz.Principal, passkeyID
 		if err := account.KeepsAWayIn(ctx, tx, s.host, "This is your only way to sign in. Add a password or another passkey first."); err != nil {
 			return err
 		}
-		if err := account.MethodRemoved(ctx, tx); err != nil {
+		if err := account.MethodRemoved(ctx, tx, principal, passkeyID); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.passkey_remove", map[string]any{"name": name})

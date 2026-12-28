@@ -591,6 +591,7 @@ paths:
       tags: [me]
       summary: Remove the authenticator app
       description: |
+        Ends the other sessions that began with a code of this app.
         Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
         `two_step_required_by_organization` means that an organization of this person requires it.
       x-parcel-recent-sign-in: true
@@ -707,6 +708,7 @@ paths:
       tags: [me]
       summary: Remove a passkey
       description: |
+        Ends the other sessions that began with this passkey.
         Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
         `two_step_required_by_organization` means that an organization of this person requires it, and `409`
         `last_sign_in_method` that this passkey is the only way to sign in.
@@ -3299,7 +3301,9 @@ components:
             - type: "null"
         ended_sessions:
           type: integer
-          description: Turning two-step sign-in on ends the other sessions, because they began without a second step.
+          description: |
+            Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
+            those that began with a code of the old one.
     AddPasskeyRequest:
       type: object
       additionalProperties: false

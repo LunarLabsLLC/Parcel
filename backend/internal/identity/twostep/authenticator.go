@@ -99,15 +99,23 @@ func (s *Store) ConfirmApp(ctx context.Context, principal authz.Principal, code 
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_method_setups WHERE session_id = $1 AND method = $2`, principal.SessionID, AuthenticatorApp); err != nil {
 			return fmt.Errorf("end authenticator set-up: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM authenticator_apps WHERE user_id = $1`, account.ID); err != nil {
-			return fmt.Errorf("replace authenticator app: %w", err)
+		replaced, err := account.removeApp(ctx, tx)
+		if err != nil {
+			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO authenticator_apps (user_id, sealed_secret, last_step) VALUES ($1, $2, $3)`,
-			account.ID, s.vault.Seal(account.ID, key), step); err != nil {
+		var id string
+		err = tx.QueryRow(ctx, `INSERT INTO authenticator_apps (user_id, sealed_secret, last_step) VALUES ($1, $2, $3) RETURNING id::text`,
+			account.ID, s.vault.Seal(account.ID, key), step).Scan(&id)
+		if err != nil {
 			return fmt.Errorf("save authenticator app: %w", err)
 		}
-		if added, err = account.MethodAdded(ctx, tx, principal, AuthenticatorApp); err != nil {
+		if added, err = account.MethodAdded(ctx, tx, principal, AuthenticatorApp, id); err != nil {
 			return err
+		}
+		if replaced != nil {
+			if added.EndedSessions, err = account.endSessionsOf(ctx, tx, principal, *replaced); err != nil {
+				return err
+			}
 		}
 		return account.Record(ctx, tx, "account.authenticator_app_add", nil)
 	})
@@ -120,18 +128,26 @@ func (s *Store) RemoveApp(ctx context.Context, principal authz.Principal) error 
 		if err != nil {
 			return err
 		}
-		removed, err := tx.Exec(ctx, `DELETE FROM authenticator_apps WHERE user_id = $1`, account.ID)
+		removed, err := account.removeApp(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("remove authenticator app: %w", err)
+			return err
 		}
-		if removed.RowsAffected() == 0 {
+		if removed == nil {
 			return problem.NotFound("authenticator app")
 		}
-		if err := account.MethodRemoved(ctx, tx); err != nil {
+		if err := account.MethodRemoved(ctx, tx, principal, *removed); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.authenticator_app_remove", nil)
 	})
+}
+
+func (a Account) removeApp(ctx context.Context, tx pgx.Tx) (removed *string, err error) {
+	err = tx.QueryRow(ctx, `DELETE FROM authenticator_apps WHERE user_id = $1 RETURNING id::text`, a.ID).Scan(&removed)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("remove authenticator app: %w", err)
+	}
+	return removed, nil
 }
 
 type TooManyCodes struct {
@@ -142,20 +158,20 @@ func (t TooManyCodes) Error() string {
 	return "too many wrong codes in a row"
 }
 
-func (s *Store) Check(ctx context.Context, userID, method, code string) error {
+func (s *Store) Check(ctx context.Context, userID, method, code string) (methodID *string, err error) {
 	if method == RecoveryCode {
-		return s.useRecoveryCode(ctx, userID, code)
+		return nil, s.useRecoveryCode(ctx, userID, code)
 	}
 	var refusal error
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var sealed []byte
 		var last int64
 		var failures int
 		var blocked *time.Time
-		err := tx.QueryRow(ctx, `SELECT sealed_secret, last_step, failures, blocked_until FROM authenticator_apps WHERE user_id = $1 FOR UPDATE`, userID).
-			Scan(&sealed, &last, &failures, &blocked)
+		err := tx.QueryRow(ctx, `SELECT id::text, sealed_secret, last_step, failures, blocked_until FROM authenticator_apps WHERE user_id = $1 FOR UPDATE`, userID).
+			Scan(&methodID, &sealed, &last, &failures, &blocked)
 		if errors.Is(err, pgx.ErrNoRows) {
-			refusal = invalidCode()
+			refusal = InvalidCode()
 			return nil
 		}
 		if err != nil {
@@ -172,7 +188,7 @@ func (s *Store) Check(ctx context.Context, userID, method, code string) error {
 		}
 		step, right := match(key, code, last, now)
 		if !right {
-			refusal = invalidCode()
+			refusal = InvalidCode()
 			_, err = tx.Exec(ctx, `UPDATE authenticator_apps SET failures = failures + 1, blocked_until = $2 WHERE user_id = $1`, userID, blockedAfter(failures+1, now))
 		} else {
 			_, err = tx.Exec(ctx, `
@@ -184,9 +200,9 @@ func (s *Store) Check(ctx context.Context, userID, method, code string) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return refusal
+	return methodID, refusal
 }
 
 func blockedAfter(failures int, now time.Time) *time.Time {
