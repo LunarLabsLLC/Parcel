@@ -127,7 +127,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 
 **Changing the methods** needs a recent sign-in. Turning two-step sign-in on ends all other sessions, because they had no second step. The only way to sign in cannot be removed.
 
-A session remembers which passkey or app finished it. Removing that one ends the session, like disconnecting a provider does. Confirming a new app removes the old one, and a session of the old app that does this belongs to the new one from then on. Sessions of other methods and the session that makes the change go on.
+A session remembers the passkey or app that finished it, and every one that it adds. Removing one of them ends the session, like disconnecting a provider does. So someone who signed in with a stolen recovery code and added a method of their own is out when the owner removes that method. Confirming a new app removes the old one. Sessions of other methods and the session that makes the change go on.
 
 ### Requiring it in an organization
 

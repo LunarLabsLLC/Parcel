@@ -50,7 +50,7 @@ CREATE INDEX sign_in_method_setups_expires_idx ON sign_in_method_setups (expires
 
 ALTER TABLE sessions
     ADD COLUMN second_step text,
-    ADD COLUMN second_step_method_id uuid,
+    ADD COLUMN second_step_method_ids uuid[] NOT NULL DEFAULT '{}',
     ADD CONSTRAINT sessions_second_step CHECK (second_step IN ('authenticator_app', 'passkey', 'recovery_code'));
 
 ALTER TABLE sign_in_attempts

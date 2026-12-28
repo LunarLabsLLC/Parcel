@@ -83,10 +83,13 @@ type Added struct {
 }
 
 func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Principal, method, methodID string) (Added, error) {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step_method_ids = array_append(second_step_method_ids, $2) WHERE id = $1`, principal.SessionID, methodID); err != nil {
+		return Added{}, fmt.Errorf("tie session to the method: %w", err)
+	}
 	if a.UsesIt {
 		return Added{}, nil
 	}
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2, second_step_method_id = $3 WHERE id = $1`, principal.SessionID, method, methodID); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2 WHERE id = $1`, principal.SessionID, method); err != nil {
 		return Added{}, fmt.Errorf("mark session: %w", err)
 	}
 	ended, err := a.endSessions(ctx, tx, principal, nil)
@@ -138,7 +141,7 @@ func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.P
 func (a Account) endSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
 	err = tx.QueryRow(ctx, `
 		WITH ended AS (
-			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR second_step_method_id = $3)
+			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR $3 = ANY (second_step_method_ids))
 			RETURNING expires_at > now() AND last_seen_at > $4 AS live
 		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, principal.SessionID, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
 	if err != nil {

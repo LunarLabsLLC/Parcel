@@ -117,9 +117,6 @@ func (s *Store) ConfirmApp(ctx context.Context, principal authz.Principal, code 
 			return err
 		}
 		if replaced != nil {
-			if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step_method_id = $3 WHERE id = $1 AND second_step_method_id = $2`, principal.SessionID, *replaced, id); err != nil {
-				return fmt.Errorf("mark session: %w", err)
-			}
 			if added.EndedSessions, err = account.endSessions(ctx, tx, principal, replaced); err != nil {
 				return err
 			}

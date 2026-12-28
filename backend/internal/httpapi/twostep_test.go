@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image/png"
 	"regexp"
 	"slices"
@@ -85,6 +86,13 @@ func (c *client) reachesSecondStep() *client {
 	c.in.t.Helper()
 	b := c.browser()
 	b.refused(401, "second_step_required", "POST", "/auth/login", c.credentials())
+	return b
+}
+
+func (c *client) entersWith(method, code string) *client {
+	c.in.t.Helper()
+	b := c.reachesSecondStep()
+	b.want(200, "POST", "/auth/attempt/code", with(method, code))
 	return b
 }
 
@@ -563,11 +571,6 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 		p.signs(b, b.challenge("/auth/passkey")).is(200, "")
 		return b
 	}
-	withCode := func(method, code string) *client {
-		b := mira.reachesSecondStep()
-		b.want(200, "POST", "/auth/attempt/code", with(method, code))
-		return b
-	}
 	after := func(change string, ended *client, open ...*client) {
 		t.Helper()
 		ended.refused(401, "unauthenticated", "GET", "/me", nil)
@@ -579,7 +582,7 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 	}
 	thief, second, own := withPasskey(stolen), mira.reachesSecondStep(), withPasskey(spare)
 	stolen.signs(second, second.challenge("/auth/attempt/passkey")).is(200, "")
-	other, phone, code := withPasskey(spare), withCode("authenticator_app", app.fresh()), withCode("recovery_code", app.codes[0])
+	other, phone, code := withPasskey(spare), mira.entersWith("authenticator_app", app.fresh()), mira.entersWith("recovery_code", app.codes[0])
 	removes := func(path string, sessions float64) {
 		t.Helper()
 		if r := own.want(200, "DELETE", path, nil); r.value("ended_sessions") != sessions {
@@ -587,41 +590,64 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 		}
 	}
 
-	removes("/me/passkeys/"+stolen.id, 2)
-	after("removing a passkey", thief, mira, own, other, phone, code)
+	removes("/me/passkeys/"+stolen.id, 3)
+	after("removing a passkey", thief, own, other, phone, code)
 	second.refused(401, "unauthenticated", "GET", "/me", nil)
+	mira.refused(401, "unauthenticated", "GET", "/me", nil)
 
 	replaced := &authenticator{client: own, key: own.want(200, "POST", authenticatorApp, nil).str("key")}
-	if r := own.want(200, "POST", authenticatorApp+"/confirm", object{"code": replaced.now()}); r.value("ended_sessions") != 2.0 {
+	if r := own.want(200, "POST", authenticatorApp+"/confirm", object{"code": replaced.now()}); r.value("ended_sessions") != 1.0 {
 		t.Errorf("replacing the app = %s", r.body)
 	}
 	after("replacing the app", phone, own, other, code)
-	mira.refused(401, "unauthenticated", "GET", "/me", nil)
 
-	phone = withCode("authenticator_app", replaced.fresh())
+	phone = mira.entersWith("authenticator_app", replaced.fresh())
 	removes(authenticatorApp, 1)
 	after("removing the app", phone, own, other, code)
 	removes("/me/passkeys/"+spare.id, 1)
 	after("removing the last method", other, own, code)
 }
 
-func TestReplacingTheAppHidesNoSession(t *testing.T) {
+func TestRemovingAMethodEndsTheSessionThatAddedIt(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	for i, enter := range []func(app *authenticator, key *passkeyOwner) *client{
+		func(app *authenticator, _ *passkeyOwner) *client {
+			return app.entersWith("recovery_code", app.codes[1])
+		},
+		func(app *authenticator, _ *passkeyOwner) *client {
+			return app.entersWith("authenticator_app", app.fresh())
+		},
+		func(_ *authenticator, key *passkeyOwner) *client {
+			b := key.browser()
+			key.signs(b, b.challenge("/auth/passkey")).is(200, "")
+			return b
+		},
+	} {
+		for added, add := range map[string]func(*client) string{
+			"app":     func(b *client) string { b.setsUpApp(); return authenticatorApp },
+			"passkey": func(b *client) string { return "/me/passkeys/" + b.addsPasskey().id },
+		} {
+			mira := in.register(fmt.Sprintf("mira-%d-%s", i, added), nil)
+			app, key := mira.setsUpApp(), mira.addsPasskey()
+			own, thief := app.entersWith("recovery_code", app.codes[0]), enter(app, key)
+			if r := own.want(200, "DELETE", add(thief), nil); r.value("ended_sessions") != 1.0 {
+				t.Errorf("thief %d, removing the unknown %s = %s", i, added, r.body)
+			}
+			if r := thief.send("GET", "/me", nil); r.StatusCode != 401 {
+				t.Errorf("thief %d is still signed in after their %s is gone", i, added)
+			}
+			own.want(200, "GET", "/me", nil)
+		}
+	}
+}
+
+func TestAStolenPasskeyCannotHideBehindANewApp(t *testing.T) {
 	t.Parallel()
 	in, _ := startWithPasskeys(t)
 	mira := in.register("mira", nil)
-	app := mira.setsUpApp()
-	own, thief := mira.reachesSecondStep(), mira.reachesSecondStep()
-	own.want(200, "POST", "/auth/attempt/code", with("recovery_code", app.codes[0]))
-	thief.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
-	thief.setsUpApp()
-	if r := own.want(200, "DELETE", authenticatorApp, nil); r.value("ended_sessions") != 1.0 {
-		t.Errorf("removing the unknown app = %s", r.body)
-	}
-	thief.refused(401, "unauthenticated", "GET", "/me", nil)
-	own.want(200, "GET", "/me", nil)
-
-	stolen := own.addsPasskey()
-	own.setsUpApp()
+	app, stolen := mira.setsUpApp(), mira.addsPasskey()
+	own, thief := app.entersWith("recovery_code", app.codes[0]), mira.browser()
 	stolen.signs(thief, thief.challenge("/auth/passkey")).is(200, "")
 	thief.setsUpApp()
 	if r := own.want(200, "DELETE", "/me/passkeys/"+stolen.id, nil); r.value("ended_sessions") != 1.0 {

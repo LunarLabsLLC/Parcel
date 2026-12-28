@@ -41,8 +41,8 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at, second_step, second_step_method_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id::text`,
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at, second_step, second_step_method_ids)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, array_remove(ARRAY[$9::uuid], NULL)) RETURNING id::text`,
 		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID, by.authenticatedAt, by.secondStep, by.methodID).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
