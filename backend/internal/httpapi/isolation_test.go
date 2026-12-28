@@ -316,6 +316,39 @@ func TestAPIKeyStaysInItsOrganization(t *testing.T) {
 	}
 }
 
+func TestANameMadeFromAnIDIsStillAName(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("secret.txt", "olive secret")
+	developer := owner.join("dev", "developer")
+	for _, between := range []string{"x", "0"} {
+		disguised := func(id string) string { return strings.ReplaceAll(id, "-", between) }
+		projects := "/orgs/" + owner.org + "/projects"
+		project := developer.want(201, "POST", projects, object{"name": "Old copy", "slug": disguised(owner.project)}).str("id")
+		buckets := projects + "/" + owner.project + "/buckets"
+		bucket := developer.want(201, "POST", buckets, object{"name": disguised(owner.bucket), "visibility": "private"}).str("id")
+		org := owner.want(201, "POST", "/orgs", object{"name": "Old copy", "slug": disguised(owner.org)}).str("id")
+
+		for path, id := range map[string]string{
+			"/orgs/" + disguised(owner.org): org, projects + "/" + disguised(owner.project): project, buckets + "/" + disguised(owner.bucket): bucket,
+		} {
+			if got := owner.want(200, "GET", path, nil).str("id"); got != id {
+				t.Errorf("GET %s = %s, want %s", path, got, id)
+			}
+		}
+		owner.refused(404, "not_found", "DELETE", buckets+"/"+disguised(owner.bucket)+"/objects?key=secret.txt", nil)
+		owner.want(204, "DELETE", buckets+"/"+disguised(owner.bucket), nil)
+		owner.want(204, "DELETE", projects+"/"+disguised(owner.project), nil)
+		owner.want(204, "DELETE", "/orgs/"+disguised(owner.org), nil)
+		owner.want(200, "GET", owner.at("/objects/metadata?key=secret.txt"), nil)
+		if n := in.count(`SELECT count(*) FROM projects WHERE id = $1`, project); n != 0 {
+			t.Error("the project with the disguised name is still there")
+		}
+	}
+}
+
 func TestMalformedIDsAreNotFound(t *testing.T) {
 	t.Parallel()
 	in, admin, idp := startWithProvider(t)

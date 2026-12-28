@@ -14,6 +14,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
 const recentSignIn = time.Hour
@@ -169,7 +170,7 @@ func reference(ref string) (id pgtype.UUID, slug pgtype.Text) {
 	if ref == "" {
 		return id, slug
 	}
-	if len(ref) == 36 && id.Scan(ref) == nil {
+	if validate.UUID(ref) && id.Scan(ref) == nil {
 		return id, slug
 	}
 	return pgtype.UUID{}, pgtype.Text{String: ref, Valid: true}
