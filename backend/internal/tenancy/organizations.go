@@ -263,7 +263,7 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})
-	if database.ForeignKeyViolation(err) {
+	if _, used := database.ForeignKeyViolation(err); used {
 		return problem.Conflict("organization_not_empty", "Delete the projects in this organization first.")
 	}
 	return err

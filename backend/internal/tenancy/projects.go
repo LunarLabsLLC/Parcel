@@ -117,7 +117,7 @@ func (s *Service) DeleteProject(ctx context.Context, orgID, projectID string) er
 		}
 		return recordProject(ctx, tx, "project.delete", project)
 	})
-	if database.ForeignKeyViolation(err) {
+	if _, used := database.ForeignKeyViolation(err); used {
 		return problem.Conflict("project_not_empty", "Delete the buckets in this project first.")
 	}
 	return err

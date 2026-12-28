@@ -437,3 +437,24 @@ func TestAnEndedSessionConnectsNoProvider(t *testing.T) {
 		t.Errorf("a session that ended disconnected a provider: %d %s", left.StatusCode, left.body)
 	}
 }
+
+func TestConnectingWhileTheSessionEnds(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	release := in.holds(`sessions WHERE user_id = $1`, olive.userID)
+	var running sync.WaitGroup
+	var left, started response
+	running.Go(func() { left = olive.send("POST", "/auth/logout", nil) })
+	in.wantWaiting(1)
+	running.Go(func() { started = olive.send("POST", "/me/providers/"+idp.id+"/connect", nil) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	if left.StatusCode != 204 {
+		t.Fatalf("signing out = %d %s", left.StatusCode, left.body)
+	}
+	if started.StatusCode != 401 || started.str("code") != "unauthenticated" {
+		t.Errorf("connecting = %d %s", started.StatusCode, started.body)
+	}
+}

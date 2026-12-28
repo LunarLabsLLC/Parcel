@@ -120,10 +120,12 @@ func (s *Service) leaveForProvider(ctx context.Context, providerID string, sessi
 	_, err = s.pool.Exec(ctx, `
 		INSERT INTO sign_in_attempts (token_hash, provider_id, session_id, invitation_hash, expires_at) VALUES ($1, $2, $3, $4, $5)`,
 		token.Hash(started.Token), provider.ID, sessionID, invitation, started.ExpiresAt)
-	if database.ForeignKeyViolation(err) {
+	switch missing, _ := database.ForeignKeyViolation(err); {
+	case missing == "sign_in_attempts_session_id_fkey":
+		return "", NewAttempt{}, authz.Unauthenticated()
+	case missing == "sign_in_attempts_provider_id_fkey":
 		return "", NewAttempt{}, providers.NotFound()
-	}
-	if err != nil {
+	case err != nil:
 		return "", NewAttempt{}, fmt.Errorf("start sign-in attempt: %w", err)
 	}
 	return address, started, nil
