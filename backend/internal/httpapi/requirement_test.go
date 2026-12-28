@@ -1,0 +1,204 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func (tn tenant) requirement() string { return "/orgs/" + tn.org + "/two-step" }
+
+func (tn tenant) reviewed() object {
+	tn.in.t.Helper()
+	return object{"required": true, "review": tn.want(200, "GET", tn.requirement(), nil).str("members.review")}
+}
+
+func (tn tenant) requires() {
+	tn.in.t.Helper()
+	tn.want(200, "PUT", tn.requirement(), tn.reviewed())
+}
+
+func (c *client) accessTo(org string) (setupNeeded, requires any) {
+	c.in.t.Helper()
+	me := c.want(200, "GET", "/me", nil)
+	i := slices.Index(me.items("organizations", "organization.id"), org)
+	if i < 0 {
+		c.in.t.Fatalf("%s is not a member of %s", c.email, org)
+	}
+	at := fmt.Sprintf("organizations.%d.", i)
+	return me.value(at + "two_step_setup_needed"), me.value(at + "organization.requires_two_step")
+}
+
+func TestRequiringTwoStepSignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	member := owner.join("mira", "developer")
+	elsewhere := in.tenant("other")
+	member.want(200, "POST", "/auth/invitations/accept", object{"token": elsewhere.invite(member.email, "viewer")})
+	preview := object{"token": owner.invite("guest@example.test", "viewer")}
+
+	r := owner.want(200, "GET", owner.requirement(), nil)
+	if r.value("required") != false || r.value("since") != nil || r.value("members.total") != 3.0 || r.value("members.using") != 0.0 ||
+		r.value("members.own_two_step") != false || r.value("provider_sign_in_counts") != false ||
+		!slices.Equal(r.items("members.without", "name"), []string{"mira", "olive", "olive-member"}) {
+		t.Errorf("before = %s", r.body)
+	}
+	owner.refused(409, "own_two_step_off", "PUT", owner.requirement(), owner.reviewed())
+	owner.setsUpApp()
+	stale := owner.reviewed()
+	third := owner.join("third", "viewer")
+	owner.refused(409, "members_changed", "PUT", owner.requirement(), stale)
+	owner.refused(409, "members_changed", "PUT", owner.requirement(), object{"required": true})
+	if needed, requires := member.accessTo(owner.org); needed != false || requires != false {
+		t.Errorf("before = %v, %v", needed, requires)
+	}
+	third.want(200, "GET", "/orgs/"+owner.org, nil)
+
+	r = owner.want(200, "PUT", owner.requirement(), owner.reviewed())
+	if r.value("required") != true || r.value("since") == nil || r.str("required_by.id") != owner.userID || r.value("members.using") != 1.0 {
+		t.Errorf("after = %s", r.body)
+	}
+	owner.want(200, "PUT", owner.requirement(), owner.reviewed())
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE action = 'organization.two_step_require' AND organization_id = $1 AND metadata->>'shut_out' = '3'`, owner.org); n != 1 {
+		t.Errorf("recorded %d times", n)
+	}
+	if in.visitor().want(200, "POST", "/auth/invitations/preview", preview).value("requires_two_step") != true {
+		t.Error("the invitation does not say so")
+	}
+
+	for _, route := range tenantRoutes(in) {
+		member.refused(403, "two_step_required", route.Method, owner.fill(route.Path), attack(owner, route))
+	}
+	if needed, requires := member.accessTo(owner.org); needed != true || requires != true {
+		t.Errorf("after = %v, %v", needed, requires)
+	}
+	if needed, _ := member.accessTo(elsewhere.org); needed != false {
+		t.Error("another organization is affected")
+	}
+	member.want(200, "GET", "/orgs/"+elsewhere.org, nil)
+	owner.want(200, "GET", "/orgs/"+owner.org, nil)
+
+	member.setsUpApp()
+	member.want(200, "GET", owner.at("/objects"), nil)
+	if needed, _ := member.accessTo(owner.org); needed != false {
+		t.Error("set-up is still needed")
+	}
+	member.refused(409, "two_step_required_by_organization", "DELETE", authenticatorApp, nil)
+	r = member.want(200, "GET", twoStep, nil)
+	if r.value("authenticator_app.can_remove") != false || !slices.Equal(r.items("required_by", "name"), []string{"olive Org"}) {
+		t.Errorf("methods = %s", r.body)
+	}
+	member.want(204, "DELETE", "/orgs/"+owner.org+"/members/"+member.userID, nil)
+	member.want(204, "DELETE", authenticatorApp, nil)
+
+	r = owner.want(200, "PUT", owner.requirement(), object{"required": false})
+	if r.value("required") != false || r.value("since") != nil || r.value("required_by") != nil {
+		t.Errorf("stopped = %s", r.body)
+	}
+	third.want(200, "GET", "/orgs/"+owner.org, nil)
+	owner.want(200, "PUT", owner.requirement(), object{"required": false})
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE action = 'organization.two_step_stop_requiring' AND organization_id = $1`, owner.org); n != 1 {
+		t.Errorf("recorded %d times", n)
+	}
+}
+
+func TestOnlyOwnersRequireTwoStepSignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	owner.setsUpApp()
+	for _, role := range []string{"admin", "developer", "viewer"} {
+		c := owner.join("a-"+role, role)
+		c.setsUpApp()
+		c.refused(403, "permission_denied", "PUT", owner.requirement(), object{"required": true, "review": "x"})
+		if r := c.want(200, "GET", owner.requirement(), nil); r.value("required") != false || r.value("members") != nil {
+			t.Errorf("%s reads %s", role, r.body)
+		}
+	}
+	stranger := in.tenant("other")
+	stranger.refused(404, "not_found", "GET", owner.requirement(), nil)
+	stranger.refused(404, "not_found", "PUT", owner.requirement(), object{"required": false})
+	owner.requires()
+	key := in.keyClient(owner.apiKey)
+	key.refused(403, "session_required", "PUT", owner.requirement(), object{"required": false})
+	if r := key.want(200, "GET", owner.requirement(), nil); r.value("required") != true || r.value("members") != nil {
+		t.Errorf("a key reads %s", r.body)
+	}
+	personal := tenant{client: owner.client, org: in.text(`SELECT id::text FROM organizations WHERE personal_user_id = $1`, owner.userID)}
+	personal.refused(409, "personal_workspace", "PUT", personal.requirement(), personal.reviewed())
+}
+
+func TestTheRequirementHasNoWayAround(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	admin := owner.join("mira", "admin")
+	made := admin.want(201, "POST", "/orgs/"+owner.org+"/api-keys", object{"name": "ci", "scopes": []string{"object:read", "org:read"}, "project_id": nil, "expires_at": nil})
+	preview := admin.want(200, "POST", owner.at("/previews"), object{"keys": []string{"secret.txt"}})
+	owner.setsUpApp()
+	owner.requires()
+
+	admin.refused(403, "two_step_required", "POST", "/orgs/"+owner.org+"/api-keys", object{"name": "ci", "scopes": []string{"object:read"}, "project_id": nil, "expires_at": nil})
+	admin.refused(403, "two_step_required", "POST", "/orgs/"+owner.org+"/api-keys/"+made.str("api_key.id")+"/rotate", object{"grace_period_seconds": 0})
+	admin.refused(403, "two_step_required", "POST", "/orgs/"+owner.org+"/s3-keys", object{"name": "ci", "scopes": []string{"object:read"}, "project_id": nil, "expires_at": nil})
+	if r := admin.send("GET", preview.str("data.0.url"), nil); r.StatusCode == http.StatusOK || strings.Contains(string(r.body), "olive secret") {
+		t.Errorf("a preview from before still opens: %d", r.StatusCode)
+	}
+
+	admin.setsUpApp()
+	owner.want(200, "GET", "/orgs/"+owner.org, nil)
+	admin.want(200, "GET", "/orgs/"+owner.org, nil)
+	in.exec(`DELETE FROM authenticator_apps WHERE user_id = $1`, admin.userID)
+	admin.refused(403, "two_step_required", "GET", "/orgs/"+owner.org, nil)
+
+	key := in.keyClient(made.str("token"))
+	key.want(200, "GET", owner.at("/objects"), nil)
+	if r := key.want(200, "GET", "/me", nil); r.value("organizations.0.two_step_setup_needed") != false {
+		t.Errorf("a key needs a set-up: %s", r.body)
+	}
+	key.refused(403, "session_required", "GET", twoStep, nil)
+}
+
+func TestMembersShowOnlyWhetherItIsOn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	developer := owner.join("mira", "developer")
+	owner.join("zoe", "viewer")
+	owner.setsUpApp()
+	members := "/orgs/" + owner.org + "/members"
+	if got := owner.want(200, "GET", members, nil).items("data", "two_step"); !slices.Equal(got, []string{"on", "off", "off"}) {
+		t.Errorf("before = %v", got)
+	}
+	if r := developer.want(200, "GET", members, nil); r.value("data.0.two_step") != nil || r.value("data.1.two_step") != nil {
+		t.Errorf("a developer reads %s", r.body)
+	}
+	developer.refused(403, "permission_denied", "GET", members+"?without_two_step=true", nil)
+	owner.requires()
+	if got := owner.want(200, "GET", members, nil).items("data", "two_step"); !slices.Equal(got, []string{"on", "shut_out", "shut_out"}) {
+		t.Errorf("after = %v", got)
+	}
+	first := owner.want(200, "GET", members+"?without_two_step=true&limit=1", nil)
+	next := owner.want(200, "GET", members+"?without_two_step=true&limit=1&cursor="+first.str("next_cursor"), nil)
+	if first.str("data.0.name") != "mira" || next.str("data.0.name") != "zoe" || next.value("next_cursor") != nil {
+		t.Errorf("filtered = %s %s", first.body, next.body)
+	}
+	owner.refused(422, "validation_failed", "GET", members+"?without_two_step=perhaps", nil)
+	changed := owner.want(200, "PATCH", members+"/"+developer.userID, object{"role_id": owner.role("viewer")})
+	if changed.str("two_step") != "shut_out" {
+		t.Errorf("changed = %s", changed.body)
+	}
+	for i := range 11 {
+		owner.join(fmt.Sprintf("guest-%02d", i), "viewer")
+	}
+	if r := owner.want(200, "GET", owner.requirement(), nil); len(r.items("members.without", "name")) != 10 || r.value("members.total") != 14.0 || r.value("members.using") != 1.0 {
+		t.Errorf("review = %s", r.body)
+	}
+}

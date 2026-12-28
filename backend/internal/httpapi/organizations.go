@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
@@ -78,12 +79,49 @@ func (s *Server) listRoles(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, roles)
 }
 
+func (s *Server) getTwoStepRequirement(rq *transport.Request) error {
+	requirement, err := s.Tenancy.TwoStepRequirement(rq.Context(), rq.Grant)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, requirement)
+}
+
+func (s *Server) setTwoStepRequirement(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		Required *bool  `json:"required"`
+		Review   string `json:"review"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	if in.Required == nil {
+		return problem.InvalidField("required", "must be true or false")
+	}
+	var requirement tenancy.TwoStepRequirement
+	if *in.Required {
+		requirement, err = s.Tenancy.RequireTwoStep(rq.Context(), rq.Grant, in.Review)
+	} else {
+		requirement, err = s.Tenancy.StopRequiringTwoStep(rq.Context(), rq.Grant)
+	}
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, requirement)
+}
+
 func (s *Server) listMembers(rq *transport.Request) error {
 	page, err := rq.Page()
 	if err != nil {
 		return err
 	}
-	list, err := s.Tenancy.ListMembers(rq.Context(), rq.Grant.OrgID, page)
+	var withoutTwoStep bool
+	if asked := rq.URL.Query().Get("without_two_step"); asked != "" {
+		if withoutTwoStep, err = strconv.ParseBool(asked); err != nil {
+			return problem.InvalidField("without_two_step", "must be true or false")
+		}
+	}
+	list, err := s.Tenancy.ListMembers(rq.Context(), rq.Grant, withoutTwoStep, page)
 	if err != nil {
 		return err
 	}

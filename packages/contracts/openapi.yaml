@@ -846,6 +846,10 @@ paths:
       summary: List members
       x-parcel-permission: member:read
       parameters:
+        - name: without_two_step
+          in: query
+          schema: { type: boolean, default: false }
+          description: Only members who do not use two-step sign-in. Needs `member:manage`.
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -1195,6 +1199,48 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/two-step:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getTwoStepRequirement
+      tags: [organizations]
+      summary: Read whether an organization requires two-step sign-in
+      description: |
+        While it is required, a member without it gets `403` `two_step_required` for every request about this organization that
+        carries a session. API keys, S3 access keys and signed links are not affected.
+      x-parcel-permission: org:read
+      responses:
+        "200":
+          description: The requirement.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepRequirement" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setTwoStepRequirement
+      tags: [organizations]
+      summary: Require two-step sign-in, or stop requiring it
+      description: |
+        Applies at once, also to sessions that are open. Requiring it needs the `review` of the answer whose numbers and names
+        the person saw: `409` `members_changed` means that somebody else would be shut out by now, so read it again. `409`
+        `own_two_step_off` means that the caller does not use two-step sign-in. A personal workspace answers `409`
+        `personal_workspace`.
+      x-parcel-permission: org.security.manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetTwoStepRequirementRequest" }
+      responses:
+        "200":
+          description: The requirement as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepRequirement" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects:
     parameters:
@@ -2897,6 +2943,7 @@ components:
         - shares.revoke.own
         - shares.revoke.all
         - shares.settings.manage
+        - org.security.manage
     Scope:
       type: string
       description: Permissions an API key can carry.
@@ -3234,6 +3281,53 @@ components:
         ended_sessions:
           type: integer
           description: Turning two-step sign-in on ends the other sessions, because they began without a second step.
+    TwoStepRequirement:
+      type: object
+      additionalProperties: false
+      required: [required, since, required_by, provider_sign_in_counts, members]
+      properties:
+        required: { type: boolean }
+        since: { type: [string, "null"], format: date-time }
+        required_by:
+          description: Who turned it on. Null while it is off, and when that account is gone.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            - type: "null"
+        provider_sign_in_counts:
+          type: boolean
+          description: |
+            Whether a sign-in at a provider meets the requirement without a method of the person's own. It is false: Parcel cannot
+            see whether the provider asked for a second step, so it asks for its own.
+        members:
+          description: Null for members who cannot change the requirement.
+          oneOf:
+            - $ref: "#/components/schemas/TwoStepMembers"
+            - type: "null"
+    TwoStepMembers:
+      type: object
+      additionalProperties: false
+      required: [total, using, without, own_two_step, review]
+      properties:
+        total: { type: integer }
+        using: { type: integer, description: Members who use two-step sign-in. }
+        without:
+          type: array
+          description: The first 10 of the others, by name. `GET /orgs/{org}/members?without_two_step=true` lists all of them.
+          items: { $ref: "#/components/schemas/Member" }
+        own_two_step: { type: boolean, description: Whether the caller uses it. Otherwise they cannot require it. }
+        review: { type: string, description: Stands for exactly the members who would be shut out. Send it back with the change. }
+    SetTwoStepRequirementRequest:
+      type: object
+      additionalProperties: false
+      required: [required]
+      properties:
+        required: { type: boolean }
+        review: { type: string, maxLength: 64, description: From the answer that the person reviewed. Needed to require it. }
     MyProvider:
       type: object
       additionalProperties: false
@@ -3414,9 +3508,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [organization, role, permissions]
+            required: [organization, role, permissions, two_step_setup_needed]
             properties:
               organization: { $ref: "#/components/schemas/Organization" }
+              two_step_setup_needed:
+                type: boolean
+                description: |
+                  The organization requires two-step sign-in and this person does not use it. Every request about the
+                  organization answers `403` `two_step_required` until they do. Always false for an API key.
               role: { $ref: "#/components/schemas/RoleRef" }
               permissions:
                 type: array
@@ -3457,7 +3556,7 @@ components:
     Organization:
       type: object
       additionalProperties: false
-      required: [id, slug, name, kind, suspended, suspension_notice, created_at]
+      required: [id, slug, name, kind, suspended, suspension_notice, requires_two_step, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -3470,6 +3569,7 @@ components:
           type: boolean
           description: The operator of the instance has blocked access to this organization and its files.
         suspension_notice: { type: [string, "null"], description: What the operator tells the members about a suspension. }
+        requires_two_step: { type: boolean, description: Whether members need two-step sign-in to open this organization. }
         created_at: { type: string, format: date-time }
     OrganizationList:
       type: object
@@ -3508,13 +3608,20 @@ components:
     Member:
       type: object
       additionalProperties: false
-      required: [user_id, email, name, role, joined_at]
+      required: [user_id, email, name, role, joined_at, two_step]
       properties:
         user_id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         role: { $ref: "#/components/schemas/RoleRef" }
         joined_at: { type: string, format: date-time }
+        two_step:
+          description: |
+            Only for callers with `member:manage`, null for others. `shut_out`: the organization requires two-step sign-in and this
+            member does not use it.
+          oneOf:
+            - { type: string, enum: ["on", "off", shut_out] }
+            - type: "null"
     MemberList:
       type: object
       additionalProperties: false
@@ -3570,12 +3677,13 @@ components:
     InvitationPreview:
       type: object
       additionalProperties: false
-      required: [organization_name, email, role_name, account_exists, expires_at]
+      required: [organization_name, email, role_name, account_exists, requires_two_step, expires_at]
       properties:
         organization_name: { type: string }
         email: { type: string }
         role_name: { type: string }
         account_exists: { type: boolean, description: Whether to offer sign-in instead of registration. }
+        requires_two_step: { type: boolean, description: The person has to set up two-step sign-in after they join. }
         expires_at: { type: string, format: date-time }
     CreateApiKeyRequest:
       type: object

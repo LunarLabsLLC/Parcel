@@ -29,7 +29,10 @@ type Member struct {
 	Name     string    `json:"name"`
 	Role     RoleRef   `json:"role"`
 	JoinedAt time.Time `json:"joined_at"`
+	TwoStep  *string   `json:"two_step"`
 }
+
+const twoStepOn = "on"
 
 func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role], error) {
 	rows, err := s.pool.Query(ctx, `
@@ -67,16 +70,21 @@ func mayManage(grant authz.Grant, role Role) error {
 	return nil
 }
 
-const memberColumns = `u.id::text, u.email, u.name, r.id::text, r.key, r.name, m.created_at`
+const memberColumns = `u.id::text, u.email, u.name, r.id::text, r.key, r.name, m.created_at,
+	CASE WHEN uses_two_step(u.id) THEN 'on' WHEN o.two_step_required_at IS NOT NULL THEN 'shut_out' ELSE 'off' END`
 
-const memberSource = ` FROM memberships m JOIN users u ON u.id = m.user_id JOIN roles r ON r.id = m.role_id `
+const memberSource = ` FROM memberships m JOIN users u ON u.id = m.user_id JOIN roles r ON r.id = m.role_id JOIN organizations o ON o.id = m.organization_id `
 
 func scanMember(row pgx.CollectableRow) (Member, error) {
 	var m Member
-	return m, row.Scan(&m.UserID, &m.Email, &m.Name, &m.Role.ID, &m.Role.Key, &m.Role.Name, &m.JoinedAt)
+	return m, row.Scan(&m.UserID, &m.Email, &m.Name, &m.Role.ID, &m.Role.Key, &m.Role.Name, &m.JoinedAt, &m.TwoStep)
 }
 
-func (s *Service) ListMembers(ctx context.Context, orgID string, page paging.Page) (paging.List[Member], error) {
+func (s *Service) ListMembers(ctx context.Context, grant authz.Grant, withoutTwoStep bool, page paging.Page) (paging.List[Member], error) {
+	refusal := grant.Require(authz.MemberManage)
+	if withoutTwoStep && refusal != nil {
+		return paging.List[Member]{}, refusal
+	}
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[Member]{}, err
@@ -84,14 +92,20 @@ func (s *Service) ListMembers(ctx context.Context, orgID string, page paging.Pag
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+memberColumns+memberSource+`
 		WHERE m.organization_id = $1 AND ($2::timestamptz IS NULL OR (m.created_at, m.user_id) > ($2, $3::uuid))
+			AND (NOT $5 OR NOT uses_two_step(m.user_id))
 		ORDER BY m.created_at, m.user_id
-		LIMIT $4`, orgID, at, id, page.Limit+1)
+		LIMIT $4`, grant.OrgID, at, id, page.Limit+1, withoutTwoStep)
 	if err != nil {
 		return paging.List[Member]{}, fmt.Errorf("list members: %w", err)
 	}
 	members, err := pgx.CollectRows(rows, scanMember)
 	if err != nil {
 		return paging.List[Member]{}, fmt.Errorf("read members: %w", err)
+	}
+	if refusal != nil {
+		for i := range members {
+			members[i].TwoStep = nil
+		}
 	}
 	return paging.Cut(members, page.Limit, func(m Member) paging.TimeCursor {
 		return paging.TimeCursor{At: m.JoinedAt, ID: m.UserID}
@@ -153,8 +167,8 @@ func (s *Service) RemoveMember(ctx context.Context, grant authz.Grant, userID st
 }
 
 func lockManagedMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID string) (Member, error) {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, grant.OrgID); err != nil {
-		return Member{}, fmt.Errorf("lock organization: %w", err)
+	if err := lockOrg(ctx, tx, grant.OrgID); err != nil {
+		return Member{}, err
 	}
 	rows, err := tx.Query(ctx, `SELECT `+memberColumns+memberSource+`WHERE m.organization_id = $1 AND m.user_id = $2`, grant.OrgID, userID)
 	if err != nil {

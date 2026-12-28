@@ -154,18 +154,19 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (G
 	projectID, projectSlug := reference(target.Project)
 	bucketID, bucketName := reference(target.Bucket)
 	var grant Grant
-	var suspended bool
+	var suspended, shutOut bool
 	err := a.db.QueryRow(ctx, `
 		SELECT o.id::text, coalesce(p.id::text, ''), coalesce(b.id::text, ''), r.permissions,
-			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id)
+			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
+			$8 AND o.two_step_required_at IS NOT NULL AND NOT uses_two_step(m.user_id)
 		FROM memberships m
 		JOIN organizations o ON o.id = m.organization_id
 		JOIN roles r ON r.id = m.role_id AND (r.organization_id IS NULL OR r.organization_id = o.id)
 		LEFT JOIN projects p ON p.organization_id = o.id AND (p.id = $4 OR p.slug = $5)
 		LEFT JOIN buckets b ON b.organization_id = o.id AND b.project_id = p.id AND (b.id = $6 OR b.name = $7)
 		WHERE m.user_id = $1 AND (o.id = $2 OR o.slug = $3)`,
-		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName,
-	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.Permissions, &suspended)
+		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil,
+	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.Permissions, &suspended, &shutOut)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Grant{}, notFound(target)
 	}
@@ -174,6 +175,9 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (G
 	}
 	if suspended {
 		return Grant{}, problem.Forbidden("organization_suspended", "The operator of this instance has suspended this organization.")
+	}
+	if shutOut {
+		return Grant{}, problem.Forbidden("two_step_required", "This organization requires two-step sign-in. Set up a passkey or an authenticator app to open it.")
 	}
 	if (target.Project != "" && grant.ProjectID == "") || (target.Bucket != "" && grant.BucketID == "") {
 		return Grant{}, notFound(target)
