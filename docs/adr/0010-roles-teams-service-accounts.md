@@ -190,6 +190,8 @@ The lead of a team can use these without the permission in the table: `GET /team
 
 A project in an answer has `permissions`: what the caller can do in it. `GET /me` keeps the permissions of the organization role only, so the web app has to read those of the project inside a project.
 
+`GET /members/{user_id}/access` names the source of each entry: direct, or through a team. The caller puts the permissions of the organization role and the entries together. It does not say for one permission which of them give it. That is a follow-up and not part of this version.
+
 ### Audit
 
 Each change writes one event in the same transaction, with the state before and after.
