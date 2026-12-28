@@ -138,7 +138,7 @@ func (s *Server) registerAccount(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	user, session, err := s.Accounts.Register(rq.Context(), identity.Registration(in))
+	user, session, err := s.Accounts.Register(rq.Context(), identity.Registration(in), s.cookieValue(rq.Request, sessionCookie))
 	if err != nil {
 		return err
 	}

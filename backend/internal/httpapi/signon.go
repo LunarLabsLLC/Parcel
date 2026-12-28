@@ -93,7 +93,7 @@ func (s *Server) registerWithProvider(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	user, session, err := s.Accounts.RegisterWithProvider(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Name)
+	user, session, err := s.Accounts.RegisterWithProvider(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Name, s.cookieValue(rq.Request, sessionCookie))
 	if err != nil {
 		return err
 	}

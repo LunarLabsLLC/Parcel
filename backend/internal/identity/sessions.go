@@ -36,12 +36,15 @@ type NewSession struct {
 
 var ErrNoSession = errors.New("session is missing or expired")
 
-func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, providerID *string) (NewSession, error) {
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by arrival) (NewSession, error) {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, token.Hash(by.replaces)); err != nil {
+		return NewSession{}, fmt.Errorf("end replaced session: %w", err)
+	}
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
 		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
-		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, providerID).Scan(&created.ID)
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
 	}

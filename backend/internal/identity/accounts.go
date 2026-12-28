@@ -96,7 +96,7 @@ type Registration struct {
 	InvitationToken string
 }
 
-func (s *Service) Register(ctx context.Context, r Registration) (User, NewSession, error) {
+func (s *Service) Register(ctx context.Context, r Registration, replacedSession string) (User, NewSession, error) {
 	var fields validate.Fields
 	r.Email = fields.Email("email", r.Email)
 	r.Name = fields.Name("name", r.Name)
@@ -118,7 +118,7 @@ func (s *Service) Register(ctx context.Context, r Registration) (User, NewSessio
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		user, session, err = s.createAccount(ctx, tx, in, arrival{method: methodPassword})
+		user, session, err = s.createAccount(ctx, tx, in, arrival{method: methodPassword, replaces: replacedSession})
 		return err
 	})
 	return user, session, emailTaken(err)
@@ -167,7 +167,7 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, b
 			return User{}, NewSession{}, err
 		}
 	}
-	session, err := s.startSession(ctx, tx, user.ID, by.providerID)
+	session, err := s.startSession(ctx, tx, user.ID, by)
 	return user, session, err
 }
 
@@ -297,10 +297,7 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arriv
 			return User{}, NewSession{}, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, token.Hash(by.replaces)); err != nil {
-		return User{}, NewSession{}, fmt.Errorf("end replaced session: %w", err)
-	}
-	session, err := s.startSession(ctx, tx, userID, by.providerID)
+	session, err := s.startSession(ctx, tx, userID, by)
 	if err != nil {
 		return User{}, NewSession{}, err
 	}

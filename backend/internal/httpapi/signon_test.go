@@ -415,3 +415,26 @@ func TestProviderSignInIsLimited(t *testing.T) {
 	}
 	in.visitor().refused(429, "rate_limited", "POST", "/auth/login", object{"email": mira.email, "password": secret})
 }
+
+func TestRegisteringReplacesTheSession(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	for name, register := range map[string]func(*client){
+		"password": func(c *client) {
+			c.want(201, "POST", "/auth/register", object{"email": "next@example.test", "password": secret, "name": "Next"})
+		},
+		"provider": func(c *client) {
+			c.wantStep("connect", idp.as("subject-next", "next@provider.test", true).signIn(c))
+			c.want(201, "POST", "/auth/attempt/register", object{"name": "Next"})
+		},
+	} {
+		before := in.register("before-"+name, nil)
+		old := "Cookie: parcel_session=" + before.cookie("parcel_session")
+		in.visitor().want(200, "GET", "/me", nil, old)
+		register(before)
+		in.visitor().refused(401, "unauthenticated", "GET", "/me", nil, old)
+		if before.signedInAs() == before.userID {
+			t.Errorf("registering with a %s did not change who is signed in", name)
+		}
+	}
+}

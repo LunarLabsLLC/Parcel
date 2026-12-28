@@ -417,7 +417,7 @@ func (s *Service) ConnectWithPassword(ctx context.Context, attemptSecret, email,
 	return user, session, err
 }
 
-func (s *Service) RegisterWithProvider(ctx context.Context, attemptSecret, name string) (User, NewSession, error) {
+func (s *Service) RegisterWithProvider(ctx context.Context, attemptSecret, name, replacedSession string) (User, NewSession, error) {
 	var fields validate.Fields
 	name = fields.Name("name", name)
 	if err := fields.Err(); err != nil {
@@ -438,6 +438,7 @@ func (s *Service) RegisterWithProvider(ctx context.Context, attemptSecret, name 
 		if err != nil {
 			return err
 		}
+		by.replaces = replacedSession
 		user, session, err = s.createAccount(ctx, tx, in, by)
 		return err
 	})
