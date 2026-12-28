@@ -764,7 +764,6 @@ paths:
       tags: [me]
       summary: End all other sessions
       description: Ends every session of this account except the one that sends the request.
-      x-parcel-recent-sign-in: true
       security:
         - session: []
       responses:

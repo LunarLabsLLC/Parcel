@@ -696,7 +696,7 @@ func TestMethodsNeedARecentSignIn(t *testing.T) {
 	mira.ages()
 	for _, r := range [][2]string{
 		{"POST", authenticatorApp}, {"POST", authenticatorApp + "/confirm"}, {"DELETE", authenticatorApp}, {"POST", recoveryCodes},
-		{"POST", "/me/passkeys/challenge"}, {"POST", "/me/passkeys"}, {"DELETE", "/me/passkeys/" + mira.userID}, {"DELETE", "/me/sessions"},
+		{"POST", "/me/passkeys/challenge"}, {"POST", "/me/passkeys"}, {"DELETE", "/me/passkeys/" + mira.userID},
 	} {
 		mira.refused(403, "recent_sign_in_required", r[0], r[1], nil)
 	}

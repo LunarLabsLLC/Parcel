@@ -302,6 +302,7 @@ func TestEndingAllOtherSessions(t *testing.T) {
 	}
 	phone, laptop, idle, other := enters(mira), enters(mira), enters(mira), enters(zoe)
 	in.exec(`UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE id = $1`, idle.sessionID())
+	phone.ages()
 	if r := phone.want(200, "DELETE", "/me/sessions", nil); r.value("ended_sessions") != 2.0 {
 		t.Errorf("ended = %s", r.body)
 	}
