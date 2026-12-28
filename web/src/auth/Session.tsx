@@ -26,7 +26,7 @@ export function Expired({
         <Result inline query={config}>
           {({ oidc_providers }) =>
             oidc_providers.length ? (
-              <Providers providers={oidc_providers} resume />
+              <Providers providers={oidc_providers} returnTo={location.pathname + location.search} />
             ) : (
               <Button onPress={() => location.replace("/login")}>Go to sign-in</Button>
             )

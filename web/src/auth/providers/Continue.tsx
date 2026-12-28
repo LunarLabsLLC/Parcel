@@ -6,6 +6,7 @@ import {
   api,
   client,
   dropAttempt,
+  useGet,
   useOnline,
   useSingleMutation,
   type Schema,
@@ -16,6 +17,7 @@ import { Auth, LoginForm, Stage } from "../Stage";
 import { loginDestination } from "../destination";
 import { refusal, useAttempt } from "./attempt";
 import { ProviderEmail } from "./Providers";
+import { SignInAgain } from "./SignInAgain";
 import s from "../Stage.module.css";
 
 export default function Continue({ connected }: { connected: (name: string) => void }) {
@@ -50,7 +52,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
     sessionStorage.removeItem("parcel.sign-in");
     client.clear();
     client.setQueryData(["/me"], me);
-    if (!created && provider) connected(provider);
+    if (!created && result?.step === "connect" && provider) connected(provider);
     await go(next ?? (created ? "/welcome" : "/"), true);
   }
   if (!result || result.step === "signed_in" || result.step === "connected")
@@ -61,6 +63,8 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </Result>
       </Stage>
     );
+  if (result.reason === "sign_in_not_recent")
+    return <RepeatSignIn message={refusal(result)} returnTo={next ?? "/"} finish={finish} />;
   if (result.reason === "account_disabled")
     return (
       <Stage title="This account is disabled" sub={<code>{location.host}</code>}>
@@ -172,6 +176,43 @@ export default function Continue({ connected }: { connected: (name: string) => v
           {step === "choose" ? "Sign in another way" : "Cancel"}
         </Button>
       </div>
+    </Stage>
+  );
+}
+
+function RepeatSignIn({
+  message,
+  returnTo,
+  finish,
+}: {
+  message: string;
+  returnTo: string;
+  finish: (me: Schema["Me"]) => Promise<void>;
+}) {
+  const { go } = usePage();
+  const session = useGet("/me", (signal) => api.GET("/me", { signal }));
+  const cancel = () => go("/account/security", true);
+  if (session.error instanceof ApiError && session.error.problem.status === 401)
+    return <Auth register={false} notice={<Notice tone="info">{message}</Notice>} />;
+  return (
+    <Stage title="Sign in again" sub={<code>{location.host}</code>}>
+      <Result inline query={session}>
+        {({ user }) => (
+          <>
+            <Notice tone="info">
+              {message}
+              {user.password_changed_at && " You can also use your Parcel password."}
+            </Notice>
+            {user.password_changed_at && <LoginForm email={user.email} cancel={cancel} resume={finish} />}
+            <SignInAgain returnTo={returnTo} hasPassword={!!user.password_changed_at} />
+            {!user.password_changed_at && (
+              <Button variant="link" onPress={cancel}>
+                Cancel
+              </Button>
+            )}
+          </>
+        )}
+      </Result>
     </Stage>
   );
 }

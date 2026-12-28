@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Field, Form, Notice, Panel, Time } from "@parcel/ui";
+import { Button, Field, Form, Notice, Panel, Status, Time } from "@parcel/ui";
 import {
   ApiError,
   api,
@@ -23,9 +23,9 @@ type Action = "password" | Provider;
 export default function Security({ user }: { user: Schema["User"] }) {
   const online = useOnline();
   const list = useProviders();
-  const connected = list.data?.data
-    .filter((provider) => provider.connection)
-    .map((provider) => provider.name);
+  const connected = list.data?.data.filter((provider) => provider.connection) ?? [];
+  const enabled = connected.filter((provider) => provider.enabled).map((provider) => provider.name);
+  const off = connected.filter((provider) => !provider.enabled).map((provider) => provider.name);
   const config = useConfig();
   const attempt = useAttempt();
   const [dialog, setDialog] = useState<Action>();
@@ -117,16 +117,24 @@ export default function Security({ user }: { user: Schema["User"] }) {
                   <tbody>
                     {data.map((item) => {
                       const c = item.connection;
+                      if (!c && !item.enabled) return null;
                       const only = c && !item.can_disconnect;
                       const active = save.variables === item && busy;
                       return (
                         <tr key={item.id}>
-                          <th scope="row">{item.name}</th>
+                          <th scope="row">
+                            {item.name}
+                            {!item.enabled && (
+                              <small>
+                                <Status>Off</Status>
+                              </small>
+                            )}
+                          </th>
                           <td>
                             {c ? <ProviderEmail email={c.email} /> : "Not connected"}
                             {only && (
                               <small id={item.id}>
-                                This is your only way to sign in. Add a password first.
+                                {item.enabled && "This is your only way to sign in. "}Add a password first.
                               </small>
                             )}
                           </td>
@@ -213,8 +221,11 @@ export default function Security({ user }: { user: Schema["User"] }) {
                       <PasswordFields current={!!changed} minimum={password_min_length} />
                       <p className="small muted">
                         This signs you out of every other session.
-                        {connected?.length
-                          ? ` ${new Intl.ListFormat("en").format(connected)} ${connected.length === 1 ? "stays connected and still signs" : "stay connected and still sign"} in to this account.`
+                        {enabled.length
+                          ? ` ${new Intl.ListFormat("en").format(enabled)} ${enabled.length === 1 ? "stays connected and still signs" : "stay connected and still sign"} in to this account.`
+                          : null}
+                        {off.length
+                          ? ` ${new Intl.ListFormat("en").format(off)} ${off.length === 1 ? "stays" : "stay"} connected and can sign in again if turned on.`
                           : null}
                       </p>
                     </>

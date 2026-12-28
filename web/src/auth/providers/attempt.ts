@@ -32,6 +32,7 @@ export function refusal(attempt: Schema["SignInAttempt"], connecting = false) {
     connected_elsewhere: `That ${name} sign-in is connected to another Parcel account.`,
     already_connected: `This account is already connected to another sign-in at ${name}.`,
     signed_out: "Your session ended. Sign in and try again.",
+    sign_in_not_recent: `${name} did not check your identity again. Sign out of ${name} before trying again.`,
     invitation_invalid: "This invitation expired or was already used. Ask the owner for a new link.",
     invitation_for_another_email: "Open your invitation again and sign in with the invited email address.",
   }[attempt.reason];

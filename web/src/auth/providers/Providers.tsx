@@ -20,11 +20,13 @@ export function ProviderEmail({ email }: { email: string }) {
 export function Providers({
   providers,
   invitation,
-  resume = false,
+  returnTo,
+  divider = !returnTo,
 }: {
   providers: Schema["SignInProvider"][];
   invitation?: string;
-  resume?: boolean;
+  returnTo?: string;
+  divider?: boolean;
 }) {
   const online = useOnline();
   const { search } = usePage();
@@ -34,7 +36,7 @@ export function Providers({
         params: { path: { provider_id } },
         body: { invitation_token: invitation },
       });
-      const next = resume ? location.pathname + location.search : search.get("next");
+      const next = returnTo ?? search.get("next");
       sessionStorage.setItem("parcel.sign-in", loginDestination(next, location.origin) ?? "");
       location.assign(data!.authorization_url);
     },
@@ -43,7 +45,7 @@ export function Providers({
   const leaving = start.isPending || start.isSuccess;
   return (
     <>
-      {!resume && <div className={s.or}>or</div>}
+      {divider && <div className={s.or}>or</div>}
       <div className={s.providers}>
         {providers.map(({ id, name }) => (
           <Button

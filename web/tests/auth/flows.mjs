@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { button, heading, role, text } from "../sharing/fixture.mjs";
-import { providerStates } from "./states.mjs";
+import { providerStates, repeatSignIn } from "./states.mjs";
 
 const adminPath = "/admin/authentication";
 const security = "/account/security";
@@ -142,8 +142,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await button(dialog(visitor), "Add password").click();
   await heading(visitor, "Sign in again");
   await check(visitor, "recent-provider");
-  await button(visitor, "Continue with Dex").click();
-  await visitor.waitForURL("**/account/security");
+  await repeatSignIn(visitor, check);
   await button(visitor, "Add password").click();
   await label(visitor, "New password").fill(password);
   await button(dialog(visitor), "Add password").click();
@@ -220,6 +219,8 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await text(existing, "Connected Dex to your account.").waitFor();
   await text(existing, account).waitFor();
   await check(existing, "connected-toast");
+  await existing.goto("/login?next=%2Faccount%2Fsecurity");
+  await repeatSignIn(existing, check, password);
   await providerStates({ page, admin, existing, check, adminPath, security });
   await admin.reload();
   await button(admin, "Actions for Dex").click();
@@ -230,9 +231,31 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await check(admin, "turn-off");
   await button(dialog(admin), "Turn off").click();
   await text(admin, "Off").waitFor();
+  await existing.goto(security);
+  await text(existing, "Off").waitFor();
+  await text(existing, account).waitFor();
+  assert.equal(await button(existing, "Connect").count(), 0);
+  assert.ok(await button(existing, "Disconnect").isEnabled());
+  await check(existing, "security-off");
+  await button(existing, "Change password").click();
+  await dialog(existing)
+    .getByText(/Dex stays connected and can sign in again if turned on/)
+    .waitFor();
+  await check(existing, "password-off");
+  await label(existing, "Current password").fill(password);
+  await label(existing, "New password").fill(randomUUID());
+  await button(dialog(existing), "Change password").click();
+  await text(existing, "Password changed.").waitFor();
+  await text(existing, "Off").waitFor();
+  await check(existing, "password-changed-off");
   await actions("Remove");
   await button(dialog(admin), "Remove").waitFor();
   await check(admin, "remove");
+  await button(existing, "Disconnect").click();
+  await button(dialog(existing), "Disconnect").click();
+  await text(existing, "Disconnected Dex.").waitFor();
+  await button(existing, "Disconnect").waitFor({ state: "hidden" });
+  assert.equal(await button(existing, "Connect").count(), 0);
   await button(dialog(admin), "Remove").click();
   await text(admin, "No sign-in provider is set up.").waitFor();
 }

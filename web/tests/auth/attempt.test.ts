@@ -28,6 +28,12 @@ test("the connect step never identifies a different account", () => {
   expect(refusal(other, true)).toBe("That Dex sign-in is connected to another Parcel account.");
 });
 
+test("a repeated sign-in explains where to sign out when the provider reused a session", () => {
+  expect(refusal({ ...attempt, reason: "sign_in_not_recent" })).toBe(
+    "Dex did not check your identity again. Sign out of Dex before trying again.",
+  );
+});
+
 test("changing account in another tab stops password and connection writes", async () => {
   await client.fetchQuery({ queryKey: ["/me"], queryFn: async () => ({ user: { id: "new" } }) });
   const params = { path: { provider_id: "provider" } };

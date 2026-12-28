@@ -18,6 +18,35 @@ async function show(page, path, endpoint, json) {
   await page.goto(path);
 }
 
+export async function repeatSignIn(page, check, password) {
+  await page.route(
+    "**/api/v1/auth/attempt",
+    (route) => route.fulfill({ json: { ...attempt, reason: "sign_in_not_recent" } }),
+    { times: 1 },
+  );
+  const providers = await (await page.request.get("/api/v1/me/providers")).json();
+  providers.data.push({ ...providers.data[0], ...university, enabled: false });
+  await page.route("**/api/v1/me/providers", (route) => route.fulfill({ json: providers }), { times: 1 });
+  const retry = button(page, "Continue with Dex");
+  await retry.click();
+  await page.waitForURL("**/login/continue");
+  await page.getByText(/Sign out of Dex before trying again/).waitFor();
+  await retry.waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Continue with / }).count(), 1);
+  const field = page.getByLabel("Password", { exact: true });
+  assert.equal(await field.count(), password ? 1 : 0);
+  assert.equal(await text(page, "or").count(), password ? 1 : 0);
+  await check(page, password ? "return-not-recent-password" : "return-not-recent-provider");
+  if (password) {
+    await field.fill(password);
+    await button(page, "Sign in").click();
+  } else {
+    await retry.click();
+  }
+  await page.waitForURL("**/account/security");
+  assert.equal(await text(page, "Connected Dex to your account.").count(), 0);
+}
+
 async function availability(page, path, endpoint, name, ready, check) {
   const pattern = "**/api/v1" + endpoint;
   const gate = Promise.withResolvers();
@@ -121,7 +150,7 @@ export async function providerStates({ page, admin, existing, check, adminPath, 
   const { data } = await (await existing.request.get("/api/v1/me/providers")).json();
   const connection = { ...data[0].connection, email };
   await show(existing, security, "/me/providers", {
-    data: [...data, { ...university, connection, can_disconnect: true }],
+    data: [...data, { ...university, enabled: true, connection, can_disconnect: true }],
   });
   await text(existing, email).waitFor();
   await check(existing, "security-long");

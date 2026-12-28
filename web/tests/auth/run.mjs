@@ -63,7 +63,7 @@ function expire() {
     "-U",
     "parcel",
     "-c",
-    "UPDATE sessions SET created_at = now()-interval '2 hours' WHERE user_id IN (SELECT id FROM users WHERE email='kilgore@kilgore.trout')",
+    "UPDATE sessions SET created_at = now()-interval '2 hours', authenticated_at = now()-interval '2 hours' WHERE user_id IN (SELECT id FROM users WHERE email='kilgore@kilgore.trout')",
   );
   assert.match(updated, /UPDATE [1-9]/);
 }
