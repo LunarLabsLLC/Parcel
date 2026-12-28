@@ -158,7 +158,8 @@ func (s *Service) UpdateServiceAccount(ctx context.Context, grant authz.Grant, a
 func (s *Service) SetServiceAccountDisabled(ctx context.Context, grant authz.Grant, accountID string, disabled bool) (ServiceAccount, error) {
 	var account ServiceAccount
 	err := tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
-		action, err := "service_account.disable", error(nil)
+		var err error
+		action := "service_account.disable"
 		if disabled {
 			account, err = findServiceAccount(ctx, tx, grant.OrgID, accountID)
 		} else {
