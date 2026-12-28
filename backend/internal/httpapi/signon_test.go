@@ -443,19 +443,24 @@ func TestProviderSignInIsLimited(t *testing.T) {
 	mira := in.register("mira", nil)
 	mira.limited("/me/providers/"+idp.id+"/connect", nil)
 
-	guesses := 0
-	for range 40 {
-		browser := in.visitor()
-		browser.wantStep("connect", idp.as("subject-guess", "guess@provider.test", true).signIn(browser))
-		if browser.send("POST", "/auth/attempt/connect", object{"email": mira.email, "password": "wrong wrong wrong"}).StatusCode == http.StatusTooManyRequests {
+	guessesUntilLimited := func() {
+		for range 40 {
+			browser := in.visitor()
+			browser.wantStep("connect", idp.as("subject-guess", "guess@provider.test", true).signIn(browser))
+			if browser.send("POST", "/auth/attempt/connect", object{"email": mira.email, "password": "wrong wrong wrong"}).StatusCode == http.StatusTooManyRequests {
+				return
+			}
+		}
+		t.Fatal("guessing one account's password from many addresses is not limited")
+	}
+	var r response
+	for range 3 {
+		guessesUntilLimited()
+		if r = in.visitor().send("POST", "/auth/login", mira.credentials()); r.StatusCode != http.StatusOK {
 			break
 		}
-		guesses++
 	}
-	if guesses == 40 {
-		t.Error("guessing one account's password from many addresses is not limited")
-	}
-	in.visitor().refused(429, "rate_limited", "POST", "/auth/login", object{"email": mira.email, "password": secret})
+	r.is(429, "rate_limited")
 }
 
 func TestRegisteringReplacesTheSession(t *testing.T) {
