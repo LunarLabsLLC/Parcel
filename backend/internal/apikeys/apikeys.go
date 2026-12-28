@@ -21,6 +21,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
 const TokenPrefix = "pcl_"
@@ -154,17 +155,16 @@ type NewKey struct {
 }
 
 func (s *Service) Create(ctx context.Context, grant authz.Grant, in NewKey) (Key, string, error) {
-	limited, err := within(ctx, s.pool, grant, in.ProjectID, in.BucketID)
-	if err != nil {
-		return Key{}, "", err
-	}
-	if err := checkNew(limited, &in, authz.Scopes); err != nil {
-		return Key{}, "", err
-	}
 	var key Key
 	var full string
-	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
+	err := tenancy.Administer(ctx, s.pool, grant, authz.APIKeyCreate, func(tx pgx.Tx, grant authz.Grant) error {
+		limited, err := within(ctx, tx, grant, in.ProjectID, in.BucketID)
+		if err != nil {
+			return err
+		}
+		if err := checkNew(limited, &in, authz.Scopes); err != nil {
+			return err
+		}
 		if key, full, err = insert(ctx, tx, grant.OrgID, owner{userID: grant.UserID}, in); err != nil {
 			return err
 		}

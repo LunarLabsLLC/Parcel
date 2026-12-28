@@ -264,6 +264,29 @@ func TestAcceptingAnInvitationWhileItsRoleGoes(t *testing.T) {
 	}
 }
 
+func TestAKeyMadeWhileItsMakerGoesDoesNotComeBack(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	dave := owner.colleague("dave", "developer")
+	body := object{"name": "late", "scopes": []string{"object:read"}, "expires_at": nil}
+	for _, path := range []string{"/api-keys", "/s3-keys"} {
+		for range 3 {
+			answers := owner.together(
+				func() response { return owner.send("DELETE", owner.within("/members/"+dave.userID), nil) },
+				func() response { return dave.send("POST", owner.within(path), body) })
+			if got := statuses(answers); got != "201 204" && got != "204 not_found" {
+				t.Errorf("making a key at %s while leaving: %s", path, got)
+			}
+			owner.rejoins(dave, "developer")
+		}
+	}
+	if n := in.count(`SELECT (SELECT count(*) FROM api_keys WHERE revoked_at IS NULL) + (SELECT count(*) FROM s3_access_keys WHERE revoked_at IS NULL)`); n != 0 {
+		t.Errorf("%d keys work again after their maker came back", n)
+	}
+}
+
 func TestAKeyStopsWithItsServiceAccount(t *testing.T) {
 	t.Parallel()
 	in := start(t)

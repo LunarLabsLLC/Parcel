@@ -372,8 +372,7 @@ func TestS3KeyLifecycle(t *testing.T) {
 	dans.okS3("GET", "/files/dan.txt", "")
 	developer.refused(403, "permission_denied", "DELETE", route+"/"+key.keyID, nil)
 	alice.want(204, "DELETE", "/orgs/"+alice.org+"/members/"+developer.userID, nil)
-	dans.refusedS3(404, "NoSuchBucket", signing{}, "GET", "/files/dan.txt", "")
-	dans.refusedS3(403, "AccessDenied", signing{}, "GET", "/", "")
+	dans.refusedS3(403, "InvalidAccessKeyId", signing{}, "GET", "/files/dan.txt", "")
 
 	in.exec(`UPDATE s3_access_keys SET expires_at = now() - interval '1 second' WHERE id = $1`, key.keyID)
 	key.refusedS3(403, "InvalidAccessKeyId", signing{}, "GET", "/files/a.txt", "")
@@ -389,6 +388,43 @@ func TestS3KeyLifecycle(t *testing.T) {
 	last := alice.s3(authz.S3Scopes, nil, nil)
 	in.exec(`UPDATE users SET disabled_at = now() WHERE id = $1`, alice.userID)
 	last.refusedS3(403, "InvalidAccessKeyId", signing{}, "GET", "/files/a.txt", "")
+}
+
+func (tn tenant) rejoins(who tenant, role string) {
+	tn.in.t.Helper()
+	who.want(200, "POST", "/auth/invitations/accept", object{"token": tn.invite(who.email, role)})
+}
+
+func TestKeysEndWithTheMembership(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", "content")
+	content := owner.at("/objects/content?key=a.txt")
+	dave := owner.colleague("dave", "developer")
+	elsewhere := in.tenant("elsewhere")
+	elsewhere.put("a.txt", "theirs")
+	elsewhere.rejoins(dave, "developer")
+	dave.org, dave.project, dave.bucket = elsewhere.org, elsewhere.project, elsewhere.bucket
+	kept := dave.s3(authz.S3Scopes, nil, nil)
+	dave.org, dave.project, dave.bucket = owner.org, owner.project, owner.bucket
+	for name, leaves := range map[string]*client{"removed": owner.client, "left": dave.client} {
+		s3Key := dave.s3(authz.S3Scopes, nil, nil)
+		_, token := dave.key(authz.Set{authz.ObjectRead}, nil)
+		s3Key.okS3("GET", "/files/a.txt", "")
+		in.keyClient(token).want(200, "GET", content, nil)
+		leaves.want(204, "DELETE", owner.within("/members/"+dave.userID), nil)
+		owner.rejoins(dave, "developer")
+		dave.want(200, "GET", content, nil)
+		s3Key.refusedS3(403, "InvalidAccessKeyId", signing{}, "GET", "/files/a.txt", "")
+		s3Key.refusedS3(403, "InvalidAccessKeyId", presigned, "GET", "/files/a.txt", "")
+		in.keyClient(token).refused(401, "invalid_api_key", "GET", content, nil)
+		if n := in.count(`SELECT count(*) FROM s3_access_keys WHERE id = $1 AND revoked_at IS NOT NULL AND sealed_secret IS NULL`, s3Key.keyID); n != 1 {
+			t.Errorf("the S3 access key of someone who %s keeps its secret", name)
+		}
+	}
+	kept.okS3("GET", "/files/a.txt", "")
 }
 
 func TestS3SecretsSurviveAChangedServerSecret(t *testing.T) {

@@ -127,6 +127,10 @@ func removeMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID stri
 		grant.OrgID, userID); err != nil {
 		return fmt.Errorf("revoke member keys: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `UPDATE s3_access_keys SET revoked_at = now(), sealed_secret = NULL WHERE organization_id = $1 AND created_by = $2 AND revoked_at IS NULL`,
+		grant.OrgID, userID); err != nil {
+		return fmt.Errorf("revoke S3 access keys of member: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2`, grant.OrgID, userID); err != nil {
 		return fmt.Errorf("remove member: %w", err)
 	}

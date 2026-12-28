@@ -15,6 +15,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
 type S3Key struct {
@@ -114,19 +115,19 @@ func (s *Service) ListS3(ctx context.Context, orgID string, page paging.Page) (p
 }
 
 func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, in NewS3Key) (S3Key, string, error) {
-	limited, err := within(ctx, s.pool, grant, in.ProjectID, in.BucketID)
-	if err != nil {
-		return S3Key{}, "", err
-	}
-	if err := checkNew(limited, &in.NewKey, authz.S3Scopes); err != nil {
-		return S3Key{}, "", err
-	}
-	if in.BucketID != nil && !validate.UUID(*in.BucketID) {
-		return S3Key{}, "", problem.InvalidField("bucket_id", "must be a bucket ID")
-	}
 	secret := (rand.Text() + rand.Text())[:40]
 	var key S3Key
-	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := tenancy.Administer(ctx, s.pool, grant, authz.APIKeyCreate, func(tx pgx.Tx, grant authz.Grant) error {
+		limited, err := within(ctx, tx, grant, in.ProjectID, in.BucketID)
+		if err != nil {
+			return err
+		}
+		if err := checkNew(limited, &in.NewKey, authz.S3Scopes); err != nil {
+			return err
+		}
+		if in.BucketID != nil && !validate.UUID(*in.BucketID) {
+			return problem.InvalidField("bucket_id", "must be a bucket ID")
+		}
 		if err := checkProject(ctx, tx, grant.OrgID, in.ProjectID); err != nil {
 			return err
 		}
@@ -145,7 +146,6 @@ func (s *Service) CreateS3(ctx context.Context, grant authz.Grant, in NewS3Key) 
 		if err := tx.QueryRow(ctx, `SELECT gen_random_uuid()::text`).Scan(&id); err != nil {
 			return fmt.Errorf("choose key ID: %w", err)
 		}
-		var err error
 		key, err = oneS3Key(tx.Query(ctx, `
 			WITH k AS (
 				INSERT INTO s3_access_keys (id, organization_id, project_id, bucket_id, created_by, name, access_key_id, sealed_secret, scopes, expires_at)

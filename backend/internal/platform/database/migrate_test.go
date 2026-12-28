@@ -200,3 +200,24 @@ func TestNobodysAccessChangesWithTheRolesMigration(t *testing.T) {
 		t.Error("a custom role can have the key of a built-in role")
 	}
 }
+
+func TestS3KeysOfFormerMembersAreRevoked(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0015")
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO roles (key, name, permissions) VALUES ('viewer', 'Viewer', '{org:read}');
+		INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team'), ('other', 'Other', 'team');
+		INSERT INTO users (email, name) VALUES ('member@example.test', 'Member'), ('former@example.test', 'Former');
+		INSERT INTO memberships (organization_id, user_id, role_id) SELECT o.id, u.id, r.id FROM organizations o, users u, roles r WHERE u.name = 'Member' OR o.slug = 'other';
+		INSERT INTO s3_access_keys (organization_id, created_by, name, access_key_id, sealed_secret, scopes)
+			SELECT o.id, u.id, u.name || ' of ' || o.slug, o.slug || u.name, 'sealed', '{object:read}' FROM organizations o, users u`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var working string
+	if err := pool.QueryRow(t.Context(), `SELECT string_agg(name, ', ' ORDER BY name) FROM s3_access_keys WHERE revoked_at IS NULL`).Scan(&working); err != nil || working != "Former of other, Member of acme, Member of other" {
+		t.Errorf("working keys: %s %v", working, err)
+	}
+}

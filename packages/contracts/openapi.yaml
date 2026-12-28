@@ -1007,7 +1007,8 @@ paths:
       description: |
         Members can always remove themselves, also while `two_step_required` keeps them out. Removing someone else needs
         `member:manage` and everything that the member can do, in the organization and in each of their projects. The last
-        owner cannot be removed. API keys created by the member stop working, and the member leaves all teams.
+        owner cannot be removed. API keys and S3 access keys created by the member are revoked, and stay revoked if they come
+        back. The member leaves all teams.
       x-parcel-permission: org:read
       responses:
         "204": { description: Removed. }
