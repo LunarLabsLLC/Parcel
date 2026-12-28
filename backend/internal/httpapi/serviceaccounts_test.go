@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,9 +121,6 @@ func TestKeysOfServiceAccounts(t *testing.T) {
 			t.Errorf("a key that ends %s", name)
 		}
 	}
-	missing := owner.serviceKeyBody(read, nil)
-	delete(missing, "expires_at")
-	owner.refused(422, "validation_failed", "POST", keys, missing)
 	for _, scope := range []authz.Permission{authz.OrgDelete, authz.OrgSecurityManage, authz.ServiceAccountManage, authz.APIKeyCreate, authz.APIKeyRevoke, authz.SharesSettingsManage} {
 		owner.refused(422, "validation_failed", "POST", keys, owner.serviceKeyBody(authz.Set{scope}, nil)).refuses("scopes")
 	}
@@ -153,7 +151,7 @@ func TestKeysOfServiceAccounts(t *testing.T) {
 	soon := time.Now().Add(time.Hour)
 	id, first := owner.serviceKey(account, read, object{"expires_at": soon})
 	rotate := keys + "/" + id + "/rotate"
-	owner.refused(422, "validation_failed", "POST", rotate, object{}).refuses("expires_at")
+	owner.refused(422, "validation_failed", "POST", rotate, object{"expires_at": nil}).refuses("expires_at")
 	owner.refused(422, "validation_failed", "POST", rotate, object{"expires_at": time.Now().Add(367 * day)}).refuses("expires_at")
 	owner.refused(422, "validation_failed", "POST", rotate, object{"expires_at": time.Now().Add(-day)}).refuses("expires_at")
 	owner.refused(422, "validation_failed", "POST", rotate, object{"expires_at": time.Now().Add(day), "grace_period_seconds": 604801}).refuses("grace_period_seconds")
@@ -165,7 +163,7 @@ func TestKeysOfServiceAccounts(t *testing.T) {
 	if left := in.count(`SELECT extract(epoch FROM previous_expires_at - now())::int FROM api_keys WHERE id = $1`, id); left > 3600 {
 		t.Errorf("the old secret works for %d seconds, longer than the key was made for", left)
 	}
-	again := owner.want(200, "POST", rotate, object{"expires_at": time.Now().Add(day)}).str("token")
+	again := owner.want(200, "POST", rotate, object{"expires_at": time.Now().Add(day), "grace_period_seconds": 0}).str("token")
 	in.keyClient(rotated.str("token")).refused(401, "invalid_api_key", "GET", owner.at("/objects"), nil)
 	in.keyClient(again).want(200, "GET", owner.at("/objects/content?key=a.txt"), nil)
 	in.exec(`UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE id = $1`, id)
@@ -196,6 +194,67 @@ func TestKeysOfServiceAccounts(t *testing.T) {
 	for _, action := range []string{"api_key.rotate", "api_key.revoke"} {
 		in.event(action, id, &made)
 	}
+}
+
+func TestKeysOfServiceAccountsEnd(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	admin := owner.colleague("ada", "admin")
+	account := owner.serviceAccount("Deploys", owner.role("viewer"))
+	settings, keys := owner.within("/service-account-settings"), owner.within("/service-accounts/"+account+"/keys")
+	limits := func(want string) {
+		t.Helper()
+		if got := strings.TrimSpace(string(admin.want(200, "GET", settings, nil).body)); got != want {
+			t.Errorf("settings = %s, want %s", got, want)
+		}
+	}
+	const day = 24 * 3600
+	key := object{"name": "deploy", "scopes": []string{"object:read"}}
+	made := admin.want(201, "POST", keys, key)
+	made.lasts("api_key.expires_at", 90*day)
+	rotate := keys + "/" + made.str("api_key.id") + "/rotate"
+	rotated := admin.want(200, "POST", rotate, object{})
+	rotated.lasts("api_key.expires_at", 90*day)
+	if left := in.count(`SELECT extract(epoch FROM previous_expires_at - now())::int FROM api_keys`); left < day-60 || left > day {
+		t.Errorf("the old secret works for %d seconds, want a day", left)
+	}
+	if rotated.value("api_key.expires_soon") != false {
+		t.Error("a key with 90 days left ends soon")
+	}
+
+	admin.refused(403, "permission_denied", "PUT", settings, object{"max_key_lifetime_days": 366})
+	for _, days := range []int{0, 367, -1} {
+		owner.refused(422, "validation_failed", "PUT", settings, object{"max_key_lifetime_days": days}).refuses("max_key_lifetime_days")
+	}
+	limits(`{"max_key_lifetime_days":366,"default_key_lifetime_days":90}`)
+	for range 2 {
+		owner.want(200, "PUT", settings, object{"max_key_lifetime_days": 7})
+	}
+	limits(`{"max_key_lifetime_days":7,"default_key_lifetime_days":7}`)
+	if in.events("service_account.settings_update") != 1 {
+		t.Error("the same settings again are a second event")
+	}
+	if left := in.count(`SELECT extract(day FROM expires_at - now())::int FROM api_keys`); left != 89 {
+		t.Errorf("an existing key has %d days left", left)
+	}
+	tooLong := time.Now().Add(8 * day * time.Second)
+	admin.refused(422, "validation_failed", "POST", keys, extended(key, object{"expires_at": tooLong})).refuses("expires_at")
+	admin.refused(422, "validation_failed", "POST", rotate, object{"expires_at": tooLong}).refuses("expires_at")
+	short := admin.want(201, "POST", keys, key)
+	short.lasts("api_key.expires_at", 7*day)
+	if short.value("api_key.expires_soon") != true {
+		t.Error("a key with 7 days left does not end soon")
+	}
+	in.exec(`UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE id = $1`, short.str("api_key.id"))
+	admin.want(204, "DELETE", keys+"/"+made.str("api_key.id"), nil)
+	in.exec(`UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE id = $1`, made.str("api_key.id"))
+	if got := admin.want(200, "GET", keys, nil); got.value("data.0.expires_soon") != false || got.value("data.1.expires_soon") != false {
+		t.Errorf("a key that has ended ends soon: %s", got.body)
+	}
+	owner.ages()
+	owner.refused(403, "recent_sign_in_required", "PUT", settings, object{"max_key_lifetime_days": 30})
 }
 
 func TestAServiceAccountIsNoWayToMoreAccess(t *testing.T) {

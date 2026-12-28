@@ -29,17 +29,18 @@ type S3Key struct {
 	ExpiresAt   *time.Time `json:"expires_at"`
 	LastUsedAt  *time.Time `json:"last_used_at"`
 	RevokedAt   *time.Time `json:"revoked_at"`
+	ExpiresSoon bool       `json:"expires_soon"`
 }
 
 var SealedS3Secrets = sealing.Column{Table: "s3_access_keys", Owner: "id", Sealed: "sealed_secret"}
 
 const s3KeyColumns = `k.id::text, k.name, k.access_key_id, k.scopes, k.project_id::text, k.bucket_id::text, u.id::text, u.name,
-	k.created_at, k.expires_at, k.last_used_at, k.revoked_at`
+	k.created_at, k.expires_at, k.last_used_at, k.revoked_at, ` + expiresSoon
 
 func scanS3Key(row pgx.CollectableRow) (S3Key, error) {
 	var k S3Key
 	return k, row.Scan(&k.ID, &k.Name, &k.AccessKeyID, &k.Scopes, &k.ProjectID, &k.BucketID, &k.CreatedBy.ID, &k.CreatedBy.Name,
-		&k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt)
+		&k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresSoon)
 }
 
 func oneS3Key(rows pgx.Rows, err error) (S3Key, error) {

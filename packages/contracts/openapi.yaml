@@ -1227,6 +1227,44 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HolderAccessList" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-account-settings:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getServiceAccountSettings
+      tags: [service-accounts]
+      summary: Read how long keys of service accounts may last
+      x-parcel-permission: member:read
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setServiceAccountSettings
+      tags: [service-accounts]
+      summary: Change how long keys of service accounts may last
+      description: |
+        Counts for new keys and for rotations. Keys that exist keep their end. Needs a sign-in during the last hour: `403`
+        `recent_sign_in_required`.
+      x-parcel-permission: org.security.manage
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetServiceAccountSettingsRequest" }
+      responses:
+        "200":
+          description: The settings as they are now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountSettings" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/service-accounts:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -1396,7 +1434,7 @@ paths:
       tags: [service-accounts]
       summary: Replace the secret of a key of a service account
       description: |
-        Sets a new end date too. The previous secret keeps working for `grace_period_seconds`, but not longer than it would have.
+        Sets a new end too. The previous secret keeps working for `grace_period_seconds`, but not longer than it would have.
         The caller must have every scope of the key: `403` `scopes_exceed_your_own` otherwise.
       x-parcel-permission: service_account:manage
       security:
@@ -4563,7 +4601,7 @@ components:
     CreateServiceAccountKeyRequest:
       type: object
       additionalProperties: false
-      required: [name, scopes, expires_at]
+      required: [name, scopes]
       properties:
         name: { $ref: "#/components/schemas/DisplayName" }
         scopes:
@@ -4583,19 +4621,38 @@ components:
     ServiceAccountKeyEnd:
       type: string
       format: date-time
-      description: At most 366 days ahead. A key of a service account always ends.
+      description: |
+        A key of a service account always ends. Without this field it ends after `default_key_lifetime_days`, and it can be at
+        most `max_key_lifetime_days` ahead. Prefer short lifetimes.
+    ServiceAccountSettings:
+      type: object
+      additionalProperties: false
+      required: [max_key_lifetime_days, default_key_lifetime_days]
+      properties:
+        max_key_lifetime_days: { type: integer, minimum: 1, maximum: 366 }
+        default_key_lifetime_days: { type: integer, minimum: 1, maximum: 90, description: "90, or the maximum if that is less." }
+    SetServiceAccountSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [max_key_lifetime_days]
+      properties:
+        max_key_lifetime_days: { type: integer, minimum: 1, maximum: 366 }
     RotateServiceAccountKeyRequest:
       type: object
       additionalProperties: false
-      required: [expires_at]
       properties:
-        grace_period_seconds: { type: integer, minimum: 0, maximum: 604800, default: 0 }
+        grace_period_seconds:
+          type: integer
+          minimum: 0
+          maximum: 604800
+          default: 86400
+          description: How long the previous secret keeps working. `0` ends it at once.
         expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
     ServiceAccountKey:
       type: object
       additionalProperties: false
       required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
-         share_expires_in_seconds]
+         expires_soon, share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4615,6 +4672,7 @@ components:
         expires_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
         share_expires_in_seconds: { type: "null", description: Links that the key makes follow the project. }
     ServiceAccountKeyList:
       type: object
@@ -4761,7 +4819,7 @@ components:
       type: object
       additionalProperties: false
       required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
-         share_expires_in_seconds]
+         expires_soon, share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4780,6 +4838,7 @@ components:
         expires_at: { type: [string, "null"], format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
         share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
     ApiKeyList:
       type: object
@@ -4830,7 +4889,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, name, access_key_id, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at]
+        [id, name, access_key_id, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
+         expires_soon]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4849,6 +4909,7 @@ components:
         expires_at: { type: [string, "null"], format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
     S3Access:
       type: object
       additionalProperties: false

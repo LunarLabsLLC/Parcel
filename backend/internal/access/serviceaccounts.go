@@ -178,10 +178,6 @@ func ManagedServiceAccount(ctx context.Context, tx pgx.Tx, grant authz.Grant, ac
 	return account, grant.RequireAccessOf(ctx, tx, authz.Holder{ServiceAccountID: account.ID})
 }
 
-func RequireRoomForKey(ctx context.Context, tx pgx.Tx, accountID string) error {
-	return requireRoom(ctx, tx, maxServiceKeys, "working keys for a service account", fmt.Sprintf(workingKeys, "$1"), accountID)
-}
-
 func (a ServiceAccount) terms() map[string]any {
 	return map[string]any{"name": a.Name, "description": a.Description, "role": a.Role.Label()}
 }

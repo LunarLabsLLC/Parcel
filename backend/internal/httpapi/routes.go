@@ -303,6 +303,8 @@ func (s *Server) register() {
 
 	const serviceAccount = org + "/service-accounts/{service_account_id}"
 	manageServiceAccounts := can(authz.ServiceAccountManage).withSession()
+	s.handle("GET "+org+"/service-account-settings", can(authz.MemberRead), s.getServiceAccountSettings)
+	s.handle("PUT "+org+"/service-account-settings", can(authz.OrgSecurityManage).withRecentSignIn(), s.setServiceAccountSettings)
 	s.handle("GET "+org+"/service-accounts", can(authz.MemberRead), s.listServiceAccounts)
 	s.handle("POST "+org+"/service-accounts", manageServiceAccounts, s.createServiceAccount, idempotent)
 	s.handle("GET "+serviceAccount, can(authz.MemberRead), s.getServiceAccount)

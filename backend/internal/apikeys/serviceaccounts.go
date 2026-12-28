@@ -14,14 +14,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
-const longestServiceKey = 366 * 24 * time.Hour
-
-func checkEnd(expiresAt *time.Time) error {
-	if expiresAt == nil || !expiresAt.After(time.Now()) || time.Until(*expiresAt) > longestServiceKey {
-		return problem.InvalidField("expires_at", "must be in the future and at most 366 days ahead, because a key of a service account always ends")
-	}
-	return nil
-}
+const DefaultGrace = 24 * time.Hour
 
 func (s *Service) ListOf(ctx context.Context, orgID, accountID string, page paging.Page) (paging.List[Key], error) {
 	if _, err := access.New(s.pool).ServiceAccount(ctx, orgID, accountID); err != nil {
@@ -31,9 +24,6 @@ func (s *Service) ListOf(ctx context.Context, orgID, accountID string, page pagi
 }
 
 func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID string, in NewKey) (Key, string, error) {
-	if err := checkEnd(in.ExpiresAt); err != nil {
-		return Key{}, "", err
-	}
 	var key Key
 	var full string
 	err := tenancy.Administer(ctx, s.pool, grant, authz.ServiceAccountManage, func(tx pgx.Tx, grant authz.Grant) error {
@@ -45,6 +35,11 @@ func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID st
 		if err != nil {
 			return err
 		}
+		ends, err := access.KeyEnd(ctx, tx, grant.OrgID, in.ExpiresAt)
+		if err != nil {
+			return err
+		}
+		in.ExpiresAt = &ends
 		if err := checkNew(limited, &in, authz.ServiceAccountScopes); err != nil {
 			return err
 		}
@@ -61,9 +56,6 @@ func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID st
 
 func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, keyID string, grace time.Duration, expiresAt *time.Time) (Key, string, error) {
 	if err := checkGrace(grace); err != nil {
-		return Key{}, "", err
-	}
-	if err := checkEnd(expiresAt); err != nil {
 		return Key{}, "", err
 	}
 	var key Key
@@ -91,7 +83,11 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 				return err
 			}
 		}
-		if key, full, err = rotate(ctx, tx, current, grace, expiresAt); err != nil {
+		ends, err := access.KeyEnd(ctx, tx, grant.OrgID, expiresAt)
+		if err != nil {
+			return err
+		}
+		if key, full, err = rotate(ctx, tx, current, grace, &ends); err != nil {
 			return err
 		}
 		return recordFor(ctx, tx, "api_key.rotate", grant.OrgID, account, key, map[string]any{

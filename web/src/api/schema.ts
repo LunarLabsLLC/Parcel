@@ -731,6 +731,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/service-account-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["getServiceAccountSettings"];
+        put: operations["setServiceAccountSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/service-accounts": {
         parameters: {
             query?: never;
@@ -2308,12 +2326,19 @@ export interface components {
             scopes: components["schemas"]["ServiceAccountScope"][];
             project_id?: string | null;
             bucket_id?: string | null;
-            expires_at: components["schemas"]["ServiceAccountKeyEnd"];
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
         };
         ServiceAccountKeyEnd: string;
+        ServiceAccountSettings: {
+            max_key_lifetime_days: number;
+            default_key_lifetime_days: number;
+        };
+        SetServiceAccountSettingsRequest: {
+            max_key_lifetime_days: number;
+        };
         RotateServiceAccountKeyRequest: {
             grace_period_seconds: number;
-            expires_at: components["schemas"]["ServiceAccountKeyEnd"];
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
         };
         ServiceAccountKey: {
             id: string;
@@ -2330,6 +2355,7 @@ export interface components {
             expires_at: string;
             last_used_at: string | null;
             revoked_at: string | null;
+            expires_soon: boolean;
             share_expires_in_seconds: null;
         };
         ServiceAccountKeyList: {
@@ -2417,6 +2443,7 @@ export interface components {
             expires_at: string | null;
             last_used_at: string | null;
             revoked_at: string | null;
+            expires_soon: boolean;
             share_expires_in_seconds: components["schemas"]["ApiKeyShareLifetime"];
         };
         ApiKeyList: {
@@ -2450,6 +2477,7 @@ export interface components {
             expires_at: string | null;
             last_used_at: string | null;
             revoked_at: string | null;
+            expires_soon: boolean;
         };
         S3Access: {
             endpoint: string;
@@ -4470,6 +4498,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HolderAccessList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServiceAccountSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setServiceAccountSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceAccountSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountSettings"];
                 };
             };
             default: components["responses"]["Problem"];

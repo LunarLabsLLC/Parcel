@@ -122,6 +122,8 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "planted", "endpoint": "https://s3.example.com", "bucket": "planted", "access_key_id": "x", "secret_access_key": "x"}
 	case "PATCH attachment":
 		return object{"access_key_id": "x", "secret_access_key": "x"}
+	case "PUT service-account-settings":
+		return object{"max_key_lifetime_days": 30}
 	case "PUT two-step":
 		return object{"required": false}
 	case "PATCH {org}", "PATCH {project}":

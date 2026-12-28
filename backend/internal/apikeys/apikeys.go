@@ -41,6 +41,7 @@ type Key struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
 
+	ExpiresSoon   bool               `json:"expires_soon"`
 	ShareLifetime *settings.Lifetime `json:"share_expires_in_seconds"`
 }
 
@@ -114,11 +115,13 @@ const keyOwner = `LEFT JOIN users u ON u.id = k.created_by LEFT JOIN service_acc
 
 const keySource = `api_keys k ` + keyOwner
 
-const keyColumns = `k.id::text, k.name, k.prefix, k.scopes, k.project_id::text, k.bucket_id::text, coalesce(u.id, sa.id)::text, coalesce(u.name, sa.name), k.created_at, k.expires_at, k.last_used_at, k.revoked_at, k.share_expires_in_seconds`
+const expiresSoon = `k.revoked_at IS NULL AND k.expires_at IS NOT NULL AND k.expires_at > now() AND k.expires_at <= now() + interval '14 days'`
+
+const keyColumns = `k.id::text, k.name, k.prefix, k.scopes, k.project_id::text, k.bucket_id::text, coalesce(u.id, sa.id)::text, coalesce(u.name, sa.name), k.created_at, k.expires_at, k.last_used_at, k.revoked_at, k.share_expires_in_seconds, ` + expiresSoon
 
 func scanKey(row pgx.CollectableRow) (Key, error) {
 	var k Key
-	return k, row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.ProjectID, &k.BucketID, &k.CreatedBy.ID, &k.CreatedBy.Name, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ShareLifetime)
+	return k, row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.ProjectID, &k.BucketID, &k.CreatedBy.ID, &k.CreatedBy.Name, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ShareLifetime, &k.ExpiresSoon)
 }
 
 func (s *Service) List(ctx context.Context, orgID, serviceAccountID string, page paging.Page) (paging.List[Key], error) {

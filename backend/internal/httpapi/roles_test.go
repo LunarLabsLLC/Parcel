@@ -20,9 +20,13 @@ func (tn tenant) customRole(name string, permissions ...authz.Permission) string
 func (tn tenant) edit(role string, change object) object {
 	tn.in.t.Helper()
 	at := tn.in.text(`SELECT to_json(updated_at AT TIME ZONE 'UTC') #>> '{}' || 'Z' FROM roles WHERE id = $1`, role)
-	change = maps.Clone(change)
-	change["expected_updated_at"] = at
-	return change
+	return extended(change, object{"expected_updated_at": at})
+}
+
+func extended(body, more object) object {
+	body = maps.Clone(body)
+	maps.Copy(body, more)
+	return body
 }
 
 func TestCustomRoles(t *testing.T) {
