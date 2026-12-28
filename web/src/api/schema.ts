@@ -1385,7 +1385,7 @@ export interface components {
         };
         SignInAttempt: {
             step: "none" | "connect" | "connected" | "refused" | "signed_in";
-            reason: ("cancelled" | "provider_failed" | "email_unverified" | "account_disabled" | "connected_elsewhere" | "already_connected" | "signed_out" | "invitation_invalid" | "invitation_for_another_email") | null;
+            reason: ("cancelled" | "provider_failed" | "email_unverified" | "account_disabled" | "connected_elsewhere" | "already_connected" | "signed_out" | "sign_in_not_recent" | "invitation_invalid" | "invitation_for_another_email") | null;
             notice: string | null;
             provider: components["schemas"]["SignInProvider"] | null;
             reported: {
@@ -1397,6 +1397,7 @@ export interface components {
         MyProvider: {
             id: string;
             name: string;
+            enabled: boolean;
             connection: {
                 email: string;
                 connected_at: string;
