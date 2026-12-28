@@ -23,6 +23,7 @@ type Claims struct {
 	ContentType string
 	MaxSize     int64
 	Viewer      string
+	Signer      string
 }
 
 type Signer struct {
@@ -66,6 +67,9 @@ func (s *Signer) Query(c Claims) url.Values {
 	if c.Viewer != "" {
 		q.Set("preview", "1")
 	}
+	if c.Signer != "" {
+		q.Set("signer", c.Signer)
+	}
 	return q
 }
 
@@ -86,7 +90,7 @@ func (s *Signer) Verify(method, bucketID, key, viewer string, q url.Values, now 
 	if err != nil {
 		return Claims{}, ErrInvalid
 	}
-	c := Claims{Method: method, BucketID: bucketID, Key: key, ExpiresAt: time.Unix(expires, 0), ContentType: q.Get("type"), Viewer: viewer}
+	c := Claims{Method: method, BucketID: bucketID, Key: key, ExpiresAt: time.Unix(expires, 0), ContentType: q.Get("type"), Viewer: viewer, Signer: q.Get("signer")}
 	if raw := q.Get("max"); raw != "" {
 		if c.MaxSize, err = strconv.ParseInt(raw, 10, 64); err != nil || c.MaxSize < 1 {
 			return Claims{}, ErrInvalid
@@ -115,6 +119,9 @@ func mac(key []byte, c Claims) []byte {
 	}
 	if c.Viewer != "" {
 		fields = append(fields, "preview", strconv.Quote(c.Viewer))
+	}
+	if c.Signer != "" {
+		fields = append(fields, "signer", strconv.Quote(c.Signer))
 	}
 	return sum(key, fields...)
 }

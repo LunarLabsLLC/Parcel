@@ -45,6 +45,8 @@ type APIKeyPrincipal struct {
 	Scopes    Set
 	S3        bool
 	Prefix    string
+	PublicID  string
+	ExpiresAt *time.Time
 
 	ShareLifetime *int64
 }

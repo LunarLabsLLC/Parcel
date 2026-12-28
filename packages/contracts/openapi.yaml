@@ -2767,6 +2767,10 @@ paths:
         signed links, `GET` answers `403` `public_exposure_blocked`, and URLs created earlier stop working. `PUT` is not
         affected.
 
+        A URL made with an API key ends with this key: `expires_at` is never later than the end of the key, or of the
+        previous secret when that made it. Using the URL answers `403` `signature_revoked` after the key was revoked or
+        its owner was disabled, deleted or lost the permission. A URL made with a session works until it expires.
+
         A signed URL cannot be revoked alone, so it is not a share link, but the sharing settings limit both methods. A
         lifetime longer than a share link may have answers `422` `share_policy_violation`. With `require_revocable_links`,
         creating one answers `403` `presigned_links_off`, and URLs created earlier stop working.
@@ -5594,7 +5598,7 @@ components:
       properties:
         method: { type: string, enum: [GET, PUT] }
         key: { $ref: "#/components/schemas/ObjectKey" }
-        expires_in_seconds: { type: integer, minimum: 1, maximum: 604800 }
+        expires_in_seconds: { type: integer, minimum: 1, maximum: 604800, description: The URL ends earlier if the API key that makes it does. }
         content_type:
           type: string
           maxLength: 255
@@ -5615,7 +5619,7 @@ components:
           type: object
           additionalProperties: { type: string }
           description: Headers the request must send.
-        expires_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: When the URL ends. It can be earlier than asked for. }
     PreviewRequest:
       type: object
       additionalProperties: false

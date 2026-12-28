@@ -80,35 +80,46 @@ func (s *Service) Authenticate(ctx context.Context, full string) (authz.Principa
 	if !ok {
 		return authz.Principal{}, ErrInvalid
 	}
-	key := authz.APIKeyPrincipal{}
-	p := authz.Principal{APIKey: &key}
-	var hash []byte
-	var stale bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT k.id::text, k.name, k.organization_id::text, coalesce(k.project_id::text, ''), coalesce(k.bucket_id::text, ''), k.scopes, k.share_expires_in_seconds,
-			coalesce(u.id::text, ''), coalesce(u.name, ''), coalesce(sa.id::text, ''), coalesce(sa.name, ''),
-			CASE WHEN k.prefix = $1 THEN k.secret_hash ELSE k.previous_secret_hash END,
-			k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute'
-		FROM `+keySource+`
-		WHERE (k.prefix = $1 OR (k.previous_prefix = $1 AND k.previous_expires_at > now()))
-			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL AND sa.disabled_at IS NULL`,
-		prefix).Scan(&key.ID, &key.Name, &key.OrgID, &key.ProjectID, &key.BucketID, &key.Scopes, &key.ShareLifetime,
-		&p.UserID, &p.UserName, &p.ServiceAccountID, &p.ServiceAccountName, &hash, &stale)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return authz.Principal{}, ErrInvalid
-	}
+	p, hash, stale, err := s.working(ctx, prefix)
 	if err != nil {
-		return authz.Principal{}, fmt.Errorf("read API key: %w", err)
+		return authz.Principal{}, err
 	}
 	if subtle.ConstantTimeCompare(hash, token.Hash(full)) != 1 {
 		return authz.Principal{}, ErrInvalid
 	}
 	if stale {
-		if _, err := s.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, key.ID); err != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, p.APIKey.ID); err != nil {
 			return authz.Principal{}, fmt.Errorf("touch API key: %w", err)
 		}
 	}
 	return p, nil
+}
+
+func (s *Service) Signer(ctx context.Context, publicID string) (authz.Principal, error) {
+	p, _, _, err := s.working(ctx, publicID)
+	return p, err
+}
+
+func (s *Service) working(ctx context.Context, prefix string) (p authz.Principal, hash []byte, stale bool, err error) {
+	key := authz.APIKeyPrincipal{PublicID: prefix}
+	p.APIKey = &key
+	err = s.pool.QueryRow(ctx, `
+		SELECT k.id::text, k.name, k.organization_id::text, coalesce(k.project_id::text, ''), coalesce(k.bucket_id::text, ''), k.scopes, k.share_expires_in_seconds,
+			coalesce(u.id::text, ''), coalesce(u.name, ''), coalesce(sa.id::text, ''), coalesce(sa.name, ''),
+			CASE WHEN k.prefix = $1 THEN k.secret_hash ELSE k.previous_secret_hash END,
+			k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', least(k.expires_at, CASE WHEN k.prefix <> $1 THEN k.previous_expires_at END)
+		FROM `+keySource+`
+		WHERE (k.prefix = $1 OR (k.previous_prefix = $1 AND k.previous_expires_at > now()))
+			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now()) AND u.disabled_at IS NULL AND sa.disabled_at IS NULL`,
+		prefix).Scan(&key.ID, &key.Name, &key.OrgID, &key.ProjectID, &key.BucketID, &key.Scopes, &key.ShareLifetime,
+		&p.UserID, &p.UserName, &p.ServiceAccountID, &p.ServiceAccountName, &hash, &stale, &key.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return p, nil, false, ErrInvalid
+	}
+	if err != nil {
+		return p, nil, false, fmt.Errorf("read API key: %w", err)
+	}
+	return p, hash, stale, nil
 }
 
 const keyOwner = `LEFT JOIN users u ON u.id = k.created_by LEFT JOIN service_accounts sa ON sa.id = k.service_account_id`

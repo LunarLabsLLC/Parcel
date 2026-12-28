@@ -80,6 +80,7 @@ A service account is an actor that is not a person. It belongs to one organizati
 - **Revoking** ends a key and its old secret at once.
 - A key can be limited to one project or one bucket.
 - **Disabling** a service account stops all its keys at once and keeps them. Enabling it lets them work again, but not those that were revoked or have ended. A disabled account gets no new key and no rotation. Disabling is like revoking every key, so `service_account:manage` is enough, however strong the account is. Enabling needs everything that the account can do.
+- **A signed URL ends with the key that made it.** This holds for `POST …/presign` with any API key, also with a key of a person. The [section below](#signed-urls-made-with-a-key) has the rules.
 - Deleting a service account ends its keys at once. Its share links stay and then have no owner, and those of a disabled account stay too.
 - `GET /me` and `GET /orgs` answer `403` `service_account_key`, because they are about a person.
 - Prefer short keys. A key made for a week or a day needs no other setting and causes no notice at 14 days. Parcel has no exchange of a CI system's own token for a short key yet. That would remove stored keys, and is a feature of its own.
@@ -112,6 +113,17 @@ A key that was made for less than 14 or 3 days skips that notice. Rotating or re
 | `ListBuckets` | Not possible | |
 
 Presigned URLs pass the same checks when they are used, with the key as it is then. A read also needs `shares.create` in the role of the account, as for people.
+
+### Signed URLs made with a key
+
+Before this record, a signed URL of the REST API worked until it expired, whatever happened to the key that made it. A key that ends in an hour could make a URL for seven days. That does not go together with immediate revocation and a longest lifetime.
+
+- A URL never ends later than the key that made it. If `expires_in_seconds` asks for more, `expires_at` in the answer is the end of the key.
+- The URL names the key in the parameter `signer`, and the signature covers it. The value is the public start of the token, as in the list of keys. It is no secret, like the access key ID in a presigned S3 URL.
+- At each use, Parcel looks up the key as if it signed in. The URL answers `403` `signature_revoked` when the key was revoked or has ended, when its service account or person is disabled or gone, or when they may no longer do in this bucket what the URL does. `GET` needs `object:read` and `shares.create`, and `PUT` needs `object:write`, in the key and in the role.
+- The token has a new start after a rotation. So a URL made with the old secret works as long as the old secret does. Otherwise a leaked secret could still open files after it was replaced. Presigned S3 URLs behave in the same way, because the access key ID changes too.
+- A URL that stopped because an account was disabled, or because a right was taken away, works again when that is undone and the URL has not expired.
+- A URL made in the web app, with a session, does not name anyone and works until it expires. So does a URL that a key made before this version, for at most seven days after the update.
 
 ### Who may do what
 

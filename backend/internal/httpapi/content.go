@@ -35,7 +35,7 @@ const (
 	neverStored     = "private, no-store"
 )
 
-var stoppedLinks = []string{"signature_expired", "signature_invalid", "presigned_links_off", "unprotected_links_off", "object_password_protected", "share_policy_violation"}
+var stoppedLinks = []string{"signature_expired", "signature_invalid", "signature_revoked", "presigned_links_off", "unprotected_links_off", "object_password_protected", "share_policy_violation"}
 
 var uncacheable = regexp.MustCompile(`(?i)\b(no-store|private)\b`)
 
@@ -133,6 +133,9 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if signed {
+		if err := s.checkSigner(r.Context(), loc, claims); err != nil {
+			return err
+		}
 		err := s.checkPresigned(r.Context(), loc, method, time.Until(claims.ExpiresAt))
 		if refusal, ok := errors.AsType[*problem.Error](err); ok && refusal.Status == http.StatusUnprocessableEntity {
 			return problem.Forbidden(refusal.Code, "The sharing policy no longer allows a link that is valid for this long. Ask for a new one.")
