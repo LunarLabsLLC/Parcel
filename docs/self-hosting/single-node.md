@@ -62,7 +62,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_DATABASE_URL` | required | PostgreSQL 16 or newer |
-| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets, the credentials of attached buckets and the client secrets of sign-in providers |
+| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets, the credentials of attached buckets, the client secrets of sign-in providers and the keys of authenticator apps |
 | `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, see [Change the secret key](#change-the-secret-key) |
 | `PARCEL_PUBLIC_URL` | `http://localhost:8080` | Address of the app and API |
 | `PARCEL_CONTENT_URL` | same as the app | Address of uploaded files |
@@ -145,6 +145,29 @@ Things to know:
 
 [ADR 0009](../adr/0009-sign-on.md) explains the rules.
 
+## Two-step sign-in
+
+Everyone can add an authenticator app or a passkey to their own account. The web app has no page for it yet, so it works through the API only. Nothing has to be configured.
+
+- **Passkeys need `https` and a host name** in `PARCEL_PUBLIC_URL`, or `localhost`. With an IP address or plain HTTP, only authenticator apps are offered.
+- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password and a code, and those who have only a passkey cannot sign in.
+- The clock of the server must be right. A code is accepted for at most 30 seconds before and after its time.
+- After five wrong codes an account has to wait, longer each time. Recovery codes and passkeys still work.
+
+**When someone is locked out**, make sure that the person is who they say. Then find the account and reset it, as an instance administrator:
+
+1. `GET /api/v1/admin/accounts?email=mira@example.com`
+2. `DELETE /api/v1/admin/accounts/{id}/two-step`
+
+The person signs in with the password or provider alone and sets it up again. If you are the only administrator, use the database:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "SELECT reset_two_step(id) FROM users WHERE email = 'mira@example.com'"
+```
+
+This is not in the audit log. Do not use it for an account without a password and without a provider: a passkey is then its only way in.
+
 ## S3 endpoint
 
 With this, tools such as `aws`, `rclone` and `restic` work with Parcel buckets. [S3 compatibility](../storage/s3-compatibility.md#parcel-as-a-server) lists what they can do.
@@ -209,7 +232,7 @@ Behind a firewall that blocks outgoing connections, allow the services you want 
 2. Restart. Parcel encrypts the stored secrets with the new key and logs `resealed stored credentials`.
 3. Keep the old key as long as existing links should work, at most seven days, then remove it.
 
-If you change the key without step 1, links, S3 access keys, attached buckets and sign-in providers stop working. Create new keys, and enter the credentials of attached buckets and the client secrets of providers again.
+If you change the key without step 1, links, S3 access keys, attached buckets, sign-in providers and authenticator apps stop working. Create new keys, and enter the credentials of attached buckets and the client secrets of providers again. People sign in with a recovery code or a passkey and set their app up again.
 
 ## Share files publicly
 
@@ -301,6 +324,9 @@ The version with sign-in providers stops at startup when the table `user_identit
 | `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| `403 two_step_required` | The organization requires two-step sign-in, and this member does not use it |
+| `409 passkeys_unavailable` | `PARCEL_PUBLIC_URL` has an IP address or no `https`. See [Two-step sign-in](#two-step-sign-in) |
+| Every code of an authenticator app is wrong | The clock of the server or the phone is wrong, or `PARCEL_SECRET_KEY` changed. The second gives a `500` and an error in the log |
 | `sign_in_not_recent` after signing in at a provider | The provider let you through without checking who you are. Sign out there first, or sign in with a password. If that does not help, the provider stopped sending `auth_time`: turn it on again there |
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |

@@ -1,11 +1,11 @@
 # ADR 0009: Sign-on
 
-- Status: accepted. Sign-in with OpenID Connect providers is implemented on the server. The pages of the web app and two-step sign-in are not built yet.
+- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server. The pages of the web app are not built yet.
 - Date: 2026-12-27
 
 ## Context
 
-Teams already have accounts at Google, Keycloak, Authentik or another provider, and want to use them for Parcel. The [product requirements](../architecture/prd.md) ask for OIDC with PKCE against two different providers, and that accounts are never joined by email address alone.
+Teams already have accounts at Google, Keycloak, Authentik or another provider, and want to use them for Parcel. The [product requirements](../architecture/prd.md) ask for OIDC with PKCE against two different providers, and that accounts are never joined by email address alone. They also ask for a second factor and passkeys, which an organization can require.
 
 A provider is trusted to say who someone is. A mistake here gives a stranger a whole account, so the rules below are stricter than the protocol asks for.
 
@@ -87,9 +87,58 @@ A sign-in at a provider opens the same session as a password does. The session r
 - **A provider that has sent `auth_time` once must always send it.** Both requests go through the browser, where the person can delete them. So a sign-in without the time then counts as long ago.
 - If a provider has never sent it, the moment of the sign-in counts. Otherwise people who only have such a provider could never set a password or manage the instance.
 
-**Two things at the same moment.** Every change locks the provider first, then the account, then connections and sessions. So a sign-in that is running either ends before a provider is turned off, removed or disconnected, and loses its session with the others, or it sees the change and stops.
-
 Parcel does not sign people out at the provider, and does not notice when an account is disabled there. The session ends at the latest after `PARCEL_SESSION_TTL`, or after a week without use.
+
+### Two-step sign-in
+
+A person can add an authenticator app and passkeys. The first one turns two-step sign-in on and brings ten recovery codes.
+
+| First step | Second step |
+| --- | --- |
+| Password | Authenticator app, passkey or recovery code |
+| Provider | The same. Parcel does not rely on a second step at the provider, because it cannot check that there was one |
+| Passkey | None. The device holds the key and checks the person, so a passkey alone is a complete sign-in |
+
+- **One place decides.** Every way in ends in the same function. It locks the account, and opens no session while the second step is missing. An invitation and a new connection to a provider wait for it too.
+- `POST /auth/login` then answers `401` `second_step_required` and sets the cookie of a running sign-in, as for a provider. `GET /auth/attempt` names the methods. The web app shows the step at `/login/continue`.
+- A running sign-in lasts 10 minutes. A new password, a reset, disconnecting the provider and turning the provider off end it.
+- Whether an account is disabled is told only after the second step.
+
+**Authenticator apps** use [TOTP](https://www.rfc-editor.org/rfc/rfc6238) with six digits and 30 seconds. An account has one app, and confirming a new one replaces it.
+
+- A code works once, also the one that finished the set-up. A code of the period before or after is accepted, because clocks differ.
+- After five wrong codes in a row the account waits for 30 seconds. Every further wrong code doubles that, up to a day. This counts for the account, whatever the address. Only a right code of the app ends it.
+- Recovery codes and passkeys work meanwhile. So someone who knows only the password cannot lock the owner out.
+- The key is encrypted like the client secrets of providers.
+
+**Recovery codes** have 80 random bits, such as `4f7k-29pd-x8m2-qq41`. Each works once. The database has only their hashes. New codes end the old ones.
+
+**Passkeys** follow [WebAuthn](https://www.w3.org/TR/webauthn-3/).
+
+- The device must check the person, with a fingerprint, a face or a PIN. Parcel does not ask which device it is.
+- A passkey belongs to the host name in `PARCEL_PUBLIC_URL`. It needs `https` or `localhost`, and a name that is not an IP address. Elsewhere passkeys are not offered.
+- A challenge works once, for five minutes, and in one browser.
+- Some devices count how often a passkey was used. If the count does not go up, someone may have copied the passkey: it is refused, and the log says so.
+
+**Changing the methods** needs a recent sign-in. Turning two-step sign-in on ends all other sessions, because they had no second step. The only way to sign in cannot be removed.
+
+### Requiring it in an organization
+
+An owner can require two-step sign-in. No other role can, and no key.
+
+- From then on, a session of a member without it gets `403` `two_step_required` for everything in this organization. The check is in the authorizer, so it covers every route, and it reads the state at each request.
+- **API keys, S3 access keys and signed links keep working**, also those of members without it. They have their own limits, and builds must not stop because of a setting for people.
+- The owner must use it too, and confirms the list of members that would be shut out. If the list changed meanwhile, nothing is saved.
+- Who is a member of such an organization cannot turn off their last method.
+- Those who may manage members see whether each member uses it. No one in the organization sees which method.
+
+### Locked out
+
+An instance administrator can reset the two-step sign-in of an account: `DELETE /admin/accounts/{account_id}/two-step`. That removes every method, ends every session and is in the audit log. The password stays, so an administrator cannot enter the account that way. Someone with access to the database can do the same with `reset_two_step`.
+
+### Two things at the same moment
+
+Every change locks the provider first, then the account, then connections, running sign-ins and sessions. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods checks again that its session has not ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
 
 ## Alternatives
 
@@ -99,6 +148,10 @@ Parcel does not sign people out at the provider, and does not notice when an acc
 | Keep `state` and `nonce` in the database | Works, but then a copy of the database is enough to use a running sign-in |
 | Keep them only in a signed cookie | An answer could be used more than once |
 | Read the email address from the UserInfo endpoint | One more request with an access token that Parcel does not need otherwise. See the consequences |
+| Accept a provider as the second step | Few providers say reliably how they checked a person. An organization that requires two steps would depend on the settings of someone else |
+| Codes by SMS or email | Parcel sends no messages, and phone numbers can be taken over |
+| "Remember this device" | A second secret in the browser that skips the second step. Not needed yet |
+| Stop the API keys of members without two-step sign-in | It would break builds without protecting the account. Owners can revoke the keys |
 | SAML | Much larger attack surface. Most providers that speak SAML also speak OpenID Connect |
 
 ## Consequences
@@ -110,8 +163,10 @@ Parcel does not sign people out at the provider, and does not notice when an acc
 - A provider that stops sending `auth_time` gives no recent sign-in any more. People who have no password then cannot manage the instance until it sends the time again.
 - Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first.
 - Passwords cannot be turned off yet.
+- Another host name in `PARCEL_PUBLIC_URL` makes every passkey useless. People then need their password or provider with a code of the app or a recovery code. Who had only a passkey cannot sign in until the old name is back.
+- Without the old `PARCEL_SECRET_KEY`, authenticator apps stop working. Passkeys and recovery codes do not depend on it.
 - When the provider is down, people without a password cannot sign in. The page of a provider says how many that are.
 
 ## Evidence
 
-`identity/openid` checks the protocol against a provider that lies on purpose, and Google's settings. `httpapi` checks the rules above through the API, and `TestSignInWithDex` a complete sign-in with [Dex](https://dexidp.io), a provider that other people wrote. The [threat model](../security/threat-model.md#3-credential-compromise) lists the tests. No real Google account was used.
+`identity/openid` checks the protocol against a provider that lies on purpose, and Google's settings. `httpapi` checks the rules above through the API, and `TestSignInWithDex` a complete sign-in with [Dex](https://dexidp.io), a provider that other people wrote. Passkeys were tested with a device in software that lies on purpose, and by hand in Chromium 154 with its virtual authenticator. No real key or phone was used. The [threat model](../security/threat-model.md#3-credential-compromise) lists the tests. No real Google account was used.
