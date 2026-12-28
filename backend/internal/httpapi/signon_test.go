@@ -112,12 +112,17 @@ func (c *client) signedInAs() string {
 
 func (c *client) attemptCookie() string {
 	c.in.t.Helper()
+	return c.cookie("parcel_sign_in")
+}
+
+func (c *client) cookie(name string) string {
+	c.in.t.Helper()
 	origin, err := url.Parse(appOrigin)
 	if err != nil {
 		c.in.t.Fatal(err)
 	}
 	for _, cookie := range c.http.Jar.Cookies(origin) {
-		if cookie.Name == "parcel_sign_in" {
+		if cookie.Name == name {
 			return cookie.Value
 		}
 	}
@@ -256,17 +261,12 @@ func TestCallbackWorksOnce(t *testing.T) {
 	browser, thief := in.visitor(), in.visitor()
 	callback := idp.departs(browser)
 	copied := "Cookie: parcel_sign_in=" + browser.attemptCookie()
-	asked, release := make(chan bool), make(chan bool)
-	idp.Tamper(func(openidtest.Claims) {
-		idp.Tamper(nil)
-		asked <- true
-		<-release
-	})
+	asked, answer := idp.pauses()
 	var wg sync.WaitGroup
 	wg.Go(func() { browser.arrives(callback) })
 	<-asked
 	during := thief.arrives(callback, copied)
-	close(release)
+	answer()
 	wg.Wait()
 	after := thief.arrives(callback, copied)
 	if during.Header.Get("Set-Cookie") != "" || after.Header.Get("Set-Cookie") != "" {

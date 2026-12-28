@@ -151,6 +151,17 @@ func (s *Store) Open(ctx context.Context, id string) (Provider, openid.Provider,
 	return p, opened, err
 }
 
+func KeepOpen(ctx context.Context, tx pgx.Tx, id string) error {
+	held, err := tx.Exec(ctx, `SELECT 1 FROM identity_providers WHERE id = $1 AND enabled FOR SHARE`, id)
+	if err != nil {
+		return fmt.Errorf("lock identity provider: %w", err)
+	}
+	if held.RowsAffected() == 0 {
+		return NotFound()
+	}
+	return nil
+}
+
 func (s *Store) open(p Provider) (openid.Provider, error) {
 	secret, err := s.vault.Open(p.ID, p.sealedSecrets)
 	if err != nil {

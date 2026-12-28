@@ -189,6 +189,9 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	}
 	var session NewSession
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
+		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE user_identities SET last_used_at = now(), email = coalesce(nullif($3, ''), email) WHERE provider_id = $1 AND subject = $2`,
 			r.providerID, r.identity.Subject, r.verifiedEmail()); err != nil {
@@ -202,6 +205,9 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 		})
 		return err
 	})
+	if errors.Is(err, providers.NotFound()) {
+		return r.refuse(ctx, reasonProviderFailed, nil)
+	}
 	if refusal, known := errors.AsType[*problem.Error](err); known {
 		return r.refuse(ctx, refusal.Code, nil)
 	}
@@ -236,6 +242,9 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 		return r.refuse(ctx, reasonEmailUnverified, nil)
 	}
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
+		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
+			return err
+		}
 		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, principal.UserID))
 		if err != nil {
 			return err
@@ -243,6 +252,8 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 		return connect(ctx, tx, user, link{providerID: r.providerID, providerName: r.providerName, subject: r.identity.Subject, email: email})
 	})
 	switch {
+	case errors.Is(err, providers.NotFound()):
+		return r.refuse(ctx, reasonProviderFailed, nil)
 	case errors.Is(err, connectedElsewhere()):
 		return r.refuse(ctx, reasonConnectedElsewhere, nil)
 	case errors.Is(err, alreadyConnected()):
@@ -303,12 +314,16 @@ const liveAttempt = `
 	FROM sign_in_attempts a JOIN identity_providers p ON p.id = a.provider_id AND p.enabled
 	WHERE a.token_hash = $1 AND a.expires_at > now() AND a.stage = ANY ($2)`
 
+func signInStopped() error {
+	return problem.Conflict("sign_in_stopped", "This sign-in took too long and was stopped. Start again.")
+}
+
 func readAttempt(ctx context.Context, db database.Querier, secret, lock string, stages ...string) (attempt, error) {
 	var a attempt
 	err := db.QueryRow(ctx, liveAttempt+lock, token.Hash(secret), stages).Scan(
 		&a.providerID, &a.providerName, &a.sessionID, &a.invitation, &a.stage, &a.reason, &a.subject, &a.email, &a.name, &a.userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return a, problem.Conflict("sign_in_stopped", "This sign-in took too long and was stopped. Start again.")
+		return a, signInStopped()
 	}
 	if err != nil {
 		return a, fmt.Errorf("read sign-in attempt: %w", err)
@@ -354,7 +369,16 @@ func (s *Service) DropAttempt(ctx context.Context, secret string) error {
 }
 
 func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string) (attempt, arrival, error) {
-	a, err := readAttempt(ctx, tx, secret, " FOR UPDATE OF a", stepConnect)
+	a, err := readAttempt(ctx, tx, secret, "", stepConnect)
+	if err != nil {
+		return a, arrival{}, err
+	}
+	if err := providers.KeepOpen(ctx, tx, a.providerID); errors.Is(err, providers.NotFound()) {
+		return a, arrival{}, signInStopped()
+	} else if err != nil {
+		return a, arrival{}, err
+	}
+	a, err = readAttempt(ctx, tx, secret, " FOR UPDATE OF a", stepConnect)
 	if err != nil {
 		return a, arrival{}, err
 	}
