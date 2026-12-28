@@ -88,17 +88,25 @@ func (s *Service) Authenticate(ctx context.Context, full string) (authz.Principa
 	if subtle.ConstantTimeCompare(hash, token.Hash(full)) != 1 {
 		return authz.Principal{}, ErrInvalid
 	}
-	if stale {
-		if _, err := s.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, p.APIKey.ID); err != nil {
-			return authz.Principal{}, fmt.Errorf("touch API key: %w", err)
-		}
-	}
-	return p, nil
+	return p, s.touch(ctx, p, stale)
 }
 
 func (s *Service) Signer(ctx context.Context, publicID string) (authz.Principal, error) {
-	p, _, _, err := s.working(ctx, publicID)
-	return p, err
+	p, _, stale, err := s.working(ctx, publicID)
+	if err != nil {
+		return p, err
+	}
+	return p, s.touch(ctx, p, stale)
+}
+
+func (s *Service) touch(ctx context.Context, p authz.Principal, stale bool) error {
+	if !stale {
+		return nil
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1`, p.APIKey.ID); err != nil {
+		return fmt.Errorf("touch API key: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) working(ctx context.Context, prefix string) (p authz.Principal, hash []byte, stale bool, err error) {

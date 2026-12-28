@@ -4988,7 +4988,7 @@ components:
             name: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
-        last_used_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: Using a signed URL that the key made counts too. }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
         previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
@@ -5155,7 +5155,7 @@ components:
             name: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: [string, "null"], format: date-time }
-        last_used_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: Using a signed URL that the key made counts too. }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
         previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }

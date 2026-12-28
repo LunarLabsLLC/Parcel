@@ -217,3 +217,36 @@ func TestTheAuditLogNamesTheKeyBehindASignedUpload(t *testing.T) {
 		t.Errorf("a URL made with a session names a key: %s", event.body)
 	}
 }
+
+func TestASignedURLCountsAsUseOfItsKey(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", "text")
+	key, token := owner.serviceKey(owner.serviceAccount("ci", owner.role("developer")), signs, nil)
+	used := func() string {
+		t.Helper()
+		return in.text(`SELECT coalesce(last_used_at::text, 'never') FROM api_keys WHERE id = $1`, key)
+	}
+	read, _ := owner.signedBy(in.keyClient(token), "GET", 600)
+	write, _ := owner.signedBy(in.keyClient(token), "PUT", 600)
+	for method, link := range map[string]string{"GET": read, "HEAD": read, "PUT": write} {
+		for name, r := range map[string]struct {
+			before, link string
+			counts       bool
+		}{
+			"the first use":       {"NULL", link, true},
+			"after two minutes":   {"now() - interval '2 minutes'", link, true},
+			"after half a minute": {"now() - interval '30 seconds'", link, false},
+			"a forged signature":  {"NULL", link + "0", false},
+		} {
+			in.exec(`UPDATE api_keys SET last_used_at = `+r.before+` WHERE id = $1`, key)
+			before := used()
+			in.visitor().send(method, r.link, map[string]any{"PUT": "text"}[method])
+			if after := used(); (after != before) != r.counts {
+				t.Errorf("%s, %s: last used %s, and before %s", method, name, after, before)
+			}
+		}
+	}
+}
