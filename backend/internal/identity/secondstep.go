@@ -66,9 +66,9 @@ func awaitSecondStep(ctx context.Context, tx pgx.Tx, userID string, by arrival) 
 		providerID, subject, email = &by.connects.providerID, &by.connects.subject, &by.connects.email
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO sign_in_attempts (token_hash, stage, method, user_id, provider_id, subject, email, invitation_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		token.Hash(next.Token), stepSecondStep, by.method, userID, providerID, subject, email, by.invitation, next.ExpiresAt)
+		INSERT INTO sign_in_attempts (token_hash, stage, method, user_id, provider_id, subject, email, invitation_hash, expires_at, authenticated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		token.Hash(next.Token), stepSecondStep, by.method, userID, providerID, subject, email, by.invitation, next.ExpiresAt, by.authenticatedAt)
 	if err != nil {
 		return NewAttempt{}, fmt.Errorf("wait for the second step: %w", err)
 	}

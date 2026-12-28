@@ -13,6 +13,8 @@ import (
 
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 )
 
 const (
@@ -401,6 +403,37 @@ func TestProvidersAskForTheSecondStep(t *testing.T) {
 	b.wantStep("second_step", idp.signIn(b))
 	idp.admin.want(200, "PATCH", identityProviders+"/"+idp.id, object{"enabled": false})
 	b.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("authenticator_app", zoe.fresh()))
+}
+
+func TestASecondStepIsNoRecentSignIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	app := mira.setsUpApp()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	finishes := func(ago time.Duration) *client {
+		idp.SignInAs(openidtest.Claims{"sub": "subject-mira", "email": mira.email, "email_verified": true, "auth_time": time.Now().Add(-ago).Unix()})
+		b := mira.browser()
+		b.wantStep("second_step", idp.signIn(b))
+		b.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+		return b
+	}
+	old := finishes(48 * time.Hour)
+	old.want(200, "GET", "/me", nil)
+	old.refused(403, "recent_sign_in_required", "GET", "/admin/authentication", nil)
+	old.refused(403, "recent_sign_in_required", "POST", authenticatorApp, nil)
+	recent := finishes(time.Minute)
+	recent.want(200, "GET", "/admin/authentication", nil)
+	recent.want(200, "POST", authenticatorApp, nil)
+
+	olive := in.register("olive", nil).setsUpApp()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, olive.userID)
+	idp.SignInAs(openidtest.Claims{"sub": "subject-olive", "email": olive.email, "email_verified": true, "auth_time": time.Now().Add(-48 * time.Hour).Unix()})
+	b := olive.browser()
+	b.wantStep("connect", idp.signIn(b))
+	b.refused(401, "second_step_required", "POST", "/auth/attempt/connect", olive.credentials())
+	b.want(200, "POST", "/auth/attempt/code", with("authenticator_app", olive.fresh()))
+	b.want(200, "GET", "/admin/authentication", nil)
 }
 
 func TestInvitationsSurviveTheSecondStep(t *testing.T) {
