@@ -250,3 +250,40 @@ All four match word for word.
 ### Next
 
 N22 to N24 are three small changes and need no third review. I can look at the 24 recaptured files of `security-never-used`, `create-google` and `recent-provider-off` when they exist.
+
+## Second addendum: N22 to N24
+
+Date: 27 Dec 2026. Reviewed: `feat/sign-on-web` at `cdd6679`, which stands on `437328a`, the commit that brings DESIGN.md 0.17 onto the branch. Against DESIGN.md 0.17.
+
+**N22, N23 and N24 are closed. The sign-on pages stay APPROVED.**
+
+One nit is new, N26. It holds nothing back.
+
+### What I looked at
+
+- The 24 recaptured files, all of them: `security-never-used`, `create-google` and `recent-provider-off` at 390, 768, 1024 and 1440, light and dark. At full size, cropped to the part of the page that holds the content.
+- The change under `web/src` since `9470007`: three files, `Security.tsx`, `ProviderForm.tsx` and `Methods.module.css`. `packages/ui/src` did not change.
+- The other 584 files were not captured again. Their times are still 21:05 to 21:20.
+- Nothing was built or run by me. The 24 files carry times from 21:36 to 21:39, after the last change under `web/src` (21:32).
+
+### Status
+
+| Finding | Status | Seen |
+| --- | --- | --- |
+| N22 | **Closed** | `security-never-used`, all eight. At 390 "Never used" is `caption` in `text-secondary` under "Connected 28 Dec 2026", as "Last used 46 s ago" is in `security-long`. The six wider files look as before (`Security.tsx:151`, `Methods.module.css:98`) |
+| N23 | **Closed** | `create-google`, all eight. Under the fixed issuer: "Google's address is fixed." (`ProviderForm.tsx:113-119`). The flow checks this sentence and the one for "OpenID Connect" (`flows.mjs:57`, `flows.mjs:61`) |
+| N24 | **Closed** | `recent-provider-off`, all eight. The dialog reads "This change needs a sign-in from the last hour." alone, and the callout about the operator follows (`Security.tsx:188-191`). The second sentence stays for an account with a password or with a connected provider that is on. No file of those states was captured again. The flow asserts the full sentence in `recent-provider` (`flows.mjs:175-178`) |
+
+All three match the words of 0.17.
+
+### New finding
+
+**N26. The two hints under the issuer have a straight apostrophe.** Nit. `create-google`, all eight files: "Google's" stands two lines under the typographic quotation marks of the hint for "Name". `ProviderForm.tsx:117-118`. Before this change the hint for "OpenID Connect" had the typographic apostrophe (U+2019), as the interface has in more than thirty other places. The cause is mine. DESIGN.md writes interface text with straight quotes, and the fix copied the line as written. Fix: the typographic apostrophe in both hints. It can go with any later change and needs no capture of its own.
+
+### DESIGN.md
+
+0.17 holds. N26 would be one line for the rules of writing: interface text uses typographic apostrophes and quotation marks, and DESIGN.md writes them straight. I have not written it.
+
+### Open after this review
+
+Nothing from this branch but N26. N11, N12 and N13 of review 1, N21 and N25 are not from this branch. N25 has its own issue.
