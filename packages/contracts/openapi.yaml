@@ -567,6 +567,19 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/TwoStepSignIn" }
         default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/notices/seen:
+    post:
+      operationId: seeTwoStepNotices
+      tags: [me]
+      summary: Mark the notices about two-step sign-in as seen
+      description: |
+        `notice_pending` is false from then on, in every browser, until there is a new notice. `reset_at` and `wrong_codes`
+        do not change. Can be repeated, also when nothing is pending.
+      security:
+        - session: []
+      responses:
+        "204": { description: Marked as seen. }
+        default: { $ref: "#/components/responses/Problem" }
   /me/two-step/authenticator-app:
     post:
       operationId: startAuthenticatorApp
@@ -3218,7 +3231,7 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, notice_pending]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -3275,6 +3288,10 @@ components:
             When an administrator reset two-step sign-in, if that was during the last 30 days. Null from the moment the
             person turns it on again, also after they turn it off themselves. Tell the person after the sign-in that follows,
             because they may not have asked for it.
+        notice_pending:
+          type: boolean
+          description: |
+            Whether `reset_at` or `wrong_codes` is newer than the last `POST /me/two-step/notices/seen` of this account.
     Passkey:
       type: object
       additionalProperties: false

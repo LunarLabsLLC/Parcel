@@ -191,24 +191,26 @@ type Status struct {
 	UsedRecoveryCode bool           `json:"used_recovery_code"`
 	WrongCodes       *WrongCodes    `json:"wrong_codes"`
 	ResetAt          *time.Time     `json:"reset_at"`
+	NoticePending    bool           `json:"notice_pending"`
 	OtherWayIn       bool           `json:"-"`
 }
 
 func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, error) {
-	var added, used *time.Time
+	var added, used, seen *time.Time
 	var codes Codes
 	var status Status
 	err := s.pool.QueryRow(ctx, `
 		SELECT a.created_at, a.last_used_at, coalesce(s.second_step = $3, false), c.unused, c.total, c.created_at,
 			u.password_hash IS NOT NULL OR EXISTS (
-				SELECT 1 FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id WHERE i.user_id = u.id AND p.enabled)
+				SELECT 1 FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id WHERE i.user_id = u.id AND p.enabled),
+			u.two_step_notices_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		LEFT JOIN authenticator_apps a ON a.user_id = s.user_id
 		CROSS JOIN LATERAL (
 			SELECT count(*) FILTER (WHERE used_at IS NULL) AS unused, count(*) AS total, max(created_at) AS created_at FROM recovery_codes WHERE user_id = s.user_id
 		) c
 		WHERE s.id = $1 AND s.user_id = $2`, principal.SessionID, principal.UserID, RecoveryCode,
-	).Scan(&added, &used, &status.UsedRecoveryCode, &codes.Left, &codes.Total, &codes.CreatedAt, &status.OtherWayIn)
+	).Scan(&added, &used, &status.UsedRecoveryCode, &codes.Left, &codes.Total, &codes.CreatedAt, &status.OtherWayIn, &seen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return status, authz.Unauthenticated()
 	}
@@ -228,14 +230,24 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if err != nil {
 		return status, err
 	}
+	isNew := func(notice time.Time) bool { return seen == nil || notice.After(*seen) }
 	if wrong != nil {
+		status.NoticePending = isNew(wrong.CreatedAt)
 		status.WrongCodes = &WrongCodes{At: wrong.CreatedAt, IP: wrong.IP, UserAgent: wrong.UserAgent}
 	}
 	changed, err := s.lately(ctx, principal.UserID, reset, appAdded, PasskeyAdded)
 	if changed != nil && changed.Action == reset {
 		status.ResetAt = &changed.CreatedAt
+		status.NoticePending = status.NoticePending || isNew(changed.CreatedAt)
 	}
 	return status, err
+}
+
+func (s *Store) SeeNotices(ctx context.Context, userID string) error {
+	if _, err := s.pool.Exec(ctx, `UPDATE users SET two_step_notices_seen_at = now() WHERE id = $1`, userID); err != nil {
+		return fmt.Errorf("mark two-step notices as seen: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) lately(ctx context.Context, userID string, actions ...string) (*audit.Event, error) {

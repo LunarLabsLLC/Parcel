@@ -337,7 +337,7 @@ func TestTheOwnerLearnsAboutWrongCodes(t *testing.T) {
 	zoe := in.register("zoe", nil).setsUpApp()
 	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
 		VALUES ('account.two_step_wait', 'system', 'Parcel', 'account', $1, now() - interval '31 days')`, zoe.userID)
-	if r := zoe.want(200, "GET", twoStep, nil); r.value("wrong_codes") != nil {
+	if r := zoe.want(200, "GET", twoStep, nil); r.value("wrong_codes") != nil || r.value("notice_pending") != false {
 		t.Errorf("after a month = %s", r.body)
 	}
 }

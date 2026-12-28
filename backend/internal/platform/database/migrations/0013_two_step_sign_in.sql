@@ -48,6 +48,8 @@ CREATE TABLE sign_in_method_setups (
 );
 CREATE INDEX sign_in_method_setups_expires_idx ON sign_in_method_setups (expires_at);
 
+ALTER TABLE users ADD COLUMN two_step_notices_seen_at timestamptz;
+
 ALTER TABLE sessions
     ADD COLUMN second_step text,
     ADD COLUMN second_step_method_ids uuid[] NOT NULL DEFAULT '{}',

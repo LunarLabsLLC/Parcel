@@ -242,6 +242,7 @@ func (s *Server) register() {
 	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
 
 	s.handle("GET /me/two-step", sessionUser, s.getMyTwoStep)
+	s.handle("POST /me/two-step/notices/seen", sessionUser, s.seeTwoStepNotices)
 	s.handle("POST /me/two-step/authenticator-app", recentUser, s.startAuthenticatorApp, throttled)
 	s.handle("POST /me/two-step/authenticator-app/confirm", recentUser, s.confirmAuthenticatorApp, throttled)
 	s.handle("DELETE /me/two-step/authenticator-app", recentUser, s.removeAuthenticatorApp)

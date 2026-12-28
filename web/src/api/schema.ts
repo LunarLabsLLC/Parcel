@@ -343,6 +343,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/two-step/notices/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["seeTwoStepNotices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/two-step/authenticator-app": {
         parameters: {
             query?: never;
@@ -1669,6 +1685,7 @@ export interface components {
                 user_agent: string;
             } | null;
             reset_at: string | null;
+            notice_pending: boolean;
         };
         Passkey: {
             id: string;
@@ -3180,6 +3197,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TwoStepSignIn"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    seeTwoStepNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

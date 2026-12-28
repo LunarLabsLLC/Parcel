@@ -74,6 +74,13 @@ func (s *Server) getMyTwoStep(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, status)
 }
 
+func (s *Server) seeTwoStepNotices(rq *transport.Request) error {
+	if err := s.TwoStep.SeeNotices(rq.Context(), rq.Principal.UserID); err != nil {
+		return err
+	}
+	return rq.NoContent()
+}
+
 func (s *Server) startAuthenticatorApp(rq *transport.Request) error {
 	setup, err := s.TwoStep.StartApp(rq.Context(), rq.Principal)
 	if err != nil {

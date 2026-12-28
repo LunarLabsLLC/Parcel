@@ -306,6 +306,59 @@ func TestTheNoticeOfAResetEndsWithANewMethod(t *testing.T) {
 	}
 }
 
+func TestNoticesArePendingUntilTheyAreSeen(t *testing.T) {
+	t.Parallel()
+	in, admin := startWithPasskeys(t)
+	const seen = twoStep + "/notices/seen"
+	zoe, app := in.register("zoe", nil), in.register("mira", nil).setsUpApp()
+	other := app.entersWith("recovery_code", app.codes[0])
+	pending := func(when string, want bool, notice string) {
+		t.Helper()
+		for _, b := range []*client{app.client, other} {
+			if r := b.want(200, "GET", twoStep, nil); r.value("notice_pending") != want || notice != "" && r.value(notice) == nil {
+				t.Errorf("%s: %s", when, r.body)
+			}
+		}
+	}
+	guesser := app.reachesSecondStep()
+	waits := func(guesses int) {
+		t.Helper()
+		in.exec(`UPDATE authenticator_apps SET blocked_until = NULL`)
+		for range guesses {
+			guesser.refused(401, "invalid_code", "POST", "/auth/attempt/code", with("authenticator_app", app.wrong()))
+		}
+	}
+	marks := func() {
+		t.Helper()
+		for range 2 {
+			app.want(204, "POST", seen, nil)
+		}
+	}
+
+	marks()
+	pending("nothing happened", false, "")
+	waits(5)
+	pending("after wrong codes", true, "wrong_codes")
+	zoe.want(204, "POST", seen, nil)
+	in.visitor().refused(401, "unauthenticated", "POST", seen, nil)
+	app.refused(403, "cross_origin_request", "POST", seen, nil, "Sec-Fetch-Site: cross-site")
+	pending("nobody else can mark them", true, "wrong_codes")
+	app.ages()
+	marks()
+	pending("after wrong codes were seen", false, "wrong_codes")
+	waits(1)
+	pending("after another wrong code", true, "wrong_codes")
+	marks()
+
+	admin.want(204, "DELETE", "/admin/accounts/"+app.userID+"/two-step", nil)
+	for _, b := range []*client{app.client, other} {
+		b.want(200, "POST", "/auth/login", app.credentials())
+	}
+	pending("after a reset", true, "reset_at")
+	marks()
+	pending("after the reset was seen", false, "reset_at")
+}
+
 func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 	t.Parallel()
 	in, admin := startWithPasskeys(t)
