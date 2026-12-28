@@ -273,6 +273,21 @@ func TestACopiedPasskeyIsRefused(t *testing.T) {
 	sign(0).is(200, "")
 }
 
+func TestAPasskeyAndItsCopyAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	p := in.register("mira", nil).addsPasskey()
+	p.device.Count = 7
+	browsers, answers := []*client{in.visitor(), in.visitor(), in.visitor()}, map[*client]object{}
+	for _, b := range browsers {
+		answers[b] = object{"credential": p.device.Sign(b.challenge("/auth/passkey"))}
+	}
+	results := in.atOnce(`passkeys`, browsers, func(b *client) response { return b.send("POST", "/auth/attempt/passkey", answers[b]) })
+	if !slices.Equal(results, []int{200, 401, 401}) {
+		t.Errorf("one counter at the same time = %v", results)
+	}
+}
+
 func TestThePasskeyOfAnotherAccountIsNoSecondStep(t *testing.T) {
 	t.Parallel()
 	in, _ := startWithPasskeys(t)

@@ -132,6 +132,23 @@ func TestAMemberWhoIsShutOutCanLeave(t *testing.T) {
 	owner.refused(409, "last_owner", "DELETE", membership(owner.client), nil)
 }
 
+func TestTheLastPasskeyStaysWhileItIsRequired(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	owner := in.tenant("olive")
+	owner.setsUpApp()
+	owner.requires()
+	p := owner.join("mira", "developer").addsPasskey()
+	if r := p.want(200, "GET", twoStep, nil); r.value("passkeys.0.can_remove") != false {
+		t.Errorf("methods = %s", r.body)
+	}
+	p.refused(409, "two_step_required_by_organization", "DELETE", "/me/passkeys/"+p.id, nil)
+	p.want(200, "GET", "/orgs/"+owner.org, nil)
+	p.addsPasskey()
+	p.want(204, "DELETE", "/me/passkeys/"+p.id, nil)
+	p.want(200, "GET", "/orgs/"+owner.org, nil)
+}
+
 func TestOnlyOwnersRequireTwoStepSignIn(t *testing.T) {
 	t.Parallel()
 	in := start(t)

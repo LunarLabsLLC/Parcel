@@ -88,13 +88,17 @@ func (c *client) reachesSecondStep() *client {
 
 func with(method, code string) object { return object{"method": method, "code": code} }
 
-func (in *instance) atOnce(rows string, browsers []*client, code object) []int {
+func enters(code object) func(*client) response {
+	return func(b *client) response { return b.send("POST", "/auth/attempt/code", code) }
+}
+
+func (in *instance) atOnce(rows string, browsers []*client, enter func(*client) response) []int {
 	in.t.Helper()
 	release := in.holds(rows)
 	var wait sync.WaitGroup
 	results := make([]int, len(browsers))
 	for i, b := range browsers {
-		wait.Go(func() { results[i] = b.send("POST", "/auth/attempt/code", code).StatusCode })
+		wait.Go(func() { results[i] = enter(b).StatusCode })
 	}
 	in.wantWaiting(len(browsers))
 	release()
@@ -239,7 +243,7 @@ func TestAuthenticatorCodesWorkOnce(t *testing.T) {
 
 	code = app.fresh()
 	browsers := []*client{app.reachesSecondStep(), app.reachesSecondStep(), app.reachesSecondStep(), app.reachesSecondStep()}
-	if results := in.atOnce(`authenticator_apps`, browsers, with("authenticator_app", code)); !slices.Equal(results, []int{200, 401, 401, 401}) {
+	if results := in.atOnce(`authenticator_apps`, browsers, enters(with("authenticator_app", code))); !slices.Equal(results, []int{200, 401, 401, 401}) {
 		t.Errorf("one code at the same time = %v", results)
 	}
 }
@@ -329,7 +333,7 @@ func TestRecoveryCodesWorkOnce(t *testing.T) {
 	thief.want(200, "POST", "/auth/attempt/code", with("recovery_code", typed))
 
 	browsers := []*client{app.reachesSecondStep(), app.reachesSecondStep(), app.reachesSecondStep()}
-	if results := in.atOnce(`recovery_codes`, browsers, with("recovery_code", app.codes[2])); !slices.Equal(results, []int{200, 401, 401}) {
+	if results := in.atOnce(`recovery_codes`, browsers, enters(with("recovery_code", app.codes[2]))); !slices.Equal(results, []int{200, 401, 401}) {
 		t.Errorf("one code at the same time = %v", results)
 	}
 
