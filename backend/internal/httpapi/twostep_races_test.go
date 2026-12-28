@@ -125,6 +125,63 @@ func TestAnEndedSessionChangesNoMethod(t *testing.T) {
 	}
 }
 
+func TestASessionThatIsEndingSavesNoPasskey(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil)
+	body := mira.creates(passkeytest.New(t, localOrigin))
+	release := in.holds(`users WHERE id = $1`, mira.userID)
+	var running sync.WaitGroup
+	var added response
+	running.Go(func() { added = mira.send("POST", "/me/passkeys", body) })
+	in.wantWaiting(1)
+	ctx := context.WithoutCancel(t.Context())
+	ending, err := in.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ending.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, mira.userID); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	for range 500 {
+		if in.count(`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))`, ending.Conn().PgConn().PID()) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := ending.Commit(ctx); err != nil {
+		t.Error(err)
+	}
+	running.Wait()
+	added.is(401, "unauthenticated")
+	if n := in.count(`SELECT count(*) FROM passkeys`); n != 0 {
+		t.Error("a session that ended saved a passkey")
+	}
+}
+
+func TestEndingASessionThatConfirmsAnApp(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil).setsUpApp()
+	thief := mira.entersWith("recovery_code", mira.codes[0])
+	session := in.text(`SELECT id::text FROM sessions WHERE second_step = 'recovery_code'`)
+	code := codeAt(t, thief.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())
+
+	release := in.holds(`authenticator_apps WHERE user_id = $1`, mira.userID)
+	var running sync.WaitGroup
+	var confirmed, ended response
+	running.Go(func() { confirmed = thief.send("POST", authenticatorApp+"/confirm", object{"code": code}) })
+	in.wantWaiting(1)
+	running.Go(func() { ended = mira.send("DELETE", "/me/sessions/"+session, nil) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	confirmed.is(200, "")
+	ended.is(204, "")
+	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
 func TestAnEndedSessionSetsNoPassword(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)

@@ -145,7 +145,7 @@ An instance administrator can reset the two-step sign-in of an account: `DELETE 
 
 ### Two things at the same moment
 
-Every change locks the provider first, then the account, then connections, running sign-ins and sessions. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods checks again that its session has not ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
+Every change locks the provider first, then the account, then connections, running sign-ins and sessions, and last the set-ups of new methods. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods locks its own session, and stops if that has ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
 
 ## Alternatives
 

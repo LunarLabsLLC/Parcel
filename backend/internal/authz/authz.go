@@ -64,11 +64,11 @@ func (p Principal) SignedInRecently() bool {
 }
 
 func (p Principal) StillSignedIn(ctx context.Context, db database.Querier) error {
-	var live bool
-	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, p.SessionID).Scan(&live); err != nil {
+	held, err := db.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, p.SessionID)
+	if err != nil {
 		return fmt.Errorf("check session: %w", err)
 	}
-	if !live {
+	if held.RowsAffected() == 0 {
 		return Unauthenticated()
 	}
 	return nil
