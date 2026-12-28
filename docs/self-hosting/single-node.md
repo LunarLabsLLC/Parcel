@@ -79,6 +79,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_MAX_UPLOAD_BYTES` | `5368709120` | Largest single request. Larger files use multipart |
+| `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES` | no limit | Storage quota that new organizations and personal workspaces get. See [Limit storage](#limit-storage) |
 | `PARCEL_RATE_LIMIT_PER_SECOND` | `100` | For each client address |
 | `PARCEL_DATABASE_MAX_CONNS` | `20` | |
 | `PARCEL_HTTP_ADDR` | `:8080` | |
@@ -227,6 +228,38 @@ SELECT created_at, metadata FROM audit_events WHERE action = 'attachments.endpoi
 
 Behind a firewall that blocks outgoing connections, allow the services you want to attach.
 
+## Limit storage
+
+An organization can have a quota over all its buckets. Only an instance administrator sets it. Members can give each bucket its own quota as well, and an upload has to fit in both. Without a quota, one organization can fill the disk.
+
+**New organizations.** Set the bytes and restart, for example 50 GiB:
+
+```text
+PARCEL_NEW_ORGANIZATION_QUOTA_BYTES=53687091200
+```
+
+Every organization and every personal workspace that is created from then on gets this quota. Those that exist keep what they have, also when you change the variable later.
+
+**Organizations that exist.** There is no page for this in the web app yet. Use the API as an instance administrator who signed in during the last hour. API keys do not work here.
+
+1. `GET /api/v1/admin/organizations?search=acme` shows what the organization stores, its `id` and its `quota_bytes`. `null` means no limit. With `?state=near_limit` or `?state=reached` you find those that need attention.
+2. Send the new quota together with the one you saw:
+
+   ```text
+   PUT /api/v1/admin/organizations/{id}/quota
+   {"quota_bytes": 107374182400, "expected_quota_bytes": null}
+   ```
+
+   `"quota_bytes": null` removes the limit. If someone else changed the quota in the meantime, the answer is `409 quota_changed` and nothing is saved.
+
+Good to know:
+
+- **A quota below the current use deletes nothing.** New uploads are refused until enough is deleted. Uploads that are under way may finish.
+- **Leave room on the disk.** Replaced and deleted files stay for about five minutes, a replaced file and its new version exist at the same time, and files that moderation keeps count for nobody. The sum of all quotas should be clearly smaller than the disk.
+- **A person can create several organizations,** and each one gets its own quota. Keep `PARCEL_REGISTRATION=invite_only` unless you trust everyone who can reach the instance.
+- Members see the use of their organization at `GET /api/v1/orgs/{org}/usage`. Its audit log says when 80% and 100% are reached. Parcel sends no email.
+- If the numbers are wrong after an accident, such as a change by hand in the database, `POST /api/v1/admin/organizations/{id}/recount` counts everything again.
+
 ## Change the secret key
 
 1. Put the old value in `PARCEL_SECRET_KEY_PREVIOUS` and the new one in `PARCEL_SECRET_KEY`.
@@ -320,6 +353,7 @@ The version with sign-in providers stops at startup when the table `user_identit
 | Everyone shares one rate limit | `PARCEL_TRUSTED_PROXIES` is missing |
 | `403 preview_session_required` | A preview URL was opened by someone else, in another browser, or after sign-out. If all previews fail, the browser refused the cookie, or the address in the browser is not `PARCEL_PUBLIC_URL` |
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
+| Uploads answer `507 organization_quota_exceeded`, or `403 QuotaExceeded` over S3 | The organization has used up its quota. Delete files or [raise it](#limit-storage) |
 | A public file answers `503 awaiting_scan` for a long time | The scanner is not reachable. Look at `/api/v1/admin/moderation/scanners` |
 | `403 public_exposure_blocked` | The instance does not share files publicly. See [Share files publicly](#share-files-publicly) |
 | `409 public_exposure_locked` | `PARCEL_PUBLIC_EXPOSURE` does not allow a looser value. Change it and restart |

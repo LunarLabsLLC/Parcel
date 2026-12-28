@@ -1,6 +1,6 @@
 # ADR 0011: Organization quotas
 
-- Status: accepted. Being built on the server. The pages of the web app are not built yet.
+- Status: accepted. Built on the server and in the API. The pages of the web app are not built yet.
 - Date: 2026-12-28
 
 ## Context
@@ -34,7 +34,7 @@ The quota limits **stored bytes plus reserved bytes**, over all buckets of the o
 - **Only an instance administrator**, for one organization at a time, signed in during the last hour and never with a key. `null` means no limit.
 - **New organizations** get the value of `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES`. It is copied when the organization is created, so a later change of the variable touches no organization that exists. Without the variable there is no limit. Personal workspaces get the same value.
 - **Owners cannot change it** and cannot set a lower one for themselves. They limit their buckets instead.
-- The administrator sees names, owners, numbers of projects and files, and sizes. They do not see names of projects, buckets or files. This stays as [ADR 0004](0004-tenancy-and-authz.md) says: an administrator has no access to what tenants store.
+- The administrator sees names, names of owners without their email addresses, numbers of projects and files, and sizes. They do not see names of projects, buckets or files. This stays as [ADR 0004](0004-tenancy-and-authz.md) says: an administrator has no access to what tenants store.
 
 ### How the limits nest
 
@@ -70,11 +70,12 @@ Every upload reserves its room before its bytes reach the storage. Reserved byte
 | Part of a multipart upload, also with `UploadPartCopy` | Its announced length, as before | When the part fails. An accepted part counts until its upload ends |
 | Completing a multipart upload | Nothing. The parts become the file, and parts that the client left out are given back | – |
 | Upload in one request, copy, upload through a signed or presigned URL, upload as a share link | Its announced length, less the size of the file it replaces | When it fails. When it is published, the reservation becomes the file |
-| The same without an announced length | Steps of 16 MiB while the bytes arrive | The same |
+| The same without an announced length | Room ahead of the bytes that arrived: as much again, and at most 16 MiB. Where that does not fit, only the bytes themselves | The same |
 
 - An upload in one request reserves only where a quota applies, in its bucket or its organization. Elsewhere it would cost a transaction and protect nothing.
 - **Replacing a file counts the difference.** Only one upload at a time can count on the room of the old file. A second one that replaces the same file meanwhile needs room for all of its bytes. Otherwise a hundred replacements of one file would again put a hundred copies on the disk.
 - **A reservation of an upload in one request lasts 15 minutes and is renewed while bytes arrive.** If the server stops in between, a task gives the room back after that. The files left behind are removed by the cleanup of [ADR 0002](0002-storage-abstraction.md#files-are-cleaned-up-through-an-outbox), as before.
+- An upload whose client sends nothing for a minute fails, so it cannot outlive its reservation. With the S3 driver, no bytes arrive while Parcel sends the finished file to the storage. If that takes longer than about ten minutes, the reservation can end before it. The upload is then refused at the end if its room is gone.
 - A part whose server stops keeps its room until its upload is aborted or ends. This is as before, because the client can go on with that upload.
 - The reservation makes sure that there is room. It is not needed for the numbers to be right: publishing checks both quotas again for whatever was not reserved.
 
@@ -111,7 +112,7 @@ A quota can be set below what is stored. The dialog of the administrator says wh
 - `Organization` gets the field `quota_reached`, for every member. The app can then say in each project why uploads are refused. A refused upload says the same.
 - A change of the quota names the quota that the administrator saw, as `expected_quota_bytes`. If it is another one by now, nothing is saved and the answer is `409` `quota_changed` with the organization as it is.
 
-**If numbers are wrong.** The numbers of a bucket change only under its lock, so they should never drift. After an accident, such as a change by hand in the database, `POST …/recount` counts the files, parts and reservations of each bucket again. It locks one bucket at a time, and uploads to that one wait. It answers how many buckets were wrong.
+**If numbers are wrong.** The numbers of a bucket change only under its lock, so they should never drift. After an accident, such as a change by hand in the database, `POST …/recount` counts the files, parts and reservations of each bucket again. It locks one bucket at a time, and uploads to that one wait. It answers how many buckets it counted and how many were wrong.
 
 ### Notices near the limit
 
@@ -132,8 +133,9 @@ A quota can be set below what is stored. The dialog of the administrator says wh
 | Event | In the log of |
 | --- | --- |
 | `organization.quota_update` with the old and the new quota and the use at that moment | The instance, with the name of the administrator, and the organization, as "Instance operator" like decisions of moderation |
-| `organization.quota_near_limit`, `organization.quota_reached` | The organization, as "Parcel" |
+| `organization.quota_near_limit`, `organization.quota_reached` with the quota and what counted | The organization, as "Parcel", without the address of the uploader |
 | `bucket.recount` with the numbers before and after, for each bucket that was wrong | The organization, as "Instance operator" |
+| `organization.recount` with the number of buckets counted and corrected | The instance, with the name of the administrator |
 
 A refused upload changes nothing and writes no event, as before. Anyone with an upload key could fill the log.
 
@@ -151,7 +153,7 @@ provider → account → organization → service account → bucket → file, u
 
 ### Migration
 
-Migration `0017` adds the tables `organization_quotas` and `upload_reservations` and one function that adds up what counts. **Organizations that exist get no quota**, whatever the variable says, so no upload that worked before is refused after the update. The administrator sets their quotas by hand.
+Migration `0017` adds the tables `organization_quotas` and `upload_reservations`, the view `counted_buckets` that leaves out attached buckets, and two functions: one adds up what counts, the other one names the state. **Organizations that exist get no quota**, whatever the variable says, so no upload that worked before is refused after the update. The administrator sets their quotas by hand.
 
 ## Alternatives
 
@@ -169,7 +171,7 @@ Migration `0017` adds the tables `organization_quotas` and `upload_reservations`
 
 ## Consequences
 
-- In an organization with a quota, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many thousands of buckets make it slower. The way out would be the counter from the alternatives.
+- In an organization with a quota, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many buckets make it slower. The sum alone took 0.3 ms for 1,000 buckets and 2 ms for 10,000 on an idle Postgres 16. The way out would be the counter from the alternatives.
 - An upload in one request costs one more short transaction where a quota applies.
 - The disk needs more room than the sum of the quotas: for replaced and deleted files until the cleanup, for the old file while it is replaced, for files that moderation keeps, and for the spool directory of the S3 driver.
 - **The quota limits an organization and not a person.** Everyone who can sign in can create organizations, and each new one gets the quota for new organizations. With `PARCEL_REGISTRATION=open`, quotas alone do not protect the disk.
@@ -186,3 +188,16 @@ Each has a default that is built. None of them blocks the work.
 | Should the number of files be limited too? | No. It is shown |
 | Should personal workspaces get another default than organizations? | The same |
 | Should Parcel refuse to start without a default when registration is open? | No. It writes a warning to the log |
+
+## Evidence
+
+The tests run against the API, on Postgres 16 and 18, in `quotas_test.go` and `quota_administration_test.go` of `backend/internal/httpapi`. No security review has run.
+
+- **Parallel uploads across buckets.** `TestAnOrganizationQuotaHoldsAcrossBuckets` sends 40 uploads at once to six buckets in several projects: in one request with and without a length, as share links, as S3 copies and in parts. Exactly as many are stored as fit, and another organization notices nothing.
+- **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` keeps uploads open and sends more, for a bucket quota and for the quota of an organization. Without the reservation, which is how Parcel worked before, it fails for both.
+- **Replacing and a lower limit.** `TestReplacingAFileCountsTheDifference` covers two replacements of one file at once, and what still works after the quota was set below the use.
+- **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.
+- **Locks.** `TestLocksOfQuotasDoNotBlockEachOther` mixes uploads, aborts, deleted service accounts, quota changes, recounts and the maintenance tasks. PostgreSQL ends none of them, and all numbers are right after it.
+- **Tenants and roles.** `isolation_test.go` calls the route for the use of an organization as an outsider, with each role and with each single scope. `TestOnlyTheOperatorSetsTheQuotaOfAnOrganization` and `TestTheOperatorSeesSizesAndNoContents` cover the routes of the administrator.
+- **Do the tests notice a missing check?** Each of 58 changes removed or weakened one check, lock, reservation or audit event in the code or the migration. The first pass showed four gaps in the tests: changes of the quota at the same moment, a recount during a change, the growing reservation of a stream, and notices on the way down. They are closed, and a test now fails for each of the 58.
+- **Migration.** `TestOrganizationsKeepTheirRoomWithTheQuotasMigration` upgrades a database with buckets in use. No organization gets a quota, and no number changes.

@@ -362,17 +362,19 @@ Someone fills the disk or produces a large bill.
 
 **Controls**
 
-- A bucket can have a quota. It is checked under a lock, and parts of unfinished uploads count.
+- A bucket can have a quota, and so can an organization over all its buckets. Both are checked under a lock, and room for unfinished uploads counts ([ADR 0011](../adr/0011-organization-quotas.md)).
+- Only an instance administrator sets the quota of an organization, for new ones with `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES`. Members cannot raise it, and more buckets give no more room.
 - Unfinished multipart uploads end after seven days. Files of failed uploads and replaced objects are deleted by a worker.
 - A full disk gives a clear error, and the existing object stays intact.
-- Uploads through the S3 endpoint and server-side copies take the same path, with the same quota.
+- Uploads through the S3 endpoint and server-side copies take the same path, with the same quotas.
+- An upload in one request reserves its announced length before a byte is stored, where a quota applies. Without a length it reserves room while the bytes arrive. Many uploads at once cannot use the same room. Only one upload at a time counts on the room of the file it replaces.
 - The space of a part is reserved with its announced length before a byte is stored, and given back when the upload fails. A replaced part is deleted only after the new one is accepted.
 - When an upload ends, its parts go too, also when the server stops in between or a part arrives late. The removal is queued in the transaction that ends the upload.
 - An attached bucket stores rows only, at most 1,000,000. One bucket of an organization is compared at a time, also with several servers and after new credentials, and each comparison gives way after a minute. Four comparisons run at once and none waits for another. The organization that was served least recently comes first.
 
-**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`, `TestPartsAreReservedBeforeTheyAreStored`, `TestParallelPartsStayWithinTheQuota`, `TestLatePartsDoNotOutliveTheirUpload`, `TestACrashWhileCompletingLeavesNoParts`, `TestAReplacementDuringTheCleanupIsCleanedUpToo`. `attached`: `TestClaimsOfOneOrganizationDoNotOverlap`, `TestLongSyncsTakeTurns`, `TestASlowBucketDoesNotStopTheOthers`, `TestOrganizationsTakeTurns`, `TestAReplacedSyncKeepsItsTurn`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`, `TestALatePartIsRefused`, `TestARepeatedCompletionRemovesTheParts`, `TestAnInterruptedRemovalIsFinishedLater`.
+**Proof:** `httpapi`: `TestQuotaHoldsUnderConcurrency`, `TestMultipartQuotaAbortAndExpiry`, `TestInterruptedUploadLeavesNothing`, `TestReplacedContentIsRemovedLater`, `TestPartsAreReservedBeforeTheyAreStored`, `TestParallelPartsStayWithinTheQuota`, `TestAnOrganizationQuotaHoldsAcrossBuckets`, `TestUploadsUnderWayHoldTheirRoom`, `TestReplacingAFileCountsTheDifference`, `TestFailedUploadsGiveTheirRoomBack`, `TestLocksOfQuotasDoNotBlockEachOther`, `TestLatePartsDoNotOutliveTheirUpload`, `TestACrashWhileCompletingLeavesNoParts`, `TestAReplacementDuringTheCleanupIsCleanedUpToo`. `attached`: `TestClaimsOfOneOrganizationDoNotOverlap`, `TestLongSyncsTakeTurns`, `TestASlowBucketDoesNotStopTheOthers`, `TestOrganizationsTakeTurns`, `TestAReplacedSyncKeepsItsTurn`. `storage/filesystem`: `TestFailedWritesLeaveNoTempFiles`, `TestALatePartIsRefused`, `TestARepeatedCompletionRemovesTheParts`, `TestAnInterruptedRemovalIsFinishedLater`.
 
-**Gaps:** buckets have no quota unless someone sets one, and there is no quota for a whole organization. The number of attached buckets, unfinished uploads and parts for an organization is not limited either, and an upload that sends a byte now and then can hold a connection. A part that is still arriving when its upload ends uses disk space that no quota counts, until the part ends. Someone with many organizations can keep the four comparisons busy with slow storage, each for four minutes at most; the others then wait for their turn. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until organization quotas exist.
+**Gaps:** buckets and organizations have no quota unless someone sets one, and organizations from before the update have none. **A quota limits an organization and not a person:** everyone who can sign in can create organizations, and each new one gets its own quota. When the server stops during an upload, its room is given back after 15 minutes, and its bytes can stay on the disk for a day. The number of attached buckets, unfinished uploads and parts for an organization is not limited either, and an upload that sends a byte now and then can hold a connection. A part that is still arriving when its upload ends uses disk space that no quota counts, until the part ends. Someone with many organizations can keep the four comparisons busy with slow storage, each for four minutes at most; the others then wait for their turn. The spool directory of the S3 driver can fill up when many large uploads run at once. Do not open registration to the public until the number of organizations for each person is limited.
 
 ### 15. Image transform abuse
 
@@ -515,7 +517,7 @@ Every change writes its audit event in the same transaction, so a change without
 1. Put HTTPS in front of Parcel and send `Strict-Transport-Security`.
 2. Use a separate domain for `PARCEL_CONTENT_URL`.
 3. List only your proxy in `PARCEL_TRUSTED_PROXIES`.
-4. Keep `PARCEL_REGISTRATION=invite_only` and set bucket quotas.
+4. Keep `PARCEL_REGISTRATION=invite_only`, set `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES`, and [set a quota](../self-hosting/single-node.md#limit-storage) for the organizations that exist.
 5. Back up the database and the storage together, and keep `PARCEL_SECRET_KEY` somewhere safe.
 6. If you turn on the S3 endpoint, use HTTPS and let no cache or CDN store its answers.
 7. List only storage in `PARCEL_ATTACH_TRUSTED_ENDPOINTS` whose operator you trust. If strangers can create buckets, keep `PARCEL_ATTACH_ENDPOINTS=trusted`, the default.
