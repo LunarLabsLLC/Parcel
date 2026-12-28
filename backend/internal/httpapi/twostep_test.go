@@ -604,6 +604,31 @@ func TestRemovingAMethodEndsItsSessions(t *testing.T) {
 	after("removing the last method", other, own, code)
 }
 
+func TestReplacingTheAppHidesNoSession(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil)
+	app := mira.setsUpApp()
+	own, thief := mira.reachesSecondStep(), mira.reachesSecondStep()
+	own.want(200, "POST", "/auth/attempt/code", with("recovery_code", app.codes[0]))
+	thief.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+	thief.setsUpApp()
+	if r := own.want(200, "DELETE", authenticatorApp, nil); r.value("ended_sessions") != 1.0 {
+		t.Errorf("removing the unknown app = %s", r.body)
+	}
+	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+	own.want(200, "GET", "/me", nil)
+
+	stolen := own.addsPasskey()
+	own.setsUpApp()
+	stolen.signs(thief, thief.challenge("/auth/passkey")).is(200, "")
+	thief.setsUpApp()
+	if r := own.want(200, "DELETE", "/me/passkeys/"+stolen.id, nil); r.value("ended_sessions") != 1.0 {
+		t.Errorf("removing the stolen passkey = %s", r.body)
+	}
+	thief.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
 func TestMethodsNeedARecentSignIn(t *testing.T) {
 	t.Parallel()
 	in := start(t, "PARCEL_PUBLIC_URL="+localOrigin)
