@@ -81,14 +81,13 @@ type Added struct {
 }
 
 func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Principal, method, methodID string) (Added, error) {
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step_method_ids = array_append(second_step_method_ids, $2) WHERE id = $1`, principal.SessionID, methodID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE sessions SET second_step_method_ids = array_append(second_step_method_ids, $2), second_step = CASE WHEN $3 THEN second_step ELSE $4 END
+		WHERE id = $1`, principal.SessionID, methodID, a.UsesIt, method); err != nil {
 		return Added{}, fmt.Errorf("tie session to the method: %w", err)
 	}
 	if a.UsesIt {
 		return Added{}, nil
-	}
-	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2 WHERE id = $1`, principal.SessionID, method); err != nil {
-		return Added{}, fmt.Errorf("mark session: %w", err)
 	}
 	ended, err := a.EndSessions(ctx, tx, principal, nil)
 	if err != nil {

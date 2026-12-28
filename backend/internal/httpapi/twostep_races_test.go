@@ -215,6 +215,27 @@ func TestTurningAProviderOffWhileASessionConfirmsAnApp(t *testing.T) {
 	phone.refused(401, "unauthenticated", "GET", "/me", nil)
 }
 
+func TestTurningAProviderOffWhileASessionAddsItsFirstMethod(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	code := codeAt(t, mira.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())
+	release := in.holds(`sign_in_method_setups`)
+	var running sync.WaitGroup
+	var confirmed, closed response
+	running.Go(func() { confirmed = mira.send("POST", authenticatorApp+"/confirm", object{"code": code}) })
+	in.wantWaiting(1)
+	running.Go(func() { closed = admin.send("PATCH", identityProviders+"/"+idp.id, object{"enabled": false}) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	confirmed.is(200, "")
+	closed.is(200, "")
+	if n := in.sessionsAt(idp); n != 0 {
+		t.Errorf("%d sessions of the provider are left", n)
+	}
+}
+
 func TestAnEndedSessionSetsNoPassword(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)
