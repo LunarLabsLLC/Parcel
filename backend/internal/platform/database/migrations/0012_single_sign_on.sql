@@ -28,7 +28,7 @@ CREATE INDEX sessions_provider_idx ON sessions (provider_id) WHERE provider_id I
 
 ALTER TABLE users ADD COLUMN password_changed_at timestamptz;
 UPDATE users u SET password_changed_at = coalesce(
-    (SELECT max(e.created_at) FROM audit_events e WHERE e.action = 'account.password_change' AND e.actor_id = u.id), u.created_at)
+    (SELECT max(e.created_at) FROM audit_events e WHERE e.action = 'account.password_change' AND e.resource_id = u.id), u.created_at)
 WHERE password_hash IS NOT NULL;
 ALTER TABLE users ADD CONSTRAINT users_password_changed CHECK ((password_hash IS NULL) = (password_changed_at IS NULL));
 
