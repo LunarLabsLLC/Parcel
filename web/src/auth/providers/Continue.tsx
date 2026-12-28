@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useIsMutating } from "@tanstack/react-query";
 import { Button, Field, Form, Notice } from "@parcel/ui/core";
 import {
@@ -11,9 +11,11 @@ import {
   useSingleMutation,
   type Schema,
 } from "../../api/client";
-import { Failure, OperatorMessage, Result } from "../../api/Feedback";
+import { Failure, Result } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
-import { Auth, LoginForm, Stage } from "../Stage";
+import { Auth, DisabledAccount, LoginForm, Stage } from "../Stage";
+import { Second } from "../steps/Second";
+import { signedIn } from "../steps/account";
 import { loginDestination } from "../destination";
 import { refusal, useAttempt } from "./attempt";
 import { ProviderEmail } from "./Providers";
@@ -24,6 +26,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
   const attempt = useAttempt();
   const { go } = usePage();
   const [next] = useState(() => loginDestination(sessionStorage.getItem("parcel.sign-in"), location.origin));
+  const [linking, link] = useState(false);
   const [step, set] = useState<"choose" | "login" | "register" | "stopped">("choose");
   const online = useOnline();
   const busy = useIsMutating() > 0;
@@ -48,19 +51,32 @@ export default function Continue({ connected }: { connected: (name: string) => v
   });
   const result = attempt.data;
   const provider = result?.provider?.name;
+  const navigate = useEffectEvent((to: string) => go(to, true));
   useEffect(() => {
     if (!result || result.step === "connect") return;
     if (result.step === "signed_in" || result.step === "none") sessionStorage.removeItem("parcel.sign-in");
-    if (result.step === "signed_in")
-      void go(next?.split("?")[0] === "/login/continue" ? "/" : (next ?? "/"), true);
-    if (result.step === "connected") void go("/account/security", true);
-  }, [result, next, go]);
+    if (result.step === "signed_in") {
+      const controller = new AbortController();
+      void api
+        .GET("/me", { signal: controller.signal })
+        .then(async ({ data }) => {
+          if (!controller.signal.aborted)
+            await navigate(
+              await signedIn(data!, next?.split("?")[0] === "/login/continue" ? "/" : (next ?? "/")),
+            );
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) void navigate(next ?? "/");
+        });
+      return () => controller.abort();
+    }
+    if (result.step === "connected") void navigate("/account/security");
+  }, [result, next]);
   async function finish(me: Schema["Me"], created = false) {
     sessionStorage.removeItem("parcel.sign-in");
-    client.clear();
-    client.setQueryData(["/me"], me);
-    if (!created && result?.step === "connect" && provider) connected(provider);
-    await go(next ?? (created ? "/welcome" : "/"), true);
+    const target = await signedIn(me, next ?? (created ? "/welcome" : "/"));
+    if (!created && (linking || result?.step === "connect") && provider) connected(provider);
+    await go(target, true);
   }
   if (!result || result.step === "signed_in" || result.step === "connected")
     return (
@@ -70,18 +86,11 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </Result>
       </Stage>
     );
+  if (result.step === "second_step" && result.second_step)
+    return <Second key={attempt.dataUpdatedAt} methods={result.second_step.methods} finish={finish} />;
   if (result.reason === "sign_in_not_recent")
     return <RepeatSignIn message={refusal(result)} returnTo={next ?? "/"} finish={finish} />;
-  if (result.reason === "account_disabled")
-    return (
-      <Stage title="This account is disabled" sub={<code>{location.host}</code>}>
-        <p>The operator of {location.host} has disabled this account. You cannot sign in.</p>
-        <OperatorMessage notice={result.notice} contest />
-        <Button size="lg" onPress={() => go("/login", true)}>
-          Use another account
-        </Button>
-      </Stage>
-    );
+  if (result.reason === "account_disabled") return <DisabledAccount notice={result.notice} />;
   if (step === "stopped" || result.step !== "connect" || !result.reported || !provider)
     return <Auth register={false} notice={<Notice tone="info">{refusal(result)}</Notice>} />;
   const { name, email } = result.reported;
@@ -133,7 +142,15 @@ export default function Continue({ connected }: { connected: (name: string) => v
           )}
         </>
       ) : step === "login" ? (
-        <LoginForm connect resume={finish} onError={onError} />
+        <LoginForm
+          connect
+          resume={finish}
+          onError={onError}
+          nextStep={() => {
+            link(true);
+            void attempt.refetch();
+          }}
+        />
       ) : (
         <Form
           className={s.form}
@@ -211,7 +228,14 @@ function RepeatSignIn({
               {message}
               {user.password_changed_at && " Or enter your Parcel password."}
             </Notice>
-            {user.password_changed_at && <LoginForm repeat email={user.email} resume={finish} />}
+            {user.password_changed_at && (
+              <LoginForm
+                repeat
+                email={user.email}
+                resume={finish}
+                nextStep={() => void client.invalidateQueries({ queryKey: ["/auth/attempt"] })}
+              />
+            )}
             <SignInAgain returnTo={returnTo} hasPassword={!!user.password_changed_at} />
             <Button variant="link" isDisabled={busy} onPress={cancel}>
               Cancel

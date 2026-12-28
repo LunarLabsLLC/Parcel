@@ -63,11 +63,19 @@ export function Unavailable({
   );
 }
 export function AdminDenied({ to }: { to: () => void }) {
-  const auth = useLocation({ select: (location) => location.pathname.startsWith("/admin/authentication") });
+  const path = useLocation({ select: (location) => location.pathname });
   return (
     <div className="content">
       <Unavailable denied back={to} label="Back to project">
-        <p>Only an administrator of this instance can open {auth ? "Authentication" : "Moderation"}.</p>
+        <p>
+          Only an administrator of this instance can open{" "}
+          {path === "/admin/people"
+            ? "People"
+            : path.startsWith("/admin/authentication")
+              ? "Authentication"
+              : "Moderation"}
+          .
+        </p>
       </Unavailable>
     </div>
   );

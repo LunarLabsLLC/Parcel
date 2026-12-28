@@ -1,6 +1,6 @@
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Button, Field, Form } from "@parcel/ui/core";
+import { Button, Field, Form, Status } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg";
 import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
@@ -8,9 +8,11 @@ import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline"
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
+import { waitMessage, selectInput } from "./steps/Code";
+import { signedIn } from "./steps/account";
 import { Providers } from "./providers/Providers";
 import { loginDestination } from "./destination";
-import { Failure, Offline, Result } from "../api/Feedback";
+import { Failure, Offline, Result, OperatorMessage } from "../api/Feedback";
 import { usePage, useTitle } from "../shell/location";
 import s from "./Stage.module.css";
 
@@ -75,6 +77,41 @@ export function Stage({
   );
 }
 
+export function DisabledAccount({
+  notice,
+  email,
+  dialog = false,
+}: {
+  notice?: string | null;
+  email?: string;
+  dialog?: boolean;
+}) {
+  const body = (
+    <>
+      <Status tone="danger">Disabled</Status>
+      <p>
+        The operator of {location.host} has disabled {email ? <bdi>{email}</bdi> : "this account"}. You cannot
+        sign in.
+      </p>
+      <OperatorMessage notice={notice} contest />
+      <Button
+        size={dialog ? "md" : "lg"}
+        variant={dialog ? "primary" : "secondary"}
+        onPress={() => location.replace("/login")}
+      >
+        {dialog ? "Go to sign-in" : "Use another account"}
+      </Button>
+    </>
+  );
+  return dialog ? (
+    body
+  ) : (
+    <Stage title="This account is disabled" sub={<code>{location.host}</code>}>
+      {body}
+    </Stage>
+  );
+}
+
 export function LoginForm({
   registration,
   minimum,
@@ -86,6 +123,8 @@ export function LoginForm({
   cancelLabel = "Cancel",
   connect,
   onError,
+  nextStep,
+  alternative,
   repeat,
 }: {
   registration?: boolean;
@@ -97,23 +136,33 @@ export function LoginForm({
   cancel?: () => void;
   cancelLabel?: string;
   connect?: boolean;
-  onError?: (error: Error) => void;
+  onError?: (error: Error, email?: string) => void;
+  nextStep?: () => void;
+  alternative?: ReactNode;
   repeat?: boolean;
 }) {
   const online = useOnline();
-  const { go, search } = usePage();
+  const { go, search, path } = usePage();
   const verify = !!cancel || repeat;
   const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
   const auth = useMutation({
-    onError: (error) => {
-      onError?.(error);
-      if (verify)
-        requestAnimationFrame(() => {
-          const input = formRef.current?.querySelector<HTMLInputElement>('[name="password"]');
-          input?.focus();
-          input?.select();
-        });
+    onError: (error, form) => {
+      onError?.(error, String(form.get("email") ?? ""));
+      if (error instanceof ApiError && error.problem.code === "second_step_required") {
+        if (nextStep) nextStep();
+        else {
+          if (!connect && !repeat)
+            sessionStorage.setItem(
+              "parcel.sign-in",
+              loginDestination(search.get("next"), location.origin) ?? "",
+            );
+          if (path === "/login/continue") void client.invalidateQueries({ queryKey: ["/auth/attempt"] });
+          else void go("/login/continue", true);
+        }
+        return;
+      }
+      if (verify) selectInput(formRef.current, "password");
     },
     mutationFn: async (form: FormData) => {
       const input = {
@@ -132,30 +181,15 @@ export function LoginForm({
         : await api.POST(connect ? "/auth/attempt/connect" : "/auth/login", { body: input });
       if (!me) return;
       if (resume) return resume(me);
-      client.clear();
-      client.setQueryData(["/me"], me);
-      const next = loginDestination(search.get("next"), location.origin);
-      if (next) {
-        await go(next, true);
-        return;
-      }
-      await go(registration ? "/welcome" : "/", true);
+      const next = loginDestination(search.get("next"), location.origin) ?? (registration ? "/welcome" : "/");
+      await go(await signedIn(me, next), true);
     },
   });
   const issue = verify && auth.error instanceof ApiError ? auth.error : undefined;
   const wrong = issue?.problem.status === 401;
   const retryAt = issue?.problem.status === 429 && issue.retryAfter;
   if (issue?.problem.code === "account_disabled")
-    return (
-      <>
-        <Failure login error={issue} />
-        <div className="actions">
-          <Button variant="primary" onPress={() => location.replace("/login")}>
-            Go to sign-in
-          </Button>
-        </div>
-      </>
-    );
+    return <DisabledAccount dialog notice={issue.problem.notice} email={email} />;
   return (
     <Form
       ref={formRef}
@@ -199,19 +233,7 @@ export function LoginForm({
       )}
       <Field
         isReadOnly={auth.isPending}
-        error={
-          wrong
-            ? "The password is wrong."
-            : retryAt
-              ? "Too many attempts. Try again at " +
-                new Date(retryAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hourCycle: "h23",
-                }) +
-                "."
-              : undefined
-        }
+        error={wrong ? "The password is wrong." : retryAt ? waitMessage(retryAt) : undefined}
         onChange={() => {
           if (wrong || retryAt) auth.reset();
         }}
@@ -225,6 +247,7 @@ export function LoginForm({
         isRequired
         hint={registration ? `Use at least ${minimum} characters.` : undefined}
       />
+      {alternative}
       {setup && (
         <Field
           label="Setup token"
@@ -274,9 +297,15 @@ export function LoginForm({
 }
 export function Auth({ register, notice }: { register: boolean; notice?: ReactNode }) {
   const config = useConfig();
-  const { go } = usePage();
+  const { go, search } = usePage();
   const mode = config.data?.registration;
   const create = register && mode !== "invite_only";
+  const [disabled, setDisabled] = useState<{ notice?: string | null; email?: string }>();
+  function onError(error: Error, email?: string) {
+    if (error instanceof ApiError && error.problem.code === "account_disabled")
+      setDisabled({ notice: error.problem.notice, email });
+  }
+  if (disabled) return <DisabledAccount {...disabled} />;
   return (
     <Stage
       title={create ? (mode === "setup" ? "Set up Parcel" : "Create your account") : "Sign in to Parcel"}
@@ -291,11 +320,27 @@ export function Auth({ register, notice }: { register: boolean; notice?: ReactNo
             )}
             <LoginForm
               key={String(create)}
+              onError={onError}
               registration={create}
               minimum={cfg.password_min_length}
               setup={create && mode === "setup"}
             />
-            {mode !== "setup" && <Providers providers={cfg.oidc_providers} />}
+            {mode !== "setup" && (
+              <Providers
+                providers={cfg.oidc_providers}
+                onError={onError}
+                passkey={
+                  !create && cfg.passkeys
+                    ? async (me) => {
+                        await go(
+                          await signedIn(me, loginDestination(search.get("next"), location.origin) ?? "/"),
+                          true,
+                        );
+                      }
+                    : undefined
+                }
+              />
+            )}
             {mode !== "invite_only" && !(create && mode === "setup") && (
               <div className={s.alternate}>
                 {create

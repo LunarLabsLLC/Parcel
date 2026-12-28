@@ -25,6 +25,9 @@ const ProjectForm = lazy(() => import("../auth/Welcome").then((m) => ({ default:
 const Switcher = lazy(() => import("./Switcher"));
 const Policy = lazy(() => import("../sharing/settings/Settings"));
 const Sharing = lazy(() => import("../sharing/Sharing"));
+const Requirement = lazy(() => import("../organization/Requirement"));
+const Members = lazy(() => import("../organization/Members"));
+const Blocked = lazy(() => import("../organization/Blocked"));
 const Security = lazy(() => import("../account/security/Security"));
 const Settings = lazy(() => import("../account/Settings").then((m) => ({ default: m.Settings })));
 const Access = lazy(() => import("../access/Access").then((m) => ({ default: m.Access })));
@@ -66,7 +69,8 @@ export type OrganizationScope = Pick<Workspace, "member" | "me"> & {
 export function Shell({ workspace: w }: { workspace: Workspace | OrganizationScope }) {
   const { path, go, bucket } = usePage();
   const { member, project, me, can } = w;
-  const suspended = member.organization.suspended;
+  const blocked = member.two_step_setup_needed && !member.organization.suspended;
+  const suspended = member.organization.suspended || blocked;
   const organization = !project && !suspended;
   const root = w.root ?? (organization ? "/" + orgPath(member.organization) + "/-" : "/orgs");
   const switchLabel = !project ? "Switch organization" : "Switch project";
@@ -77,7 +81,12 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const restricted = path === root + "/storage/-/restricted";
   const creating = path.endsWith("/access/create");
   const anchor = useRef<HTMLButtonElement | null>(null);
-  const page = (account ? accountPages : navigation).find((n) => n.id === area);
+  const orgPages: Area[] = [
+    { id: "members", label: "Members", icon: "people", permission: "member:read" },
+    { id: "sharing", label: "Sharing", icon: "link-2", permission: "shares.settings.manage" },
+    { id: "security", label: "Security", icon: "password-check" },
+  ];
+  const page = (account ? accountPages : organization ? orgPages : navigation).find((n) => n.id === area);
   const allowed = (item: Area) =>
     !item.permission ||
     !!can?.(item.permission) ||
@@ -88,8 +97,10 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
     : suspended
       ? []
       : organization
-        ? navigation.filter(
-            (n) => n.id === "sharing" && member.permissions.includes("shares.settings.manage"),
+        ? orgPages.filter(
+            (n) =>
+              (n.id === "sharing" || member.organization.kind === "team") &&
+              (!n.permission || member.permissions.includes(n.permission)),
           )
         : navigation.filter(allowed);
   const [dialog, show] = useState<Dialog>(null);
@@ -121,7 +132,9 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const title = adminDenied
     ? path.startsWith("/admin/authentication")
       ? "Authentication"
-      : "Moderation"
+      : path === "/admin/people"
+        ? "People"
+        : "Moderation"
     : account
       ? page!.label
       : suspended
@@ -257,7 +270,9 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
             <>
               <span className="grow stack tight">
                 <small className="truncate">{member.organization.name}</small>
-                {suspended ? (
+                {blocked ? (
+                  <Status tone="caution">Set-up needed</Status>
+                ) : suspended ? (
                   <Status tone="danger">Suspended</Status>
                 ) : (
                   <b className="truncate">{project?.name ?? "Organization"}</b>
@@ -403,6 +418,8 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
               <Security user={me.user} />
             ) : account ? (
               <Settings />
+            ) : blocked ? (
+              <Blocked member={member} me={me} />
             ) : suspended ? (
               <div className={s.suspended + " content"}>
                 <Status tone="danger">Suspended</Status>
@@ -418,6 +435,10 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
                   <Button onPress={() => go("/orgs")}>Switch organization</Button>
                 )}
               </div>
+            ) : !project && member.organization.kind === "team" && area === "members" ? (
+              <Members member={member} />
+            ) : !project && member.organization.kind === "team" && area === "security" ? (
+              <Requirement member={member} user={me.user} />
             ) : !project ? (
               <Policy member={member} />
             ) : adminDenied ? (

@@ -76,8 +76,7 @@ export class NotSent extends Error {}
 async function transport(input: Request, deadline?: AbortSignal): Promise<Response> {
   const path = new URL(input.url).pathname.slice(7);
   const method = input.method;
-  const sensitive =
-    path.startsWith("/admin/") || path.startsWith("/me/providers/") || path === "/me/password";
+  const sensitive = path.startsWith("/admin/") || path.startsWith("/me/") || path.endsWith("/two-step");
   if (sensitive && method !== "GET" && !path.endsWith("/dry-run")) {
     const account = client.getQueryData<Schema["Me"]>(["/me"])?.user.id;
     await client
@@ -105,6 +104,7 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
   try {
     for (let attempt = 0; ; attempt++) {
       result = await fetch(input.clone(), { cache: "no-store", signal: deadline ?? input.signal });
+      if (path === "/admin/accounts") break;
       if (method === "GET" && result.status === 401 && attempt === 0 && client.getQueryData(["/me"]))
         continue;
       if (method !== "GET" || attempt >= 2 || (result.status < 500 && result.status !== 429)) break;
@@ -140,6 +140,7 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
     }
     if (result.status === 403 && p?.code === "public_exposure_blocked") void refresh("/auth/config");
     const retry = result.headers.get("Retry-After");
+    if (p?.code === "passkeys_unavailable") void refresh("/auth/config");
     const access = path.startsWith("/admin/") && adminAccess(result.status, p?.code);
     if (access && !input.signal.aborted)
       window.dispatchEvent(new CustomEvent("parcel-admin-access", { detail: access }));
@@ -290,9 +291,12 @@ export const projectList = (org: string) =>
   collection(projects(org), (query, signal) =>
     api.GET("/orgs/{org}/projects", { params: { path: { org }, query }, signal }),
   );
-export const members = (org: string) =>
-  collection("/orgs/" + org + "/members", (query, signal) =>
-    api.GET("/orgs/{org}/members", { params: { path: { org }, query }, signal }),
+export const members = (org: string, without = false) =>
+  collection("/orgs/" + org + "/members" + (without ? "?without_two_step=true" : ""), (query, signal) =>
+    api.GET("/orgs/{org}/members", {
+      params: { path: { org }, query: { ...query, without_two_step: without || undefined } },
+      signal,
+    }),
   );
 export const keys = (org: string) =>
   collection("/orgs/" + org + "/api-keys", (query, signal) =>

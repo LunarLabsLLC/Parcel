@@ -1,6 +1,7 @@
 import { Button, Check, Copy, Notice, Panel, Status, date, useMedia, visibleName } from "@parcel/ui";
 import { useBlocker } from "@tanstack/react-router";
 import { useState } from "react";
+import { download } from "../api/download";
 import { api, refresh, type Schema } from "../api/client";
 import type { Workspace } from "../shell/location";
 import { Confirm } from "../shell/List";
@@ -45,13 +46,6 @@ export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key;
       </p>
     </Confirm>
   );
-}
-function download(name: string, content: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 export function Reveal({
   token,

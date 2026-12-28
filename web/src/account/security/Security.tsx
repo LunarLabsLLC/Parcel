@@ -3,7 +3,6 @@ import { Button, Field, Form, Notice, Panel, Status, Time } from "@parcel/ui";
 import {
   ApiError,
   api,
-  client,
   refresh,
   useConfig,
   useOnline,
@@ -11,10 +10,13 @@ import {
   type Schema,
 } from "../../api/client";
 import { Failure, Result } from "../../api/Feedback";
-import { LoginForm } from "../../auth/Stage";
+import { useQuery } from "@tanstack/react-query";
+import { twoStep } from "../../auth/steps/account";
+import Recent from "../../auth/steps/Recent";
+import { Events } from "./Events";
+import { Methods } from "./Methods";
 import { refusal, useAttempt, useProviders } from "../../auth/providers/attempt";
 import { ProviderEmail } from "../../auth/providers/Providers";
-import { SignInAgain } from "../../auth/providers/SignInAgain";
 import s from "../../auth/providers/Methods.module.css";
 
 type Provider = Schema["MyProvider"];
@@ -28,6 +30,8 @@ export default function Security({ user }: { user: Schema["User"] }) {
   const off = connected.filter((provider) => !provider.enabled).map((provider) => provider.name);
   const config = useConfig();
   const attempt = useAttempt();
+  const methods = useQuery(twoStep);
+  const [renew, setRenew] = useState(false);
   const [dialog, setDialog] = useState<Action>();
   const [message, setMessage] = useState<string>();
   const changed = user.password_changed_at;
@@ -79,6 +83,15 @@ export default function Security({ user }: { user: Schema["User"] }) {
             }
           </Result>
         )}
+        {methods.data && (
+          <Events
+            state={methods.data}
+            password={!!changed}
+            providers={enabled}
+            renew={() => setRenew(true)}
+            disabled={busy || !online}
+          />
+        )}
         <section className="row between wrap">
           <div className="stack tight">
             <h2>Password</h2>
@@ -96,6 +109,18 @@ export default function Security({ user }: { user: Schema["User"] }) {
             {label}
           </Button>
         </section>
+        <Result inline query={methods} layout="form">
+          {(state) => (
+            <Methods
+              state={state}
+              user={user}
+              providers={enabled}
+              message={setMessage}
+              renew={renew}
+              closed={() => setRenew(false)}
+            />
+          )}
+        </Result>
         <Result inline query={list} layout="table">
           {({ data }) =>
             data.length > 0 && (
@@ -183,82 +208,69 @@ export default function Security({ user }: { user: Schema["User"] }) {
           }
         </Result>
       </div>
-      {recent ? (
-        <Panel compact title="Sign in again" close={() => open()}>
-          <p>
-            This change needs a sign-in from the last hour.
-            {(changed || enabled.length > 0) && " Sign in again, then retry the change."}
-          </p>
-          {changed ? (
-            <LoginForm
-              email={user.email}
-              cancel={() => open()}
-              resume={(me) => {
-                if (me.user.id !== user.id) return location.replace("/");
-                client.setQueryData(["/me"], me);
-                save.reset();
-                void refresh("/me/providers");
-              }}
-            />
-          ) : (
-            <SignInAgain />
-          )}
-        </Panel>
-      ) : (
-        dialog && (
-          <Panel
-            compact
-            title={dialog === "password" ? label : `Disconnect “${dialog.name}”?`}
-            locked={busy}
-            close={() => open()}
+      {dialog && (
+        <Panel
+          compact
+          title={dialog === "password" ? label : `Disconnect “${dialog.name}”?`}
+          locked={busy}
+          close={() => open()}
+        >
+          <Form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate(dialog === "password" ? new FormData(e.currentTarget) : dialog);
+            }}
           >
-            <Form
-              className="stack"
-              onSubmit={(e) => {
-                e.preventDefault();
-                save.mutate(dialog === "password" ? new FormData(e.currentTarget) : dialog);
-              }}
-            >
-              {dialog === "password" ? (
-                <Result query={config} inline layout="form">
-                  {({ password_min_length }) => (
-                    <>
-                      <PasswordFields current={!!changed} minimum={password_min_length} />
-                      <p className="small muted">
-                        This signs you out of every other session.
-                        {enabled.length
-                          ? ` ${new Intl.ListFormat("en").format(enabled)} ${enabled.length === 1 ? "stays connected and still signs" : "stay connected and still sign"} in to this account.`
-                          : null}
-                        {off.length
-                          ? ` ${new Intl.ListFormat("en").format(off)} ${off.length === 1 ? "stays" : "stay"} connected and can sign in again if turned on.`
-                          : null}
-                      </p>
-                    </>
-                  )}
-                </Result>
-              ) : (
-                <p>
-                  You can no longer sign in to this account with {dialog.name}. The account and its
-                  organizations stay.
-                </p>
-              )}
-              <Failure error={save.error} />
-              <div className="actions">
-                <Button isDisabled={busy} onPress={() => open()}>
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant={dialog === "password" ? "primary" : "confirm"}
-                  pending={busy}
-                  isDisabled={!online || (dialog === "password" && !config.data)}
-                >
-                  {dialog === "password" ? label : "Disconnect"}
-                </Button>
-              </div>
-            </Form>
-          </Panel>
-        )
+            {dialog === "password" ? (
+              <Result query={config} inline layout="form">
+                {({ password_min_length }) => (
+                  <>
+                    <PasswordFields current={!!changed} minimum={password_min_length} />
+                    <p className="small muted">
+                      This signs you out of every other session.
+                      {enabled.length
+                        ? ` ${new Intl.ListFormat("en").format(enabled)} ${enabled.length === 1 ? "stays connected and still signs" : "stay connected and still sign"} in to this account.`
+                        : null}
+                      {off.length
+                        ? ` ${new Intl.ListFormat("en").format(off)} ${off.length === 1 ? "stays" : "stay"} connected and can sign in again if turned on.`
+                        : null}
+                    </p>
+                  </>
+                )}
+              </Result>
+            ) : (
+              <p>
+                You can no longer sign in to this account with {dialog.name}. The account and its
+                organizations stay.
+              </p>
+            )}
+            <Failure error={save.error} />
+            <div className="actions">
+              <Button isDisabled={busy} onPress={() => open()}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                variant={dialog === "password" ? "primary" : "confirm"}
+                pending={busy}
+                isDisabled={!online || (dialog === "password" && !config.data)}
+              >
+                {dialog === "password" ? label : "Disconnect"}
+              </Button>
+            </div>
+          </Form>
+        </Panel>
+      )}
+      {recent && (
+        <Recent
+          user={user}
+          exit={() => save.reset()}
+          done={() => {
+            save.reset();
+            void refresh("/me/providers");
+          }}
+        />
       )}
     </div>
   );

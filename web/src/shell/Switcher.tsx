@@ -44,7 +44,10 @@ export default function Switcher({
     a.organization.kind.localeCompare(b.organization.kind),
   );
   const results = useQueries({
-    queries: members.map((m) => ({ ...projectList(m.organization.id), enabled: !m.organization.suspended })),
+    queries: members.map((m) => ({
+      ...projectList(m.organization.id),
+      enabled: !m.organization.suspended && !m.two_step_setup_needed,
+    })),
   });
   const palette = !!links.length;
   type Option = {
@@ -56,6 +59,7 @@ export default function Switcher({
     run?: () => void;
     current?: boolean;
     suspended?: boolean;
+    setup?: boolean;
   };
   const sections: { title: string; options: Option[] }[] = [];
   if (palette && w.project) {
@@ -136,7 +140,7 @@ export default function Switcher({
   }
   for (const [i, m] of members.entries()) {
     const o = m.organization;
-    if (o.suspended) {
+    if (o.suspended || m.two_step_setup_needed) {
       sections.push({
         title: o.name,
         options: [
@@ -144,8 +148,9 @@ export default function Switcher({
             id: o.id,
             label: o.name,
             detail: o.slug,
-            icon: "danger",
-            suspended: true,
+            icon: o.suspended ? "danger" : "warning",
+            suspended: o.suspended,
+            setup: !o.suspended,
             href: "/?org=" + orgPath(o),
           },
         ],
@@ -160,9 +165,20 @@ export default function Switcher({
         icon: "folder-2",
         current: p.id === w.project?.id,
         id,
-        href: id + (area && area !== "appearance" ? "/" + area : ""),
+        href: id + (w.project && area && area !== "appearance" ? "/" + area : ""),
       };
     });
+    if (o.kind === "team") {
+      const href = "/" + orgPath(o) + "/-/security";
+      options.push({
+        id: href,
+        href,
+        label: "Security",
+        icon: "password-check",
+        detail: o.name,
+        current: location.pathname === href,
+      });
+    }
     if (m.permissions.includes("shares.settings.manage"))
       options.push({
         id: policyPath(o),
@@ -170,7 +186,7 @@ export default function Switcher({
         detail: o.name,
         icon: "link-2",
         href: policyPath(o),
-        current: !w.project && o.id === w.member.organization.id,
+        current: location.pathname === policyPath(o),
       });
     if (m.permissions.includes("project:create"))
       options.push({ id: o.id, label: "Create project", detail: o.name, icon: "add", run: () => add(m) });
@@ -266,6 +282,7 @@ export default function Switcher({
                 )}
                 <b className="grow truncate">{r.label}</b>
                 {palette && <small className="truncate">{r.detail}</small>}
+                {r.setup && <Status tone="caution">Set-up needed</Status>}
                 {r.suspended && <Status tone="danger">Suspended</Status>}
                 {r.current && <Icon name="tick" />}
               </ListBoxItem>
@@ -285,7 +302,11 @@ export default function Switcher({
     </search>
   );
   return palette || !anchor.current?.isConnected ? (
-    <Panel title={palette ? "Search" : "Switch project"} palette={palette} close={close}>
+    <Panel
+      title={palette ? "Search" : w.project ? "Switch project" : "Switch organization"}
+      palette={palette}
+      close={close}
+    >
       {body}
     </Panel>
   ) : (

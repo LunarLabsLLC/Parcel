@@ -55,6 +55,11 @@
   width: 24%;
   font-weight: var(--pc-weight-semibold);
 }
+@media (min-width: 48rem) {
+  .members tbody th {
+    width: 40%;
+  }
+}
 .methods :is(th, td):last-child {
   text-align: end;
   padding-inline-end: 0;

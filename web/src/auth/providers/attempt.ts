@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, dropAttempt, useGet, type Schema } from "../../api/client";
 
-export function useProviders() {
-  return useGet("/me/providers", (signal) => api.GET("/me/providers", { signal }));
+export function useProviders(enabled = true) {
+  return useGet("/me/providers", (signal) => api.GET("/me/providers", { signal }), enabled);
 }
 
 export function useAttempt() {

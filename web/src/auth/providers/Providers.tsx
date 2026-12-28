@@ -3,6 +3,8 @@ import { api, useOnline, useSingleMutation, type Schema } from "../../api/client
 import { Failure } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { loginDestination } from "../destination";
+import { PasskeyButton } from "../steps/PasskeyButton";
+import { supportsPasskeys } from "../steps/passkey";
 import s from "../Stage.module.css";
 
 export function ProviderEmail({ email }: { email: string }) {
@@ -22,11 +24,15 @@ export function Providers({
   invitation,
   returnTo,
   divider = !returnTo,
+  passkey,
+  onError,
 }: {
   providers: Schema["SignInProvider"][];
   invitation?: string;
   returnTo?: string;
   divider?: boolean;
+  onError?: (error: Error) => void;
+  passkey?: (me: Schema["Me"]) => void | Promise<void>;
 }) {
   const online = useOnline();
   const { search } = usePage();
@@ -41,12 +47,14 @@ export function Providers({
       location.assign(data!.authorization_url);
     },
   });
-  if (!providers.length) return null;
+  const allow = passkey && supportsPasskeys();
+  if (!providers.length && !allow) return null;
   const leaving = start.isPending || start.isSuccess;
   return (
     <>
       {divider && <div className={s.or}>or</div>}
       <div className={s.providers}>
+        {allow && <PasskeyButton onError={onError} finish={passkey} disabled={leaving} />}
         {providers.map(({ id, name }) => (
           <Button
             key={id}
