@@ -3821,6 +3821,12 @@ components:
       description: Custom key/value pairs. Keys are 1 to 64 characters of `a-z`, `0-9`, `-` and `_`.
     Permission:
       type: string
+      description: |
+        Two permissions of the organization also show things from projects that the reader cannot open:
+
+        - `api_key:read` lists every key of the organization, with the ID of its project and bucket and its prefix. Whoever looks
+          after keys has to see all of them to revoke them.
+        - `audit:read` lists every event of the organization, and so the names of projects, buckets and files.
       enum:
         - org:read
         - org:update
@@ -3857,7 +3863,7 @@ components:
         - service_account:manage
     Scope:
       type: string
-      description: Permissions an API key can carry.
+      description: Permissions an API key can carry. They mean the same as in `Permission`.
       enum:
         - org:read
         - org:update

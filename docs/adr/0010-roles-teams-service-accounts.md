@@ -137,6 +137,7 @@ There are four new permissions. Admin and Owner have them. `object:list` is only
 | `service_account:manage` | Create, change and delete service accounts, make, rotate and revoke their keys | – |
 
 - `member:read` shows roles, teams, service accounts and who has access to a project. `api_key:read` shows the keys of service accounts, never the secrets.
+- **`api_key:read` and `audit:read` show where keys and events belong in the whole organization**, also in projects that the reader cannot open: the ID of the project and the bucket and the prefix of an S3 key, and in the audit log the names of projects, buckets and files too. Whoever looks after keys has to see all of them to revoke them, and a list that hides some would make them believe that there are no others. Neither permission opens anything in those projects. No built-in role is affected, because those with one of the two reach all projects anyway. Give them in a custom role only to people who may know these names.
 - `api_key:revoke` is enough to revoke a key of a service account.
 - `project:grant` works through project access too. So a custom role with it makes someone the lead of one project.
 
