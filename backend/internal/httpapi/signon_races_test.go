@@ -324,3 +324,43 @@ func TestStartingASignInWhileItsProviderIsRemoved(t *testing.T) {
 		}
 	}
 }
+
+func TestTurningAProviderOffStopsItsSignIns(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	idp.registers("mira")
+	olive := in.register("olive", nil)
+	leaving, connecting, arriving := in.visitor(), in.visitor(), in.visitor()
+	callback := idp.departs(leaving)
+	connecting.wantStep("connect", idp.as("subject-new", "new@provider.test", true).signIn(connecting))
+	idp.turns(false)
+	idp.turns(true)
+	if n := in.count(`SELECT count(*) FROM sign_in_attempts`); n != 0 {
+		t.Errorf("%d sign-ins outlived the provider", n)
+	}
+	leaving.arrives(callback)
+	leaving.wantStep("none", leaving.step())
+	connecting.wantStep("none", connecting.step())
+	connecting.refused(409, "sign_in_stopped", "POST", "/auth/attempt/register", object{"name": "New"})
+
+	for _, c := range []struct {
+		browser              *client
+		start, person, after string
+	}{{arriving, "/auth/providers/" + idp.id + "/start", "mira", "none"}, {olive, "/me/providers/" + idp.id + "/connect", "olive", "signed_in"}} {
+		callback := idp.Authorize(t, c.browser.want(200, "POST", c.start, object{}).str("authorization_url"))
+		idp.as("subject-"+c.person, c.person+"@provider.test", true)
+		asked, answer := idp.pauses()
+		var running sync.WaitGroup
+		running.Go(func() { c.browser.send("GET", callback.String(), nil) })
+		<-asked
+		idp.turns(false)
+		idp.turns(true)
+		answer()
+		running.Wait()
+		c.browser.wantStep(c.after, c.browser.step())
+	}
+	arriving.refused(401, "unauthenticated", "GET", "/me", nil)
+	if in.connected(olive.userID) != 0 || in.sessionsAt(idp) != 0 {
+		t.Error("a sign-in went on after its provider was off")
+	}
+}

@@ -168,17 +168,31 @@ func (s *Service) ReturnFromProvider(ctx context.Context, providerID, secret str
 		s.log.WarnContext(ctx, "sign-in at a provider failed", "request_id", reqctx.From(ctx).RequestID, "provider_id", providerID, "error", err)
 		return r.refuse(ctx, reasonProviderFailed, nil)
 	}
-	if r.sessionID != nil {
-		return r.connect(ctx)
-	}
 	if r.identity.AuthenticatedAt, err = s.providers.CheckedAt(ctx, providerID, r.identity.AuthenticatedAt); err != nil {
 		return Return{}, err
+	}
+	if r.sessionID != nil {
+		return r.connect(ctx)
 	}
 	return r.signIn(ctx)
 }
 
 func (r returning) refuse(ctx context.Context, reason string, userID *string) (Return, error) {
 	return Return{Connecting: r.sessionID != nil}, r.accounts.settleAttempt(ctx, r.secret, stepRefused, &reason, userID)
+}
+
+func (r returning) keepOpen(ctx context.Context, tx pgx.Tx) error {
+	if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
+		return err
+	}
+	var running bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sign_in_attempts WHERE token_hash = $1)`, token.Hash(r.secret)).Scan(&running); err != nil {
+		return fmt.Errorf("check sign-in attempt: %w", err)
+	}
+	if !running {
+		return providers.NotFound()
+	}
+	return nil
 }
 
 func (r returning) verifiedEmail() string {
@@ -214,7 +228,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	}
 	var session NewSession
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
-		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
+		if err := r.keepOpen(ctx, tx); err != nil {
 			return err
 		}
 		touched, err := tx.Exec(ctx, `
@@ -272,7 +286,7 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 		return r.refuse(ctx, reasonEmailUnverified, nil)
 	}
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
-		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
+		if err := r.keepOpen(ctx, tx); err != nil {
 			return err
 		}
 		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, principal.UserID))

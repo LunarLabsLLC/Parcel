@@ -336,6 +336,9 @@ func closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE provider_id = $1 AND id <> $2`, id, principal.SessionID); err != nil {
 		return fmt.Errorf("end sessions of the provider: %w", err)
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE provider_id = $1`, id); err != nil {
+		return fmt.Errorf("end sign-in attempts at the provider: %w", err)
+	}
 	return nil
 }
 
