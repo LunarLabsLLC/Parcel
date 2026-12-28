@@ -1,6 +1,6 @@
 # ADR 0010: Custom roles, teams and service accounts
 
-- Status: accepted. Not built yet.
+- Status: accepted. Implemented on the server. The pages of the web app are not built yet.
 - Date: 2026-12-28
 
 ## Context
@@ -149,7 +149,7 @@ provider → account → organization → everything inside it (keys last)
 
 - Every change to roles, members, teams, project access and service accounts, and every new or rotated key of a service account, first locks the organization. One change at a time is enough for work that is this rare, and it leaves no order among teams, roles and accounts to get wrong.
 - None of the new tables points to `users`. Such a foreign key would lock the account after the organization, which is the wrong order. Who made something is in the audit log.
-- Accepting an invitation does not take this lock, but its foreign keys wait for it. If the role is deleted at the same moment, one of the two fails cleanly.
+- Accepting an invitation does not take this lock, but its foreign keys wait for it. A role with an open invitation cannot be deleted, so the two never get in each other's way.
 
 ### Migration
 
@@ -158,6 +158,7 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 - Members keep their role, and nobody has project access at first. The formula then gives the same result as before.
 - Admin and Owner get the four new permissions at the next start, like every change of the built-in roles. No permission is taken away from anyone.
 - Existing keys do not get the new permissions, because no key of a person can have them.
+- If someone made a role by hand in the database with the key of a built-in role, it gets a new key. Its permissions stay.
 - `POST /invitations` now needs a session. Keys could not use it before either; only the error changes, from `permission_denied` to `session_required`.
 
 ## Alternatives
@@ -175,6 +176,7 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 ## Consequences
 
 - A person can have access through a role, a team and directly. Taking away one does not take away the others.
+- Someone with `project:grant` can give access to a team that they are in, and someone with `team:manage` can join a team whose access they have. Both only repeat what they have at that moment, but it stays when their role gets smaller. So look at their teams after a demotion.
 - Someone with little access in the organization but project access can make API keys only for these projects, and only if their organization role has `api_key:create`.
 - An S3 access key without a project can list all buckets only if the organization role of its creator can read buckets.
 - Names of buckets and projects are unique in an organization. Someone who cannot see a project can learn from a refused name that it is taken.
@@ -192,3 +194,13 @@ These are decisions about the product. The answer on the right is built until so
 | Should there be a built-in role for members who see only the projects they are given? Viewer reads all projects | No. A custom role does it |
 | Should service accounts get S3 access keys? | Not yet, only API keys |
 | Should a team have a lead who can manage only this team? | No. `team:manage` covers all teams |
+
+## Evidence
+
+The [threat model](../security/threat-model.md#2-unauthorized-object-access) lists the tests. They run against the API, on Postgres 16 and 18.
+
+- **Every route.** The tests in `isolation_test.go` read the route table of the server, so they call each new route as an outsider, with each role and with each single scope, also with keys of a service account.
+- **At the same moment.** `access_races_test.go` holds the lock of the organization, starts the requests, changes something and lets them go. It covers a demotion during each of 19 changes, a role that grows before it is given, the limits, two owners who go at once, and a role, a member or an account that disappears.
+- **Do the tests notice a missing check?** Each of 100 changes removed or weakened one check in the code, the database or the routes. The first pass showed five gaps in the tests, among them that nothing covered two owners leaving at once. With the tests added for them, each of the 100 changes makes at least one test fail.
+- **Migration.** `TestNobodysAccessChangesWithTheRolesMigration` upgrades a database with members, roles, invitations and keys, and compares them.
+- **Speed.** Measured on one sandbox with 2,000 members, 1,000 projects, 100 teams of 500 and 18,000 entries of project access, for someone in about 40 teams: the part for project access adds 0.3 to 0.7 ms to the query of the authorizer. The list of projects takes 22 to 24 ms. This is no load test.

@@ -33,7 +33,9 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | API keys: scopes, project limit, expiry, rotation | ✅ | ✅ | – | – | |
 | API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
 | Audit log | ✅ | ✅ | – | – | |
-| Custom roles, teams, service accounts | – | – | – | – | Phase 2 |
+| Custom roles | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. See [ADR 0010](adr/0010-roles-teams-service-accounts.md#evidence) |
+| Teams and access to single projects | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet, and does not use the permissions of a project yet |
+| Service accounts with API keys that end | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. No S3 access keys for service accounts |
 | Single sign-on (OIDC) | ◐ | ✅ | ◐ | – | Server and API. The web app has no pages for it yet. Tested with Dex, not with a real Google account. See [ADR 0009](adr/0009-sign-on.md) |
 | Recent sign-in for instance administration | ✅ | ✅ | – | – | One hour |
 | Disabled accounts learn the reason at sign-in | ✅ | ✅ | – | – | After the right password only |

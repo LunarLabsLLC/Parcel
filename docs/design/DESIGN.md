@@ -4500,7 +4500,7 @@ Removed    Change buckets
 
 **Question:** Why can this person see that project? **Template:** List, and a Detail page per team. **Route:** `/:org/-/teams`. Phase 2.
 
-A team is a named group of members. A grant gives a person, a team or a service account a role on one project. Grants only add: a person's rights on a project are their organization role, their own grants and the grants of their teams, together ([ADR 0004](../adr/0004-tenancy-and-authz.md#teams-and-project-membership)). There are no deny rules, so every answer to the question above is a short list, and this area exists to show that list.
+A team is a named group of members. A grant gives a person, a team or a service account a role on one project. Grants only add: a person's rights on a project are their organization role, their own grants and the grants of their teams, together ([ADR 0004](../adr/0004-tenancy-and-authz.md#teams-and-access-to-projects)). There are no deny rules, so every answer to the question above is a short list, and this area exists to show that list.
 
 ```text
 acme / Teams                                                                        [ Create team ]
@@ -4581,7 +4581,7 @@ On web-assets Jon has the rights of Developer and Admin together.
 
 **Question:** Which machines act in this organization, with what rights, and whose are they? **Template:** List, and a Detail page per account. **Route:** `/:org/-/service-accounts`. Phase 2.
 
-A service account is an actor without a password. It belongs to the organization, holds a role like a member, and owns keys ([ADR 0004](../adr/0004-tenancy-and-authz.md#service-accounts-planned)). Its keys keep working when the person who made them leaves, which is the reason it exists.
+A service account is an actor without a password. It belongs to the organization, holds a role like a member, and owns keys ([ADR 0004](../adr/0004-tenancy-and-authz.md#service-accounts)). Its keys keep working when the person who made them leaves, which is the reason it exists.
 
 ```text
 acme / Service accounts                                                  [ Create service account ]
