@@ -6,11 +6,16 @@ import { join } from "node:path";
 const directory =
   process.env.PARCEL_SCREENSHOTS ??
   fileURLToPath(new URL("../../../../docs/design/reviews/screens/phase2-sharing/", import.meta.url));
-const sizes = [
+export const sizes = [
   [1440, 960],
   [1024, 900],
   [768, 1024],
   [390, 844],
+];
+export const variants = [
+  [320, 780],
+  [1440, 900, "1440-compact"],
+  [720, 450, "zoom-200"],
 ];
 mkdirSync(directory, { recursive: true });
 
@@ -168,14 +173,17 @@ async function mouse(page, snap) {
   await page.mouse.move(0, 0);
 }
 
-export async function capture(page, name) {
-  const session = await page.context().newCDPSession(page);
+export async function capture(page, name, prepare, activeSession, views = sizes) {
+  const original = page.viewportSize();
+  const session = activeSession ?? (await page.context().newCDPSession(page));
   const expanded = page.locator('tr[data-rule]:has(button[aria-expanded="true"])');
   const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
   const trigger = field ? page.locator('[data-rule="' + field + '"] button') : null;
   try {
-    for (const [width, height] of sizes) {
-      const touch = width === 390;
+    for (const [width, height, label = width] of views) {
+      const touch = width <= 390;
+      const compact = label === "1440-compact";
+      const zoom = label === "zoom-200";
       if (name === "links-menu" && !touch) continue;
       if (trigger) {
         await page.keyboard.press("Escape");
@@ -183,6 +191,13 @@ export async function capture(page, name) {
       }
       await session.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
       await page.setViewportSize({ width, height });
+      if (zoom)
+        await session.send("Emulation.setDeviceMetricsOverride", {
+          width,
+          height,
+          mobile: false,
+          deviceScaleFactor: 2,
+        });
       await page.waitForFunction(
         (coarse) => matchMedia(coarse ? "(pointer: coarse)" : "(hover: hover) and (pointer: fine)").matches,
         touch,
@@ -192,7 +207,7 @@ export async function capture(page, name) {
         await trigger.click();
         await page.getByRole("listbox").waitFor();
       }
-      for (const colorScheme of ["light", "dark"]) {
+      for (const colorScheme of compact ? ["light"] : ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
         if (name === "closed-link-stopped")
           await page.waitForFunction(
@@ -204,6 +219,11 @@ export async function capture(page, name) {
             (theme) => document.documentElement.dataset.theme === theme,
             colorScheme,
           );
+        if (compact)
+          await page.evaluate(() => {
+            document.documentElement.dataset.density = "compact";
+          });
+        await prepare?.(page, name);
         if (name !== "closed-link-stopped") await frame(page, name);
         await verify(page, name, width);
         if (trigger) {
@@ -214,10 +234,26 @@ export async function capture(page, name) {
             name + " list position at " + width,
           );
         }
-        const snap = (label) =>
+        const snap = (state) =>
           page.screenshot({
-            path: join(directory, label + "-" + width + "-" + colorScheme + ".png"),
-            mask: name === "signed-url-created" ? [page.getByRole("dialog").locator(".well code")] : [],
+            path: join(directory, state + "-" + label + "-" + colorScheme + ".png"),
+            scale: "css",
+            style:
+              name === "codes-leave"
+                ? '[role="dialog"] li code { visibility: hidden !important }'
+                : undefined,
+            mask:
+              name === "signed-url-created"
+                ? [page.getByRole("dialog").locator(".well code")]
+                : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
+                  ? [
+                      page
+                        .locator('[role="dialog"]')
+                        .locator(
+                          'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
+                        ),
+                    ]
+                  : [],
             maskColor: "#746675",
             animations: "disabled",
             caret: "hide",
@@ -225,12 +261,17 @@ export async function capture(page, name) {
         await snap(name);
         if (name === "links" && width === 1440) await mouse(page, snap);
       }
+      if (compact)
+        await page.evaluate(() => {
+          document.documentElement.dataset.density = "comfortable";
+        });
+      if (zoom) await session.send("Emulation.clearDeviceMetricsOverride");
     }
     console.log(name);
   } finally {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await session.detach();
-    await page.setViewportSize({ width: sizes[0][0], height: sizes[0][1] });
+    if (!activeSession) await session.detach();
+    await page.setViewportSize(original);
     await page.emulateMedia({ colorScheme: "light" });
   }
 }

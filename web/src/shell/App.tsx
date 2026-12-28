@@ -14,8 +14,10 @@ import {
   type Membership,
 } from "../api/client";
 import { AdminDenied, Failure, Offline, Result, PageFailure } from "../api/Feedback";
-import { Auth, Welcome } from "../auth/Stage";
+import { Auth, Stage } from "../auth/Stage";
+import { Continue } from "../auth/providers/attempt";
 import { orgPath, usePage } from "./location";
+const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
 const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
 const Transfers = lazy(() => import("../transfers/Transfers").then((m) => ({ default: m.Transfers })));
 const Organizations = lazy(() => import("../auth/Session").then((m) => ({ default: m.Organizations })));
@@ -23,12 +25,35 @@ const Expired = lazy(() => import("../auth/Session").then((m) => ({ default: m.E
 
 const Admin = lazy(() => import("../admin/Admin"));
 const Shell = lazy(() => import("./Shell").then((m) => ({ default: m.Shell })));
+function SigningIn() {
+  return (
+    <Stage title="Signing in" sub={<code>{location.host}</code>}>
+      <Loading />
+    </Stage>
+  );
+}
+
+function Opening() {
+  return document.documentElement.dataset.scope === "sign-in" ? <SigningIn /> : <Loading />;
+}
+
 export function App() {
   const { path, search, org, project } = usePage();
+  const [connected, setConnected] = useState("");
+  useEffect(() => {
+    const toast = (e: Event) => setConnected((e as CustomEvent<string>).detail);
+    window.addEventListener("parcel-toast", toast);
+    return () => window.removeEventListener("parcel-toast", toast);
+  }, []);
+  useEffect(() => {
+    if (!connected) return;
+    const timer = setTimeout(() => setConnected(""), 4000);
+    return () => clearTimeout(timer);
+  }, [connected]);
   const lastWorkspace = useRef("/");
   const admin = path === "/admin" || path.startsWith("/admin/");
   useEffect(() => {
-    if (!admin && !["/login", "/register", "/invite"].includes(path))
+    if (!admin && !["/login", "/login/continue", "/register", "/invite"].includes(path))
       lastWorkspace.current = path + (search.size ? "?" + search : "");
   }, [path, admin, search]);
   const [leaving, leave] = useState(false);
@@ -44,7 +69,15 @@ export function App() {
     window.addEventListener("parcel-expired", show);
     return () => window.removeEventListener("parcel-expired", show);
   }, []);
-  const auth = path === "/login" || path === "/register";
+  const auth = path === "/login" || path === "/login/continue" || path === "/register";
+  useEffect(() => {
+    if (!auth) return;
+    document.documentElement.dataset.scope = "sign-in";
+    const reset = () => document.documentElement.style.removeProperty("--sign-in-offset");
+    if (path !== "/login/continue") reset();
+    window.addEventListener("resize", reset);
+    return () => window.removeEventListener("resize", reset);
+  }, [auth, path]);
   const session = useQuery<Schema["Me"] | null>({
     queryKey: ["/me"],
     queryFn: async ({ signal }) => {
@@ -72,11 +105,24 @@ export function App() {
     window.addEventListener("focus", verify);
     return () => window.removeEventListener("focus", verify);
   }, [admin, session.refetch]);
+  useEffect(() => {
+    if (!session.data) return;
+    const id = sessionStorage.getItem("parcel.switched");
+    if (id === session.data.user.id)
+      setConnected("You are now signed in as " + session.data.user.email + ".");
+    if (id) sessionStorage.removeItem("parcel.switched");
+  }, [session.data]);
   if (leaving) return <Loading />;
   if (path === "/invite")
     return (
       <Suspense fallback={<Loading />}>
         <Invite session={session} />
+      </Suspense>
+    );
+  if (path === "/login/continue")
+    return (
+      <Suspense fallback={<SigningIn />}>
+        <Continue connected={(name) => setConnected("Connected " + name + " to your account.")} />
       </Suspense>
     );
   if (auth) return <Auth register={path === "/register"} />;
@@ -92,18 +138,28 @@ export function App() {
     return <Navigate to="/login" search={path === "/" ? {} : { next: path + location.search }} replace />;
   const me = session.data;
   const last = localStorage.getItem("parcel.last." + me.user.id)?.split("/");
-  const account = path === "/account/appearance";
+  const account = path === "/account/appearance" || path === "/account/security";
   const selected =
     account || admin ? last?.[0] : (org ?? search.get("org") ?? ((path === "/" && last?.[0]) || undefined));
-  const member = selected
-    ? me.organizations.find((m) => m.organization.slug === selected || m.organization.id === selected)
-    : me.organizations.find((m) => m.organization.kind === "personal");
+  const member =
+    (selected
+      ? me.organizations.find((m) => m.organization.slug === selected || m.organization.id === selected)
+      : me.organizations.find((m) => m.organization.kind === "personal")) ??
+    (account ? me.organizations[0] : undefined);
   let body: React.ReactNode;
-  if (admin && (me.user.instance_admin || !member))
-    body = <Admin previous={lastWorkspace.current} me={me} changeIdentity={changeIdentity} />;
+  if (admin && (me.user.instance_admin || !member)) body = <Admin previous={lastWorkspace.current} me={me} />;
   else if (!member || path === "/orgs" || (!selected && me.organizations.length > 1 && path === "/"))
     body = <Organizations me={me} />;
-  else if (member.organization.suspended || (project === "-" && path.endsWith("/-/sharing")))
+  else if (member.organization.kind === "personal" && project === "-" && path.endsWith("/security"))
+    body = <Navigate to="/account/security" replace />;
+  else if (member.organization.kind === "personal" && project === "-" && path.endsWith("/members"))
+    body = <Organizations me={me} />;
+  else if (
+    account ||
+    member.organization.suspended ||
+    member.two_step_setup_needed ||
+    (project === "-" && /\/-\/(sharing|members|security)$/.test(path))
+  )
     body = <Shell key={member.organization.id} workspace={{ me, member }} />;
   else if (path === "/welcome") body = <Welcome member={member} />;
   else
@@ -111,19 +167,24 @@ export function App() {
       <WorkspaceEntry
         me={me}
         member={member}
-        project={account || admin ? undefined : project}
+        project={admin ? undefined : project}
         last={last?.[0] === selected ? last?.[1] : undefined}
       />
     );
   return (
-    <Suspense fallback={<Loading />}>
+    <Suspense fallback={<Opening />}>
       <Transfers members={me.organizations} key={me.user.id} expired={expired}>
         <CatchBoundary getResetKey={() => path} errorComponent={PageFailure}>
-          <Suspense fallback={<Loading />}>{body}</Suspense>
+          <Suspense fallback={<Opening />}>{body}</Suspense>
         </CatchBoundary>
+        {connected && (
+          <div className="toast" role="status">
+            {connected}
+          </div>
+        )}
         {expired && (
           <Suspense fallback={<Loading />}>
-            <Expired me={me} changeIdentity={changeIdentity} close={() => setExpired(false)} />
+            <Expired me={me} close={() => setExpired(false)} />
           </Suspense>
         )}
       </Transfers>
@@ -145,6 +206,8 @@ function WorkspaceEntry({
   const org = orgPath(member.organization);
   const list = useCollection(projectList(member.organization.id));
   const { go, path } = usePage();
+  const entering = document.documentElement.dataset.scope === "sign-in";
+  if (entering && list.isPending) return <SigningIn />;
   return (
     <Result query={list} permission="project:read">
       {(items) => {
@@ -156,7 +219,7 @@ function WorkspaceEntry({
           if (admin)
             return (
               <main>
-                <AdminDenied to={() => go("/")} />
+                <AdminDenied project={false} to={() => go("/")} />
               </main>
             );
           if (!project && member.permissions.includes("project:create"))
@@ -171,9 +234,15 @@ function WorkspaceEntry({
           );
         }
         const root = "/" + org + "/" + current.slug;
-        if (!admin && !project && path !== "/account/appearance") return <Navigate to={root} replace />;
+        if (!admin && !project)
+          return (
+            <>
+              {entering && <SigningIn />}
+              <Navigate to={root} replace />
+            </>
+          );
         return (
-          <Suspense fallback={<Loading />}>
+          <Suspense fallback={<Opening />}>
             <Shell
               key={root}
               workspace={{

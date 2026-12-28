@@ -37,6 +37,9 @@
   gap: var(--pc-space-4);
   min-width: 0;
 }
+:root[data-scope="sign-in"] .column {
+  margin-block: min(var(--sign-in-offset), 25svh) auto;
+}
 .stage {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -73,6 +76,11 @@
   gap: var(--pc-space-4);
   animation: enter var(--pc-duration-slow) var(--pc-ease-out);
 }
+.methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pc-space-4);
+}
 .form[data-stage] {
   view-transition-name: project-form;
 }
@@ -82,7 +90,7 @@
 .column .form [class]:has(> input) {
   min-height: var(--pc-control-lg);
 }
-.column .form [type="submit"] {
+.column .form [type="submit"][data-variant="stage"] {
   margin-block-start: var(--pc-space-2);
 }
 .alternate {
@@ -113,6 +121,9 @@
 @media (max-width: 47.9375rem) {
   .stage {
     padding-block: clamp(var(--pc-space-16), 16svh, 160px) max(var(--pc-space-6), env(safe-area-inset-bottom));
+  }
+  .stage:has(.providers):has(input[name="name"]) {
+    padding-block-start: var(--pc-space-24);
   }
   .folds svg {
     width: 85vw;
@@ -149,4 +160,29 @@
 }
 .organizations code {
   font: var(--pc-text-code-small);
+}
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--pc-space-3);
+  font: var(--pc-text-small);
+  color: var(--pc-text-secondary);
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.providers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--pc-space-3);
+}
+.providers button,
+.heading h1 {
+  overflow-wrap: anywhere;
+}
+.providers button {
+  padding-block: var(--pc-space-2);
 }

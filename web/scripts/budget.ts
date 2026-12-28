@@ -2,7 +2,10 @@ import { gzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import type { Manifest } from "vite";
 
-const icons = gzipSync(readFileSync("../packages/ui/src/icons/glyphs.tsx")).length;
+const icons = ["glyphs", "workspace", "security"].reduce(
+  (bytes, group) => bytes + gzipSync(readFileSync("../packages/ui/src/icons/" + group + ".tsx")).length,
+  0,
+);
 console.log(`Icons ${(icons / 1000).toFixed(1)} / 20 KB gzip`);
 if (icons > 20000) process.exitCode = 1;
 

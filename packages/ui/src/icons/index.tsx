@@ -1,6 +1,39 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { glyphs } from "./glyphs";
+import type { glyphs as security } from "./security";
+import type { glyphs as workspace } from "./workspace";
 
-export type Glyph = keyof typeof glyphs | "close" | "tick";
+type Variant = "linear" | "bold" | "bulk";
+type Paths = { linear: ReactNode } & Partial<Record<Variant, ReactNode>>;
+function draw(paths: Paths, variant: Variant) {
+  return paths[variant] ?? paths.linear;
+}
+function bundle<T extends string>(load: () => Promise<{ glyphs: Record<T, Paths> }>) {
+  return lazy(async () => {
+    const { glyphs } = await load();
+    return { default: ({ name, variant }: { name: T; variant: Variant }) => draw(glyphs[name], variant) };
+  });
+}
+const Security = bundle(() => import("./security"));
+const Workspace = bundle(() => import("./workspace"));
+const securityNames: Record<keyof typeof security, true> = {
+  people: true,
+  "password-check": true,
+  "security-user": true,
+  "shield-security": true,
+  flag: true,
+  judge: true,
+  "message-text": true,
+  scan: true,
+  "shield-cross": true,
+  "shield-tick": true,
+  slash: true,
+};
+function isSecurity(name: Glyph): name is keyof typeof security {
+  return name in securityNames;
+}
+
+export type Glyph = keyof typeof glyphs | keyof typeof workspace | keyof typeof security | "close" | "tick";
 type Size = "sm" | "md" | "lg" | "xl";
 export function Icon({
   name,
@@ -8,7 +41,7 @@ export function Icon({
   size = "sm",
 }: {
   name: Glyph;
-  variant?: "linear" | "bold" | "bulk";
+  variant?: Variant;
   size?: Size;
 }) {
   const dimension = size === "xl" ? "var(--pc-space-8)" : `var(--pc-icon-${size})`;
@@ -22,8 +55,16 @@ export function Icon({
           strokeLinecap="round"
           strokeLinejoin="round"
         />
+      ) : name in glyphs ? (
+        draw(glyphs[name as keyof typeof glyphs], variant)
       ) : (
-        ((glyphs[name] as Partial<Record<typeof variant, React.ReactNode>>)[variant] ?? glyphs[name].linear)
+        <Suspense fallback={null}>
+          {isSecurity(name) ? (
+            <Security name={name} variant={variant} />
+          ) : (
+            <Workspace name={name as keyof typeof workspace} variant={variant} />
+          )}
+        </Suspense>
       )}
     </svg>
   );

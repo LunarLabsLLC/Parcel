@@ -1,3 +1,4 @@
+import { auditPage } from "../browser/audit.mjs";
 import assert from "node:assert/strict";
 import { settingsFlow } from "./settings.mjs";
 import fs from "node:fs";
@@ -17,25 +18,7 @@ const settings = (changes) => api("PATCH", base + "/share-settings", changes);
 const problems = [];
 const suite = process.argv[2] ?? "all";
 assert.ok(["all", "settings", "links"].includes(suite));
-async function audit(page, label) {
-  await page.waitForTimeout(300);
-  await page
-    .locator('[data-live-announcer] [role="img"]')
-    .first()
-    .waitFor({ state: "detached", timeout: 12000 });
-  if (!(await page.evaluate(() => !!globalThis.axe)))
-    await page.evaluate(fs.readFileSync(new URL(import.meta.resolve("axe-core")), "utf8"));
-  const issues = await page.evaluate(async () => {
-    const report = await globalThis.axe.run({
-      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-    });
-    return report.violations.map((v) => [v.id, v.nodes[0]?.target, v.nodes[0]?.failureSummary]);
-  });
-  if (issues.length) {
-    console.error(label, JSON.stringify(issues));
-    problems.push(label);
-  }
-}
+const audit = (page, label) => auditPage(page, label, problems);
 try {
   await store(b, "release-notes.txt");
   await settings({ default_bucket_id: b.id });

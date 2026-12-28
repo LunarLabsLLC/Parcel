@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { button, heading, role, text } from "../../sharing/fixture.mjs";
+import { register, security, dialog, field, api, owner, code, signIn, enter } from "./fixture.mjs";
+import { virtualKey } from "./passkeys.mjs";
+
+export async function run({ page, setup, check }) {
+  const p = await page();
+  const { pwd } = await register(p, setup);
+  const { key } = await api(p, "/me/two-step/authenticator-app", {});
+  const { recovery_codes } = await api(p, "/me/two-step/authenticator-app/confirm", { code: code(key) });
+  const other = await page();
+  await signIn(other, owner, pwd);
+  await button(other, "Use a recovery code").click();
+  await heading(other, "Enter a recovery code");
+  await enter(other, recovery_codes[0]);
+  await other.getByText(/You signed in with a recovery code/).waitFor();
+  await p.goto(security);
+  const session = await virtualKey(p);
+  await button(p, "Add passkey").click();
+  await heading(p, "Name this passkey");
+  await field(dialog(p), "Name").fill("Travel key");
+  await button(dialog(p), "Save name").click();
+  await text(p, "Travel key").waitFor();
+  await text(p, "Passkey added.").waitFor();
+  await check(p, "passkey-additional", session);
+  await other.goto(security);
+  await button(other, "Actions for Travel key").click();
+  await role(other, "menuitem", "Remove").click();
+  await button(dialog(other), "Remove").click();
+  await other.getByText(/1 other session was signed out/).waitFor();
+  await text(other, "Then change your password and create new recovery codes.").waitFor();
+  await check(other, "passkey-removed-one");
+  await p.bringToFront();
+  const stale = p.waitForResponse((r) => r.url().endsWith("/api/v1/me") && r.status() === 401);
+  let requests = 0;
+  p.on("request", (r) => {
+    if (r.url().endsWith("/me/two-step/recovery-codes")) requests++;
+  });
+  await button(p, "Create new codes").click();
+  await button(dialog(p), "Create new codes").click();
+  await stale;
+  await heading(p, "Sign in again");
+  await text(p, "Your session ended. Sign in to continue.").waitFor();
+  await check(p, "expired-after-removal", session);
+  await field(dialog(p), "Password").fill(pwd);
+  await button(dialog(p), "Sign in").click();
+  await heading(p, "Enter your code");
+  await check(p, "expired-second", session);
+  await enter(dialog(p), code(key, 1));
+  await heading(p, "Create new recovery codes?");
+  await button(dialog(p), "Cancel").click();
+  await text(p, "Travel key").waitFor({ state: "hidden" });
+  assert.equal(requests, 0);
+  await check(p, "security-resumed", session);
+  await session.detach();
+}

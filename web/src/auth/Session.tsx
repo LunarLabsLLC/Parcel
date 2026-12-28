@@ -1,39 +1,26 @@
 import { useState } from "react";
 import { Button, Status, initials, Field, ListBox, ListBoxItem, Panel } from "@parcel/ui";
-import { Offline } from "../api/Feedback";
+import Recent from "./steps/Recent";
 import s from "./Stage.module.css";
 import { client, type Schema } from "../api/client";
 import { orgPath, usePage } from "../shell/location";
-import { LoginForm, ProjectForm, Stage } from "./Stage";
+import { ProjectForm } from "./Welcome";
+import { Stage } from "./Stage";
 
-export function Expired({
-  me,
-  close,
-  changeIdentity,
-}: {
-  changeIdentity: () => void;
-  me: Schema["Me"];
-  close: () => void;
-}) {
+export function Expired({ me, close }: { me: Schema["Me"]; close: () => void }) {
   return (
-    <Panel locked title="Sign in again" close={close}>
-      <p>Your session expired. Sign in to continue.</p>
-      <Offline />
-      <LoginForm
-        email={me.user.email}
-        resume={(user) => {
-          if (user.user.id !== me.user.id) {
-            changeIdentity();
-            return;
-          }
-          client.setQueryData(["/me"], user);
-          void client.invalidateQueries();
-          close();
-        }}
-      />
-    </Panel>
+    <Recent
+      user={me.user}
+      expired
+      exit={() => location.replace("/login")}
+      done={() => {
+        void client.invalidateQueries();
+        close();
+      }}
+    />
   );
 }
+
 export function Organizations({ me }: { me: Schema["Me"] }) {
   const { go } = usePage();
   const [creating, create] = useState(false);
@@ -56,7 +43,7 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
         renderEmptyState={() => "No organizations match."}
         onAction={(id) => go("/?org=" + id)}
       >
-        {({ organization: o, role }) => (
+        {({ organization: o, role, two_step_setup_needed }) => (
           <ListBoxItem className="option" id={orgPath(o)} textValue={o.name}>
             <span className="tile">{initials(o.name)}</span>
             <span className="grow truncate">
@@ -66,6 +53,8 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
             </span>
             {o.suspended ? (
               <Status tone="danger">Suspended</Status>
+            ) : two_step_setup_needed ? (
+              <Status tone="caution">Set-up needed</Status>
             ) : (
               <small>{o.kind === "personal" ? "Personal" : role.name}</small>
             )}

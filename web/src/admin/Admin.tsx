@@ -1,19 +1,20 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Icon, Loading, Tile, useMedia } from "@parcel/ui";
+import { Actions, Button, Icon, Loading, Tile, useMedia } from "@parcel/ui";
 import { api, client, useGet, useOnline, type Schema } from "../api/client";
 import { AdminDenied, Offline, Result } from "../api/Feedback";
-import { LoginForm } from "../auth/Stage";
 import { instanceAppearance } from "../account/preferences";
 import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
-import { moderation as root } from "./access";
-import { ScopedPanel } from "./Scope";
+import { authentication, moderation as root } from "./access";
 import { AreaNotice } from "./policy/Exposure";
 import s from "../shell/Shell.module.css";
 import styles from "./Admin.module.css";
 
+const Recent = lazy(() => import("../auth/steps/Recent"));
+const People = lazy(() => import("./people/People"));
+const Authentication = lazy(() => import("./authentication/Authentication"));
 const Queue = lazy(() => import("./queue/Queue"));
 const Case = lazy(() => import("./cases/Case"));
 const Policy = lazy(() => import("./policy/Policy"));
@@ -29,15 +30,7 @@ function Count({ value }: { value?: number }) {
   return value === undefined ? null : <span className={styles.count}>{value.toLocaleString()}</span>;
 }
 
-export default function Admin({
-  me,
-  previous,
-  changeIdentity,
-}: {
-  previous: string;
-  me: Schema["Me"];
-  changeIdentity: () => void;
-}) {
+export default function Admin({ me, previous }: { previous: string; me: Schema["Me"] }) {
   const { path, go } = usePage();
   const [access, setAccess] = useState<"reauthenticate" | "denied">();
   const denied = !me.user.instance_admin || access === "denied";
@@ -51,9 +44,23 @@ export default function Admin({
     if (path !== root) lastCase.current = id;
   }, [path, id]);
   const tab = tabs.find(([, suffix]) => root + suffix === path)?.[0];
-  const title = id ? "Case " + id.slice(0, 8) : "Moderation";
+  const auth = path === authentication || path.startsWith(authentication + "/providers/");
+  const provider = auth ? path.split("/")[4] : undefined;
+  const people = path === "/admin/people";
+  const moderation = !auth && !people;
+  const title = people
+    ? "People"
+    : auth
+      ? provider
+        ? provider === "new"
+          ? "Add provider"
+          : "Edit provider"
+        : "Authentication"
+      : id
+        ? "Case " + id.slice(0, 8)
+        : "Moderation";
   useTitle(denied ? "Permission required" : (tab ? tab + " · Moderation" : title) + " · Instance");
-  const enabled = !denied && !access && online;
+  const enabled = !denied && !access && online && moderation;
   const exit = () => go(previous, true);
 
   useLayoutEffect(() => {
@@ -92,7 +99,7 @@ export default function Admin({
         <AdminDenied to={exit} />
       </main>
     );
-  if (!id && !tab) return <Navigate to={root} replace />;
+  if (moderation && !id && !tab) return <Navigate to={root} replace />;
   return (
     <div className={styles.instance}>
       <a className="skip" href="#main">
@@ -122,8 +129,13 @@ export default function Admin({
               )}
             </div>
             <div className={s.links}>
-              <Link to={root} aria-label="Moderation" data-current>
-                <Icon name="flag" variant="bold" size="md" />
+              <Link
+                to={root}
+                aria-label="Moderation"
+                data-current={moderation || undefined}
+                title={rail ? "Moderation" : undefined}
+              >
+                <Icon name="flag" variant={moderation ? "bold" : "linear"} size="md" />
                 {!rail && (
                   <>
                     <span className="grow">Moderation</span>
@@ -131,14 +143,50 @@ export default function Admin({
                   </>
                 )}
               </Link>
+              <Link
+                to="/admin/people"
+                aria-label="People"
+                data-current={people || undefined}
+                title={rail ? "People" : undefined}
+              >
+                <Icon name="people" variant={people ? "bold" : "linear"} size="md" />
+                {!rail && "People"}
+              </Link>
+              <Link
+                to={authentication}
+                aria-label="Authentication"
+                data-current={auth || undefined}
+                title={rail ? "Authentication" : undefined}
+              >
+                <Icon name="security-user" variant={auth ? "bold" : "linear"} size="md" />
+                {!rail && "Authentication"}
+              </Link>
             </div>
           </nav>
         </div>
         <main className={s.main} id="main" tabIndex={-1}>
           <div className={s.head}>
+            <div className="phone">
+              <Actions
+                label="Instance navigation"
+                items={[
+                  { label: "Moderation", icon: "flag", run: () => go(root) },
+                  { label: "People", icon: "people", run: () => go("/admin/people") },
+                  { label: "Authentication", icon: "security-user", run: () => go(authentication) },
+                ]}
+              >
+                <Button variant="quiet" icon="sidebar-left" tip="Instance navigation" />
+              </Actions>
+            </div>
             <div className={s.breadcrumb + " " + styles.crumb}>
-              <span className={id ? "wide" : ""}>Instance</span>
-              <span className={id ? "wide" : ""}>/</span>
+              <span className="wide">Instance</span>
+              <span className="wide">/</span>
+              {provider && (
+                <>
+                  <Link to={authentication}>Authentication</Link>
+                  <span>/</span>
+                </>
+              )}
               {id && (
                 <>
                   <Link to={root} search={parseQuery(location.search)}>
@@ -159,7 +207,7 @@ export default function Admin({
             </div>
             <div id="head-actions" className="row" />
           </div>
-          {!id && (
+          {moderation && !id && (
             <nav aria-label="Moderation pages" className={styles.tabs}>
               {tabs.map(([name, suffix]) => (
                 <Link
@@ -184,11 +232,15 @@ export default function Admin({
           )}
           <Offline />
           <div className="scroll stack" key={path}>
-            {!id && policy.data && scanners.data && (
+            {moderation && !id && policy.data && scanners.data && (
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />
             )}
             <Suspense fallback={<Loading />}>
-              {id ? (
+              {people ? (
+                <People own={me.user.id} />
+              ) : auth ? (
+                <Authentication id={provider} />
+              ) : id ? (
                 <Case id={id} policy={policy.data} />
               ) : tab === "Queue" ? (
                 <Queue summary={counts} lastCase={lastCase} />
@@ -206,22 +258,19 @@ export default function Admin({
         </main>
       </div>
       {access === "reauthenticate" && (
-        <ScopedPanel compact locked title="Sign in again" close={exit} descriptionId="recent-sign-in">
-          <p id="recent-sign-in">Instance administration needs a sign-in from the last hour.</p>
-          <Offline />
-          <LoginForm
-            email={me.user.email}
-            exitAdmin={exit}
-            resume={(user) => {
-              if (user.user.id !== me.user.id) return changeIdentity();
-              client.setQueryData(["/me"], user);
+        <Suspense fallback={<Loading />}>
+          <Recent
+            admin
+            user={me.user}
+            exit={exit}
+            done={() => {
               setAccess(undefined);
               void client.invalidateQueries({
                 predicate: (q) => String(q.queryKey[0]).startsWith("/admin/") && q.state.status === "error",
               });
             }}
           />
-        </ScopedPanel>
+        </Suspense>
       )}
     </div>
   );

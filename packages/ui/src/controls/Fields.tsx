@@ -17,6 +17,7 @@ export function Field({
   hint,
   icon,
   hiddenLabel,
+  concealed,
   mono,
   rows,
   error,
@@ -28,6 +29,7 @@ export function Field({
   hint?: string;
   icon?: Glyph;
   hiddenLabel?: boolean;
+  concealed?: boolean;
   mono?: boolean;
   rows?: number;
   error?: string;
@@ -47,7 +49,7 @@ export function Field({
       <div className={s.input}>
         {icon && <Icon name={icon} />}
         {rows ? (
-          <TextArea rows={rows} placeholder={placeholder} />
+          <TextArea className={mono ? "mono" : undefined} rows={rows} placeholder={placeholder} />
         ) : (
           <Input
             placeholder={placeholder}
@@ -58,11 +60,12 @@ export function Field({
             onBlur={() => setCaps(false)}
           />
         )}
-        {secret && (
+        {secret && !concealed && (
           <Button
             size="sm"
             variant="quiet"
             tip={visible ? "Hide password" : "Show password"}
+            tipCloseDelay={0}
             icon={visible ? "eye-slash" : "eye"}
             onPress={() => setVisible(!visible)}
           />

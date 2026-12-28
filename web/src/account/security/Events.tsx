@@ -1,0 +1,167 @@
+import { Button, Notice, date } from "@parcel/ui";
+import { useEffect, useRef } from "react";
+import { api, client, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import { recoveryMessage, twoStep } from "../../auth/steps/account";
+import { twoStepSignIn } from "../../auth/steps/Terms";
+import { device } from "./device";
+import { newestNotice, sessions } from "./description";
+
+export function Events({
+  state,
+  password,
+  providers,
+  renew,
+  disabled,
+}: {
+  state: Schema["TwoStepSignIn"];
+  password: boolean;
+  providers: string[];
+  renew: () => void;
+  disabled: boolean;
+}) {
+  const { wrong_codes: wrong, reset_at: reset, used_recovery_code: used, recovery_codes: codes } = state;
+  const through = newestNotice(reset, wrong?.at);
+  useEffect(() => {
+    if (!state.notice_pending || !through) return;
+    void api
+      .POST("/me/two-step/notices/seen", { body: { through } })
+      .then(() => {
+        client.setQueryData<Schema["TwoStepSignIn"]>(twoStep.queryKey, (current) =>
+          current?.reset_at === reset && current.wrong_codes?.at === wrong?.at
+            ? { ...current, notice_pending: false }
+            : current,
+        );
+      })
+      .catch(() => {});
+  }, [state.notice_pending, through, wrong?.at, reset]);
+  const { browser, system } = device(wrong?.user_agent ?? "");
+  const names = providers.length
+    ? new Intl.ListFormat("en", { type: "disjunction" }).format(providers)
+    : "your provider";
+  const provider = !password || providers.length > 0;
+  const action = password
+    ? provider
+      ? "change your password now and check your account at " + names
+      : "change your password now"
+    : "check your account at " + names;
+  return (
+    <>
+      {reset && (
+        <Notice tone="caution">
+          <strong>An administrator reset your {twoStepSignIn}</strong>
+          <p>On {date(reset, true)}. Your authenticator app, passkeys and recovery codes were removed.</p>
+          <p>
+            If you did not ask for this,{" "}
+            {password ? "change your password" : "tell the operator of " + location.host}. Then set up{" "}
+            {twoStepSignIn} again.
+          </p>
+        </Notice>
+      )}
+      {wrong && (
+        <Notice tone="caution">
+          <strong>Someone entered wrong codes for your account</strong>
+          <p>
+            On {date(wrong.at, true)}, from{" "}
+            {browser && system ? browser + " on " + system : "an unknown browser"}
+            {wrong.ip && (
+              <>
+                {" "}
+                at <code>{wrong.ip}</code>
+              </>
+            )}
+            .
+          </p>
+          <p>
+            They had already {password && "entered your password"}
+            {provider && (password ? " or " : "") + "signed in at " + names}. If this was not you, {action}.
+            If it was you, nothing needs doing.
+          </p>
+        </Notice>
+      )}
+      {used && codes && (
+        <Notice tone="caution">
+          <div className="row between wrap">
+            <p>{recoveryMessage(codes)}</p>
+            <Button size="sm" isDisabled={disabled} onPress={renew}>
+              Create new codes
+            </Button>
+          </div>
+        </Notice>
+      )}
+    </>
+  );
+}
+
+export type Removal = { passkey?: string; last: boolean; ended: number };
+
+export function Removed({ result, password }: { result: Removal; password: boolean }) {
+  const { passkey, last, ended } = result;
+  const online = useOnline();
+  const callout = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    callout.current?.scrollIntoView({ block: "nearest" });
+  }, []);
+  const signOut = useSingleMutation({
+    mutationFn: async () => (await api.DELETE("/me/sessions")).data!.ended_sessions,
+    onSuccess: () => refresh("/me/sessions"),
+  });
+  const condition = "If you did not add this " + (passkey ? "passkey" : "authenticator app") + " yourself, ";
+  const advice = [password && "change your password", !last && "create new recovery codes"]
+    .filter(Boolean)
+    .join(" and ");
+  return (
+    <div className="row between wrap" ref={callout}>
+      <div className="grow" style={{ flexBasis: "20rem" }}>
+        <strong>
+          {last ? (
+            "Two-step sign-in is off."
+          ) : passkey ? (
+            <>
+              Passkey “<bdi>{passkey}</bdi>” removed
+            </>
+          ) : (
+            "Authenticator app removed"
+          )}
+        </strong>
+        {signOut.isSuccess ? (
+          <>
+            <p>{signOut.data ? sessions(signOut.data) : "No other session was signed in."}</p>
+            {advice && (
+              <p>
+                {condition}
+                {advice}.
+              </p>
+            )}
+          </>
+        ) : (
+          <>
+            <p>
+              {ended
+                ? sessions(ended) + " Others may still be signed in."
+                : "Other sessions may still be signed in."}
+            </p>
+            <p>{condition}sign them out.</p>
+            {advice && <p>Then {advice}.</p>}
+          </>
+        )}
+      </div>
+      {!signOut.isSuccess && (
+        <div className="stack tight">
+          <Button
+            icon="logout"
+            pending={signOut.isPending}
+            isDisabled={!online}
+            onPress={() => signOut.mutate()}
+          >
+            Sign out all other sessions
+          </Button>
+          {signOut.isError && (
+            <p className="error" role="alert" style={{ contain: "inline-size" }}>
+              The other sessions were not signed out. Try again.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

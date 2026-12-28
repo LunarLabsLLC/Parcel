@@ -1,26 +1,20 @@
-import { type ReactNode, useState, useRef } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { Button, Field, Form } from "@parcel/ui/core";
+import { type ReactNode, useRef, useState } from "react";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
+import { Button, Field, Form, Status } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg";
 import small from "../../../packages/brand/logo/small/primary.svg";
 import smallDark from "../../../packages/brand/logo/small/reverse.svg";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
-import {
-  ApiError,
-  api,
-  client,
-  projects,
-  useSubmission,
-  useConfig,
-  useOnline,
-  type Membership,
-  type Schema,
-} from "../api/client";
+import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
+import { waitMessage, selectInput } from "./steps/Code";
+import { signedIn } from "./steps/account";
+import { Providers } from "./providers/Providers";
+import { Continue, useAttempt } from "./providers/attempt";
 import { loginDestination } from "./destination";
-import { Failure, Offline, Result } from "../api/Feedback";
-import { orgPath, usePage, useTitle } from "../shell/location";
+import { Failure, Offline, Result, OperatorMessage } from "../api/Feedback";
+import { usePage, useTitle } from "../shell/location";
 import s from "./Stage.module.css";
 
 export function Logo({ word = false, large = false }: { word?: boolean; large?: boolean }) {
@@ -84,6 +78,41 @@ export function Stage({
   );
 }
 
+export function DisabledAccount({
+  notice,
+  email,
+  dialog = false,
+}: {
+  notice?: string | null;
+  email?: string;
+  dialog?: boolean;
+}) {
+  const body = (
+    <>
+      <Status tone="danger">Disabled</Status>
+      <p>
+        The operator of {location.host} has disabled {email ? <bdi>{email}</bdi> : "this account"}. You cannot
+        sign in.
+      </p>
+      <OperatorMessage notice={notice} contest />
+      <Button
+        size={dialog ? "md" : "lg"}
+        variant={dialog ? "primary" : "secondary"}
+        onPress={() => location.replace("/login")}
+      >
+        {dialog ? "Go to sign-in" : "Use another account"}
+      </Button>
+    </>
+  );
+  return dialog ? (
+    body
+  ) : (
+    <Stage title="This account is disabled" sub={<code>{location.host}</code>}>
+      {body}
+    </Stage>
+  );
+}
+
 export function LoginForm({
   registration,
   minimum,
@@ -91,7 +120,13 @@ export function LoginForm({
   resume,
   email,
   invitation,
-  exitAdmin,
+  cancel,
+  cancelLabel = "Cancel",
+  connect,
+  onError,
+  nextStep,
+  alternative,
+  repeat,
 }: {
   registration?: boolean;
   minimum?: number;
@@ -99,23 +134,45 @@ export function LoginForm({
   resume?: (me: Schema["Me"]) => void | Promise<void>;
   email?: string;
   invitation?: string;
-  exitAdmin?: () => void;
+  cancel?: () => void;
+  cancelLabel?: string;
+  connect?: boolean;
+  onError?: (error: Error, email?: string) => void;
+  nextStep?: () => void;
+  alternative?: ReactNode;
+  repeat?: boolean;
 }) {
   const online = useOnline();
-  const { go, search } = usePage();
+  const { go, search, path } = usePage();
+  const startingProvider = useIsMutating({ mutationKey: ["provider-sign-in"] }) > 0;
+  const verify = !!cancel || repeat;
+  const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
+  const attempt = useAttempt(false);
   const auth = useMutation({
-    onError: () => {
-      if (exitAdmin)
-        requestAnimationFrame(() => {
-          const input = formRef.current?.querySelector<HTMLInputElement>('[name="password"]');
-          input?.focus();
-          input?.select();
-        });
+    onError: async (error, form) => {
+      onError?.(error, String(form.get("email") ?? ""));
+      if (error instanceof ApiError && error.problem.code === "second_step_required") {
+        if (nextStep) nextStep();
+        else {
+          if (!connect && !repeat)
+            sessionStorage.setItem(
+              "parcel.sign-in",
+              loginDestination(search.get("next"), location.origin) ?? "",
+            );
+          if (path === "/login/continue") await client.invalidateQueries({ queryKey: ["/auth/attempt"] });
+          else {
+            await Promise.all([Continue.preload?.(), attempt.refetch()]);
+            if (formRef.current) await go("/login/continue", true);
+          }
+        }
+        return;
+      }
+      if (verify) selectInput(formRef.current, "password");
     },
     mutationFn: async (form: FormData) => {
       const input = {
-        email: exitAdmin && email ? email : String(form.get("email")),
+        email: verify && email ? email : String(form.get("email")),
         password: String(form.get("password")),
       };
       const { data: me } = registration
@@ -127,52 +184,44 @@ export function LoginForm({
               invitation_token: invitation,
             },
           })
-        : await api.POST("/auth/login", { body: input });
+        : await api.POST(connect ? "/auth/attempt/connect" : "/auth/login", { body: input });
       if (!me) return;
       if (resume) return resume(me);
-      client.clear();
-      client.setQueryData(["/me"], me);
-      const next = loginDestination(search.get("next"), location.origin);
-      if (next) {
-        await go(next, true);
-        return;
-      }
-      await go(registration ? "/welcome" : "/", true);
+      const next = loginDestination(search.get("next"), location.origin) ?? (registration ? "/welcome" : "/");
+      await go(await signedIn(me, next), true);
     },
   });
-  const issue = exitAdmin && auth.error instanceof ApiError ? auth.error : undefined;
+  const issue = verify && auth.error instanceof ApiError ? auth.error : undefined;
   const wrong = issue?.problem.status === 401;
   const retryAt = issue?.problem.status === 429 && issue.retryAfter;
   if (issue?.problem.code === "account_disabled")
-    return (
-      <>
-        <Failure login error={issue} />
-        <div className="actions">
-          <Button variant="primary" onPress={() => location.replace("/login")}>
-            Go to sign-in
-          </Button>
-        </div>
-      </>
-    );
+    return <DisabledAccount dialog notice={issue.problem.notice} email={email} />;
   return (
     <Form
       ref={formRef}
       className={s.form}
       onSubmit={(e) => {
         e.preventDefault();
+        if (startingProvider) return;
+        const column = e.currentTarget.closest("section");
+        if (column?.parentElement && !registration && !dialog) {
+          const padding = parseFloat(getComputedStyle(column.parentElement).paddingBlockStart);
+          document.documentElement.style.setProperty("--sign-in-offset", column.offsetTop - padding + "px");
+        }
         auth.mutate(new FormData(e.currentTarget));
       }}
     >
       {registration && (
         <Field label="Name" name="name" autoComplete="name" autoFocus isRequired maxLength={100} />
       )}
-      {exitAdmin ? (
-        <div className="row wrap">
+      {verify ? (
+        <div className={repeat ? "sr" : "row wrap"}>
           <small>Account</small>
           <span>{email}</span>
           <input
             className="sr"
             name="email"
+            aria-label="Account email"
             type="email"
             autoComplete="username"
             readOnly
@@ -196,19 +245,7 @@ export function LoginForm({
       )}
       <Field
         isReadOnly={auth.isPending}
-        error={
-          wrong
-            ? "The password is wrong."
-            : retryAt
-              ? "Too many attempts. Try again at " +
-                new Date(retryAt).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  hourCycle: "h23",
-                }) +
-                "."
-              : undefined
-        }
+        error={wrong ? "The password is wrong." : retryAt ? waitMessage(retryAt) : undefined}
         onChange={() => {
           if (wrong || retryAt) auth.reset();
         }}
@@ -222,6 +259,7 @@ export function LoginForm({
         isRequired
         hint={registration ? `Use at least ${minimum} characters.` : undefined}
       />
+      {alternative}
       {setup && (
         <Field
           label="Setup token"
@@ -232,46 +270,54 @@ export function LoginForm({
           isRequired
         />
       )}
-      {exitAdmin && auth.isPending && (
+      {verify && auth.isPending && (
         <span className="sr" role="status">
           Signing in
         </span>
       )}
-      {exitAdmin && auth.error && !issue ? (
+      {verify && auth.error && !issue ? (
         <p className="error">Not sent. Check your connection and try again.</p>
       ) : (
         !wrong && !retryAt && <Failure login error={auth.error} />
       )}
-      <div className={resume && !invitation ? "actions" : s.submit}>
-        {exitAdmin && (
-          <Button isDisabled={auth.isPending} onPress={exitAdmin}>
-            Exit admin
+      <div className={dialog ? "actions" : s.submit}>
+        {cancel && (
+          <Button isDisabled={auth.isPending} onPress={cancel}>
+            {cancelLabel}
           </Button>
         )}
         <Button
           type="submit"
-          size={exitAdmin ? "md" : "lg"}
-          variant={resume && !invitation ? "primary" : "stage"}
-          isDisabled={!online}
+          size={cancel ? "md" : "lg"}
+          variant={dialog ? "primary" : "stage"}
+          isDisabled={!online || startingProvider}
           pending={auth.isPending}
         >
-          {invitation
-            ? registration
-              ? "Create account and join"
-              : "Sign in and join"
-            : registration
-              ? "Create account"
-              : "Sign in"}
+          {connect
+            ? "Sign in and connect"
+            : invitation
+              ? registration
+                ? "Create account and join"
+                : "Sign in and join"
+              : registration
+                ? "Create account"
+                : "Sign in"}
         </Button>
       </div>
     </Form>
   );
 }
-export function Auth({ register }: { register: boolean }) {
+export function Auth({ register, notice }: { register: boolean; notice?: ReactNode }) {
   const config = useConfig();
-  const { go } = usePage();
+  const { go, search } = usePage();
   const mode = config.data?.registration;
   const create = register && mode !== "invite_only";
+  const [disabled, setDisabled] = useState<{ notice?: string | null; email?: string }>();
+  function onError(error: Error, email?: string) {
+    if (error instanceof ApiError && error.problem.code === "account_disabled")
+      setDisabled({ notice: error.problem.notice, email });
+  }
+  if (disabled) return <DisabledAccount {...disabled} />;
   return (
     <Stage
       title={create ? (mode === "setup" ? "Set up Parcel" : "Create your account") : "Sign in to Parcel"}
@@ -280,15 +326,33 @@ export function Auth({ register }: { register: boolean }) {
       <Result query={config}>
         {(cfg) => (
           <>
+            {notice}
             {register && mode === "invite_only" && (
               <p>Registration requires an invitation from an organization owner.</p>
             )}
             <LoginForm
               key={String(create)}
+              onError={onError}
               registration={create}
               minimum={cfg.password_min_length}
               setup={create && mode === "setup"}
             />
+            {mode !== "setup" && (
+              <Providers
+                providers={cfg.oidc_providers}
+                onError={onError}
+                passkey={
+                  !create && cfg.passkeys
+                    ? async (me) => {
+                        await go(
+                          await signedIn(me, loginDestination(search.get("next"), location.origin) ?? "/"),
+                          true,
+                        );
+                      }
+                    : undefined
+                }
+              />
+            )}
             {mode !== "invite_only" && !(create && mode === "setup") && (
               <div className={s.alternate}>
                 {create
@@ -304,138 +368,6 @@ export function Auth({ register }: { register: boolean }) {
           </>
         )}
       </Result>
-    </Stage>
-  );
-}
-export function ProjectForm({
-  member,
-  close,
-  stage = false,
-}: {
-  member?: Membership;
-  close: () => void;
-  stage?: boolean;
-}) {
-  const online = useOnline();
-  const { go } = usePage();
-  const submit = useSubmission<Schema["CreateProjectRequest"]>();
-  const organization = useSubmission<Schema["CreateOrganizationRequest"]>();
-  const kind = member ? "project" : "organization";
-  const [name, setName] = useState("");
-  const [slug, setSlug] = useState<string>();
-  const address =
-    slug ??
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "")
-      .slice(0, 48);
-  const create = useMutation({
-    mutationFn: async () => {
-      const body = { name: name.trim(), slug: address };
-      if (!member) {
-        const { data } = await api.POST("/orgs", organization(body));
-        if (!data) return;
-        await client.invalidateQueries({ queryKey: ["/me"] });
-        close();
-        await go("/welcome?step=project&org=" + orgPath(data));
-        return;
-      }
-      const org = orgPath(member.organization);
-      const path = projects(member.organization.id);
-      const { data: project } = await api.POST("/orgs/{org}/projects", {
-        params: { path: { org: member.organization.id } },
-        ...submit({ ...body, description: "" }),
-      });
-      if (!project) return;
-      await client.invalidateQueries({ queryKey: [path] });
-      await go("/" + org + "/" + project.slug + "/storage", true);
-      document.querySelector<HTMLButtonElement>("[data-create-bucket]")?.focus();
-    },
-  });
-  return (
-    <Form
-      className={s.form}
-      data-stage={stage || undefined}
-      onSubmit={(e) => {
-        e.preventDefault();
-        create.mutate();
-      }}
-    >
-      <Field
-        value={name}
-        onChange={setName}
-        label={member ? "Project name" : "Organization name"}
-        name="name"
-        autoFocus
-        maxLength={100}
-        isRequired
-      />
-      <Field
-        label={member ? "Project slug" : "Organization slug"}
-        spellCheck="false"
-        name="slug"
-        value={address}
-        onChange={setSlug}
-        mono
-        isRequired
-        maxLength={48}
-        minLength={2}
-        pattern="[a-z0-9](?:[a-z0-9]|-)*[a-z0-9]"
-        hint={"Use 2–48 lowercase letters, numbers or hyphens."}
-      />
-      <Failure error={create.error} permission={member ? "project:create" : undefined} />
-      <div className={stage ? "stack" : "actions"}>
-        {!stage && <Button onPress={close}>Cancel</Button>}
-        <Button
-          variant={stage ? "stage" : "primary"}
-          size={stage ? "lg" : "md"}
-          type="submit"
-          isDisabled={!online}
-          pending={create.isPending}
-        >
-          Create {kind}
-        </Button>
-        {stage && (
-          <Button variant="quiet" onPress={close}>
-            Back
-          </Button>
-        )}
-      </div>
-    </Form>
-  );
-}
-export function Welcome({ member }: { member: Membership }) {
-  const { search, update, go } = usePage();
-  const step = search.get("step") === "project";
-
-  return (
-    <Stage
-      welcome={!step}
-      title={step ? "Create a project" : "Welcome to Parcel"}
-      sub={step ? "A project groups buckets and their objects." : "Your personal organization is ready."}
-    >
-      {step ? (
-        <ProjectForm member={member} stage close={() => update({ step: undefined })} />
-      ) : (
-        <>
-          <Button
-            size="lg"
-            variant="stage"
-            onPress={() => update({ step: "project", org: member.organization.slug }, false)}
-          >
-            Set up your first project
-          </Button>
-          <Button variant="quiet" onPress={() => go("/orgs")}>
-            Choose organization
-          </Button>
-        </>
-      )}
-      <div className={s.steps}>
-        <span className="sr">{step ? "Step 2 of 2" : "Step 1 of 2"}</span>
-        <span data-current={!step} />
-        <span data-current={step} />
-      </div>
     </Stage>
   );
 }

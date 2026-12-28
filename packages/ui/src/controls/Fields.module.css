@@ -30,12 +30,17 @@
     padding: 0;
     outline: none;
   }
-  input:global(.mono) {
+  :is(input, textarea):global(.mono) {
     font: var(--pc-text-code);
   }
   textarea {
     resize: vertical;
     padding-block: var(--pc-space-2);
+  }
+  textarea[readonly] {
+    field-sizing: content;
+    resize: none;
+    overflow-wrap: anywhere;
   }
   input::placeholder {
     color: var(--pc-text-tertiary);
