@@ -104,7 +104,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 
 - **One place decides.** Every way in ends in the same function. It locks the account, and opens no session while the second step is missing. An invitation and a new connection to a provider wait for it too.
 - `POST /auth/login` then answers `401` `second_step_required` and sets the cookie of a running sign-in, as for a provider. `GET /auth/attempt` names the methods. The web app shows the step at `/login/continue`.
-- A running sign-in lasts 10 minutes. A new password, a reset, disconnecting the provider and turning the provider off end it. So does every other sign-in or registration in the same browser.
+- A running sign-in lasts 10 minutes. A new password, a reset, ending all other sessions, disconnecting the provider and turning the provider off end it. So does every other sign-in or registration in the same browser.
 - Whether an account is disabled is told only after the second step.
 
 **Authenticator apps** use [TOTP](https://www.rfc-editor.org/rfc/rfc6238) with six digits and 30 seconds. An account has one app, and confirming a new one replaces it.

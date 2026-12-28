@@ -126,6 +126,9 @@ func (s *Service) EndOtherSessions(ctx context.Context, principal authz.Principa
 		if ended, err = account.EndSessions(ctx, tx, principal, nil); err != nil {
 			return err
 		}
+		if err := account.EndSignIns(ctx, tx); err != nil {
+			return err
+		}
 		return account.Record(ctx, tx, "account.sessions_end", map[string]any{"ended_sessions": ended})
 	})
 	return ended, err

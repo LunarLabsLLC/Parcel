@@ -129,10 +129,14 @@ func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.P
 	if _, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id = $1`, a.ID); err != nil {
 		return Removed{}, fmt.Errorf("delete recovery codes: %w", err)
 	}
+	return removed, a.EndSignIns(ctx, tx)
+}
+
+func (a Account) EndSignIns(ctx context.Context, tx pgx.Tx) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, a.ID); err != nil {
-		return Removed{}, fmt.Errorf("end sign-in attempts: %w", err)
+		return fmt.Errorf("end sign-in attempts: %w", err)
 	}
-	return removed, nil
+	return nil
 }
 
 func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {

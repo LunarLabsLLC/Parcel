@@ -763,7 +763,9 @@ paths:
       operationId: endOtherSessions
       tags: [me]
       summary: End all other sessions
-      description: Ends every session of this account except the one that sends the request.
+      description: |
+        Ends every session of this account except the one that sends the request. A sign-in of this account that still waits
+        for its second step stops too.
       security:
         - session: []
       responses:

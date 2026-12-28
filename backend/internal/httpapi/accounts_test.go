@@ -332,6 +332,19 @@ func TestEndingAllOtherSessions(t *testing.T) {
 	laptop.want(200, "GET", "/me", nil)
 }
 
+func TestEndingAllOtherSessionsStopsHalfASignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe := in.register("mira", nil).setsUpApp(), in.register("zoe", nil).setsUpApp()
+	pending, other := mira.reachesSecondStep(), zoe.reachesSecondStep()
+	mira.want(200, "DELETE", "/me/sessions", nil)
+	pending.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("authenticator_app", mira.fresh()))
+	pending.refused(401, "unauthenticated", "GET", "/me", nil)
+	other.want(200, "POST", "/auth/attempt/code", with("authenticator_app", zoe.fresh()))
+	mira.entersWith("authenticator_app", mira.fresh())
+}
+
 func TestTheCleanupSkipsSessionsInUse(t *testing.T) {
 	t.Parallel()
 	in := start(t)
