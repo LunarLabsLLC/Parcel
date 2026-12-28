@@ -184,6 +184,14 @@ func (s *Service) DeleteServiceAccount(ctx context.Context, grant authz.Grant, a
 		if err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM service_accounts WHERE id = $1 FOR UPDATE`, account.ID); err != nil {
+			return fmt.Errorf("lock service account: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			SELECT 1 FROM buckets WHERE id IN (SELECT bucket_id FROM share_links WHERE service_account_id = $1 OR revoked_by_service_account_id = $1)
+			ORDER BY id FOR UPDATE`, account.ID); err != nil {
+			return fmt.Errorf("lock buckets of its links: %w", err)
+		}
 		if _, err := tx.Exec(ctx, `DELETE FROM service_accounts WHERE id = $1`, account.ID); err != nil {
 			return fmt.Errorf("delete service account: %w", err)
 		}

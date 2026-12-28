@@ -383,6 +383,51 @@ func TestAServiceAccountGoesWhileItsKeyMakesLinks(t *testing.T) {
 	}
 }
 
+func TestAServiceAccountGoesWithTheFileOfItsLinks(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	for _, place := range []string{"file", "bucket"} {
+		for _, first := range []string{"account", place} {
+			name := place + "-and-" + first
+			made := owner
+			made.bucket = owner.want(201, "POST", owner.within("/projects/app/buckets"), object{"name": name, "visibility": "private"}).str("id")
+			bucket := owner.within("/projects/app/buckets/" + made.bucket)
+			made.want(201, "PUT", bucket+"/objects/content?key=a.txt", harmless)
+			links := object{"bucket_id": made.bucket, "key": "a.txt"}
+			account := owner.serviceAccount(name, owner.role("admin"))
+			_, token := owner.serviceKey(account, authz.Set{authz.ObjectRead, authz.SharesCreate, authz.SharesReadAll, authz.SharesRevokeAll}, nil)
+			robot := in.keyClient(token)
+			for range 2 {
+				robot.want(204, "DELETE", owner.sharing("/"+owner.want(201, "POST", owner.sharing(""), links).str("id")), nil)
+				robot.want(201, "POST", owner.sharing(""), links)
+			}
+			last := robot.want(201, "POST", owner.sharing(""), links).str("id")
+			gone := bucket + "/objects?key=a.txt"
+			if place == "bucket" {
+				owner.want(204, "DELETE", gone, nil)
+				gone = bucket
+			}
+			requests := []func() response{
+				func() response { return owner.send("DELETE", owner.within("/service-accounts/"+account), nil) },
+				func() response { return owner.send("DELETE", gone, nil) },
+			}
+			if first != "account" {
+				slices.Reverse(requests)
+			}
+			for _, answer := range in.inTurn(`share_links WHERE id = $1`, last, requests...) {
+				if answer.StatusCode != 204 {
+					t.Errorf("the account and the %s go, the %s first: %d %s", place, first, answer.StatusCode, answer.body)
+				}
+			}
+		}
+	}
+	if n := in.count(`SELECT count(*) FROM share_links WHERE num_nonnulls(service_account_id, revoked_by_service_account_id, object_id) > 0`); n != 0 {
+		t.Errorf("%d links still name an account or a file that is gone", n)
+	}
+}
+
 func TestAcceptingAnInvitationWhileItIsSentAgain(t *testing.T) {
 	t.Parallel()
 	in := start(t)
