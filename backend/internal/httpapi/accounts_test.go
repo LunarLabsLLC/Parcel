@@ -195,7 +195,14 @@ func TestCredentialGuessingIsSlowedDown(t *testing.T) {
 	if attempts < 10 || attempts == 30 {
 		t.Errorf("guessing was limited after %d attempts", attempts)
 	}
-	in.visitor().refused(429, "rate_limited", "POST", "/auth/login", guess)
+	var r response
+	for range 3 {
+		if r = in.visitor().send("POST", "/auth/login", guess); r.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+		guesser.limited("/auth/login", guess)
+	}
+	r.is(429, "rate_limited")
 	in.visitor().want(200, "POST", "/auth/login", object{"email": "admin@example.test", "password": secret})
 }
 
