@@ -76,7 +76,7 @@ A service account is an actor that is not a person. It belongs to one organizati
 - **Each key ends at a date.** The start value is 90 days. The maximum is 366 days, and an organization can set a lower one. "Never" is not possible, and the database refuses a key of a service account without a date. A leaked key that nobody watches is the usual accident with automation.
 - A lower maximum counts for new keys and for rotations. Keys that exist keep their date.
 - Only owners set the maximum (`org.security.manage`, signed in during the last hour). Someone who makes keys must not be able to lift the limit on them.
-- **Rotation** gives a new secret and a new end date. The old secret keeps working for 24 hours, or for the time chosen with this rotation, from none to seven days. It never works longer than it would have without the rotation.
+- **Rotation** gives a new secret and a new end date. The old secret keeps working for 24 hours, or for the time chosen with this rotation, from none to seven days. It never works longer than it would have without the rotation. A key has at most two secrets, so a new rotation ends the previous old secret at once, even if its seven days have just begun.
 - **Revoking** ends a key and its old secret at once.
 - A key can be limited to one project or one bucket.
 - **Disabling** a service account stops all its keys at once and keeps them. Enabling it lets them work again, but not those that were revoked or have ended. A disabled account gets no new key and no rotation. Disabling is like revoking every key, so `service_account:manage` is enough, however strong the account is. Enabling needs everything that the account can do.

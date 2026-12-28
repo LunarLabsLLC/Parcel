@@ -1574,7 +1574,8 @@ paths:
       tags: [service-accounts]
       summary: Replace the secret of a key of a service account
       description: |
-        Sets a new end too. The previous secret keeps working for `grace_period_seconds`, but not longer than it would have.
+        Sets a new end too. The previous secret keeps working for `grace_period_seconds`, but not longer than it would have. A
+        secret that still worked from an earlier rotation ends at once, because a key has at most two.
         The caller must have every scope of the key: `403` `scopes_exceed_your_own` otherwise.
       x-parcel-permission: service_account:manage
       security:
@@ -1664,8 +1665,9 @@ paths:
       summary: Replace the secret of an S3 access key of a service account
       description: |
         Gives a new access key ID and a new secret, and sets a new end. The previous pair keeps working for
-        `grace_period_seconds`, but not longer than it would have. The caller must have every scope of the key: `403`
-        `scopes_exceed_your_own` otherwise. A revoked key answers `409` `s3_key_revoked`.
+        `grace_period_seconds`, but not longer than it would have. A pair that still worked from an earlier rotation ends at
+        once, because a key has at most two. The caller must have every scope of the key: `403` `scopes_exceed_your_own`
+        otherwise. A revoked key answers `409` `s3_key_revoked`.
       x-parcel-permission: service_account:manage
       security:
         - session: []
@@ -1788,7 +1790,8 @@ paths:
       summary: Replace the secret of an API key
       description: |
         Only the creator can rotate, because the key acts as them. The previous secret keeps working for
-        `grace_period_seconds`.
+        `grace_period_seconds`, but not longer than it would have. A secret that still worked from an earlier rotation ends at
+        once, because a key has at most two.
       x-parcel-permission: api_key:create
       security:
         - session: []
