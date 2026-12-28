@@ -275,3 +275,89 @@ CHANGES, with a short list. Review 1 is closed: N1 to N34, with one follow-up at
 Two must-fix findings: the enable dialog says every key expires "Just now" (N40), and the Activity tab of a service account cannot be read at 390 and 320 (N41). Four should-fix findings: five states outside the page's padding (N42), the keys table at 1440 (N43), a raw ID in "Limited to" (N44), and the old-secret sentence on a stopped key, which is the brief's fault (N45).
 
 Next: fix N40 to N44, capture the states of N48 and N49, and send those files. I write 0.26 in the meantime.
+
+## Delta 1
+
+28 Dec 2026. A check of the fixes for this review and of DESIGN.md 0.26, from new captures and from the source.
+
+### Verdict
+
+**APPROVED, on one condition: N54 is fixed before the branch merges.**
+
+Every finding of this review that asked for a change is closed in the captures: N40 to N49 and the nits. Every item of 0.26 is built as written. The regression sweep found nothing.
+
+N54 is new and comes from reading the source. No capture shows it. A key that reads "Unused" says nothing about an old secret that still works. The fault is the brief's: 0.26 names two statuses of a working key and forgot the third. The fix is one condition. I ask for no new captures for it, and I check it by reading the change.
+
+This is the design review only. It does not stand for a review by Astra or by Opus. Astra's browser and axe checks were still running when I read the captures, and this delta does not cover their result.
+
+### What was reviewed
+
+- **Captures.** 556 files, 57 states, in `docs/design/reviews/screens/phase2-roles-review-3/` of the web worktree, taken on 28 Dec 2026 between 17:25 and 17:37 from one production build. The folder is ignored by git, so the files on disk are what I read. They did not change while I worked.
+- **Source.** `feat/roles-web` at `e65db57`, on `e4f0051`, on backend `6f8c525`. I read the change while it was staged. The commit holds the same 22 files with the same line counts, and the lines of N54 are the same in it.
+- **Opened at full size or at half size.** All 57 states at 390 light and at 1440 light. The 12 changed states at 768 light, at 390 dark and at 1440 dark. 8 changed states at 1024 light. All 19 states that have files at 320 and at 200 % zoom, in light. Three compact files in part.
+- **Not opened.** The other files in dark, at 768 and at 1024, and the dark files at 320 and at zoom. The pixel comparison below covers them for regression where review 2 has the same file.
+- **Six states are new in this run:** `account-hidden`, `account-activity-key`, `activity-signed-upload`, `personal-stopped`, `team-leave-empty-lead` and `team-leave-empty-member`.
+- **Not in this run:** `accounts-denied`, `roles-denied`, `teams-denied` and `role-hidden-holder` (N50).
+
+### The findings of this review
+
+| Finding | Result | What shows it |
+| --- | --- | --- |
+| N40. Enable dialog, "Expires Just now" | Closed | `account-enable` and `account-enable-refused` read "These keys work again at once, including any that leaked." and "Expires 28 Mar 2027" for each key. `AccountAction.tsx:86` now asks for the date. No other place gives a time in the future to the relative form: I searched every use of `Time` |
+| N41. Activity tab on a phone | Closed | `account-activity` at 390 and at 320: time, actor, action and object can be read, in rows of two lines. At 320 a long object name is cut in the middle, which is right. The run now fails when the row is wider than the page |
+| N42. Five states outside the padding | Closed | `account-deleted`, `team-deleted`, `account-none-working`, `team-stopped` and `team-member-gone`, at 390, 768 and 1440. `team-member-gone` is a callout with its icon now |
+| N43. Keys table at 1440 | Closed | `account-keys`, `account-old-secrets` and `account-ten-keys`: the access key ID, "release-artifacts · builds/" and the old-secret sentence stand on one line each. The run now fails when the ID breaks |
+| N44. An ID in "Limited to" | Closed | `account-hidden`: "A bucket you cannot open · builds/" and "A project you cannot open", in the secondary colour, the prefix as code. In the source no path prints an ID: the cell reads "Loading…" while the lists load and "Unavailable" when they fail, and the bucket hint leaves the name out |
+| N45. A stopped key says its old secret works | Closed for "Stopped", "Revoked" and "Expired" | `account-disabled`, `account-none-working` and `personal-stopped` show no sentence. `account-old-secrets` and `personal-old-secret` keep it. See N54 for the status the brief forgot |
+| N46. Words | Closed | `Remove Platform's access to "Web assets"?`. "1 service account has it. Give it another role first." The rotate dialogs name the kind for a person and for an account, and the button reads "Rotate key" in both |
+| N47. Layout | Closed | The description in `accounts` wraps and is whole. "You lead" stands beside the name. `member-sources` has the team's name once. Role names are whole at 320. The key's name in `personal-old-secret` is whole at 1024 |
+| N48. The mask over the leave dialog | Closed | `account-secret-leave`: the dialog is free at 390, 768 and 1440. The run hides the secret behind it instead of masking it, and no secret can be read in the files |
+| N49. States that no file showed | Closed | `account-s3-create` with "List objects" ticked shows the prefix sentence, and the run checks that it is absent before the tick. `team-leave`: the facts line and the dialog both say 1 project. The states after the fixes are all there |
+| N50. Fixtures | b closed, a and c open | `account-ten-keys` has a different prefix in each row. The three denied states and `role-hidden-holder` are not in this run, and the fixture of `role-hidden-holder` still answers "This role is in use." in place of the server's sentence. Fixtures only. They do not block |
+
+N51 went into 0.26. N52 is as it was: `window.confirm` is still in `roles/Roles.tsx:230`, and the danger button and the danger callout are orange in dark (`account-secret-leave`, `team-leave-empty-lead`, `team-member-gone`). Both are older than this branch and outside this round.
+
+### DESIGN.md 0.26, item by item
+
+1. **Enable dialog.** Built. Sentence and dates as in N40.
+2. **The old-secret sentence only for a key that works.** Built as written, and the words were wrong. See N54.
+3. **The prefix sentence.** Built. "S3 tools can read objects, list objects in release-artifacts under builds/. A tool has to list with this prefix, or a longer one." It is absent until "List objects" is ticked.
+4. **Leaving a team with no project.** Built. `team-leave-empty-lead`: "You stop leading this team." `team-leave-empty-member`: "You will no longer be a member of this team." The facts line and the tab take the number from `project_count` (`teams/Teams.tsx:77` and `:93`), so they agree with the dialog.
+5. **"Limited to" for a place the reader cannot open.** Built, as in N44. No link, no ID.
+6. **Activity.** Built. `activity-signed-upload`: the row has the link icon, "Signed URL", "Uploaded object" and "builds/receipt.txt". The details have "Key" with "Release uploads", "Key prefix" and "Key ID", as text. The row "Created signed URL" names the key and the file. No download is in the list. `account-activity-key`: an event of a service account has "Key" and "Key ID".
+7. **"Last used" counts the use of a signed URL.** Nothing new to draw. The pages print the server's `last_used_at` and add nothing. No capture shows a key after one of its URLs was used, so I can say no more than that from the files.
+
+### N54. A key that reads "Unused" says nothing about its old secret
+
+New. Should fix before the merge. The brief's fault.
+
+- **What happens.** `PreviousSecret` draws nothing unless the status is "Active" or "Expiring" (`web/src/access/Keys.tsx:29-30`). A key that was not used for 90 days reads "Unused", and it works. A rotation changes the secret and the expiry and nothing else (`backend/internal/apikeys/apikeys.go:315`, for a person's API key and for a service account's), so the key still reads "Unused" after it. Its old secret works for the time that was chosen. For a key of a service account that is one day unless the person chooses something else.
+- **Three places go silent.** The row of the key. The result of the rotation. And the callout of the rotate dialog: "A secret from the last rotation still works, until … Rotating now ends it at once, with every URL that was signed with it."
+- **Why it matters.** A key that nobody used for months is the one a careful person rotates because it may have leaked. That is the moment the sentence is for.
+- **Whose fault.** 0.26 names the statuses of a key that works as "Active" or "Expiring" (section 15.35). A key that reads "Unused" works too. The build follows the words exactly.
+- **Fix.** Draw nothing only for "Revoked" and "Expired". The pages of a service account already leave the sentence out while the account is disabled (`accounts/Keys.tsx:128` and `:210`, `accounts/KeyForm.tsx:277`). I did not read the rotation of an S3 access key in the backend. The page uses the same component for it, so the same fix covers it.
+- **Check.** One fixture in `web/tests/organization/states.mjs`: a key that was made 100 days ago, was never used and has an old secret reads "Unused" and shows the sentence. No capture is needed.
+- **DESIGN.md.** Section 15.35 needs the right words: the sentence shows while the field is set and the key reads none of "Stopped", "Revoked" and "Expired". The line of 0.26 in section 15.13 is right as it stands. I can write the change as 0.27.
+
+### Small remarks
+
+None of these blocks.
+
+1. `account-hidden` at 1440 and at 1024: the cell breaks after the dot, and "builds/" stands alone on the second line. The dot belongs to the prefix.
+2. The details of an event draw the key's name in mono with a copy button, as they draw every value. 0.26 asks for code only for the prefix and the ID. Change it for all plain values together or leave it.
+3. `accounts` at 1440: the Name column is narrow, so a short description takes two lines while the row has room.
+4. The summary of an S3 key joins two acts with a comma: "S3 tools can read objects, list objects in …". It is older than this round.
+
+### Regression sweep
+
+- 496 files have the same name in the captures of review 2. I compared each pair pixel by pixel. 140 are equal. Ten states are equal in every file: `roles-built-in`, `roles-filter`, `teams`, `team-members`, `team-access`, `team-lead`, `team-step-down`, `project-access`, `account-access` and `account-secret-s3`.
+- `roles` differs only at 320, where the names now wrap (N47).
+- The other pairs differ by the data of the run, which is new each time (prefixes, IDs and times), and by the fixes above.
+- Side by side at 1440 light: `accounts`, `roles`, `teams`, `team-members`, `team-access`, `project-access`, `project-credentials`, `member-projects`, `account-access` and `account-keys`. Nothing moved that should not have.
+- Members and Access: `member-projects`, `member-sources`, `project-access`, `project-credentials` and the five `personal-` states read as in review 2, with the fixes.
+
+### Summary
+
+APPROVED, on the condition of N54. N40 to N49 and the nits are closed, the seven items of 0.26 are built, and nothing regressed. N50 a and c stay open as fixture notes.
+
+Next: Astra changes the one condition of N54 and adds the fixture. I read that change and write the corrected sentence into DESIGN.md as 0.27.
