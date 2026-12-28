@@ -68,7 +68,7 @@
 .keys {
   --pc-cell-x: var(--pc-space-2);
 }
-.keys td:has(.tag) {
+.keys td:has(.tag, :global(.stack) small, [data-tone="caution"]) {
   padding-block: var(--pc-space-2);
 }
 .tag,

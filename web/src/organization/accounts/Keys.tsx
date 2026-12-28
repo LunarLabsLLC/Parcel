@@ -1,13 +1,14 @@
-import { changesAccess, kind, useBuckets, type Key, type KeyProps } from "./keyData";
+import { changesAccess, kind, useAccountKeys, useBuckets, type Key, type KeyProps } from "./keyData";
 import { lazy, Suspense, useState } from "react";
-import { Button, Empty, Loading, Name, Notice, Panel, Status, Time, Tile, date } from "@parcel/ui";
+import { Button, Empty, Loading, Name, Notice, Panel, Status, Time, Tile, Tag, date } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
-import { api, collection, refresh, useCollection, useConfig, useOnline } from "../../api/client";
+import { api, refresh, useConfig, useOnline } from "../../api/client";
 import { Result } from "../../api/Feedback";
 import { Confirm } from "../../shell/List";
 import { Header } from "../../shell/Header";
 import { usePage } from "../../shell/location";
-import { KeyStatus } from "../../access/Keys";
+import { KeyStatus, PreviousSecret } from "../../access/Keys";
+import s from "../../access/Access.module.css";
 import { amount, directory, orgRoot } from "../data";
 import { refused, toast } from "../Actions";
 
@@ -20,25 +21,10 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
   const { go } = usePage();
   const root = orgRoot(member) + "/service-accounts/" + account.id;
   const path = { org, service_account_id };
-  const base = directory(org) + "/service-accounts/" + account.id;
   const read = member.permissions.includes("api_key:read");
   const manage = member.permissions.includes("service_account:manage");
   const revoke = manage || member.permissions.includes("api_key:revoke");
-  const keys = useCollection(
-    collection(base + "/keys", (query, signal) =>
-      api.GET("/orgs/{org}/service-accounts/{service_account_id}/keys", { params: { path, query }, signal }),
-    ),
-    read && !creating,
-  );
-  const s3 = useCollection(
-    collection(base + "/s3-keys", (query, signal) =>
-      api.GET("/orgs/{org}/service-accounts/{service_account_id}/s3-keys", {
-        params: { path, query },
-        signal,
-      }),
-    ),
-    read && !creating,
-  );
+  const { keys, s3 } = useAccountKeys(org, account.id, read && !creating);
   const endpoint = useConfig().data?.s3;
   const online = useOnline();
   const [remove, ask] = useState<Key>();
@@ -53,12 +39,13 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
       : k.project_id
         ? (projects.find((p) => p.id === k.project_id)?.name ?? k.project_id)
         : "Whole organization";
+  const accessTag = <Tag tone="caution">Changes access</Tag>;
   const create = manage ? (
     <Button
       variant="primary"
       icon="add"
       isDisabled={!online || disabled}
-      tip={disabled ? "Enable this account first." : undefined}
+      tip={disabled ? account.name + " is disabled." : undefined}
       onPress={() => go(root + "/keys/create")}
     >
       Create key
@@ -92,7 +79,7 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
             return (
               <>
                 <Header>{create}</Header>
-                <div className="table-scroll">
+                <div className={"table-scroll " + s.keys}>
                   {!disabled && !account.working_key_count && !account.working_s3_key_count && (
                     <Notice tone="caution">
                       No key of {account.name} works. Whatever used it has stopped.
@@ -107,13 +94,15 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                     columns={[
                       {
                         label: "Name",
+                        width: "11rem",
                         render: (k) => (
                           <div className="row">
                             <Tile icon="key" />
                             <div className="grow stack tight">
                               <Name value={k.name} />
                               <small className="phone">{kind(k)}</small>
-                              {changesAccess(k.scopes) && <Status tone="caution">Changes access</Status>}
+                              <PreviousSecret until={k.previous_secret_expires_at} />
+                              {changesAccess(k.scopes) && <div>{accessTag}</div>}
                             </div>
                           </div>
                         ),
@@ -121,12 +110,13 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                       },
                       { label: "Kind", render: kind, sort: kind, hide: "phone" },
                       {
+                        label: "Key",
+                        hide: "phone",
+                        render: (k) => <code>{"access_key_id" in k ? k.access_key_id : k.prefix}</code>,
+                      },
+                      {
                         label: "Limited to",
-                        render: (k) => (
-                          <div className="truncate" title={limit(k)}>
-                            {limit(k)}
-                          </div>
-                        ),
+                        render: (k) => <div>{limit(k)}</div>,
                         hide: "tablet",
                       },
                       {
@@ -159,7 +149,7 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                                 label: "Rotate",
                                 icon: "refresh-arrow",
                                 disabled: disabled || !online,
-                                reason: disabled ? "Enable this account first." : undefined,
+                                reason: disabled ? account.name + " is disabled." : undefined,
                                 run: () => rotate(k),
                               },
                             revoke &&
@@ -181,8 +171,14 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                     <p>
                       {kind(inspect)} · {limit(inspect)}
                     </p>
+                    {changesAccess(inspect.scopes) && (
+                      <p>
+                        {accessTag} It can change who has access to {member.organization.name}.
+                      </p>
+                    )}
                     <code>{"access_key_id" in inspect ? inspect.access_key_id : inspect.prefix}</code>
                     <p>Expires {date(inspect.expires_at, true)}</p>
+                    <PreviousSecret until={inspect.previous_secret_expires_at} />
                     <div className="row wrap">
                       {inspect.scopes.map((s) => (
                         <code key={s}>{s}</code>
@@ -230,9 +226,12 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                       toast("Key revoked");
                     }}
                   >
-                    The key and its old secret stop working at once.{" "}
-                    {"access_key_id" in remove && "This also ends access through presigned URLs."} This cannot
-                    be undone.
+                    <p>
+                      Last used{" "}
+                      {remove.last_used_at ? <Time value={remove.last_used_at} absolute /> : "never"}.
+                    </p>
+                    The key and its old secret stop working at once, and so does every URL that was signed
+                    with them. This cannot be undone.
                   </Confirm>
                 )}
               </>

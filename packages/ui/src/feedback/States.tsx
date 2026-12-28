@@ -36,6 +36,13 @@ export function Notice({
     </div>
   );
 }
+export function Tag({ children, tone }: { children: ReactNode; tone?: "caution" }) {
+  return (
+    <span className={s.tag} data-tone={tone}>
+      {children}
+    </span>
+  );
+}
 export function Status({
   tone = "neutral",
   icon,
@@ -61,7 +68,9 @@ export function Empty({
   icon,
   children,
   action,
+  neutral,
 }: {
+  neutral?: boolean;
   title: string;
   icon: Glyph;
   children: ReactNode;
@@ -71,7 +80,7 @@ export function Empty({
     <div className={s.empty}>
       <Tile
         icon={icon}
-        tone={icon === "folder-2" ? "blue" : icon === "link-2" ? "coral" : "neutral"}
+        tone={neutral ? "neutral" : icon === "folder-2" ? "blue" : icon === "link-2" ? "coral" : "neutral"}
         size="xl"
       />
       <div className="stack tight">

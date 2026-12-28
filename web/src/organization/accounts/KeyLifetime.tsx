@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Field, Form } from "@parcel/ui";
+import { Button, Field, Form, Icon } from "@parcel/ui";
 import { api, useOnline, type Membership, type Schema } from "../../api/client";
 import { Result } from "../../api/Feedback";
 import Recent from "../../auth/steps/Recent";
@@ -50,7 +50,8 @@ export function KeyLifetime({ member, user }: { member: Membership; user: Schema
                     inputMode="numeric"
                     value={value}
                     onChange={set}
-                    error={invalid ? "Between 1 and 366 days." : undefined}
+                    isInvalid={invalid}
+                    aria-describedby={invalid ? "life-error" : undefined}
                   />
                 </div>
                 days
@@ -63,6 +64,11 @@ export function KeyLifetime({ member, user }: { member: Membership; user: Schema
                   Save
                 </Button>
               </div>
+              {invalid && (
+                <span id="life-error" className="error" role="alert">
+                  <Icon name="danger" variant="bold" /> Between 1 and 366 days.
+                </span>
+              )}
               <small>
                 Between 1 and 366. Counts for keys that are made or rotated from now on. Keys that exist keep
                 their date.

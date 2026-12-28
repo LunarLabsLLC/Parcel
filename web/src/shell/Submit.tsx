@@ -1,4 +1,5 @@
-import { Button } from "@parcel/ui";
+import { useBlocker } from "@tanstack/react-router";
+import { Button, Panel } from "@parcel/ui";
 export function Submit({
   close,
   action,
@@ -20,4 +21,28 @@ export function Submit({
       </Button>
     </div>
   );
+}
+export function LeaveSecret({ saved, codes = false }: { saved: boolean; codes?: boolean }) {
+  const leave = useBlocker({
+    enableBeforeUnload: !saved,
+    shouldBlockFn: () => !saved,
+    withResolver: true,
+  });
+  return leave.status === "blocked" ? (
+    <Panel
+      compact
+      title={codes ? "Leave without storing these recovery codes?" : "Leave without storing this key?"}
+      close={leave.reset}
+    >
+      <p>{codes ? "They" : "It"} cannot be shown again.</p>
+      <div className="actions">
+        <Button autoFocus onPress={leave.reset}>
+          Cancel
+        </Button>
+        <Button variant="confirm" onPress={leave.proceed}>
+          Leave
+        </Button>
+      </div>
+    </Panel>
+  ) : null;
 }

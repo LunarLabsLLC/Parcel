@@ -23,6 +23,22 @@
 .notice label > span {
   margin-block-start: calc((1lh - var(--pc-icon-sm)) / 2);
 }
+.tag {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--pc-space-5);
+  padding-inline: var(--pc-space-1);
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+  border: var(--pc-border-hairline) solid var(--pc-border-default);
+  border-radius: var(--pc-radius-sm);
+  vertical-align: middle;
+}
+.tag[data-tone="caution"] {
+  border-color: var(--pc-caution-border);
+  color: var(--pc-caution-text);
+  background: var(--pc-caution-subtle);
+}
 .state {
   display: inline-flex;
   vertical-align: middle;

@@ -14,10 +14,11 @@ import {
   type Schema,
 } from "../../api/client";
 import { Result } from "../../api/Feedback";
-import { Confirm } from "../../shell/List";
+import { Confirm, Filter, Clear } from "../../shell/List";
+import { usePage } from "../../shell/location";
 import { Header } from "../../shell/Header";
 import { Submit } from "../../shell/Submit";
-import { accountList, directory, teamList, useRoles, type Scope } from "../data";
+import { accountList, amount, directory, teamList, useRoles, type Scope } from "../data";
 import { Identity, refused, toast, useChange, useUndo } from "../Actions";
 import { RoleChoice } from "../roles/Permissions";
 
@@ -28,14 +29,12 @@ type Props = { scope: Scope; holder?: Holder; project?: Project; rows: Grant[] }
 const grantPath = (org: string, project: string, access_id: string) => ({
   path: { org, project, access_id },
 });
-export function HolderProjects({ scope, holder }: { scope: Scope; holder: Holder }) {
-  const org = scope.member.organization.id,
-    id = holder.id;
-  const list = useCollection(
+export function useHolderProjects(org: string, type: Holder["type"], id: string, enabled = true) {
+  return useCollection(
     collection<Schema["HolderAccess"]>(
-      directory(org) + (holder.type === "team" ? "/teams/" : "/service-accounts/") + id + "/projects",
+      directory(org) + (type === "team" ? "/teams/" : "/service-accounts/") + id + "/projects",
       (query, signal) =>
-        holder.type === "team"
+        type === "team"
           ? api.GET("/orgs/{org}/teams/{team_id}/projects", {
               params: { path: { org, team_id: id }, query },
               signal,
@@ -45,7 +44,11 @@ export function HolderProjects({ scope, holder }: { scope: Scope; holder: Holder
               signal,
             }),
     ),
+    enabled,
   );
+}
+export function HolderProjects({ scope, holder }: { scope: Scope; holder: Holder }) {
+  const list = useHolderProjects(scope.member.organization.id, holder.type, holder.id);
   return (
     <Result query={list} layout="table">
       {(rows) => <GrantTable scope={scope} holder={holder} rows={rows} />}
@@ -59,6 +62,12 @@ export function GrantTable(props: Props) {
   const all = project ? [project] : (projects.data ?? []);
   const grantable = all.filter((p) => p.permissions.includes("project:grant"));
   const read = scope.member.permissions.includes("member:read");
+  const teams = useCollection(
+    teamList(org),
+    !!project && read && rows.some((r) => "holder" in r && r.holder.type === "team"),
+  );
+  const { search } = usePage();
+  const filter = project ? search.get("q")?.toLowerCase() : "";
   const roles = useRoles(org, read);
   const online = useOnline();
   const [change, edit] = useState<string>();
@@ -67,6 +76,14 @@ export function GrantTable(props: Props) {
   const undo = useUndo(org);
   const target = (r: Grant) => ("holder" in r ? r.holder : holder!);
   const at = (r: Grant) => ("project" in r ? r.project : project!);
+  const kind = (r: Grant) => {
+    const h = target(r);
+    const team = h.type === "team" && teams.data?.find((t) => t.id === h.id);
+    return team ? "Team · " + amount(team.member_count, "member") : kinds[h.type];
+  };
+  const visible = filter
+    ? rows.filter((r) => [target(r).name, kind(r), r.role.name].join(" ").toLowerCase().includes(filter))
+    : rows;
   const allowed = (r: Grant) => grantable.find((p) => p.id === at(r).id);
   const self = (r: Grant) => target(r).type === "member" && target(r).id === scope.me.user.id;
   const update = (r: Grant, role_id: string) =>
@@ -91,11 +108,18 @@ export function GrantTable(props: Props) {
           </Button>
         </Header>
       )}
+      {project && !!rows.length && (
+        <div className="toolbar">
+          <Filter label="Filter access" />
+        </div>
+      )}
       <div className="table-scroll">
-        {rows.length ? (
+        {rows.length && !visible.length ? (
+          <Clear noun="entries" />
+        ) : visible.length ? (
           <Table
             label="Project access"
-            rows={rows}
+            rows={visible}
             id={(r) => r.id}
             rowName={(r) => (project ? target(r).name : at(r).name)}
             columns={[
@@ -116,9 +140,7 @@ export function GrantTable(props: Props) {
                     <Identity icon="folder-2" item={r.project} />
                   ),
               },
-              ...(project
-                ? [{ label: "Kind", render: (r: Grant) => kinds[target(r).type], hide: "phone" as const }]
-                : []),
+              ...(project ? [{ label: "Kind", render: kind, hide: "phone" as const }] : []),
               {
                 label: "Role",
                 sort: (r) => r.role.name,
@@ -189,15 +211,18 @@ export function GrantTable(props: Props) {
             title={
               project
                 ? "Nobody was given access to " + project.name + " alone."
-                : holder!.name + " has no project access."
+                : holder?.type === "team"
+                  ? "This team has no access yet, so being in it changes nothing."
+                  : holder!.name + " has no project access."
             }
           >
-            {grantable.length ? "Give access to add a role for this project." : null}
+            {project && grantable.length ? "Give access to add a role for this project." : null}
           </Empty>
         )}
         {project && (
           <p className="content small muted">
-            People and service accounts can also reach this project through their organization role.
+            People and service accounts can also reach this project through their organization role. They are
+            not in this list.
           </p>
         )}
       </div>
@@ -208,7 +233,7 @@ export function GrantTable(props: Props) {
       )}
       {remove && (
         <Confirm
-          title={'Remove access to "' + at(remove).name + '"?'}
+          title={"Remove " + target(remove).name + "'s access to \"" + at(remove).slug + '"?'}
           action="Remove access"
           close={() => ask(undefined)}
           failure={(e) => refused(e)}

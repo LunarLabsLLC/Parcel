@@ -23,8 +23,8 @@ export function OperatorMessage({ notice, contest }: { notice?: string | null; c
   );
 }
 
-export function Owners({ permission }: { permission: string }) {
-  const org = useLocation({ select: (location) => location.pathname.split("/")[1] });
+export function Owners({ permission, organization }: { permission?: string; organization?: string }) {
+  const org = useLocation({ select: (location) => organization ?? location.pathname.split("/")[1] });
   const list = useCollection(members(org), !!org);
   const owners = list.data
     ?.filter((m) => m.role.key === "owner")
@@ -32,7 +32,14 @@ export function Owners({ permission }: { permission: string }) {
     .join(", ");
   return (
     <span>
-      Ask {owners || "an organization owner"} for <code>{permission}</code> access.
+      Ask {owners || "an organization owner"} for{" "}
+      {permission ? (
+        <>
+          <code>{permission}</code> access.
+        </>
+      ) : (
+        "access to a project."
+      )}
     </span>
   );
 }

@@ -1,5 +1,5 @@
 import { Button, Choose, Check, Copy, Notice, Panel, Status, date, useMedia, visibleName } from "@parcel/ui";
-import { useBlocker } from "@tanstack/react-router";
+import { LeaveSecret } from "../shell/Submit";
 import { useState, type ReactNode } from "react";
 import { download } from "../api/download";
 import { api, refresh, type Schema } from "../api/client";
@@ -8,6 +8,24 @@ import { Confirm } from "../shell/List";
 import s from "./Access.module.css";
 type Key = Schema["ApiKey"];
 const day = 86400000;
+export function PreviousSecret({
+  until,
+  warning = false,
+}: {
+  until?: Schema["PreviousSecretEnd"];
+  warning?: boolean;
+}) {
+  if (!until || Date.parse(until) <= Date.now()) return null;
+  const time = date(until, true);
+  return warning ? (
+    <Notice tone="caution">
+      A secret from the last rotation still works, until {time}. Rotating now ends it at once, with every URL
+      that was signed with it.
+    </Notice>
+  ) : (
+    <small>The old secret works until {time}.</small>
+  );
+}
 export function KeyStatus({
   item: k,
 }: {
@@ -43,7 +61,8 @@ export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key;
       }}
     >
       <p>
-        Services using this key will lose access immediately.{" "}
+        The key and its old secret stop working at once, and so does every URL that was signed with them. This
+        cannot be undone.{" "}
         {selected.last_used_at
           ? "Last used " + date(selected.last_used_at, true) + "."
           : "This key has never been used."}
@@ -51,19 +70,35 @@ export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key;
     </Confirm>
   );
 }
-export function Grace({ grace, set }: { grace: string; set: (v: string) => void }) {
+export function Grace({
+  grace,
+  set,
+  expires,
+}: {
+  grace: string;
+  set: (v: string) => void;
+  expires: string | null;
+}) {
+  const until = Math.min(expires ? Date.parse(expires) : Infinity, Date.now() + Number(grace) * 1000);
   return (
-    <Choose
-      label="Keep the old key working"
-      value={grace}
-      onChange={set}
-      options={[
-        { id: "0", label: "Not at all" },
-        { id: "3600", label: "1 hour" },
-        { id: "86400", label: "1 day" },
-        { id: "604800", label: "7 days" },
-      ]}
-    />
+    <>
+      <Choose
+        label="Keep the old key working"
+        value={grace}
+        onChange={set}
+        options={[
+          { id: "0", label: "Not at all" },
+          { id: "3600", label: "1 hour" },
+          { id: "86400", label: "1 day" },
+          { id: "604800", label: "7 days" },
+        ]}
+      />
+      <p>
+        The old key stops working{" "}
+        {grace === "0" ? "at once" : "on " + date(new Date(until).toISOString(), true)}, and so does every URL
+        that was signed with it.
+      </p>
+    </>
   );
 }
 export function Reveal({
@@ -90,12 +125,6 @@ export function Reveal({
   const phone = useMedia("(max-width: 39.9375rem)");
   const device = file || command || rotated || service;
   const noun = service ? "secret" : device ? "key" : "token";
-  useBlocker({
-    disabled: saved,
-    shouldBlockFn: () =>
-      !window.confirm("Leave without storing this " + noun + "? You won’t be able to see it again."),
-    enableBeforeUnload: !saved,
-  });
   return (
     <Panel
       silent
@@ -103,7 +132,7 @@ export function Reveal({
       title={device ? "Save this now. It cannot be shown again." : "Copy this token now"}
       close={done}
     >
-      {!device && <Notice tone="caution">You won’t be able to see it again.</Notice>}
+      {!device && <Notice tone="caution">It cannot be shown again.</Notice>}
       {rotated && <p>Put it into the tool’s set-up, or set the device up again.</p>}
       {file && (
         <div className="stack">
@@ -150,6 +179,7 @@ export function Reveal({
           Done
         </Button>
       </div>
+      <LeaveSecret saved={saved} />
     </Panel>
   );
 }

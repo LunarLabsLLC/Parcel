@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
-import { Button, Choose, Copy, Field, Form, Notice, Panel, Status } from "@parcel/ui";
+import { Button, Choose, Copy, Field, Form, Notice, Panel, Tag } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
 import { api, useSubmission, type Schema, refresh, useOnline } from "../../api/client";
 import { Denied, Result, Unavailable } from "../../api/Feedback";
@@ -9,7 +9,7 @@ import { Clear, Confirm, Filter } from "../../shell/List";
 import { usePage } from "../../shell/location";
 import { Identity, problem, refused, toast, useChange } from "../Actions";
 import { directory, orgRoot, useRoles, type Scope } from "../data";
-import { describe, Permissions, projectMember } from "./Permissions";
+import { describe, Permissions } from "./Permissions";
 import { holds, fromRole, type Role, type Permission } from "./rights";
 
 function held({ holders: h, assigned }: Role, review = false) {
@@ -23,6 +23,21 @@ function held({ holders: h, assigned }: Role, review = false) {
     : assigned
       ? "Open invitations only"
       : "Nobody";
+}
+function holders(role: Role, verb: "have" | "get") {
+  const h = role.holders;
+  const one = h.members + h.teams + h.service_accounts === 1 && (verb === "have" || !h.teams);
+  if (!h.members && !h.teams && !h.service_accounts) return "Only open invitations have this role.";
+  return (
+    held(role, verb === "get") +
+    (verb === "have"
+      ? one
+        ? " has it."
+        : " have it."
+      : one
+        ? " gets these rights with their next request."
+        : " get these rights with their next request.")
+  );
 }
 export default function Roles({ member, id }: { id?: string } & Scope) {
   const org = member.organization.id;
@@ -87,7 +102,7 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
                       },
                       {
                         label: "Kind",
-                        render: (r) => (r.built_in ? <Status>Built-in</Status> : "Custom"),
+                        render: (r) => <Tag>{r.built_in ? "Built-in" : "Custom"}</Tag>,
                         hide: "phone",
                       },
                       { label: "Held by", render: (r) => held(r), sort: (r) => r.assigned },
@@ -132,7 +147,8 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
         (remove.assigned ? (
           <Panel title={'Role "' + remove.name + '" is in use'} close={close} compact>
             <div className="stack">
-              <p>{held(remove)}. Give them another role first.</p>
+              <p>{holders(remove, "have")} Give them another role first.</p>
+              <p>Members, Teams, Service accounts and the Access page of each project show who has it.</p>
               <div className="actions">
                 <Button onPress={close}>Close</Button>
               </div>
@@ -151,7 +167,15 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
               toast("Role deleted");
             }}
             close={close}
-            failure={(e) => refused(e)}
+            stop={(e) => problem(e)?.code === "role_in_use"}
+            failure={(e) => (
+              <>
+                {refused(e)}
+                {problem(e)?.code === "role_in_use" && (
+                  <p>You cannot see who has it. An owner of {member.organization.name} can.</p>
+                )}
+              </>
+            )}
           >
             Nobody has it. Deleting it cannot be undone.
           </Confirm>
@@ -246,14 +270,17 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
       }
     },
   );
-  const code = problem(job.error)?.code;
+  const issue = problem(job.error);
+  const code = issue?.code;
+  const field = (name: string) => issue?.errors?.find((e) => e.field === name)?.detail;
   const taken = code === "name_taken";
   const action = base ? "Save changes" : "Create role";
   const submit = () => {
     if (base?.assigned && changed) show(true);
     else job.mutate();
   };
-  const error = taken || code === "role_changed" ? null : refused(job.error, "role");
+  const error =
+    taken || code === "role_changed" ? null : refused(job.error, "role", undefined, ["name", "description"]);
   const button = (
     <Button
       variant="primary"
@@ -295,7 +322,7 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
                   setName(v);
                   if (taken) job.reset();
                 }}
-                error={taken ? "A role with this name exists." : undefined}
+                error={taken ? "A role with this name exists." : field("name")}
               />
               {!base && (
                 <Choose
@@ -316,14 +343,25 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
                   Started from {initial.name}, without {cut} permissions you cannot give.
                 </small>
               )}
-              <Field label="Description" value={description} onChange={setDescription} maxLength={500} />
+              <Field
+                label="Description"
+                error={field("description")}
+                value={description}
+                onChange={setDescription}
+                maxLength={500}
+              />
             </>
           ) : (
             base && (
               <>
                 <h2>{base.name}</h2>
                 {base.description && <p>{base.description}</p>}
-                {base.key === "project-member" && <p>{projectMember}</p>}
+                {base.key === "project-member" && (
+                  <p>
+                    A member with this role sees only the projects they are given. Give access on a project's
+                    Access page, or add the member to a team that has it.
+                  </p>
+                )}
                 <p className="muted">
                   {base.built_in
                     ? "Built-in roles cannot be changed."
@@ -349,7 +387,8 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
               <div className="stack tight">
                 <b>Not saved. This role changed while you were editing.</b>
                 <p>
-                  Current role · {base.name} {base.description}
+                  Current role · {base.name}
+                  {base.description && " · " + base.description}
                 </p>
                 <small>{base.permissions.map(describe).join(" · ")}</small>
               </div>
@@ -381,8 +420,8 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
           >
             <div className="stack">
               <p>
-                {held(base, true)}. The new permissions apply on the next request.
-                {base.holders.service_accounts > 0 && " Keys change with their accounts."}
+                {holders(base, "get")}
+                {base.holders.service_accounts > 0 && " Their keys change with them."}
               </p>
               {!!added.length && (
                 <p>

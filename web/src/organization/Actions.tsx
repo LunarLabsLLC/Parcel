@@ -8,7 +8,12 @@ import { directory } from "./data";
 export function problem(error: Error | null) {
   return error instanceof ApiError ? error.problem : undefined;
 }
-export function refused(error: Error | null, noun = "change", extra = "Nothing was changed.") {
+export function refused(
+  error: Error | null,
+  noun = "change",
+  extra = "Nothing was changed.",
+  fields: string[] = [],
+) {
   if (!error) return null;
   const p = problem(error);
   if (error instanceof NotSent || p?.status === 401 || p?.code === "recent_sign_in_required")
@@ -22,17 +27,22 @@ export function refused(error: Error | null, noun = "change", extra = "Nothing w
           : "The " + noun + " may have been saved."}
       </Notice>
     );
+  if (p.errors?.length)
+    return (
+      <>
+        {p.errors
+          .filter((e) => !fields.includes(e.field))
+          .map((e) => (
+            <Notice key={e.field}>{e.detail}</Notice>
+          ))}
+      </>
+    );
   return (
     <Notice>
       <div className="stack tight">
         <strong>
           {p.code === "last_owner" ? "An organization needs at least one owner." : error.message}
         </strong>
-        {p.errors?.map((e) => (
-          <span key={e.field}>
-            {e.field.replaceAll("_", " ")} {e.detail}
-          </span>
-        ))}
         {p.code === "last_owner" ? "Make someone else an owner first." : extra}
       </div>
     </Notice>
@@ -99,8 +109,10 @@ export function useUndo(org: string) {
 export function Identity({
   item,
   icon,
+  mark,
   children,
 }: {
+  mark?: ReactNode;
   item: { name: string; description?: string };
   icon: Glyph;
   children?: ReactNode;
@@ -109,9 +121,12 @@ export function Identity({
     <div className="row">
       <Tile icon={icon} size="xs" />
       <div className="grow stack tight">
-        <Name value={item.name} />
+        <div className="row tight wrap">
+          <Name value={item.name} />
+          {mark}
+        </div>
         {item.description && (
-          <small className={children ? "truncate wide" : "truncate"} title={item.description}>
+          <small className={children ? "truncate wide" : undefined} title={item.description}>
             {item.description}
           </small>
         )}
@@ -147,7 +162,8 @@ export function Details({
     async () => save({ name: name.trim(), description: description.trim() }),
     (r) => done(r.id),
   );
-  const taken = problem(job.error)?.code === "name_taken";
+  const p = problem(job.error);
+  const taken = p?.code === "name_taken";
   const create = "Create " + kind;
   return (
     <Panel compact title={item ? "Edit details" : create} close={close} locked={job.isPending}>
@@ -168,11 +184,21 @@ export function Details({
           autoFocus
           isRequired
           maxLength={100}
-          error={taken ? "A " + kind + " with this name exists." : undefined}
+          error={
+            taken
+              ? "A " + kind + " with this name exists."
+              : p?.errors?.find((e) => e.field === "name")?.detail
+          }
         />
-        <Field label="Description" value={description} onChange={describe} maxLength={500} />
+        <Field
+          label="Description"
+          value={description}
+          error={p?.errors?.find((e) => e.field === "description")?.detail}
+          onChange={describe}
+          maxLength={500}
+        />
         {children}
-        {!taken && refused(job.error, kind)}
+        {!taken && refused(job.error, kind, undefined, ["name", "description"])}
         <Submit
           action={item ? "Save changes" : create}
           pending={job.isPending}

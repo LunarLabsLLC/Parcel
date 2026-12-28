@@ -260,7 +260,12 @@ export function usePages(
     enabled,
   );
 }
-export function usePaged<T>(queryKey: unknown[], load: Page<T>, enabled = true, staleTime = 30000) {
+export function usePaged<T extends { next_cursor: string | null }>(
+  queryKey: unknown[],
+  load: Page<T>,
+  enabled = true,
+  staleTime = 30000,
+) {
   return useInfiniteQuery({
     queryKey,
     enabled,
@@ -271,11 +276,8 @@ export function usePaged<T>(queryKey: unknown[], load: Page<T>, enabled = true, 
     getNextPageParam: (page) => page.next_cursor,
   });
 }
-type Page<T> = (
-  query: { limit: number; cursor?: string },
-  signal: AbortSignal,
-) => Promise<{ data?: { data: T[]; next_cursor: string | null } }>;
-export function collection<T>(key: string, load: Page<T>) {
+type Page<T> = (query: { limit: number; cursor?: string }, signal: AbortSignal) => Promise<{ data?: T }>;
+export function collection<T>(key: string, load: Page<{ data: T[]; next_cursor: string | null }>) {
   return {
     queryKey: [key],
     queryFn: async ({ signal }: { signal: AbortSignal }) => {

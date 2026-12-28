@@ -25,17 +25,71 @@ const page = async () => {
   return p;
 };
 const p = await page();
+const templates = new Set([
+  "roles",
+  "role-edit",
+  "role-viewer",
+  "role-project-member",
+  "role-box-five",
+  "personal-old-secret",
+  "account-old-secrets",
+  "closed-link-stopped",
+  "role-copy-admin",
+  "teams",
+  "team-members",
+  "team-access",
+  "team-add",
+  "members",
+  "member-projects",
+  "member-give",
+  "member-remove",
+  "project-access",
+  "project-give",
+  "project-credentials",
+  "project-key-create",
+  "accounts",
+  "account-keys",
+  "account-access",
+  "account-activity",
+  "account-key-create",
+  "account-s3-create",
+  "account-secret-s3",
+  "account-rotate-api",
+  "key-lifetime",
+  "project-none",
+  "account-disable",
+  "account-create",
+]);
 let extended = false;
-async function check(label, view = p) {
+async function check(label, view = p, audit = view) {
   if (!extended && process.env.EXTENDED === "only") return;
   console.log(label);
   if (process.env.FILTER && !new RegExp(process.env.FILTER).test(label)) return;
-  await auditPage(view, label, problems);
+  await auditPage(audit, label, problems);
   if (captures) {
+    const views = [[1440, 900], ...captures.sizes.slice(1)];
     await captures.capture(
       view,
       label,
       async (page) => {
+        const focus = {
+          "account-key-limit": /Acme has reached the limit of 10 working/,
+          "account-expiry-refused": /A key must expire within/,
+          "account-disabled-meanwhile": /This service account is disabled\./,
+          "account-s3-refused": /The account cannot delete/,
+          "provider-reason": /This is your only way to sign in/,
+          "passkeys-member": /Passkeys do not work on/,
+          "passkeys-admin": /Passkeys do not work on/,
+          "account-lost": /cannot be shown again/,
+        }[label];
+        if (focus)
+          await page
+            .getByText(focus)
+            .first()
+            .evaluate((el) => el.scrollIntoView({ block: "center" }));
+        if (label === "member-give" || label === "member-remove")
+          await button(page.getByRole("dialog").last(), "Cancel").click({ trial: true, timeout: 2200 });
+        if (label.startsWith("account-secret")) await page.mouse.move(0, 0);
         if (label.startsWith("key-lifetime") && label !== "key-lifetime-recent")
           await page
             .getByText("Keys of service accounts", { exact: true })
@@ -46,21 +100,40 @@ async function check(label, view = p) {
             .getByText("Who has access", { exact: true })
             .first()
             .evaluate((el) => el.scrollIntoView({ block: "center" }));
-        if (label === "role-box-disabled")
+        if (label === "role-box-disabled" || label === "role-box-five")
           await page
-            .getByText(/You cannot give what/)
+            .getByText(/You cannot give what|of these permissions yourself/)
             .first()
             .evaluate((el) => el.scrollIntoView({ block: "center" }));
       },
       undefined,
-      [...captures.sizes, ...(label === "role-edit" ? [captures.variants[0]] : [])],
+      [...views, ...(templates.has(label) ? [captures.variants[0], captures.variants[2]] : [])],
     );
-    if (["teams", "roles", "accounts"].includes(label)) {
+    if (
+      [
+        "teams",
+        "roles",
+        "accounts",
+        "members",
+        "team-members",
+        "team-access",
+        "project-access",
+        "project-credentials",
+        "account-keys",
+        "account-access",
+        "account-activity",
+      ].includes(label)
+    ) {
       const density = await view.evaluate(() => document.documentElement.dataset.density);
-      await captures.capture(view, label + "-compact", (page) =>
-        page.evaluate(() => {
-          document.documentElement.dataset.density = "compact";
-        }),
+      await captures.capture(
+        view,
+        label + "-compact",
+        (page) =>
+          page.evaluate(() => {
+            document.documentElement.dataset.density = "compact";
+          }),
+        undefined,
+        [views[0]],
       );
       await view.evaluate((density) => {
         document.documentElement.dataset.density = density;
@@ -211,7 +284,7 @@ try {
   await check("roles");
   await goto(rolesPath + "/viewer", "Built-in roles cannot be changed.");
   await check("role-viewer");
-  await goto(rolesPath + "/project-member", "Sees only the projects they are given.");
+  await goto(rolesPath + "/project-member", "Built-in roles cannot be changed.");
   await check("role-project-member");
   await goto(rolesPath + "/" + custom.key, "Permissions");
   await check("role-edit");
@@ -232,18 +305,18 @@ try {
   await button(p, "Save changes").click();
   await button(dialog, "Save changes").click();
   await text(p, "Role saved").waitFor();
-  await goto(platform, "No members yet");
+  await goto(platform, "Nobody is in this team yet.");
   await check("team-empty");
   await button(p, "Add members").click();
   await dialog.getByRole("combobox").click();
   await p.getByRole("option", { name: /Jon Abel/ }).click();
-  await button(dialog, "Add members").click();
+  await button(dialog, "Add member").click();
   await text(p, "Jon Abel").waitFor();
   await check("team-members");
   await menu("Actions for Jon Abel", "Make lead");
   await text(p, "Lead").first().waitFor();
   await check("team-made-lead");
-  await goto(platform + "/access", "Platform has no project access.");
+  await goto(platform + "/access", "This team has no access yet, so being in it changes nothing.");
   await check("team-access-empty");
   await button(p, "Give access").click();
   await option("Project", "Web assets");
@@ -258,6 +331,7 @@ try {
   await goto(projectPath + "/people", "Platform");
   await check("project-access");
   await goto(root + "/members", "Jon Abel");
+  await check("members");
   await role(p, "link", "Jon Abel").click();
   await text(p, "Member ID").waitFor();
   await check("member-projects");
@@ -266,14 +340,20 @@ try {
   await goto(accounts, "ci-release");
   await check("accounts");
   await goto(direct, "This account has no key and can do nothing yet.");
+  await check("account-no-keys");
   await button(p, "Create key").click();
   await field("Name").fill("nightly");
-  await p.getByRole("checkbox", { name: "object:read", exact: true }).press("Space");
-  await p.getByRole("checkbox", { name: "team:manage", exact: true }).press("Space");
+  await p.getByRole("checkbox", { name: "Objects, Read", exact: true }).press("Space");
+  await p.getByRole("checkbox", { name: "Who has access, Manage teams", exact: true }).press("Space");
   await check("account-key-create");
   await button(p, "Create key").click();
   await button(dialog, "Show").waitFor();
   await check("account-secret-api");
+  await p.evaluate(() => history.back());
+  await role(p, "heading", "Leave without storing this key?").waitFor();
+  await check("account-secret-leave");
+  await button(p, "Cancel").click();
+  await button(p, "Show").waitFor();
   await done();
   await text(p, "nightly").first().waitFor();
   await button(p, "Create key").click();

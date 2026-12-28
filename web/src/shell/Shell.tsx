@@ -25,7 +25,7 @@ import {
   useOnline,
   type Schema,
 } from "../api/client";
-import { AdminDenied, Denied, Failure, Offline, OperatorMessage, PageFailure } from "../api/Feedback";
+import { AdminDenied, Denied, Failure, Offline, OperatorMessage, Owners, PageFailure } from "../api/Feedback";
 import { Logo } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
 import { usePreferences } from "../account/preferences";
@@ -108,7 +108,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const accounts = useCollection(accountList(org), directory && read && area === "service-accounts");
   const roles = useRoles(org, directory && read && area === "roles");
   const alerts = useNotices(org, directory && member.permissions.includes("service_account:manage"));
-  const count = alerts.data?.pages[0].data.filter((n) => !n.seen).length;
+  const count = alerts.data?.pages[0].unseen;
   const item =
     area === "roles"
       ? detail === "create"
@@ -359,12 +359,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
           >
             <Icon name={n.icon} variant={area === n.id ? "bold" : "linear"} size="md" />
             {!mini && n.label}
-            {!mini && n.id === "service-accounts" && (!!count || alerts.data?.pages[0].next_cursor) && (
-              <small>
-                {count}
-                {alerts.data?.pages[0].next_cursor ? "+" : ""}
-              </small>
-            )}
+            {!mini && n.id === "service-accounts" && !!count && <small>{count}</small>}
           </Link>
         ))}
       </div>
@@ -507,10 +502,11 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
             ) : organization && area === "" ? (
               <Empty
                 icon="folder-2"
+                neutral
                 title={"No project is open to you in " + member.organization.name}
                 action={<Button onPress={() => go("/orgs")}>Choose organization</Button>}
               >
-                Ask an organization owner for access to a project.
+                <Owners organization={read ? org : ""} />
               </Empty>
             ) : organization && !page ? (
               <Notice>Page unavailable.</Notice>

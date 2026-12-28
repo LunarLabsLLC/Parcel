@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Actions, Button, Empty, Status, Tile, Time, type Action } from "@parcel/ui";
+import { Actions, Button, Empty, Tag, Tile, Time, type Action } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
 import { api, useSubmission, refresh, useCollection, useGet, useOnline, type Schema } from "../../api/client";
-import { Denied, Result } from "../../api/Feedback";
+import { Denied, Result, Unavailable } from "../../api/Feedback";
 import { Header } from "../../shell/Header";
 import { Clear, Confirm, Filter } from "../../shell/List";
 import { usePage } from "../../shell/location";
-import { Details, Identity, refused, toast } from "../Actions";
+import { Details, Identity, problem, refused, toast } from "../Actions";
 import { amount, directory, orgRoot, teamList, type Scope } from "../data";
-import { HolderProjects } from "../grants/Grants";
-import { People } from "./People";
+import { HolderProjects, useHolderProjects } from "../grants/Grants";
+import { People, usePeople } from "./People";
 import nav from "../../admin/Admin.module.css";
 
 type Team = Schema["Team"];
@@ -26,6 +26,14 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
     !!id,
   );
   const manager = member.permissions.includes("team:manage");
+  const people = usePeople(org, id ?? "", !!id && !!current.data);
+  const leads = people.data?.filter((p) => p.lead) ?? [];
+  const projects = useHolderProjects(
+    org,
+    "team",
+    id ?? "",
+    !!id && !!current.data && (manager || !!current.data?.you_lead),
+  );
   const online = useOnline();
   const createRequest = useSubmission<Schema["CreateTeamRequest"]>();
   const [edit, set] = useState<Team | "new">();
@@ -46,6 +54,12 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
       Create team
     </Button>
   ) : null;
+  if (id && problem(current.error)?.status === 404)
+    return (
+      <Unavailable back={() => go(root)} label="Teams">
+        This team no longer exists.
+      </Unavailable>
+    );
   return (
     <>
       {id ? (
@@ -61,19 +75,26 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
                   <div className="grow stack tight">
                     <h2>{team.name}</h2>
                     <small>
-                      {amount(team.member_count, "member")} · Created <Time day value={team.created_at} />
-                      {team.you_lead && " · You lead"}
+                      {amount(people.data?.length ?? team.member_count, "member")}
+                      {!!leads.length &&
+                        " · led by " + new Intl.ListFormat("en").format(leads.map((m) => m.name))}
+                      {!!projects.data?.length && " · access to " + amount(projects.data.length, "project")} ·
+                      created <Time day value={team.created_at} />
                     </small>
                     {team.description && <p className="small">{team.description}</p>}
+                    <p className="small muted">
+                      A team only adds access. To keep someone to some projects, give them the role Project
+                      Member.
+                    </p>
                   </div>
                   {edit && <Actions label="Team actions" items={menu(team)} />}
                 </div>
                 {edit && (
                   <nav aria-label="Team" className={nav.tabs}>
                     <Link to={base} activeOptions={{ exact: true, includeSearch: false }}>
-                      Members
+                      Members {people.data?.length ?? team.member_count}
                     </Link>
-                    <Link to={base + "/access"}>Project access</Link>
+                    <Link to={base + "/access"}>Project access {projects.data?.length}</Link>
                   </nav>
                 )}
                 {access ? (
@@ -96,7 +117,7 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
             const rows = teams.filter((t) => (t.name + " " + t.description).toLowerCase().includes(filter));
             return !teams.length ? (
               <Empty icon="profile-2user" title="No teams yet" action={create}>
-                Give a group of people access to a project together.
+                A team gives several members the same access to a project.
               </Empty>
             ) : (
               <>
@@ -118,10 +139,11 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
                         {
                           label: "Team",
                           render: (t) => (
-                            <div className="row wrap">
-                              <Identity item={t} icon="profile-2user" />
-                              {t.you_lead && <Status>You lead</Status>}
-                            </div>
+                            <Identity
+                              item={t}
+                              icon="profile-2user"
+                              mark={t.you_lead && <Tag>You lead</Tag>}
+                            />
                           ),
                           sort: (t) => t.name,
                         },

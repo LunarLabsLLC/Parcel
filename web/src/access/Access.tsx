@@ -5,13 +5,14 @@ import { Table } from "@parcel/ui/table";
 import { ChangeExpiry, Lifetime, mayChange, keyDuration } from "./LinkExpiry";
 import { period, useRules } from "../sharing/rules";
 import { Expires } from "../sharing/Fields";
-import { KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
-import { useMemo, useState } from "react";
+import { PreviousSecret, KeyStatus, RevokeKey, Reveal, expiry } from "./Keys";
+import { lazy, Suspense, useMemo, useState } from "react";
 import {
   Button,
   Choose,
   Copy,
   Empty,
+  Loading,
   Field,
   Form,
   Name,
@@ -30,7 +31,6 @@ import {
   keys as keyList,
   useSingleMutation,
   useSubmission,
-  usePages,
   refresh,
   useCollection,
   useOnline,
@@ -38,11 +38,11 @@ import {
 } from "../api/client";
 import { Denied, Failure, Result } from "../api/Feedback";
 import { usePage, type Workspace } from "../shell/location";
-import { actionLabel } from "../api/audit";
 import { Header } from "../shell/Header";
 import { Clear, Filter } from "../shell/List";
 import s from "./Access.module.css";
 
+const KeyEvents = lazy(() => import("./KeyEvents"));
 type Key = Schema["ApiKey"];
 type Scope = Schema["Scope"];
 const day = 86400000;
@@ -136,7 +136,10 @@ export function Access({ w }: { w: Workspace }) {
                         render: (k) => (
                           <div className="row">
                             <Tile icon="key" />
-                            <Name value={k.name} />
+                            <div className="grow stack tight">
+                              <Name value={k.name} />
+                              <PreviousSecret until={k.previous_secret_expires_at} />
+                            </div>
                           </div>
                         ),
                         sort: (k) => k.name,
@@ -226,6 +229,7 @@ export function Access({ w }: { w: Workspace }) {
           <Panel title={visibleName(selected.name)} close={close}>
             <div className="row">
               <KeyStatus item={selected} />
+              <PreviousSecret until={selected.previous_secret_expires_at} />
               <code>{selected.prefix}</code>
               <Copy value={selected.prefix} label="Copy prefix" />
             </div>
@@ -256,7 +260,11 @@ export function Access({ w }: { w: Workspace }) {
                 </div>
               ))}
             </dl>
-            {w.can("audit:read") && <KeyEvents org={w.org} id={selected.id} />}
+            {w.can("audit:read") && (
+              <Suspense fallback={<Loading layout="table" />}>
+                <KeyEvents org={w.org} id={selected.id} />
+              </Suspense>
+            )}
             {canRevoke(selected) && (
               <div className="actions">
                 <Button variant="danger" icon="trash" isDisabled={!online} onPress={() => revoke(true)}>
@@ -267,29 +275,6 @@ export function Access({ w }: { w: Workspace }) {
           </Panel>
         ))}
     </>
-  );
-}
-
-function KeyEvents({ org, id }: { org: string; id: string }) {
-  const events = usePages(org, { resource_type: "api_key", resource_id: id });
-  return (
-    <Result query={events} permission="audit:read">
-      {(data) => (
-        <div className="table-scroll">
-          <Table
-            label="Key events"
-            rows={data.pages.flatMap((page) => page.data)}
-            id={(event) => event.id}
-            empty="No events yet."
-            columns={[
-              { label: "Action", width: "44%", render: (event) => actionLabel(event.action) },
-              { label: "Actor", render: (event) => event.actor.name },
-              { label: "Time", render: (event) => <Time value={event.created_at} /> },
-            ]}
-          />
-        </div>
-      )}
-    </Result>
   );
 }
 

@@ -1,4 +1,5 @@
 import { Check, Choose, Icon } from "@parcel/ui";
+import { label } from "../../access/Scopes";
 import { custom, grantable, holds, type Permission, type Role } from "./rights";
 import s from "../../access/Access.module.css";
 const groups: Record<string, Permission[]> = {
@@ -23,15 +24,13 @@ const groups: Record<string, Permission[]> = {
     "shares.settings.manage",
   ],
 };
-function label(p: Permission) {
-  if (p === "org.security.manage") return "Manage security";
-  if (p === "shares.settings.manage") return "Manage settings";
-  if (p === "project:grant") return "Give access";
-  const value = p.replace(/^[^.:]+[.:]/, "").replace(".", " ");
-  return value.charAt(0).toUpperCase() + value.slice(1);
+function area(p: Permission) {
+  const name = p.split(/[.:]/)[0].replaceAll("_", " ");
+  return (
+    Object.keys(groups).find((k) => groups[k].includes(p)) ?? name.charAt(0).toUpperCase() + name.slice(1)
+  );
 }
-export const describe = (p: Permission) =>
-  Object.keys(groups).find((k) => groups[k].includes(p)) + ", " + label(p);
+export const describe = (p: Permission) => area(p) + ", " + label(p);
 export const projectMember = "Sees only the projects they are given.";
 export function RoleChoice({
   roles,
@@ -52,14 +51,22 @@ export function RoleChoice({
 }) {
   const selected = roles.find((r) => r.id === value);
   const list = roles.filter((r) => grantable(r, kind));
-  const options = list.map((r) => ({
-    id: r.id,
-    label: r.name,
-    detail: r.key === "project-member" ? projectMember : r.description,
-    disabled: !holds(permissions, r, kind === "project"),
-  }));
+  const options = list.map((r, i) => {
+    const disabled = !holds(permissions, r, kind === "project");
+    return {
+      divider: !r.built_in && !!list[i - 1]?.built_in,
+      id: r.id,
+      label: r.name,
+      detail: disabled
+        ? "Has permissions you do not have."
+        : r.key === "project-member"
+          ? projectMember
+          : r.description,
+      disabled,
+    };
+  });
   return (
-    <div className="stack tight">
+    <div className="stack tight form">
       <Choose
         label={label}
         value={value}
@@ -88,42 +95,53 @@ export function Permissions({
   available: Permission[];
   builtIn?: boolean;
 }) {
-  const blocked = Object.values(groups)
+  const known = Object.values(groups).flat();
+  const sections = { ...groups };
+  for (const p of new Set([...value, ...available]))
+    if (!known.includes(p)) sections[area(p)] = [...(sections[area(p)] ?? []), p];
+  const blocked = Object.values(sections)
     .flat()
     .filter((p) => custom(p) && !available.includes(p));
   return (
     <section className="stack">
       <h2>Permissions</h2>
-      {Object.entries(groups).map(([group, items]) => (
+      {Object.entries(sections).map(([group, items]) => (
         <div key={group} className={s.group}>
           <b>{group}</b>
           <div className="stack tight">
-            <div className="row wrap">
-              {items
-                .filter((p) => builtIn || custom(p))
-                .map((p) => {
-                  const has = value.includes(p),
-                    locked = !builtIn && p === "org:read",
-                    off = !available.includes(p);
-                  return !onChange || locked ? (
-                    <span className={has ? "row tight" : "row tight muted"} key={p}>
-                      <Icon name={locked ? "lock" : has ? "tick" : "minus"} size="sm" />
-                      {locked ? "Read, every role has it" : label(p)}
-                    </span>
-                  ) : (
-                    <Check
-                      key={p}
-                      aria-label={describe(p)}
-                      aria-describedby={off ? "locked-permissions" : undefined}
-                      isDisabled={off}
-                      isSelected={has}
-                      onChange={(v) => onChange(v ? [...value, p] : value.filter((x) => x !== p))}
-                    >
-                      {label(p)}
-                    </Check>
-                  );
-                })}
-            </div>
+            {(group === "Share links" ? [items.slice(0, 1), items.slice(1, 4), items.slice(4)] : [items]).map(
+              (line) => (
+                <div className="row wrap" key={line[0]}>
+                  {line
+                    .filter((p) => builtIn || custom(p))
+                    .map((p) => {
+                      const has = value.includes(p),
+                        locked = !builtIn && p === "org:read",
+                        off = !available.includes(p);
+                      return !onChange || locked ? (
+                        <span className={has ? "row tight" : "row tight muted"} key={p}>
+                          <Icon name={locked ? "lock" : has ? "tick" : "minus"} size="sm" />
+                          <span aria-hidden="true">{locked ? "Read, every role has it" : label(p)}</span>
+                          <span className="sr">
+                            {describe(p)}, {has ? "held" : "not held"}
+                          </span>
+                        </span>
+                      ) : (
+                        <Check
+                          key={p}
+                          aria-label={describe(p)}
+                          aria-describedby={off ? "locked-permissions" : undefined}
+                          isDisabled={off}
+                          isSelected={has}
+                          onChange={(v) => onChange(v ? [...value, p] : value.filter((x) => x !== p))}
+                        >
+                          {label(p)}
+                        </Check>
+                      );
+                    })}
+                </div>
+              ),
+            )}
             {group === "Organization" && !builtIn && (
               <small>Deleting the organization and its security setting stay with owners.</small>
             )}
@@ -138,7 +156,9 @@ export function Permissions({
       ))}
       {onChange && blocked.length > 0 && (
         <small id="locked-permissions">
-          You cannot give what you do not have yourself: {blocked.map(describe).join(" · ")}.
+          {blocked.length > 5
+            ? `You do not have ${blocked.length} of these permissions yourself, so you cannot give them.`
+            : `You cannot give what you do not have yourself: ${blocked.map(describe).join(" · ")}.`}
         </small>
       )}
       <small>In a project, only Projects, Buckets, Objects and Share links count.</small>

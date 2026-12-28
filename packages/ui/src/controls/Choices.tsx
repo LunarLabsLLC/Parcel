@@ -9,6 +9,7 @@ import {
   Popover,
   Select,
   SelectValue,
+  Text,
   Button as Trigger,
   Radio,
   RadioGroup,
@@ -35,6 +36,7 @@ export type Choice = {
   id: string;
   label: string;
   detail?: string;
+  divider?: boolean;
   disabled?: boolean;
   descriptionId?: string;
   icon?: Glyph;
@@ -77,7 +79,7 @@ export function Choose({
       {!hiddenLabel && <Label>{label}</Label>}
       <Trigger className={s.input}>
         {icon && <Icon name={icon} />}
-        <SelectValue className="truncate" />
+        <SelectValue className="truncate">{({ selectedText }) => selectedText || placeholder}</SelectValue>
         <Icon name="arrow-down4" />
       </Trigger>
       <Popover className="popup">
@@ -85,6 +87,7 @@ export function Choose({
           {(item) => (
             <ListBoxItem
               className="option"
+              data-divider={item.divider || undefined}
               id={item.id}
               textValue={item.label}
               aria-label={item.detail ? item.label : undefined}
@@ -107,8 +110,8 @@ export function Choose({
             </ListBoxItem>
           )}
         </ListBox>
-        {hint && <small className="option">{hint}</small>}
       </Popover>
+      {hint && <Text slot="description">{hint}</Text>}
       {error && (
         <FieldError className="error">
           <Icon name="danger" variant="bold" />

@@ -260,6 +260,16 @@ input.mono {
 .option > .stack small {
   color: var(--pc-text-secondary);
 }
+.option[data-disabled] {
+  cursor: default;
+  color: var(--pc-text-disabled);
+}
+.option[data-disabled] > .stack small {
+  color: inherit;
+}
+.option[data-divider] {
+  border-block-start: var(--pc-border-hairline) solid var(--pc-border-default);
+}
 .option[role="option"] {
   justify-content: space-between;
 }

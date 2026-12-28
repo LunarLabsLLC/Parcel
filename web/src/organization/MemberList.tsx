@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { Status, Time, initials, visibleName } from "@parcel/ui";
+import { Status, Tag, Time, initials, visibleName } from "@parcel/ui";
 import { type Schema } from "../api/client";
 import { ProviderEmail } from "../auth/providers/Providers";
 import { usePage } from "../shell/location";
@@ -54,8 +54,7 @@ export function List<T extends Schema["Member"] | Schema["TeamMember"]>({
                   ) : (
                     visibleName(m.name)
                   )}{" "}
-                  {m.user_id === self && <Status>You</Status>}{" "}
-                  {"lead" in m && m.lead && <Status>Lead</Status>}
+                  {m.user_id === self && <Tag>You</Tag>} {"lead" in m && m.lead && <Tag>Lead</Tag>}
                   <small>
                     <ProviderEmail email={m.email} />
                   </small>

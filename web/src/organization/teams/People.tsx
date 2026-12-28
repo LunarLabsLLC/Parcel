@@ -1,21 +1,13 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Actions, Button, Combo, Empty, Field, Form, Panel, type Action } from "@parcel/ui";
-import {
-  api,
-  collection,
-  members,
-  refresh,
-  useCollection,
-  useOnline,
-  usePaged,
-  type Schema,
-} from "../../api/client";
+import { api, collection, members, refresh, useCollection, useOnline, type Schema } from "../../api/client";
 import { Result } from "../../api/Feedback";
-import { Confirm, ListStatus } from "../../shell/List";
+import { Confirm } from "../../shell/List";
 import { Header } from "../../shell/Header";
 import { usePage } from "../../shell/location";
 import { Submit } from "../../shell/Submit";
-import { refused, toast, useChange, useUndo } from "../Actions";
+import { problem, refused, toast, useChange, useUndo } from "../Actions";
 import { amount, directory, orgRoot, type Scope } from "../data";
 import { List } from "../MemberList";
 
@@ -23,6 +15,14 @@ type Person = Schema["TeamMember"];
 type Props = { team: Schema["Team"]; scope: Scope };
 const endpoint = "/orgs/{org}/teams/{team_id}/members/{user_id}";
 const teamMembers = "/orgs/{org}/teams/{team_id}/members";
+export function usePeople(org: string, team_id: string, enabled = true) {
+  return useCollection(
+    collection(directory(org) + "/teams/" + team_id + "/members", (query, signal) =>
+      api.GET(teamMembers, { params: { path: { org, team_id }, query }, signal }),
+    ),
+    enabled,
+  );
+}
 export function People({ team, scope }: Props) {
   const { me, member } = scope,
     org = member.organization.id;
@@ -33,8 +33,7 @@ export function People({ team, scope }: Props) {
   const edit = manager || team.you_lead;
   const [add, show] = useState(false);
   const [leave, ask] = useState<"lead" | "team">();
-  const key = directory(org) + "/teams/" + team.id + "/members";
-  const query = usePaged([key], (query, signal) => api.GET(teamMembers, { params: { path, query }, signal }));
+  const query = usePeople(org, team.id);
   const undo = useUndo(org);
   const params = (user_id: string) => ({ path: { ...path, user_id } });
   const lead = (id: string, value: boolean) =>
@@ -47,7 +46,7 @@ export function People({ team, scope }: Props) {
     (_, { person: m, mark }) => {
       undo.offer(
         mark
-          ? m.name + (m.lead ? " no longer leads " : " now leads ") + team.name
+          ? m.name + (m.lead ? " no longer leads " : " now leads ") + '"' + team.name + '"'
           : "Removed " + m.name + ' from "' + team.name + '"',
         async () => {
           if (mark) await lead(m.user_id, m.lead);
@@ -56,6 +55,7 @@ export function People({ team, scope }: Props) {
       );
     },
   );
+  const gone = problem(job.error)?.status === 404;
   function actions(m: Person) {
     const self = me.user.id === m.user_id;
     const disabled = !online || job.isPending;
@@ -78,12 +78,7 @@ export function People({ team, scope }: Props) {
             run: () => job.mutate({ person: m, mark: false }),
           },
     ];
-    return (
-      <>
-        {items.some(Boolean) && <Actions label={"Actions for " + m.name} items={items} />}
-        {job.variables?.person.user_id === m.user_id && refused(job.error)}
-      </>
-    );
+    return items.some(Boolean) && <Actions label={"Actions for " + m.name} items={items} />;
   }
   const button = edit ? (
     <Button variant="primary" icon="add" isDisabled={!online} onPress={() => show(true)}>
@@ -92,26 +87,21 @@ export function People({ team, scope }: Props) {
   ) : null;
   return (
     <>
+      {gone ? (
+        <div role="alert" className="error">
+          {job.variables?.person.name} is no longer a member of {member.organization.name}.
+        </div>
+      ) : (
+        refused(job.error)
+      )}
       <Result query={query} layout="table">
         {(data) => {
-          const rows = data.pages.flatMap((p) => p.data);
-          const leads = rows.filter((r) => r.lead);
+          const rows = data.toSorted((a, b) => Number(b.lead) - Number(a.lead));
           return rows.length ? (
             <>
               <Header>{button}</Header>
               <div className="scroll">
                 <div className="content">
-                  {!!leads.length && (
-                    <small>
-                      Led by {leads[0].name}
-                      {leads.length > 1 &&
-                        " and " + (leads.length - 1) + (leads.length === 2 ? " other" : " others")}
-                    </small>
-                  )}
-                  <p className="small muted">
-                    A team only adds access. To keep someone to some projects, give them the role Project
-                    Member.
-                  </p>
                   <List
                     rows={rows}
                     self={me.user.id}
@@ -119,10 +109,9 @@ export function People({ team, scope }: Props) {
                   />
                 </div>
               </div>
-              <ListStatus query={query} count={rows.length} />
             </>
           ) : (
-            <Empty icon="people" title="No members yet" action={button}>
+            <Empty icon="people" title="Nobody is in this team yet." action={button}>
               Add people from {member.organization.name} to this team.
             </Empty>
           );
@@ -132,6 +121,7 @@ export function People({ team, scope }: Props) {
       {leave && (
         <Confirm
           title={(leave === "lead" ? 'Step down as lead of "' : 'Leave "') + team.name + '"?'}
+          plain={leave === "lead"}
           action={leave === "lead" ? "Step down" : "Leave team"}
           close={() => ask(undefined)}
           failure={(e) => refused(e)}
@@ -144,9 +134,13 @@ export function People({ team, scope }: Props) {
         >
           {leave === "lead"
             ? "You stay in the team. Someone who manages teams has to make you a lead again."
-            : "You lose the access it gave you in " +
-              amount(team.project_count, "project") +
-              (team.you_lead ? ", and you stop leading it." : ".")}
+            : !team.project_count
+              ? team.you_lead
+                ? "You stop leading this team."
+                : "You will no longer be a member of this team."
+              : "You lose the access it gave you in " +
+                amount(team.project_count, "project") +
+                (team.you_lead ? ", and you stop leading it." : ".")}
         </Confirm>
       )}
       {undo.message}
@@ -159,12 +153,7 @@ function Add({ scope, team, close }: Props & { close: () => void }) {
     team_id = team.id;
   const read = member.permissions.includes("member:read");
   const all = useCollection(members(org), read);
-  const current = useCollection(
-    collection(directory(org) + "/teams/" + team.id + "/members/all", (query, signal) =>
-      api.GET(teamMembers, { params: { path: { org, team_id }, query }, signal }),
-    ),
-    read,
-  );
+  const current = usePeople(org, team_id, read);
   const [ids, set] = useState<string[]>([]);
   const [value, type] = useState("");
   const [added, count] = useState(0);
@@ -250,15 +239,32 @@ function Add({ scope, team, close }: Props & { close: () => void }) {
             hint="Ask someone who can read Members for the member ID."
           />
         )}
-        <p className="small muted">
-          Each member gets this team’s access to {amount(team.project_count, "project")}.
-        </p>
+        {!!team.project_count && (
+          <p className="small muted">
+            They get this team's access to {amount(team.project_count, "project")} with their next request.
+          </p>
+        )}
+        <small>
+          Someone who is not a member of {member.organization.name} is{" "}
+          {read ? <Link to={orgRoot(member) + "/members"}>invited first</Link> : "invited first"}.
+        </small>
         {refused(
           job.error,
           "membership",
           added ? added + " added. The remaining choices are still here." : "Nobody was added.",
         )}
-        <Submit pending={job.isPending} action="Add members" disabled={disabled} close={close} />
+        <Submit
+          pending={job.isPending}
+          action={
+            !read || ids.length === 1
+              ? "Add member"
+              : ids.length
+                ? "Add " + amount(ids.length, "member")
+                : "Add members"
+          }
+          disabled={disabled}
+          close={close}
+        />
       </Form>
     </Panel>
   );

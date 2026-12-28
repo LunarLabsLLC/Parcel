@@ -1,18 +1,20 @@
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Actions, Button, Check, Empty, Loading, Notice, Status, Tile, Time, type Action } from "@parcel/ui";
+import { Actions, Button, Icon, Empty, Loading, Notice, Status, Tile, Time, type Action } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
-import { api, useSubmission, refresh, useCollection, useGet, useOnline, type Schema } from "../../api/client";
-import { Denied, Result } from "../../api/Feedback";
+import { api, useSubmission, useCollection, useGet, useOnline, type Schema } from "../../api/client";
+import { Denied, Result, Unavailable } from "../../api/Feedback";
 import { Header } from "../../shell/Header";
-import { Clear, Confirm, Filter, ListStatus } from "../../shell/List";
+import { Clear, Filter, ListStatus } from "../../shell/List";
 import { usePage } from "../../shell/location";
-import { Details, Identity, refused, toast, useChange } from "../Actions";
+import { Details, Identity, problem, refused, toast, useChange } from "../Actions";
 import { accountList, amount, directory, orgRoot, useNotices, useRoles, type Scope } from "../data";
 import { HolderProjects } from "../grants/Grants";
 import { ChangeRole } from "../grants/MemberAccess";
 import { RoleChoice } from "../roles/Permissions";
+
 import nav from "../../admin/Admin.module.css";
+const AccountAction = lazy(() => import("./AccountAction"));
 const KeyForm = lazy(() => import("./KeyForm"));
 const Keys = lazy(() => import("./Keys"));
 const Activity = lazy(() => import("./Activity"));
@@ -26,7 +28,7 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
   const { member } = scope,
     org = member.organization.id;
   const root = orgRoot(member) + "/service-accounts";
-  const { go, search, path, update } = usePage();
+  const { go, search, path } = usePage();
   const read = member.permissions.includes("member:read");
   const manage = member.permissions.includes("service_account:manage");
   const audit = member.permissions.includes("audit:read");
@@ -92,6 +94,12 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
   const close = () => set(undefined);
   const item = edit !== "new" ? edit : undefined;
   if (!read && (id || !manage)) return <Denied permission="member:read" />;
+  if (id && problem(query.error)?.status === 404)
+    return (
+      <Unavailable back={() => go(root)} label="Service accounts">
+        This service account no longer exists.
+      </Unavailable>
+    );
   return (
     <>
       {id ? (
@@ -127,9 +135,18 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
                 </div>
                 {a.disabled_at && (
                   <div className={nav.inset}>
-                    <Notice tone="info">
-                      Disabled since <Time day value={a.disabled_at} />. Its keys do not work. Enabling it
-                      restores the keys that have not expired or been revoked.
+                    <Notice tone="neutral">
+                      <div className="row wrap between">
+                        <span>
+                          Disabled since <Time day value={a.disabled_at} />. None of its keys works, and no
+                          key can be made or rotated.
+                        </span>
+                        {manage && (
+                          <Button isDisabled={!online} onPress={() => ask({ a, action: "Enable" })}>
+                            Enable
+                          </Button>
+                        )}
+                      </div>
                     </Notice>
                   </div>
                 )}
@@ -171,156 +188,153 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
         </Result>
       ) : (
         <>
-          {manage && (
-            <Result query={notices} inline>
-              {() =>
-                unseen.length ? (
-                  <div className={nav.inset}>
-                    <section className="stack tight" style={{ maxBlockSize: "35dvh", overflow: "auto" }}>
-                      <div className="row wrap between">
-                        <h2>Keys that expire soon</h2>
-                        <Button pending={seen.isPending} isDisabled={!online} onPress={() => seen.mutate()}>
-                          Mark as seen
-                        </Button>
-                      </div>
-                      {unseen
-                        .toSorted((a, b) => days(a) - days(b))
-                        .map((n) => (
-                          <div key={n.key.id} className="row between wrap">
-                            <div className="stack tight">
-                              <strong>
-                                {n.key.name} · {n.kind === "api_key" ? "API key" : "S3 access key"} of{" "}
-                                {n.service_account.name}
-                              </strong>
-                              <small>
-                                Expires in {amount(days(n), "day")}, on <Time value={n.expires_at} absolute />
-                              </small>
-                            </div>
-                            <Button isDisabled={!online} onPress={() => rotate(n)}>
-                              Rotate
+          <div className="scroll">
+            {manage &&
+              (notices.error ? (
+                <div className={nav.inset}>
+                  <Notice>
+                    The keys that expire soon could not be read.{" "}
+                    <Button variant="link" onPress={() => notices.refetch()}>
+                      Try again
+                    </Button>
+                  </Notice>
+                </div>
+              ) : (
+                <Result query={notices} inline>
+                  {() =>
+                    unseen.length ? (
+                      <div className={nav.inset}>
+                        <section className="stack tight form">
+                          <div className="row wrap between">
+                            <h2 className="row">
+                              <Icon name="warning" />
+                              Keys that expire soon
+                            </h2>
+                            <Button
+                              pending={seen.isPending}
+                              isDisabled={!online}
+                              onPress={() => seen.mutate()}
+                            >
+                              Mark as seen
                             </Button>
                           </div>
-                        ))}
-                      {refused(seen.error)}
-                      {notices.hasNextPage && <ListStatus query={notices} count={alerts.length} />}
-                    </section>
-                  </div>
-                ) : null
-              }
-            </Result>
-          )}
-          {rotation && manage && (
-            <Suspense fallback={<Loading layout="form" />}>
-              <KeyForm
-                scope={scope}
-                account={rotation.service_account}
-                item={{ ...rotation.key, kind: rotation.kind, expires_at: rotation.expires_at }}
-                close={() => rotate(undefined)}
-              />
-            </Suspense>
-          )}
-          {read ? (
-            <Result query={list} layout="table">
-              {(accounts) => {
-                const filter = search.get("q")?.toLowerCase() ?? "";
-                const expiring = search.get("expiring") === "true";
-                const next = (a: Account) =>
-                  alerts
-                    .filter((n) => n.service_account.id === a.id)
-                    .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))[0];
-                const rows = accounts.filter(
-                  (a) =>
-                    (a.name + " " + a.description).toLowerCase().includes(filter) && (!expiring || next(a)),
-                );
-                return !accounts.length ? (
-                  <Empty icon="cpu" title="No service accounts yet" action={create}>
-                    A service account holds keys for automation, so they keep working when people leave.
-                  </Empty>
-                ) : (
-                  <>
-                    <Header>{create}</Header>
-                    <div className="toolbar">
-                      <div className="grow" style={{ flexBasis: "16rem" }}>
-                        <Filter label="Filter service accounts" />
-                      </div>
-                      {manage && (
-                        <Check
-                          isSelected={expiring}
-                          onChange={(on) => update({ expiring: on ? "true" : undefined })}
-                        >
-                          Keys that expire soon
-                        </Check>
-                      )}
-                    </div>
-                    <div className="table-scroll">
-                      {!rows.length ? (
-                        <Clear noun="service accounts" param={expiring ? "expiring" : "q"} />
-                      ) : (
-                        <Table
-                          label="Service accounts"
-                          rows={rows}
-                          id={(a) => a.id}
-                          rowName={(a) => a.name}
-                          open={(a) => go(root + "/" + a.id)}
-                          columns={[
-                            {
-                              label: "Name",
-                              render: (a) => (
-                                <Identity item={a} icon="cpu">
-                                  <small className="phone">
-                                    {total(a) ? amount(total(a), "key") : "No working key"}{" "}
-                                    {next(a) && "· Expires in " + days(next(a)) + " d"}
+                          {unseen
+                            .toSorted((a, b) => days(a) - days(b))
+                            .map((n) => (
+                              <div key={n.key.id} className="row between wrap">
+                                <div className="stack tight">
+                                  <strong>
+                                    {n.key.name} · {n.kind === "api_key" ? "API key" : "S3 access key"} of{" "}
+                                    {n.service_account.name}
+                                  </strong>
+                                  <small>
+                                    Expires in {amount(days(n), "day")}, on{" "}
+                                    <Time value={n.expires_at} absolute day={days(n) > 3} />
                                   </small>
-                                </Identity>
-                              ),
-                              sort: (a) => a.name,
-                            },
-                            {
-                              label: "Role",
-                              render: (a) => a.role.name,
-                              sort: (a) => a.role.name,
-                              hide: "phone",
-                            },
-                            {
-                              label: "Keys",
-                              hide: "phone",
-                              render: (a) =>
-                                total(a) ? (
-                                  <span className="row wrap">
-                                    {total(a)}
-                                    {next(a) && <Status tone="caution">Expires in {days(next(a))} d</Status>}
-                                  </span>
-                                ) : (
-                                  <small>No working key</small>
+                                </div>
+                                <Button isDisabled={!online} onPress={() => rotate(n)}>
+                                  Rotate
+                                </Button>
+                              </div>
+                            ))}
+                          {refused(seen.error)}
+                          {notices.hasNextPage && <ListStatus query={notices} count={alerts.length} />}
+                        </section>
+                      </div>
+                    ) : null
+                  }
+                </Result>
+              ))}
+            {rotation && manage && (
+              <Suspense fallback={<Loading layout="form" />}>
+                <KeyForm
+                  scope={scope}
+                  account={rotation.service_account}
+                  item={{ ...rotation.key, kind: rotation.kind, expires_at: rotation.expires_at }}
+                  close={() => rotate(undefined)}
+                />
+              </Suspense>
+            )}
+            {read ? (
+              <Result query={list} layout="table" permission="member:read">
+                {(accounts) => {
+                  const filter = search.get("q")?.toLowerCase() ?? "";
+                  const rows = accounts.filter((a) =>
+                    (a.name + " " + a.description).toLowerCase().includes(filter),
+                  );
+                  return !accounts.length ? (
+                    <Empty icon="cpu" title="No service accounts yet" action={create}>
+                      A service account holds keys for automation, so they keep working when people leave.
+                    </Empty>
+                  ) : (
+                    <>
+                      <Header>{create}</Header>
+                      <div className="toolbar">
+                        <div className="grow" style={{ flexBasis: "16rem" }}>
+                          <Filter label="Filter service accounts" />
+                        </div>
+                      </div>
+                      <div className="table-scroll">
+                        {!rows.length ? (
+                          <Clear noun="service accounts" />
+                        ) : (
+                          <Table
+                            label="Service accounts"
+                            rows={rows}
+                            id={(a) => a.id}
+                            rowName={(a) => a.name}
+                            open={(a) => go(root + "/" + a.id)}
+                            columns={[
+                              {
+                                label: "Name",
+                                render: (a) => (
+                                  <Identity item={a} icon="cpu">
+                                    <small className="phone">
+                                      {total(a) ? amount(total(a), "key") : "No working key"}
+                                    </small>
+                                  </Identity>
                                 ),
-                              sort: total,
-                            },
-                            {
-                              label: "Last used",
-                              render: (a) => (a.last_used_at ? <Time value={a.last_used_at} /> : "Never"),
-                              sort: (a) => a.last_used_at ?? "",
-                              hide: "tablet",
-                            },
-                            {
-                              label: "Created",
-                              render: (a) => <Time day value={a.created_at} />,
-                              sort: (a) => a.created_at,
-                              hide: "desktop",
-                            },
-                            { label: "Status", render: status, sort: (a) => Number(!!a.disabled_at) },
-                          ]}
-                          actions={manage ? menu : undefined}
-                        />
-                      )}
-                    </div>
-                    <div className="status">{amount(rows.length, "service account")}</div>
-                  </>
-                );
-              }}
-            </Result>
-          ) : (
-            <Denied permission="member:read" />
-          )}
+                                sort: (a) => a.name,
+                              },
+                              {
+                                label: "Role",
+                                render: (a) => a.role.name,
+                                sort: (a) => a.role.name,
+                                hide: "phone",
+                              },
+                              {
+                                label: "Keys",
+                                hide: "phone",
+                                render: (a) => (total(a) ? total(a) : <small>No working key</small>),
+                                sort: total,
+                              },
+                              {
+                                label: "Last used",
+                                render: (a) => (a.last_used_at ? <Time value={a.last_used_at} /> : "Never"),
+                                sort: (a) => a.last_used_at ?? "",
+                                hide: "tablet",
+                              },
+                              {
+                                label: "Created",
+                                render: (a) => <Time day value={a.created_at} />,
+                                sort: (a) => a.created_at,
+                                hide: "desktop",
+                              },
+                              { label: "Status", render: status, sort: (a) => Number(!!a.disabled_at) },
+                            ]}
+                            actions={manage ? menu : undefined}
+                          />
+                        )}
+                      </div>
+                      <div className="status">{amount(rows.length, "service account")}</div>
+                    </>
+                  );
+                }}
+              </Result>
+            ) : (
+              <Denied permission="member:read" />
+            )}
+          </div>
         </>
       )}
       {edit && (
@@ -368,61 +382,18 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
         </Details>
       )}
       {pending && (
-        <AccountAction
-          {...pending}
-          org={org}
-          close={() => ask(undefined)}
-          deleted={() => {
-            if (id) void go(root, true);
-          }}
-        />
+        <Suspense fallback={<Loading layout="form" />}>
+          <AccountAction
+            {...pending}
+            read={member.permissions.includes("api_key:read")}
+            org={org}
+            close={() => ask(undefined)}
+            deleted={() => {
+              if (id) void go(root, true);
+            }}
+          />
+        </Suspense>
       )}
     </>
-  );
-}
-function AccountAction({
-  org,
-  a,
-  action,
-  close,
-  deleted,
-}: {
-  org: string;
-  a: Account;
-  action: string;
-  close: () => void;
-  deleted: () => void;
-}) {
-  const params = { path: { org, service_account_id: a.id } };
-  const remove = action === "Delete",
-    enable = action === "Enable";
-  return (
-    <Confirm
-      title={action + ' "' + a.name + '"?'}
-      action={remove ? "Delete service account" : action}
-      close={close}
-      primary={enable}
-      match={remove ? a.name : undefined}
-      failure={(e) => refused(e, "service account")}
-      run={async () => {
-        if (remove) {
-          await api.DELETE("/orgs/{org}/service-accounts/{service_account_id}", { params });
-          deleted();
-        } else if (enable)
-          await api.POST("/orgs/{org}/service-accounts/{service_account_id}/enable", { params });
-        else await api.POST("/orgs/{org}/service-accounts/{service_account_id}/disable", { params });
-        await refresh(directory(org) + "/");
-        toast("Service account " + action.toLowerCase() + "d");
-      }}
-    >
-      <p>
-        {amount(a.working_key_count, "API key")} and {amount(a.working_s3_key_count, "S3 access key")}{" "}
-        {enable
-          ? "work again, including any that leaked."
-          : remove
-            ? "are permanently revoked. This cannot be undone."
-            : "stop working at once. You can enable the account again."}
-      </p>
-    </Confirm>
   );
 }

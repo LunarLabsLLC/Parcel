@@ -1,15 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Button, Check, Choose, Copy, Field, Form, Loading, Notice, Panel, date } from "@parcel/ui";
+import { Button, Check, Choose, Copy, Field, Form, Loading, Notice, Panel } from "@parcel/ui";
 import { api, useConfig, useOnline, useSubmission, type Schema } from "../../api/client";
 import { Failure, Result } from "../../api/Feedback";
-import { Grace, Reveal } from "../../access/Keys";
+import { Grace, PreviousSecret, Reveal } from "../../access/Keys";
 import { Scopes } from "../../access/Scopes";
 import { Submit } from "../../shell/Submit";
 import { problem, refused, useChange } from "../Actions";
 import { lifetime, useRoles } from "../data";
 import { project } from "../roles/rights";
-import { changesAccess, useBuckets, type Key, type KeyProps } from "./keyData";
+import { changesAccess, useAccountKeys, useBuckets, type Key, type KeyProps } from "./keyData";
 
 type S3 = Schema["ServiceAccountS3Scope"];
 type Type = Schema["ServiceAccountScope"];
@@ -17,8 +17,9 @@ type Account = Schema["KeyNotice"]["service_account"] &
   Partial<Pick<Schema["ServiceAccount"], "disabled_at" | "role">>;
 type Rotation = Pick<Key, "id" | "name" | "expires_at"> &
   Pick<Schema["KeyNotice"], "kind"> &
-  Partial<Pick<Key, "bucket_id" | "revoked_at">>;
-type Secret = Pick<Schema["CreatedServiceAccountKey"], "token"> | Schema["CreatedServiceAccountS3Key"];
+  Partial<Pick<Key, "bucket_id" | "revoked_at" | "previous_secret_expires_at">>;
+type Secret =
+  { token: string; api_key: Pick<Key, "previous_secret_expires_at"> } | Schema["CreatedServiceAccountS3Key"];
 const labels: Record<S3, string> = {
   "object:list": "List objects",
   "object:read": "Read objects",
@@ -56,7 +57,11 @@ export default function KeyForm({
   const [expires, select] = useState("");
   const [grace, keep] = useState("86400");
   const [secret, reveal] = useState<Secret>();
-  const [old, until] = useState("");
+  const fromNotice =
+    !!item && !("previous_secret_expires_at" in item) && member.permissions.includes("api_key:read");
+  const query = useAccountKeys(org, account.id, fromNotice, item?.kind);
+  const lookup = s3 ? query.s3 : query.keys;
+  const currentKey = fromNotice ? lookup.data?.find((k) => k.id === item.id) : item;
   const lifetimeDays = expires || String(settings.data?.default_key_lifetime_days ?? 90);
   const max = settings.data?.max_key_lifetime_days ?? 366;
   const choices = [1, 7, 30, 90, 365].filter((d) => d <= max);
@@ -101,13 +106,6 @@ export default function KeyForm({
                 ...args,
               })
             ).data!;
-        until(
-          grace === "0"
-            ? ""
-            : new Date(
-                Math.min(Date.parse(item.expires_at), Date.now() + Number(grace) * 1000),
-              ).toISOString(),
-        );
       } else if (s3) {
         result = (
           await api.POST("/orgs/{org}/service-accounts/{service_account_id}/s3-keys", {
@@ -154,11 +152,18 @@ export default function KeyForm({
           ? "This S3 access key was created. Its secret cannot be shown again."
           : "This API key was created. Its token cannot be shown again."}{" "}
         <Button variant="link" onPress={close}>
-          Find the key
+          Find and revoke the key
         </Button>
       </Notice>
     ) : (
-      refused(job.error, "key")
+      refused(
+        job.error,
+        "key",
+        undefined,
+        item
+          ? ["expires_at"]
+          : ["expires_at", "name", "scopes", "bucket_id", ...(s3 ? ["prefix"] : ["project_id"])],
+      )
     );
   const invalid = !!prefix && !prefix.endsWith("/");
   const disabled =
@@ -170,6 +175,8 @@ export default function KeyForm({
     p?.code === "idempotency_secret_not_replayable" ||
     Number(lifetimeDays) > max ||
     (read && !settings.data) ||
+    (fromNotice && !currentKey) ||
+    !!currentKey?.revoked_at ||
     (!item &&
       (!name.trim() ||
         (s3 ? invalid || !current || !operations.length || !config.data?.s3 : !scopes.length)));
@@ -183,7 +190,10 @@ export default function KeyForm({
         job.reset();
       }}
       error={field("expires_at")}
-      hint={max < 366 ? member.organization.name + " allows at most " + max + " days." : undefined}
+      hint={
+        "A key for a day gets no notice before it expires. A key for a week gets one, 3 days before." +
+        (max < 366 ? " " + member.organization.name + " allows at most " + max + " days." : "")
+      }
     />
   );
   if (secret) {
@@ -199,7 +209,9 @@ export default function KeyForm({
           close();
         }}
       >
-        {old && <p>The old secret works until {date(old, true)}.</p>}
+        <PreviousSecret
+          until={("s3_key" in secret ? secret.s3_key : secret.api_key).previous_secret_expires_at}
+        />
         {data && (
           <>
             <div className="stack tight">
@@ -254,28 +266,21 @@ export default function KeyForm({
           ) : (
             <p>The new key uses the organization’s default lifetime.</p>
           )}
-          <Grace grace={grace} set={keep} />
-          <p>
-            The old secret stops working{" "}
-            {grace === "0"
-              ? "immediately"
-              : "on " +
-                date(
-                  new Date(
-                    Math.min(Date.parse(item.expires_at), Date.now() + Number(grace) * 1000),
-                  ).toISOString(),
-                  true,
-                )}
-            .
-          </p>
+          <Grace grace={grace} set={keep} expires={currentKey?.expires_at ?? item.expires_at} />
+          {fromNotice &&
+            (lookup.error ? (
+              <Failure error={lookup.error} retry={() => void lookup.refetch()} />
+            ) : lookup.isPending ? (
+              <Loading layout="form" />
+            ) : !currentKey ? (
+              <Notice>This key no longer exists.</Notice>
+            ) : currentKey.revoked_at ? (
+              <Notice>A revoked key cannot be rotated.</Notice>
+            ) : null)}
+          <PreviousSecret until={currentKey?.previous_secret_expires_at} warning />
           {stopped}
           {error}
-          <Submit
-            close={close}
-            action="Rotate"
-            disabled={disabled || !!item.revoked_at}
-            pending={job.isPending}
-          />
+          <Submit close={close} action="Rotate" disabled={disabled} pending={job.isPending} />
         </Form>
       </Panel>
     );
@@ -328,6 +333,7 @@ export default function KeyForm({
             <>
               <Choose
                 label="Bucket"
+                error={field("bucket_id")}
                 value={bucket}
                 onChange={(id) => {
                   setBucket(id);
@@ -351,7 +357,7 @@ export default function KeyForm({
                 hint="Ends with /. Empty means the whole bucket."
               />
               <h3>What it can do</h3>
-              <div className="row wrap">
+              <div className="stack tight">
                 {(Object.keys(labels) as S3[]).map((s) => (
                   <Check
                     key={s}
@@ -365,12 +371,16 @@ export default function KeyForm({
               </div>
               {field("scopes") && <Notice>{field("scopes")}</Notice>}
               <small>
-                Copying needs permission to read the source and write the copy. This key cannot list buckets.
+                Copying needs permission to read the source and write the copy. A presigned URL for a download
+                also needs "Share links, Create" in the role of {account.name}. This key cannot list buckets.
               </small>
               {current && operations.length > 0 && (
                 <p>
                   S3 tools can {operations.map((o) => labels[o].toLowerCase()).join(", ")} in {current.name}
                   {prefix && " under " + prefix}.
+                  {prefix &&
+                    operations.includes("object:list") &&
+                    " A tool has to list with this prefix, or a longer one."}
                 </p>
               )}
             </>
@@ -378,6 +388,7 @@ export default function KeyForm({
             <>
               <Choose
                 label="Limited to"
+                error={field("project_id")}
                 value={limit}
                 onChange={(v) => {
                   choose(v);
@@ -392,6 +403,7 @@ export default function KeyForm({
               {selected && (
                 <Choose
                   label="Bucket"
+                  error={field("bucket_id")}
                   value={bucket || "any"}
                   onChange={(v) => {
                     setBucket(v === "any" ? "" : v);
@@ -414,16 +426,14 @@ export default function KeyForm({
                   (!selected || project(s)) &&
                   (!bucket || s.startsWith("object:") || s.startsWith("shares."))
                 }
-                missing={(s) =>
-                  role && !role.permissions.includes(s) && !selected
-                    ? account.name + " does not have this now."
-                    : undefined
+                account={
+                  role && !selected ? { name: account.name, permissions: role.permissions } : undefined
                 }
               />
+              {field("scopes") && <Notice>{field("scopes")}</Notice>}
               {changesAccess(scopes) && (
                 <Notice tone="caution">
-                  Changes access. Whoever has this key can change who has access to {account.name}’s
-                  organization.
+                  Changes access. It can change who has access to {member.organization.name}.
                 </Notice>
               )}
             </>

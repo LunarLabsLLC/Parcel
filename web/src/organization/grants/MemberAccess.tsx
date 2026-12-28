@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button, Choose, Copy, Inspector, Notice, Status } from "@parcel/ui";
+import { Actions, Button, Choose, Copy, Inspector, Notice, Time } from "@parcel/ui";
 import { api, projectList, refresh, useCollection, useOnline, usePaged, type Schema } from "../../api/client";
 import { Result } from "../../api/Feedback";
 import { Confirm, ListStatus } from "../../shell/List";
@@ -93,133 +93,161 @@ export function MemberAccess({
   const role = (r: Schema["RoleRef"]) => <Link to={root + "/roles/" + r.key}>{r.name}</Link>;
   const action = self ? "Leave organization" : "Remove from organization";
   const name = member.organization.name;
+  const rows = query.data?.pages.flatMap((page) => page.data) ?? [];
   return (
-    <Inspector title={self ? "Your access" : person.name} close={close}>
-      <div className="stack">
-        <div className="stack tight">
-          <h2>{person.name}</h2>
-          <small>{person.email}</small>
-        </div>
-        {person.two_step === "shut_out" && (
-          <Notice tone="caution">
-            Shut out until they set up two-step sign-in. The access below holds again after that.
-          </Notice>
-        )}
-        <Result inline query={query}>
-          {(data) => {
-            const rows = data.pages.flatMap((p) => p.data);
-            const choices = Array.from(
-              new Map(rows.map((r) => [r.project.id, r.project.name])),
-              ([id, label]) => ({ id, label }),
-            );
-            const ref = (data.pages[0] as Schema["MemberAccess"]).role;
-            return (
-              <>
-                <div className="row between">
-                  <h2>Access</h2>
-                  {!self && projects.data?.some((p) => p.permissions.includes("project:grant")) && (
-                    <Button isDisabled={!online} onPress={() => show(true)}>
-                      Give access
-                    </Button>
-                  )}
-                </div>
-                {manage ? editor : <strong>Organization role</strong>}
-                <div className="row wrap">
-                  {role(ref)}
-                  <small>
-                    {ref.key === "project-member" ? "Only projects listed below" : "Every project"}
-                  </small>
-                </div>
-                {!rows.length && ref.key === "project-member" && <p>No project is open to {person.name}.</p>}
-                {rows.map((r) => (
-                  <div className="stack tight" key={r.id}>
-                    <strong>
-                      {r.team ? (
-                        <Link to={root + "/teams/" + r.team.id}>{r.team.name}</Link>
-                      ) : (
-                        "Given directly"
-                      )}
-                    </strong>
-                    <div className="row wrap">
-                      {role(r.role)}
-                      <Link to={"/" + orgPath(member.organization) + "/" + r.project.slug}>
-                        {r.project.name}
-                      </Link>
-                    </div>
-                  </div>
-                ))}
-                {query.hasNextPage && <ListStatus query={query} count={rows.length} />}
-                {!!choices.length && (
-                  <>
-                    <Choose
-                      label="What they can do in a project"
-                      options={choices}
-                      value={project}
-                      placeholder="Choose a project"
-                      onChange={set}
-                    />
-                    {project && (
-                      <div className="row wrap">
-                        <Status>{ref.name}</Status>
-                        {rows
-                          .filter((r) => r.project.id === project)
-                          .map((r) => (
-                            <Status key={r.id}>{r.role.name}</Status>
-                          ))}
-                      </div>
+    <>
+      <Inspector
+        covered={give || remove}
+        title={self ? "Your access" : person.name}
+        close={close}
+        actions={
+          (self || manage) && (
+            <Actions
+              label="Member actions"
+              items={[
+                {
+                  label: action,
+                  icon: "minus-circle",
+                  danger: true,
+                  disabled: !online,
+                  run: () => ask(true),
+                },
+              ]}
+            />
+          )
+        }
+      >
+        <div className="stack">
+          <div className="stack tight">
+            {self && <h2>{person.name}</h2>}
+            <small>
+              {person.email} · Joined <Time value={person.joined_at} day />
+            </small>
+          </div>
+          {person.two_step === "shut_out" && (
+            <Notice tone="caution">
+              Shut out until they set up two-step sign-in. The access below holds again after that.
+            </Notice>
+          )}
+          <Result inline query={query}>
+            {(data) => {
+              const choices = Array.from(
+                new Map(rows.map((r) => [r.project.id, r.project.name])),
+                ([id, label]) => ({ id, label }),
+              );
+              const ref = data.pages[0].role;
+              const active = [
+                ...new Map(
+                  [ref, ...rows.filter((r) => r.project.id === project).map((r) => r.role)]
+                    .filter((r) => r.key !== "project-member")
+                    .map((r) => [r.id, r]),
+                ).values(),
+              ];
+              return (
+                <>
+                  <div className="row between">
+                    <h2>Access</h2>
+                    {!self && projects.data?.some((p) => p.permissions.includes("project:grant")) && (
+                      <Button isDisabled={!online} onPress={() => show(true)}>
+                        Give access
+                      </Button>
                     )}
-                  </>
-                )}
-                {give && (
-                  <Give
-                    scope={scope}
-                    holder={{ id: user_id, name: person.name, type: "member" }}
-                    rows={rows}
-                    close={() => show(false)}
-                  />
-                )}
-              </>
-            );
-          }}
-        </Result>
-        <div className="stack tight">
-          <small>Member ID</small>
-          <div className="row wrap">
-            <code>{user_id}</code>
-            <Copy value={user_id} label="Copy member ID" />
+                  </div>
+                  {manage ? editor : <strong>Organization role</strong>}
+                  <div className="row wrap">
+                    {role(ref)}
+                    <small>
+                      {ref.key === "project-member" ? "Only projects listed below" : "Every project"}
+                    </small>
+                  </div>
+                  {!rows.length && ref.key === "project-member" && (
+                    <Notice tone="caution">No project is open to {person.name}.</Notice>
+                  )}
+                  {rows.map((r) => (
+                    <div className="stack tight" key={r.id}>
+                      <strong>
+                        {r.team ? (
+                          <Link to={root + "/teams/" + r.team.id}>{r.team.name}</Link>
+                        ) : (
+                          "Given directly"
+                        )}
+                      </strong>
+                      <div className="row wrap">
+                        {role(r.role)}
+                        <Link to={"/" + orgPath(member.organization) + "/" + r.project.slug}>
+                          {r.project.name}
+                        </Link>
+                      </div>
+                    </div>
+                  ))}
+                  {query.hasNextPage && <ListStatus query={query} count={rows.length} />}
+                  {!!choices.length && (
+                    <>
+                      <Choose
+                        label="What they can do in a project"
+                        options={choices}
+                        value={project}
+                        placeholder="Choose a project"
+                        onChange={set}
+                      />
+                      {project && (
+                        <p>
+                          {active.map((r, i) => (
+                            <span key={r.id}>
+                              {i > 0 && (i === active.length - 1 ? " and " : ", ")}
+                              {role(r)}
+                            </span>
+                          ))}
+                          {active.length > 1 ? " together." : "."}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </>
+              );
+            }}
+          </Result>
+          <div className="stack tight">
+            <small>Member ID</small>
+            <div className="row wrap">
+              <code>{user_id}</code>
+              <Copy value={user_id} label="Copy member ID" />
+            </div>
           </div>
         </div>
-        {(self || manage) && (
-          <Button isDisabled={!online} onPress={() => ask(true)}>
-            {action}
-          </Button>
-        )}
-        {remove && (
-          <Confirm
-            title={self ? 'Leave "' + name + '"?' : "Remove " + person.name + ' from "' + name + '"?'}
-            action={action}
-            close={() => ask(false)}
-            failure={(e) => refused(e)}
-            run={async () => {
-              await api.DELETE("/orgs/{org}/members/{user_id}", { params: { path: { org, user_id } } });
-              if (self) {
-                const personal = me.organizations.find(
-                  (m) => m.organization.kind === "personal",
-                )?.organization;
-                await go(personal ? "/?org=" + orgPath(personal) : "/orgs", true);
-              } else close();
-              toast(self ? "You left " + name + "." : person.name + " removed");
-              await refresh(directory(org) + "/", "/me");
-            }}
-          >
-            <p>
-              {self ? "You" : "They"} lose {self ? "your" : "their"} organization role, team memberships and
-              project access. All {self ? "your" : "their"} API keys and S3 access keys here are revoked at
-              once and stay revoked even after rejoining.
-            </p>
-          </Confirm>
-        )}
-      </div>
-    </Inspector>
+      </Inspector>
+      {give && (
+        <Give
+          scope={scope}
+          holder={{ id: user_id, name: person.name, type: "member" }}
+          rows={rows}
+          close={() => show(false)}
+        />
+      )}
+      {remove && (
+        <Confirm
+          title={self ? 'Leave "' + name + '"?' : "Remove " + person.name + ' from "' + name + '"?'}
+          action={self ? action : "Remove member"}
+          close={() => ask(false)}
+          failure={(e) => refused(e)}
+          run={async () => {
+            await api.DELETE("/orgs/{org}/members/{user_id}", { params: { path: { org, user_id } } });
+            if (self) {
+              const personal = me.organizations.find((m) => m.organization.kind === "personal")?.organization;
+              await go(personal ? "/?org=" + orgPath(personal) : "/orgs", true);
+            } else close();
+            toast(self ? "You left " + name + "." : person.name + " removed");
+            await refresh(directory(org) + "/", "/me");
+          }}
+        >
+          <p>
+            {self ? "You" : "They"} lose {self ? "your" : "their"} organization role, team memberships and
+            project access. All {self ? "your" : "their"} API keys and S3 access keys here are revoked at once
+            and stay revoked even after rejoining. To keep automation running, make keys for a{" "}
+            <Link to={root + "/service-accounts"}>service account</Link> first.
+          </p>
+        </Confirm>
+      )}
+    </>
   );
 }

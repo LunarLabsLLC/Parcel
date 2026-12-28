@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
+import { security, setupApp } from "../auth/steps/fixture.mjs";
+import { fail } from "../auth/steps/states.mjs";
 import { button, role, text } from "../sharing/fixture.mjs";
 export async function states(ctx) {
   const {
@@ -121,6 +123,104 @@ export async function states(ctx) {
       errors.push(label);
     }
   };
+  for (const [name, url, endpoint, ready] of [
+    ["roles", rolesPath, "/roles", "Release bot"],
+    ["teams", teams, "/teams", "Platform"],
+    ["accounts", accounts, "/service-accounts", "ci-release"],
+  ]) {
+    await section(name + "-network", async () => {
+      let release;
+      const hold = new Promise((r) => {
+        release = r;
+      });
+      await p.route("**/api/v1" + base + endpoint + "*", async (r) => {
+        await hold;
+        await r.continue();
+      });
+      try {
+        await goto(url);
+        await p.getByRole("status", { name: "Loading" }).first().waitFor();
+        await check(name + "-loading");
+      } finally {
+        release();
+      }
+      await wait(ready);
+      await p.context().setOffline(true);
+      try {
+        await p
+          .getByText(/Connection lost/)
+          .first()
+          .waitFor();
+        await check(name + "-offline");
+      } finally {
+        await p.context().setOffline(false);
+      }
+    });
+    for (const [status, state] of [
+      [500, "error"],
+      [403, "denied"],
+    ]) {
+      await section(name + "-" + state, async () => {
+        await p.route("**/api/v1" + base + endpoint + "*", (r) =>
+          r.fulfill({
+            status,
+            json: {
+              status,
+              title: "Request refused",
+              detail: "Request refused",
+              code: status === 403 ? "permission_denied" : "internal_error",
+              request_id: randomUUID(),
+            },
+          }),
+        );
+        await goto(url, status === 403 ? "Permission required" : "Parcel could not finish this request.");
+        await check(name + "-" + state);
+      });
+    }
+  }
+  await section("roles-list", async () => {
+    await goto(rolesPath + "?q=Release", "Release bot");
+    await check("roles-filter");
+    await goto(rolesPath + "?q=Support", "Clear filter");
+    await check("roles-filter-empty");
+    await answer("/roles", list(ctx.roles));
+    await goto(rolesPath, "No custom roles yet. A custom role gives exactly the permissions you tick.");
+    await check("roles-built-in");
+    await goto(roleUrl, "Back to Roles");
+    await check("role-deleted");
+  });
+  await section("role-team", async () => {
+    const assigned = { ...free, assigned: 1, holders: { ...free.holders, teams: 1 } };
+    await answer("/roles", list([...ctx.roles, assigned]));
+    await goto(rolesPath + "/" + free.key, "Permissions");
+    await click("Delete role");
+    await wait("1 team has it. Give them another role first.");
+  });
+  await section("roles-hidden", async () => {
+    await as([...limited, "role:manage"]);
+    await answer("/roles", list([...ctx.roles, { ...free, permissions: ["org:read"] }]));
+    await refuse("/roles/" + free.id, "role_in_use", "This role is in use.", 409);
+    await goto(rolesPath + "/" + free.key, "Permissions");
+    await click("Delete role");
+    await click("Delete role", dialog);
+    await wait("You cannot see who has it. An owner of Acme can.");
+    assert.equal(await button(dialog, "Delete role").count(), 0);
+    assert.equal(await dialog.getByText(/Nobody has it/).count(), 0);
+    await check("role-hidden-holder");
+  });
+  await section("roles-five", async () => {
+    await as(
+      all.filter(
+        (perm) =>
+          !["object:delete", "project:delete", "bucket:delete", "project:create", "object:write"].includes(
+            perm,
+          ),
+      ),
+    );
+    await goto(rolesPath + "/create", "Permissions");
+    await p.getByText(/You cannot give what/).waitFor();
+    await check("role-box-five");
+  });
   await section("roles-limited", async () => {
     await as([...limited, "role:manage", "project:read", "bucket:read", "object:read", "object:write"]);
     await goto(rolesPath + "/" + free.key, "Permissions");
@@ -168,6 +268,81 @@ export async function states(ctx) {
     await p.getByText(/Parcel got no answer/).waitFor();
     await check("role-no-answer");
   });
+  const readError = (path, status = 500) =>
+    p.route("**/api/v1" + base + path + "*", (r) =>
+      r.fulfill({
+        status,
+        json: {
+          status,
+          title: "Request failed",
+          code: status === 404 ? "not_found" : "internal_error",
+          request_id: randomUUID(),
+        },
+      }),
+    );
+  for (const [kind, path, url, name] of [
+    ["team", "/teams", teams, team.name],
+    ["service account", "/service-accounts", accounts, account.name],
+  ]) {
+    const label = kind === "team" ? "team" : "account";
+    await section(label + "-taken", async () => {
+      await goto(url, name);
+      await click("Create " + kind);
+      await fill("Name", name);
+      if (kind === "service account") await option("Organization role", "Viewer");
+      await click("Create " + kind, dialog);
+      await wait("A " + kind + " with this name exists.");
+      await check(label + "-taken");
+    });
+    await section(label + "-deleted", async () => {
+      const t = kind === "team";
+      await readError(path + "/" + (t ? team.id : account.id), 404);
+      await goto(t ? platform : direct, "Resource unavailable");
+      await check(label + "-deleted");
+    });
+  }
+  const teamPath = "/teams/" + team.id;
+  await section("team-tab-error", async () => {
+    await readError(teamPath + "/members");
+    await goto(platform, "Parcel could not finish this request.");
+    await check("team-tab-error");
+  });
+  await section("team-full", async () => {
+    const message = "Platform has 500 members, the most Parcel allows.";
+    await refuse(teamPath + "/members/*", "limit_reached", message, 409);
+    await goto(platform, "Lead");
+    await click("Add members");
+    await select(ada.name);
+    await click("Add member", dialog);
+    await wait(message);
+    await check("team-full");
+  });
+  await section("team-gone", async () => {
+    await refuse(teamPath + "/members/*", "not_found", "Member not found.", 404);
+    await goto(platform, "Lead");
+    await menu("Actions for " + jon.name, "Remove from team");
+    await wait(jon.name + " is no longer a member of Acme.");
+    await check("team-member-gone");
+  });
+  await section("team-stopped", async () => {
+    const message = "You no longer lead this team.";
+    const mine = { ...team, you_lead: true, member_count: 2 };
+    await as(limited);
+    await answer(teamPath, mine);
+    const people = [
+      { user_id: user.id, name: user.name, email: user.email, lead: true, added_at: now },
+      { ...teamMembers[0], lead: false },
+    ];
+    await answer(teamPath + "/members", list(people));
+    await goto(platform, "Lead");
+    await refuse(teamPath + "/members/*", "permission_denied", message);
+    mine.you_lead = false;
+    people[0].lead = false;
+    await menu("Actions for " + jon.name, "Remove from team");
+    await wait(message);
+    await button(p, "Add members").waitFor({ state: "hidden" });
+    await check("team-stopped");
+  });
   await section("team-lists", async () => {
     await goto(teams + "?q=Archive", "Clear filter");
     await check("teams-filter");
@@ -187,7 +362,7 @@ export async function states(ctx) {
     await click("Add members");
     for (const m of people.slice(1)) await select(m.name);
     await modal("team-add");
-    await click("Add members", dialog);
+    await click("Add 3 members", dialog);
     await wait("The Admin role has permissions you do not have.");
     await check("team-add-refused");
   });
@@ -205,16 +380,27 @@ export async function states(ctx) {
     await check("team-read-only");
   });
   await section("team-large", async () => {
-    const more = Array.from({ length: 99 }, (_, i) => ({
+    const first = "Robin Cam Lou Max Evelyn Nadia Leo Emil Sky Noah Rowan Asa".split(" ");
+    const last = "Everett Martin Wu Lee Torres Smith Gold Jones Simon Hay".split(" ");
+    const more = Array.from({ length: 112 - teamMembers.length }, (_, i) => ({
       user_id: randomUUID(),
-      name: i ? "Team member " + i : "Ada Brandt",
+      name: first[i % first.length] + " " + last[Math.floor(i / first.length)],
       email: "team" + i + "@example.test",
-      lead: i === 0,
+      lead: i === 109,
       added_at: now,
     }));
     await answer("/teams/" + team.id, { ...team, member_count: 112 });
-    await answer("/teams/" + team.id + "/members", { data: [...teamMembers, ...more], next_cursor: "next" });
-    await goto(platform, "Load more");
+    const rows = [...teamMembers, ...more];
+    await p.route("**/api/v1" + base + "/teams/" + team.id + "/members*", (r) =>
+      r.fulfill({
+        json: new URL(r.request().url()).searchParams.has("cursor")
+          ? list(rows.slice(100))
+          : { data: rows.slice(0, 100), next_cursor: "next" },
+      }),
+    );
+    await goto(platform);
+    await p.getByRole("row").filter({ hasText: more[109].name }).first().waitFor();
+    assert.equal(await p.getByRole("table", { name: "Members" }).getByRole("row").count(), 113);
     await check("team-two-leads");
   });
   await section("team-lead", async () => {
@@ -241,8 +427,8 @@ export async function states(ctx) {
   });
   await section("team-lead-id", async () => {
     await as(["org:read"]);
-    await answer("/teams", list([{ ...team, you_lead: true }]));
-    await answer("/teams/" + team.id, { ...team, you_lead: true });
+    await answer("/teams", list([{ ...team, member_count: teamMembers.length, you_lead: true }]));
+    await answer("/teams/" + team.id, { ...team, member_count: teamMembers.length, you_lead: true });
     await goto(teams, "You lead");
     await check("teams-lead");
     await goto(platform, "Lead");
@@ -277,13 +463,17 @@ export async function states(ctx) {
     await check("member-sources");
     await click("Give access");
     await modal("member-give");
+    await button(p.getByRole("dialog").last(), "Cancel").click();
+    await wait("Member ID");
   });
   await section("member-empty", async () => {
     await answer("/members/" + jon.id + "/access", { role: find("project-member"), ...list([]) });
     await person(jon.id);
     await check("member-no-projects");
-    await click("Remove from organization");
+    await menu("Member actions", "Remove from organization");
     await modal("member-remove");
+    await button(p.getByRole("dialog").last(), "Cancel").click();
+    await wait("Member ID");
   });
   await section("member-shut", async () => {
     await answer(
@@ -331,6 +521,9 @@ export async function states(ctx) {
     await goto(projectPath);
     await p.getByText(/on each account’s page/).waitFor();
     await check("project-credentials");
+    await click("Create API key");
+    await field("Key name").waitFor();
+    await check("project-key-create");
   });
   await section("project-self", async () => {
     await answer(
@@ -394,9 +587,65 @@ export async function states(ctx) {
     await as(["org:read"], find("project-member"));
     await answer("/projects", list([]));
     await goto("/?org=acme", "No project is open to you in Acme");
+    await wait("Ask an organization owner for access to a project.");
     await check("project-none");
+    await as(limited);
+    await goto("/?org=acme", "Ask Mira Okafor for access to a project.");
     await goto("/acme/missing", "This does not exist, or you do not have access to it.");
     await check("project-missing");
+  });
+  await section("account-lists", async () => {
+    await goto(accounts + "?q=delivery", "Clear filter");
+    await check("accounts-filter");
+    await answer("/service-accounts", list([]));
+    await goto(accounts, "No service accounts yet");
+    await check("accounts-empty");
+  });
+  await section("account-notices-error", async () => {
+    await readError("/key-notices");
+    await goto(accounts, "ci-release");
+    await p
+      .getByText(/The keys that expire soon could not be read/)
+      .first()
+      .waitFor();
+    await check("account-notices-error");
+  });
+  await section("account-stopped", async () => {
+    await answer(accountPath, { ...account, working_key_count: 0, working_s3_key_count: 0 });
+    await answer(accountPath + "/keys", list([{ ...key, revoked_at: now }]));
+    await answer(accountPath + "/s3-keys", list([{ ...s3, expires_at: later(-2) }]));
+    await goto(direct, "No key of ci-release works. Whatever used it has stopped.");
+    await check("account-none-working");
+  });
+  await section("account-activity", async () => {
+    const events = await post("/audit-events?resource_id=" + account.id);
+    const upload = {
+      ...events.data[0],
+      id: randomUUID(),
+      actor: { type: "service_account", id: account.id, name: account.name },
+      created_at: now,
+      action: "object.upload",
+      resource: { type: "object", id: randomUUID(), name: "builds/desktop-1.2.1.zip" },
+    };
+    await p.route("**/api/v1" + base + "/audit-events?*actor_id=*", (r) =>
+      r.fulfill({ json: list([upload]) }),
+    );
+    await goto(direct + "/activity", "Uploaded object");
+    await check("account-activity");
+  });
+  await section("account-form", async () => {
+    const cfg = await api(p, "/auth/config");
+    await p.route("**/api/v1/auth/config", (r) => r.fulfill({ json: { ...cfg, s3: null } }));
+    await answer(accountPath, { ...account, role: find("admin") });
+    await goto(direct + "/keys/create", "S3 access is off on this instance.");
+    await checked("Objects, Read");
+    await fill("Name", "deploy-agent");
+    assert.equal(await text(p, "not now").count(), 0);
+    await check("account-all-scopes");
+    await refuse(accountPath + "/keys", "idempotency_secret_not_replayable", "This key already exists.", 409);
+    await click("Create key");
+    await wait("Find and revoke the key");
+    await check("account-lost");
   });
   await section("account-create", async () => {
     await limit("/service-accounts", "100 service accounts");
@@ -409,6 +658,85 @@ export async function states(ctx) {
     await wait("Acme has reached the limit of 100 service accounts.");
     await check("account-limit");
   });
+  await section("personal-rotation", async () => {
+    const name = "Desktop uploads";
+    const { api_key } = await post("/api-keys", {
+      name,
+      scopes: ["object:write", "shares.create"],
+      project_id: project.id,
+      bucket_id: ctx.bucket.id,
+      expires_at: later(30),
+    });
+    const rotated = await post("/api-keys/" + api_key.id + "/rotate", { grace_period_seconds: 3600 });
+    assert.ok(rotated.api_key.previous_secret_expires_at);
+    await goto(projectPath, name);
+    await p
+      .getByText(/The old secret works until/)
+      .first()
+      .waitFor();
+    await check("personal-old-secret");
+    await goto("/acme/web-assets/sharing/tools", name);
+    await rowMenu(name, "Rotate");
+    await dialog.getByText(/Rotating now ends it at once/).waitFor();
+    await dialog.getByText(/The old key stops working at once, and so does every URL/).waitFor();
+    await check("personal-rotate-again");
+    await option("Keep the old key working", "1 day");
+    await dialog.getByText(/The old key stops working on .* and so does every URL/).waitFor();
+    await check("personal-rotate-day");
+    await click("Cancel", dialog);
+    await rowMenu(name, "Revoke");
+    await modal("personal-revoke");
+  });
+  await section("signed-link", async () => {
+    const policy = "/admin/moderation/policy";
+    const rules = await api(p, policy);
+    if (rules.public_exposure !== "allowed")
+      await api(p, policy, { public_exposure: "allowed", expected_updated_at: rules.updated_at }, "PATCH");
+    const visitor = await ctx.page();
+    try {
+      const path = "/api/v1" + base + "/projects/" + project.id + "/buckets/" + ctx.bucket.id;
+      const origin = new URL(p.url()).origin;
+      const file = "builds/receipt.txt";
+      const saved = await p.request.put(path + "/objects/content?key=" + encodeURIComponent(file), {
+        data: Buffer.from("Receipt"),
+        headers: { Origin: origin, "Idempotency-Key": randomUUID(), "Content-Type": "text/plain" },
+      });
+      assert.ok(saved.ok(), "Object upload status " + saved.status());
+      const expires_at = new Date(Date.now() + 1800000).toISOString();
+      const { api_key, token } = await post("/api-keys", {
+        name: "Automation",
+        scopes: ["object:read", "shares.create"],
+        project_id: project.id,
+        bucket_id: ctx.bucket.id,
+        expires_at,
+      });
+      const response = await visitor.request.post(path + "/presign", {
+        headers: { Authorization: "Bearer " + token, "Idempotency-Key": randomUUID() },
+        data: { method: "GET", key: file, expires_in_seconds: 3600 },
+      });
+      if (!response.ok()) throw Error("Presign " + response.status() + " " + (await response.json()).code);
+      const signed = await response.json();
+      assert.ok(new URL(signed.url).searchParams.has("signer"));
+      assert.ok(Date.parse(signed.expires_at) <= Date.parse(expires_at));
+      assert.equal((await visitor.request.get(signed.url)).status(), 200);
+      await post("/api-keys/" + api_key.id, undefined, "DELETE");
+      const error = await visitor.request.get(signed.url);
+      assert.equal(error.status(), 403);
+      assert.equal((await error.json()).code, "signature_revoked");
+      assert.equal((await visitor.goto(signed.url)).status(), 403);
+      await text(visitor, "This link no longer works").waitFor();
+      await text(visitor, "Ask whoever sent it for a new one.").waitFor();
+      const notice = await ctx.page();
+      try {
+        await notice.setContent(await visitor.content());
+        await check("closed-link-stopped", visitor, notice);
+      } finally {
+        await notice.close();
+      }
+    } finally {
+      await visitor.close();
+    }
+  });
   await section("account-rotate", async () => {
     for (const [k, label] of [
       [key, "api"],
@@ -417,12 +745,32 @@ export async function states(ctx) {
       await goto(direct, k.name);
       await rowMenu(k.name, "Rotate");
       await modal("account-rotate-" + label);
+      if (k === key) {
+        await option("Keep the old key working", "Not at all");
+        await dialog.getByText(/The old key stops working at once, and so does every URL/).waitFor();
+        await check("account-rotate-now");
+        await option("Keep the old key working", "1 day");
+      }
+      await dialog.getByText(/The old key stops working on .* and so does every URL/).waitFor();
       await click("Rotate", dialog);
       await button(dialog, "Show").waitFor();
+      await dialog.getByText(/The old secret works until/).waitFor();
       await check("account-secret-rotate-" + label);
       await dialog.locator("input[type=checkbox]").press("Space");
       await click("Done", dialog);
       await dialog.waitFor({ state: "hidden" });
+    }
+    await goto(direct, "ci-upload");
+    await p
+      .getByText(/The old secret works until/)
+      .nth(1)
+      .waitFor();
+    await check("account-old-secrets");
+    for (const k of [key, s3]) {
+      await rowMenu(k.name, "Rotate");
+      await dialog.getByText(/Rotating now ends it at once/).waitFor();
+      await check(k === key ? "account-rotate-again" : "account-s3-rotate-again");
+      await click("Cancel", dialog);
     }
     await rowMenu(key.name, "Revoke");
     await modal("account-revoke");
@@ -431,14 +779,14 @@ export async function states(ctx) {
     await goto(direct, "ci-upload");
     await menu("Service account actions", "Disable");
     await modal("account-disable");
-    await click("Disable", dialog);
+    await click("Disable service account", dialog);
     await dialog.waitFor({ state: "hidden" });
     await wait("Stopped");
     await check("account-disabled");
     await menu("Service account actions", "Enable");
     await modal("account-enable");
     await exceeds(accountPath + "/enable");
-    await click("Enable", dialog);
+    await click("Enable service account", dialog);
     await wait("The Admin role has permissions you do not have.");
     await check("account-enable-refused");
     await post(accountPath + "/enable", {});
@@ -451,8 +799,9 @@ export async function states(ctx) {
     await as(limited);
     await goto(direct, "ci-release");
     await check("account-read-only");
-    await goto(root + "/security", "Keys of service accounts");
-    await check("key-lifetime-reader");
+    await ada.guest.goto(root + "/security");
+    await text(ada.guest, "Keys of service accounts").waitFor();
+    await check("key-lifetime-reader", ada.guest);
   });
   await section("account-notices", async () => {
     let through = "";
@@ -466,7 +815,11 @@ export async function states(ctx) {
     }));
     await p.route("**/api/v1" + base + "/key-notices*", (r) =>
       r.fulfill({
-        json: { data: notices.map((n) => ({ ...n, seen: !!through })), next_cursor: through ? null : "next" },
+        json: {
+          unseen: through ? 0 : 3,
+          data: notices.map((n) => ({ ...n, seen: !!through })),
+          next_cursor: through ? null : "next",
+        },
       }),
     );
     await p.route("**/api/v1" + base + "/key-notices/seen", (r) => {
@@ -474,11 +827,19 @@ export async function states(ctx) {
       return r.fulfill({ status: 204 });
     });
     await goto(accounts, "Mark as seen");
+    const badge = p.locator('[data-area="service-accounts"] small').first();
+    await badge.waitFor();
+    assert.equal(await badge.innerText(), "3");
     await check("account-notices");
+    await button(p, "Rotate").first().click();
+    await dialog.getByText(/Rotating now ends it at once/).waitFor();
+    await check("account-notice-again");
+    await click("Cancel", dialog);
     await click("Mark as seen");
     await wait("Marked as seen");
     assert.equal(through, notices[0].noticed_at);
     await button(p, "Mark as seen").waitFor({ state: "hidden" });
+    await badge.waitFor({ state: "hidden" });
     await check("account-notices-seen");
   });
   await section("account-rotate-refused", async () => {
@@ -492,10 +853,10 @@ export async function states(ctx) {
       [s3, "s3_key_revoked", "A revoked key cannot be rotated.", "s3-revoked"],
     ]) {
       await refuse(accountPath + "/*/" + k.id + "/rotate", c, detail, k === s3 ? 409 : 403);
-      await as(k === s3 ? ["org:read", "service_account:manage"] : [...limited, "service_account:manage"]);
-      await answer(
-        "/key-notices",
-        list([
+      await as([...limited, "service_account:manage"]);
+      await answer("/key-notices", {
+        unseen: 1,
+        ...list([
           {
             kind: k === s3 ? "s3_key" : "api_key",
             key: { id: k.id, name: k.name },
@@ -505,7 +866,7 @@ export async function states(ctx) {
             seen: false,
           },
         ]),
-      );
+      });
       await goto(accounts, "Mark as seen");
       await click("Rotate");
       await click("Rotate", dialog);
@@ -526,7 +887,7 @@ export async function states(ctx) {
     await limit(accountPath + "/keys", "10 working API keys");
     await click("Create key");
     await fill("Name", "nightly-upload");
-    await checked("object:read");
+    await checked("Objects, Read");
     await click("Create key");
     await wait("Acme has reached the limit of 10 working API keys.");
     await check("account-key-limit");
@@ -535,7 +896,7 @@ export async function states(ctx) {
     const createPath = direct + "/keys/create";
     await goto(createPath, "Key expires");
     await fill("Name", "release-tool");
-    await checked("object:read");
+    await checked("Objects, Read");
     await text(p, "90 days").first().click();
     await p.getByRole("option", { name: /120 days/ }).waitFor();
     await check("account-key-life");
@@ -548,6 +909,7 @@ export async function states(ctx) {
       .getByText(/A key must expire within/)
       .first()
       .waitFor();
+    assert.equal(await p.getByText(/A key must expire within/).count(), 1);
     await check("account-expiry-refused");
     await refuse(accountPath + "/keys", "service_account_disabled", "This service account is disabled.", 409);
     await option("Key expires", "30 days");
@@ -568,6 +930,7 @@ export async function states(ctx) {
       .getByText(/The account cannot delete/)
       .first()
       .waitFor();
+    assert.equal(await p.getByText(/The account cannot delete/).count(), 1);
     await check("account-s3-refused");
   });
   await section("key-lifetime", async () => {
@@ -579,6 +942,62 @@ export async function states(ctx) {
     await refuse("/service-account-settings", "recent_sign_in_required", "Sign in again.");
     await click("Save");
     await modal("key-lifetime-recent");
+  });
+  await section("provider", async () => {
+    const connection = { email: me.user.email, connected_at: now, last_used_at: now };
+    await p.route("**/api/v1/me/providers", (r) =>
+      r.fulfill({
+        json: list([
+          { id: randomUUID(), name: "Keycloak", enabled: true, connection, can_disconnect: false },
+        ]),
+      }),
+    );
+    await p.route("**/api/v1/me", (r) =>
+      r.fulfill({ json: { ...me, user: { ...me.user, password_changed_at: null } } }),
+    );
+    await goto(security);
+    await p
+      .getByText(/This is your only way to sign in/)
+      .first()
+      .waitFor();
+    await check("provider-reason");
+  });
+  for (const admin of [false, true]) {
+    const label = admin ? "passkeys-admin" : "passkeys-member";
+    await section(label, async () => {
+      const cfg = await api(p, "/auth/config");
+      const message = "Passkeys need https and a host name in the address of this instance.";
+      await p.route("**/api/v1/me", (r) =>
+        r.fulfill({ json: { ...me, user: { ...me.user, instance_admin: admin } } }),
+      );
+      await p.route("**/api/v1/auth/config", (r) => r.fulfill({ json: { ...cfg, passkeys: true } }));
+      await goto(security);
+      const add = button(p, "Add passkey");
+      await add.waitFor();
+      if (await add.isDisabled()) {
+        await wait("This browser cannot create passkeys.");
+        return;
+      }
+      await p.route("**/api/v1/auth/config", (r) => r.fulfill({ json: { ...cfg, passkeys: false } }));
+      await fail(p, "/me/passkeys/challenge", 409, "passkeys_unavailable", message);
+      await add.click();
+      await p
+        .getByText(/Passkeys do not work on/)
+        .first()
+        .waitFor();
+      assert.equal(await text(p, message).count(), Number(admin));
+      await check(label);
+    });
+  }
+  await section("codes", async () => {
+    await jon.guest.goto("/account/appearance");
+    await role(jon.guest, "link", "Sign-in and security").click();
+    await jon.guest.waitForURL("**" + security);
+    await setupApp(
+      jon.guest,
+      (view, label) => (label === "codes-leave" ? check(label, view) : undefined),
+      false,
+    );
   });
   assert.deepEqual(errors, []);
 }
