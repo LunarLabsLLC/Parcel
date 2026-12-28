@@ -182,6 +182,39 @@ func TestEndingASessionThatConfirmsAnApp(t *testing.T) {
 	thief.refused(401, "unauthenticated", "GET", "/me", nil)
 }
 
+func TestTurningAProviderOffWhileASessionConfirmsAnApp(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	app := mira.setsUpApp()
+	enters := func() *client {
+		b := mira.browser()
+		b.wantStep("second_step", idp.signIn(b))
+		b.want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+		return b
+	}
+	enters()
+	phone := enters()
+	enters()
+	code := codeAt(t, phone.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())
+
+	release := in.holds(`authenticator_apps WHERE user_id = $1`, mira.userID)
+	var running sync.WaitGroup
+	var confirmed, closed response
+	running.Go(func() { confirmed = phone.send("POST", authenticatorApp+"/confirm", object{"code": code}) })
+	in.wantWaiting(1)
+	running.Go(func() { closed = idp.admin.send("PATCH", identityProviders+"/"+idp.id, object{"enabled": false}) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	confirmed.is(200, "")
+	closed.is(200, "")
+	if n := in.sessionsAt(idp); n != 0 {
+		t.Errorf("%d sessions of the provider are left", n)
+	}
+	phone.refused(401, "unauthenticated", "GET", "/me", nil)
+}
+
 func TestAnEndedSessionSetsNoPassword(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)

@@ -34,6 +34,15 @@ func suspendOwner(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 	if c.Organization.Suspended {
 		return problem.Conflict("already_suspended", "This organization is already suspended.")
 	}
+	if a.DisableAccounts {
+		if _, err := tx.Exec(ctx, `
+			SELECT 1 FROM users WHERE id IN (
+				SELECT m.user_id FROM memberships m JOIN roles r ON r.id = m.role_id
+				WHERE m.organization_id = $1 AND r.organization_id IS NULL AND r.key = $2)
+			ORDER BY id FOR NO KEY UPDATE`, c.Organization.ID, authz.RoleOwner); err != nil {
+			return fmt.Errorf("lock accounts: %w", err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `
 		WITH disabled AS (
 			UPDATE users u SET disabled_at = coalesce(u.disabled_at, now()) FROM memberships m JOIN roles r ON r.id = m.role_id
@@ -98,7 +107,7 @@ func (s *Service) LiftSuspension(ctx context.Context, orgID string, expectedCrea
 			conflict.Current.Suspension = lifted
 			return conflict
 		}
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::text[]::uuid[]) FOR UPDATE`, lifted.DisabledAccounts); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY($1::text[]::uuid[]) ORDER BY id FOR UPDATE`, lifted.DisabledAccounts); err != nil {
 			return fmt.Errorf("lock accounts: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM organization_suspensions WHERE organization_id = $1`, orgID); err != nil {

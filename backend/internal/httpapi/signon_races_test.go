@@ -504,3 +504,50 @@ func TestASignInWaitsForItsProviderFirst(t *testing.T) {
 		t.Error("a sign-in went on although its provider was turned off while it waited")
 	}
 }
+
+func TestSeveralAccountsAreLockedInOneOrder(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	olive := in.furnished("olive")
+	mira := olive.join("mira", "owner")
+	for _, owner := range []*client{mira, olive.client} {
+		idp.as("subject-"+owner.userID, owner.email, true).joins(owner)
+		idp.signIn(in.visitor())
+	}
+	olive.publish()
+	in.visitor().want(202, "POST", "/abuse-reports", complaint(olive.publicURL("secret.txt")))
+	id := admin.onlyCase("")
+	if n := in.sessionsAt(idp); n != 2 {
+		t.Fatalf("%d sessions of the provider, want 2", n)
+	}
+	first, last := min(mira.userID, olive.userID), max(mira.userID, olive.userID)
+
+	for _, step := range []struct {
+		name    string
+		request func() (method, path string, body any)
+	}{
+		{"provider turned off", func() (string, string, any) {
+			return "PATCH", identityProviders + "/" + idp.id, object{"enabled": false}
+		}},
+		{"owners disabled", func() (string, string, any) {
+			return "POST", moderated + "/cases/" + id + "/actions", admin.decision(id, object{"action": "suspend_owner", "disable_accounts": true})
+		}},
+		{"owners enabled", func() (string, string, any) { return "DELETE", admin.suspension(olive.org), nil }},
+	} {
+		in.exec(`UPDATE users SET name = name WHERE id = $1`, first)
+		method, path, body := step.request()
+		release := in.holds(`users WHERE id = $1`, first)
+		var running sync.WaitGroup
+		var answer response
+		running.Go(func() { answer = admin.send(method, path, body) })
+		in.wantWaiting(1)
+		if n := in.count(`WITH free AS (SELECT 1 FROM users WHERE id = $1 FOR UPDATE SKIP LOCKED) SELECT count(*) FROM free`, last); n != 1 {
+			t.Errorf("%s: the last account was locked before the first", step.name)
+		}
+		release()
+		running.Wait()
+		if answer.StatusCode/100 != 2 {
+			t.Errorf("%s = %d %s", step.name, answer.StatusCode, answer.body)
+		}
+	}
+}

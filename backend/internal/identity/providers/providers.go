@@ -333,8 +333,10 @@ func (s *Store) closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
 	if !ok {
 		return errors.New("nobody is signed in")
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, principal.UserID); err != nil {
-		return fmt.Errorf("lock account: %w", err)
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM users WHERE id = $1 OR id IN (SELECT user_id FROM sessions WHERE provider_id = $2)
+		ORDER BY id FOR NO KEY UPDATE`, principal.UserID, id); err != nil {
+		return fmt.Errorf("lock accounts: %w", err)
 	}
 	var alternative bool
 	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, $2, $3)`, principal.UserID, id, s.passkeyHost).Scan(&alternative); err != nil {
