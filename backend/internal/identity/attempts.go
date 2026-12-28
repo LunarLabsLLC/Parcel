@@ -192,10 +192,14 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 		if err := providers.KeepOpen(ctx, tx, r.providerID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE user_identities SET last_used_at = now(), email = coalesce(nullif($3, ''), email) WHERE provider_id = $1 AND subject = $2`,
-			r.providerID, r.identity.Subject, r.verifiedEmail()); err != nil {
+		touched, err := tx.Exec(ctx, `
+			UPDATE user_identities SET last_used_at = now(), email = coalesce(nullif($4, ''), email)
+			WHERE provider_id = $1 AND subject = $2 AND user_id = $3`, r.providerID, r.identity.Subject, userID, r.verifiedEmail())
+		if err != nil {
 			return fmt.Errorf("touch connected provider: %w", err)
+		}
+		if touched.RowsAffected() == 0 {
+			return providers.NotFound()
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE token_hash = $1`, token.Hash(r.secret)); err != nil {
 			return fmt.Errorf("end sign-in attempt: %w", err)

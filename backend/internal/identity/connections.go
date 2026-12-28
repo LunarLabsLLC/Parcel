@@ -91,7 +91,10 @@ func (s *Service) Disconnect(ctx context.Context, principal authz.Principal, pro
 		return providers.NotFound()
 	}
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 FOR UPDATE`, principal.UserID))
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM identity_providers WHERE id = $1 FOR SHARE`, providerID); err != nil {
+			return fmt.Errorf("lock identity provider: %w", err)
+		}
+		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 FOR NO KEY UPDATE`, principal.UserID))
 		if err != nil {
 			return err
 		}

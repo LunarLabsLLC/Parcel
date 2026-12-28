@@ -141,3 +141,103 @@ func TestTheConnectStepWhileAProviderCloses(t *testing.T) {
 		}
 	}
 }
+
+func TestDisconnectingEndsSignInsThatRun(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	idp.as("subject-olive", "olive@provider.test", true).joins(olive)
+	thief, phone := in.visitor(), in.visitor()
+	thief.wantStep("signed_in", idp.signIn(thief))
+	callback := idp.departs(phone)
+
+	release := in.holds(`sessions WHERE provider_id = $1`, idp.id)
+	var running sync.WaitGroup
+	var left, arrived response
+	running.Go(func() { left = olive.send("DELETE", "/me/providers/"+idp.id, nil) })
+	in.wantWaiting(1)
+	running.Go(func() { arrived = phone.send("GET", callback.String(), nil) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	if left.StatusCode != 204 || arrived.StatusCode != 303 {
+		t.Errorf("disconnecting = %d %s, arriving = %d %s", left.StatusCode, left.body, arrived.StatusCode, arrived.body)
+	}
+	phone.refused(401, "unauthenticated", "GET", "/me", nil)
+	if n := in.sessionsAt(idp); n != 0 {
+		t.Errorf("%d sessions outlived the connection", n)
+	}
+}
+
+func TestSigningInAndDisconnectingDoNotBlockEachOther(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive, phone := in.register("olive", nil), in.visitor()
+	idp.as("subject-olive", "olive@provider.test", true).joins(olive)
+	callback := idp.departs(phone)
+	asked, answer := idp.pauses()
+	var running sync.WaitGroup
+	var left, arrived response
+	running.Go(func() { arrived = phone.send("GET", callback.String(), nil) })
+	<-asked
+	release := in.holds(`sign_in_attempts WHERE stage = 'returned'`)
+	answer()
+	in.wantWaiting(1)
+	running.Go(func() { left = olive.send("DELETE", "/me/providers/"+idp.id, nil) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	if left.StatusCode != 204 || arrived.StatusCode != 303 {
+		t.Errorf("disconnecting = %d %s, arriving = %d %s", left.StatusCode, left.body, arrived.StatusCode, arrived.body)
+	}
+	phone.refused(401, "unauthenticated", "GET", "/me", nil)
+	if n := in.sessionsAt(idp); n != 0 {
+		t.Errorf("%d sessions outlived the connection", n)
+	}
+}
+
+func TestDisconnectingFromAProviderThatIsRemoved(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	idp.registers("mira")
+	olive, phone := in.register("olive", nil), in.visitor()
+	idp.as("subject-olive", "olive@provider.test", true).joins(olive)
+	phone.wantStep("signed_in", idp.signIn(phone))
+	release := in.holds(`user_identities WHERE subject = 'subject-mira'`)
+	var running sync.WaitGroup
+	var removed, left response
+	running.Go(func() { removed = admin.send("DELETE", identityProviders+"/"+idp.id, nil) })
+	in.wantWaiting(1)
+	running.Go(func() { left = olive.send("DELETE", "/me/providers/"+idp.id, nil) })
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	if removed.StatusCode != 204 || left.StatusCode != 404 {
+		t.Errorf("removing = %d %s, disconnecting = %d %s", removed.StatusCode, removed.body, left.StatusCode, left.body)
+	}
+}
+
+func TestSignInsAndDisconnectsAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	idp.as("subject-olive", "olive@provider.test", true)
+	for round := range 8 {
+		idp.joins(olive)
+		phone := in.visitor()
+		callback := idp.departs(phone)
+		start := make(chan bool)
+		var running sync.WaitGroup
+		var left, arrived response
+		running.Go(func() { <-start; left = olive.send("DELETE", "/me/providers/"+idp.id, nil) })
+		running.Go(func() { <-start; arrived = phone.send("GET", callback.String(), nil) })
+		close(start)
+		running.Wait()
+		if left.StatusCode != 204 || arrived.StatusCode != 303 {
+			t.Errorf("round %d: disconnecting = %d, arriving = %d", round, left.StatusCode, arrived.StatusCode)
+		}
+		if n := in.sessionsAt(idp); n != 0 {
+			t.Fatalf("round %d: %d sessions outlived the connection", round, n)
+		}
+	}
+}
