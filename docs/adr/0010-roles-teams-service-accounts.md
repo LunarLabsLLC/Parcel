@@ -276,6 +276,7 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 - An S3 client that begins with `ListBuckets` does not work with a key of a service account. It has to name its bucket.
 - Names of buckets and projects are unique in an organization. Someone who cannot see a project can learn from a refused name that it is taken.
 - Two service accounts, or two people, who can both give project access can give each other what each of them has. They cannot get more than both have together.
+- Creating a project gives nobody access to it. Someone whose role has `project:create`, but no permission that counts in a project, creates a project (`201`), does not find it in the list and gets `404` for it. Someone with `project:grant` there can give them access. A custom role with `project:create` should have `project:read` too.
 - Changing a role changes it for everyone who has it, at once.
 
 ## Decisions of the owner
