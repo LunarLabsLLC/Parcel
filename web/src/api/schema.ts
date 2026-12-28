@@ -2529,6 +2529,7 @@ export interface components {
             grace_period_seconds: number;
             expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
         };
+        PreviousSecretEnd: string | null;
         ServiceAccountKey: {
             id: string;
             name: string;
@@ -2545,6 +2546,7 @@ export interface components {
             last_used_at: string | null;
             revoked_at: string | null;
             expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
             share_expires_in_seconds: null;
         };
         ServiceAccountKeyList: {
@@ -2633,6 +2635,7 @@ export interface components {
             last_used_at: string | null;
             revoked_at: string | null;
             expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
             share_expires_in_seconds: components["schemas"]["ApiKeyShareLifetime"];
         };
         ApiKeyList: {
@@ -2668,6 +2671,7 @@ export interface components {
             last_used_at: string | null;
             revoked_at: string | null;
             expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
         };
         S3Access: {
             endpoint: string;
@@ -2708,6 +2712,7 @@ export interface components {
             last_used_at: string | null;
             revoked_at: string | null;
             expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
         };
         ServiceAccountS3KeyList: {
             data: components["schemas"]["ServiceAccountS3Key"][];

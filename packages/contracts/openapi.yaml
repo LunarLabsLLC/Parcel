@@ -4953,11 +4953,17 @@ components:
           default: 86400
           description: How long the previous secret keeps working. `0` ends it at once.
         expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
+    PreviousSecretEnd:
+      type: [string, "null"]
+      format: date-time
+      description: |
+        The secret from before the last rotation works until then, next to the new one. `null` if no old secret works any more.
+        In a list of S3 access keys this is the previous access key ID with its secret.
     ServiceAccountKey:
       type: object
       additionalProperties: false
       required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
-         expires_soon, share_expires_in_seconds]
+         expires_soon, previous_secret_expires_at, share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -4978,6 +4984,7 @@ components:
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
         share_expires_in_seconds: { type: "null", description: Links that the key makes follow the project. }
     ServiceAccountKeyList:
       type: object
@@ -5124,7 +5131,7 @@ components:
       type: object
       additionalProperties: false
       required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
-         expires_soon, share_expires_in_seconds]
+         expires_soon, previous_secret_expires_at, share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -5144,6 +5151,7 @@ components:
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
         share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
     ApiKeyList:
       type: object
@@ -5195,7 +5203,7 @@ components:
       additionalProperties: false
       required:
         [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at, revoked_at,
-         expires_soon]
+         expires_soon, previous_secret_expires_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -5216,6 +5224,7 @@ components:
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
     S3Access:
       type: object
       additionalProperties: false
@@ -5279,7 +5288,7 @@ components:
       additionalProperties: false
       required:
         [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at,
-         revoked_at, expires_soon]
+         revoked_at, expires_soon, previous_secret_expires_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -5301,6 +5310,7 @@ components:
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
         expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
     ServiceAccountS3KeyList:
       type: object
       additionalProperties: false

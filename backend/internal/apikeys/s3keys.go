@@ -31,6 +31,8 @@ type S3Key struct {
 	LastUsedAt  *time.Time `json:"last_used_at"`
 	RevokedAt   *time.Time `json:"revoked_at"`
 	ExpiresSoon bool       `json:"expires_soon"`
+
+	PreviousExpiresAt *time.Time `json:"previous_secret_expires_at"`
 }
 
 var (
@@ -41,12 +43,12 @@ var (
 const s3KeySource = `s3_access_keys k ` + keyOwner
 
 const s3KeyColumns = `k.id::text, k.name, k.access_key_id, k.scopes, k.project_id::text, k.bucket_id::text, k.prefix, coalesce(u.id, sa.id)::text, coalesce(u.name, sa.name),
-	k.created_at, k.expires_at, k.last_used_at, k.revoked_at, ` + expiresSoon
+	k.created_at, k.expires_at, k.last_used_at, k.revoked_at, ` + expiresSoon + `, ` + previousEnd
 
 func scanS3Key(row pgx.CollectableRow) (S3Key, error) {
 	var k S3Key
 	return k, row.Scan(&k.ID, &k.Name, &k.AccessKeyID, &k.Scopes, &k.ProjectID, &k.BucketID, &k.Prefix, &k.CreatedBy.ID, &k.CreatedBy.Name,
-		&k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresSoon)
+		&k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ExpiresSoon, &k.PreviousExpiresAt)
 }
 
 func oneS3Key(rows pgx.Rows, err error) (S3Key, error) {

@@ -41,8 +41,9 @@ type Key struct {
 	LastUsedAt *time.Time `json:"last_used_at"`
 	RevokedAt  *time.Time `json:"revoked_at"`
 
-	ExpiresSoon   bool               `json:"expires_soon"`
-	ShareLifetime *settings.Lifetime `json:"share_expires_in_seconds"`
+	ExpiresSoon       bool               `json:"expires_soon"`
+	PreviousExpiresAt *time.Time         `json:"previous_secret_expires_at"`
+	ShareLifetime     *settings.Lifetime `json:"share_expires_in_seconds"`
 }
 
 type Creator struct {
@@ -128,11 +129,13 @@ const keySource = `api_keys k ` + keyOwner
 
 const expiresSoon = `k.revoked_at IS NULL AND k.expires_at IS NOT NULL AND k.expires_at > now() AND k.expires_at <= now() + interval '14 days'`
 
-const keyColumns = `k.id::text, k.name, k.prefix, k.scopes, k.project_id::text, k.bucket_id::text, coalesce(u.id, sa.id)::text, coalesce(u.name, sa.name), k.created_at, k.expires_at, k.last_used_at, k.revoked_at, k.share_expires_in_seconds, ` + expiresSoon
+const previousEnd = `CASE WHEN k.revoked_at IS NULL AND k.previous_expires_at > now() THEN k.previous_expires_at END`
+
+const keyColumns = `k.id::text, k.name, k.prefix, k.scopes, k.project_id::text, k.bucket_id::text, coalesce(u.id, sa.id)::text, coalesce(u.name, sa.name), k.created_at, k.expires_at, k.last_used_at, k.revoked_at, k.share_expires_in_seconds, ` + expiresSoon + `, ` + previousEnd
 
 func scanKey(row pgx.CollectableRow) (Key, error) {
 	var k Key
-	return k, row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.ProjectID, &k.BucketID, &k.CreatedBy.ID, &k.CreatedBy.Name, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ShareLifetime, &k.ExpiresSoon)
+	return k, row.Scan(&k.ID, &k.Name, &k.Prefix, &k.Scopes, &k.ProjectID, &k.BucketID, &k.CreatedBy.ID, &k.CreatedBy.Name, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.ShareLifetime, &k.ExpiresSoon, &k.PreviousExpiresAt)
 }
 
 func (s *Service) List(ctx context.Context, orgID, serviceAccountID string, page paging.Page) (paging.List[Key], error) {
@@ -311,7 +314,7 @@ func rotate(ctx context.Context, tx pgx.Tx, current Key, grace time.Duration, ex
 			UPDATE api_keys SET
 				previous_prefix = CASE WHEN $4 THEN prefix END,
 				previous_secret_hash = CASE WHEN $4 THEN secret_hash END,
-				previous_expires_at = CASE WHEN $4 THEN least($5::timestamptz, expires_at) END,
+				previous_expires_at = CASE WHEN $4 THEN least($5::timestamptz, expires_at, $6) END,
 				prefix = $2, secret_hash = $3, expires_at = $6
 			WHERE id = $1 RETURNING *
 		) SELECT `+keyColumns+` FROM k `+keyOwner,

@@ -96,7 +96,7 @@ func (s *Service) RotateS3For(ctx context.Context, grant authz.Grant, accountID,
 				UPDATE s3_access_keys SET
 					previous_access_key_id = CASE WHEN $4 THEN access_key_id END,
 					previous_sealed_secret = CASE WHEN $4 THEN sealed_secret END,
-					previous_expires_at = CASE WHEN $4 THEN least($5::timestamptz, expires_at) END,
+					previous_expires_at = CASE WHEN $4 THEN least($5::timestamptz, expires_at, $6) END,
 					access_key_id = $2, sealed_secret = $3, expires_at = $6
 				WHERE id = $1 RETURNING *
 			) SELECT `+s3KeyColumns+` FROM k `+keyOwner,
