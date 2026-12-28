@@ -428,6 +428,31 @@ func TestAServiceAccountGoesWithTheFileOfItsLinks(t *testing.T) {
 	}
 }
 
+func TestDeletingAServiceAccountLocksTheBucketsOfItsLinksFirst(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a.txt", harmless)
+	links := object{"bucket_id": owner.bucket, "key": "a.txt"}
+	for _, r := range []struct{ held, change string }{
+		{"buckets", `UPDATE share_links SET downloads = 1 WHERE bucket_id = $1`},
+		{"service_accounts", `UPDATE buckets SET quota_bytes = 1000 WHERE id = $1`},
+	} {
+		for _, link := range []string{"made", "revoked"} {
+			account := owner.serviceAccount(link+" with "+r.held, owner.role("admin"))
+			_, token := owner.serviceKey(account, authz.Set{authz.ObjectRead, authz.SharesCreate, authz.SharesReadAll, authz.SharesRevokeAll}, nil)
+			robot, held := in.keyClient(token), map[string]string{"buckets": owner.bucket, "service_accounts": account}[r.held]
+			if link == "made" {
+				robot.want(201, "POST", owner.sharing(""), links)
+			} else {
+				robot.want(204, "DELETE", owner.sharing("/"+owner.want(201, "POST", owner.sharing(""), links).str("id")), nil)
+			}
+			in.changesWhile(func() response { return owner.send("DELETE", owner.within("/service-accounts/"+account), nil) }, r.held, held, r.change, owner.bucket).is(204, "")
+		}
+	}
+}
+
 func TestAcceptingAnInvitationWhileItIsSentAgain(t *testing.T) {
 	t.Parallel()
 	in := start(t)

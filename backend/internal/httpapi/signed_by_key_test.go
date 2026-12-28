@@ -225,6 +225,7 @@ func TestASignedURLCountsAsUseOfItsKey(t *testing.T) {
 	owner := in.tenant("olive")
 	owner.put("a.txt", "text")
 	key, token := owner.serviceKey(owner.serviceAccount("ci", owner.role("developer")), signs, nil)
+	owner.key(signs, nil)
 	used := func() string {
 		t.Helper()
 		return in.text(`SELECT coalesce(last_used_at::text, 'never') FROM api_keys WHERE id = $1`, key)
@@ -248,5 +249,8 @@ func TestASignedURLCountsAsUseOfItsKey(t *testing.T) {
 				t.Errorf("%s, %s: last used %s, and before %s", method, name, after, before)
 			}
 		}
+	}
+	if n := in.count(`SELECT count(*) FROM api_keys WHERE id <> $1 AND last_used_at IS NOT NULL`, key); n != 0 {
+		t.Error("another key counts as used")
 	}
 }
