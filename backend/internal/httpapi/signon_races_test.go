@@ -455,6 +455,33 @@ func TestAnEndedSessionConnectsNoProvider(t *testing.T) {
 	}
 }
 
+func TestConnectingAProviderTwiceAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	idp.as("subject-olive", "olive@provider.test", true)
+	callback := idp.Authorize(t, olive.want(200, "POST", "/me/providers/"+idp.id+"/connect", nil).str("authorization_url"))
+	other := in.visitor()
+	other.wantStep("connect", idp.signIn(other))
+
+	release := in.holds(`sessions WHERE user_id = $1`, olive.userID)
+	var running sync.WaitGroup
+	var signedIn response
+	running.Go(func() { olive.send("GET", callback.String(), nil) })
+	in.wantWaiting(1)
+	running.Go(func() {
+		signedIn = other.send("POST", "/auth/attempt/connect", olive.credentials(), "Cookie: parcel_session="+olive.cookie("parcel_session"))
+	})
+	in.wantWaiting(2)
+	release()
+	running.Wait()
+	signedIn.is(409, "provider_connected_elsewhere")
+	olive.wantStep("connected", olive.step())
+	if n := in.connected(olive.userID); n != 1 {
+		t.Errorf("connected %d times", n)
+	}
+}
+
 func TestAddingAWayInWhileTheSessionEnds(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
