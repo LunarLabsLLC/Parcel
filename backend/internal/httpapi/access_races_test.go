@@ -382,3 +382,36 @@ func TestAServiceAccountGoesWhileItsKeyMakesLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestAcceptingAnInvitationWhileItIsSentAgain(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, known := in.tenant("olive"), in.register("known", nil)
+	viewer := owner.role("viewer")
+	for email, accept := range map[string]func(token string) response{
+		known.email: func(token string) response {
+			return known.send("POST", "/auth/invitations/accept", object{"token": token})
+		},
+		"new@example.test": func(token string) response {
+			return in.visitor().send("POST", "/auth/register", object{"email": "new@example.test", "name": "New", "password": secret, "invitation_token": token})
+		},
+	} {
+		invite := func() response {
+			return owner.send("POST", owner.within("/invitations"), object{"email": email, "role_id": viewer})
+		}
+		accounts, first := in.count(`SELECT count(*) FROM users`), invite().str("token")
+		answers := in.inTurn(`organizations WHERE id = $1`, owner.org, invite, func() response { return accept(first) })
+		answers[0].is(201, "")
+		answers[1].is(404, "invitation_invalid")
+		if n := in.count(`SELECT count(*) FROM users`); n != accounts {
+			t.Errorf("%s got an account with a replaced invitation", email)
+		}
+		second := answers[0].str("token")
+		answers = in.inTurn(`organizations WHERE id = $1`, owner.org, func() response { return accept(second) }, invite)
+		if answers[0].StatusCode >= 300 {
+			t.Errorf("%s accepts first = %d %s", email, answers[0].StatusCode, answers[0].body)
+		}
+		answers[1].is(409, "already_member")
+	}
+}

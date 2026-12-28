@@ -218,7 +218,7 @@ provider → account → organization → everything inside it (keys last)
 - A new key of a person takes the lock since #63. Otherwise someone could make a key while they are being removed, and it would work again when they come back.
 - A service account that makes, changes or revokes a share link locks its own row first, and then the bucket or the link. Deleting the account takes them in this order too, so neither ends the other. If the account is gone by then, the answer is `401`.
 - The task that writes the notices locks only the keys that are due, and skips those that somebody holds.
-- Accepting an invitation does not take this lock, but its foreign keys wait for it. A role with an open invitation cannot be deleted, so the two never get in each other's way.
+- Accepting an invitation takes a shared lock on the organization before it uses the invitation, and then reads the invitation again. So it waits for a change that is running, and the change waits for it. If the invitation was sent again or revoked meanwhile, the old link answers `404` `invitation_invalid`. A role with an open invitation cannot be deleted.
 
 ### Migration
 
