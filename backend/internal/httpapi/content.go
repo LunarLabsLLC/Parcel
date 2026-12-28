@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
@@ -132,8 +133,9 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	var signer *authz.APIKeyPrincipal
 	if signed {
-		if err := s.checkSigner(r.Context(), loc, claims); err != nil {
+		if signer, err = s.checkSigner(r.Context(), loc, claims); err != nil {
 			return err
 		}
 		err := s.checkPresigned(r.Context(), loc, method, time.Until(claims.ExpiresAt))
@@ -148,7 +150,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request) error {
 		if !signed {
 			return problem.Forbidden("signature_required", "Uploads to a content URL need a signature.")
 		}
-		return s.receiveSigned(w, r, loc, claims)
+		return s.receiveSigned(w, r, loc, claims, signer)
 	}
 	if !signed && !loc.Public {
 		return problem.NotFound("object")
@@ -191,11 +193,11 @@ func signatureProblem(err error) error {
 	return problem.Forbidden("signature_invalid", "This link is not valid.")
 }
 
-func (s *Server) receiveSigned(w http.ResponseWriter, r *http.Request, loc objects.Location, claims signing.Claims) error {
+func (s *Server) receiveSigned(w http.ResponseWriter, r *http.Request, loc objects.Location, claims signing.Claims, signer *authz.APIKeyPrincipal) error {
 	if claims.ContentType != "" && r.Header.Get("Content-Type") != claims.ContentType {
 		return problem.Forbidden("content_type_mismatch", "This link only accepts Content-Type "+claims.ContentType+".")
 	}
-	rq := &transport.Request{Request: r.WithContext(audit.WithSignedURL(r.Context())), W: w}
+	rq := &transport.Request{Request: r.WithContext(audit.WithSignedURL(r.Context(), signer)), W: w}
 	object, created, err := s.receiveObject(rq, loc, claims.Key, claims.MaxSize)
 	if err != nil {
 		return err

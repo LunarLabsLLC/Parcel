@@ -6059,7 +6059,12 @@ components:
             id: { type: [string, "null"], format: uuid }
             name: { type: string }
         project_id: { type: [string, "null"], format: uuid }
-        metadata: { type: object, additionalProperties: true }
+        metadata:
+          type: object
+          additionalProperties: true
+          description: |
+            Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
+            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

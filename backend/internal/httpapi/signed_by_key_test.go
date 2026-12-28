@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -174,4 +175,45 @@ func TestASignedURLNeverOutlivesItsKey(t *testing.T) {
 		}
 	}
 	visitor.want(200, "GET", link, nil)
+}
+
+func TestTheAuditLogNamesTheKeyBehindASignedUpload(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	account := owner.serviceAccount("ci", owner.role("developer"))
+	key, first := owner.serviceKey(account, signs, nil)
+	mine, own := owner.key(signs, nil)
+	second := owner.want(200, "POST", owner.within("/service-accounts/"+account+"/keys/"+key+"/rotate"), object{"grace_period_seconds": 600}).str("token")
+	upload := func(who *client) (event response, signer string) {
+		t.Helper()
+		link, _ := owner.signedBy(who, "PUT", 600)
+		parsed, err := url.Parse(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := in.visitor().send("PUT", link, "text"); r.StatusCode >= 300 {
+			t.Fatalf("PUT = %d %s", r.StatusCode, r.body)
+		}
+		event = owner.want(200, "GET", owner.within("/audit-events?action=object.upload&limit=1"), nil)
+		if event.str("data.0.actor.type") != "signed_url" {
+			t.Errorf("actor = %s", event.body)
+		}
+		return event, parsed.Query().Get("signer")
+	}
+	for token, id := range map[string]string{first: key, second: key, own: mine} {
+		event, signer := upload(in.keyClient(token))
+		secret, signed := strings.CutPrefix(token, signer+"_")
+		if !signed || strings.Contains(string(event.body), secret) {
+			t.Errorf("the event shows the secret of %s: %s", signer, event.body)
+		}
+		want := map[string]any{"id": id, "name": in.text(`SELECT name FROM api_keys WHERE id = $1`, id), "prefix": signer}
+		if got := event.value("data.0.metadata.used_key"); !reflect.DeepEqual(got, want) {
+			t.Errorf("key = %v, want %v", got, want)
+		}
+	}
+	if event, _ := upload(owner.client); strings.Contains(string(event.body), "used_key") {
+		t.Errorf("a URL made with a session names a key: %s", event.body)
+	}
 }

@@ -51,12 +51,12 @@ type Event struct {
 
 type signedURLKey struct{}
 
-func WithSignedURL(ctx context.Context) context.Context {
-	return context.WithValue(ctx, signedURLKey{}, true)
+func WithSignedURL(ctx context.Context, signer *authz.APIKeyPrincipal) context.Context {
+	return context.WithValue(ctx, signedURLKey{}, signer)
 }
 
 func ActorFrom(ctx context.Context) Actor {
-	if signed, _ := ctx.Value(signedURLKey{}).(bool); signed {
+	if _, signed := ctx.Value(signedURLKey{}).(*authz.APIKeyPrincipal); signed {
 		return Actor{Type: "signed_url", Name: "Signed URL"}
 	}
 	p, ok := authz.PrincipalFrom(ctx)
@@ -83,6 +83,9 @@ func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 	maps.Copy(metadata, e.Metadata)
 	if p, _ := authz.PrincipalFrom(ctx); actor.Type == "service_account" && p.APIKey != nil {
 		metadata["used_key"] = map[string]any{"id": p.APIKey.ID, "name": p.APIKey.Name}
+	}
+	if signer, _ := ctx.Value(signedURLKey{}).(*authz.APIKeyPrincipal); actor.Type == "signed_url" && signer != nil {
+		metadata["used_key"] = map[string]any{"id": signer.ID, "name": signer.Name, "prefix": signer.PublicID}
 	}
 	info := reqctx.From(ctx)
 	_, err := tx.Exec(ctx, `

@@ -243,24 +243,24 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, out)
 }
 
-func (s *Server) checkSigner(ctx context.Context, loc objects.Location, claims signing.Claims) error {
+func (s *Server) checkSigner(ctx context.Context, loc objects.Location, claims signing.Claims) (*authz.APIKeyPrincipal, error) {
 	if claims.Signer == "" {
-		return nil
+		return nil, nil
 	}
 	revoked := problem.Forbidden("signature_revoked", "The key that made this link was revoked, has ended or may no longer use this file.")
 	signer, err := s.APIKeys.Signer(ctx, claims.Signer)
 	if errors.Is(err, apikeys.ErrInvalid) {
-		return revoked
+		return nil, revoked
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	needed := signedMethods[claims.Method]
 	grant, err := s.Authorizer.Authorize(ctx, signer, authz.Target{Org: loc.OrgID, Project: loc.ProjectID, Bucket: loc.BucketID}, needed...)
 	if _, refused := errors.AsType[*problem.Error](err); refused || err == nil && !grant.Permissions.Covers(needed) {
-		return revoked
+		return nil, revoked
 	}
-	return err
+	return signer.APIKey, err
 }
 
 func (s *Server) checkPresigned(ctx context.Context, loc objects.Location, method string, lifetime time.Duration) error {
