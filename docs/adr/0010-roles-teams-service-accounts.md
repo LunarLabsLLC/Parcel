@@ -88,7 +88,7 @@ A service account is an actor that is not a person. It belongs to one organizati
 **Before a key ends,** at 14 and at 3 days, two things happen:
 
 - The audit log gets `api_key.expires_soon` or `s3_key.expires_soon`, with the account and the number of days.
-- The key appears in the notices of everyone with `service_account:manage`. This includes people who are weaker than the account and cannot rotate its key. They see the account and its keys in the lists anyway, and can tell someone in time. Each person marks notices as seen for themselves.
+- The key appears in the notices of everyone with `service_account:manage`. This includes people who are weaker than the account and cannot rotate its key. They see the account and its keys in the lists anyway, and can tell someone in time. Each person marks notices as seen for themselves, and the list counts the `unseen` ones of the caller.
 
 A key that was made for less than 14 or 3 days skips that notice. Rotating or revoking the key ends its notice, and a disabled account causes none. The key lists have `expires_soon`, which is true for a working key in its last 14 days.
 

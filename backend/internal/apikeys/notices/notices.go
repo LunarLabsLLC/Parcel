@@ -22,6 +22,15 @@ const next = `CASE
 
 const working = `k.revoked_at IS NULL AND k.expires_at > now() AND sa.disabled_at IS NULL`
 
+const columns = `id, name, organization_id, service_account_id, expires_at, revoked_at, noticed_at`
+
+const noticed = `FROM (SELECT 'api_key' AS kind, ` + columns + ` FROM api_keys UNION ALL SELECT 's3_key', ` + columns + ` FROM s3_access_keys) k
+	JOIN service_accounts sa ON sa.id = k.service_account_id
+	JOIN memberships m ON m.organization_id = k.organization_id AND m.user_id = $2
+	WHERE k.organization_id = $1 AND k.noticed_at IS NOT NULL AND ` + working
+
+const seen = `coalesce(k.noticed_at <= m.key_notices_seen_at, false)`
+
 type Ref struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -34,6 +43,11 @@ type Notice struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 	NoticedAt      time.Time `json:"noticed_at"`
 	Seen           bool      `json:"seen"`
+}
+
+type List struct {
+	paging.List[Notice]
+	Unseen int `json:"unseen"`
 }
 
 type Service struct {
@@ -100,33 +114,32 @@ func give(ctx context.Context, tx pgx.Tx, table, kind string) (int, error) {
 	return len(entries), nil
 }
 
-func (s *Service) List(ctx context.Context, orgID, userID string, page paging.Page) (paging.List[Notice], error) {
+func (s *Service) List(ctx context.Context, orgID, userID string, page paging.Page) (List, error) {
 	at, id, err := page.After()
 	if err != nil {
-		return paging.List[Notice]{}, err
+		return List{}, err
 	}
-	const columns = `id, name, organization_id, service_account_id, expires_at, revoked_at, noticed_at`
 	rows, err := s.pool.Query(ctx, `
-		SELECT k.kind, k.id::text, k.name, sa.id::text, sa.name, k.expires_at, k.noticed_at, coalesce(k.noticed_at <= m.key_notices_seen_at, false)
-		FROM (SELECT 'api_key' AS kind, `+columns+` FROM api_keys UNION ALL SELECT 's3_key', `+columns+` FROM s3_access_keys) k
-		JOIN service_accounts sa ON sa.id = k.service_account_id
-		JOIN memberships m ON m.organization_id = k.organization_id AND m.user_id = $2
-		WHERE k.organization_id = $1 AND k.noticed_at IS NOT NULL AND `+working+`
+		SELECT k.kind, k.id::text, k.name, sa.id::text, sa.name, k.expires_at, k.noticed_at, `+seen+` `+noticed+`
 			AND ($3::timestamptz IS NULL OR (k.noticed_at, k.id) < ($3, $4::uuid))
 		ORDER BY k.noticed_at DESC, k.id DESC LIMIT $5`, orgID, userID, at, id, page.Limit+1)
 	if err != nil {
-		return paging.List[Notice]{}, fmt.Errorf("list key notices: %w", err)
+		return List{}, fmt.Errorf("list key notices: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Notice, error) {
 		var n Notice
 		return n, row.Scan(&n.Kind, &n.Key.ID, &n.Key.Name, &n.ServiceAccount.ID, &n.ServiceAccount.Name, &n.ExpiresAt, &n.NoticedAt, &n.Seen)
 	})
 	if err != nil {
-		return paging.List[Notice]{}, fmt.Errorf("read key notices: %w", err)
+		return List{}, fmt.Errorf("read key notices: %w", err)
 	}
-	return paging.Cut(list, page.Limit, func(n Notice) paging.TimeCursor {
+	out := List{List: paging.Cut(list, page.Limit, func(n Notice) paging.TimeCursor {
 		return paging.TimeCursor{At: n.NoticedAt, ID: n.Key.ID}
-	}), nil
+	})}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) `+noticed+` AND NOT `+seen, orgID, userID).Scan(&out.Unseen); err != nil {
+		return List{}, fmt.Errorf("count unseen key notices: %w", err)
+	}
+	return out, nil
 }
 
 func (s *Service) See(ctx context.Context, orgID, userID string, through time.Time) error {

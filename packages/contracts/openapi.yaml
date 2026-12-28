@@ -4929,10 +4929,11 @@ components:
     KeyNoticeList:
       type: object
       additionalProperties: false
-      required: [data, next_cursor]
+      required: [data, next_cursor, unseen]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/KeyNotice" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        unseen: { type: integer, minimum: 0, description: "Notices that the caller has not marked as seen, on all pages together." }
     SeeKeyNoticesRequest:
       type: object
       additionalProperties: false

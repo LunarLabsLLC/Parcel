@@ -115,10 +115,24 @@ func TestKeysThatEndSoonGiveANotice(t *testing.T) {
 	seen := func(c *client) string {
 		t.Helper()
 		var out []string
-		for _, value := range c.want(200, "GET", notices, nil).value("data").([]any) {
-			out = append(out, fmt.Sprint(value.(map[string]any)["seen"]))
+		unseen := 0.0
+		list := c.want(200, "GET", notices, nil)
+		for _, value := range list.value("data").([]any) {
+			seen := value.(map[string]any)["seen"]
+			if seen == false {
+				unseen++
+			}
+			out = append(out, fmt.Sprint(seen))
+		}
+		if list.value("unseen") != unseen {
+			t.Errorf("unseen = %v, want %v", list.value("unseen"), unseen)
 		}
 		return strings.Join(out, " ")
+	}
+	for _, r := range []response{first, page, rest} {
+		if r.value("unseen") != 2.0 {
+			t.Errorf("unseen = %v on a page, want 2", r.value("unseen"))
+		}
 	}
 	owner.refused(422, "validation_failed", "POST", notices+"/seen", object{"through": "0001-01-01T00:00:00Z"}).refuses("through")
 	owner.want(204, "POST", notices+"/seen", object{"through": inDays(-1)})
@@ -126,12 +140,16 @@ func TestKeysThatEndSoonGiveANotice(t *testing.T) {
 		t.Errorf("seen = %s", got)
 	}
 	stranger.rejoins(tenant{client: owner.client}, "admin")
-	if got := owner.want(200, "GET", stranger.within("/key-notices"), nil).items("data", "key.id"); len(got) != 0 {
-		t.Errorf("notices of one organization show in another: %v", got)
+	if got := owner.want(200, "GET", stranger.within("/key-notices"), nil); len(got.items("data", "key.id")) != 0 || got.value("unseen") != 0.0 {
+		t.Errorf("notices of one organization show in another: %s", got.body)
 	}
 	owner.want(204, "POST", stranger.within("/key-notices/seen"), object{"through": first.str("data.0.noticed_at")})
 	if got := seen(owner.client); got != "false false" {
 		t.Errorf("seen = %s after a mark in another organization", got)
+	}
+	owner.want(204, "POST", notices+"/seen", object{"through": rest.str("data.0.noticed_at")})
+	if got := seen(owner.client); got != "false true" {
+		t.Errorf("seen = %s after a mark up to the older notice", got)
 	}
 	owner.want(204, "POST", notices+"/seen", object{"through": first.str("data.0.noticed_at")})
 	owner.want(204, "POST", notices+"/seen", object{"through": inDays(-1)})
@@ -145,7 +163,7 @@ func TestKeysThatEndSoonGiveANotice(t *testing.T) {
 		t.Errorf("notices after a rotation = %v", got)
 	}
 	owner.want(200, "POST", owner.within("/service-accounts/"+account+"/disable"), nil)
-	if got := listed(owner.client); len(got) != 0 {
+	if got := listed(owner.client); len(got) != 0 || seen(ada.client) != "" {
 		t.Errorf("notices of a disabled account = %v", got)
 	}
 	in.passes(11.1)

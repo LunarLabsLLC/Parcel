@@ -2521,6 +2521,7 @@ export interface components {
         KeyNoticeList: {
             data: components["schemas"]["KeyNotice"][];
             next_cursor: components["schemas"]["NextCursor"];
+            unseen: number;
         };
         SeeKeyNoticesRequest: {
             through: string;
