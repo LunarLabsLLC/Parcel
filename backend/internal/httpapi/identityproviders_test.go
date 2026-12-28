@@ -198,3 +198,34 @@ func TestClientSecretsSurviveANewServerKey(t *testing.T) {
 		t.Errorf("a secret sealed with a lost key = %d %s", r.StatusCode, r.body)
 	}
 }
+
+func TestProviderIDsInCapitalLetters(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	capitals := func(id string) string { return identityProviders + "/" + strings.ToUpper(id) }
+	admin.want(200, "PATCH", capitals(idp.id), object{"client_secret": openidtest.ClientSecret})
+	browser := in.visitor()
+	browser.wantStep("connect", idp.signIn(browser))
+	browser.want(200, "POST", "/auth/attempt/connect", object{"email": admin.email, "password": secret})
+	callback := idp.departs(browser)
+	callback.Path = strings.Replace(callback.Path, idp.id, strings.ToUpper(idp.id), 1)
+	browser.arrives(callback)
+	browser.want(204, "DELETE", "/me/providers/"+strings.ToUpper(idp.id), nil)
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE metadata ->> 'provider_id' = $1`, idp.id); n != 3 {
+		t.Errorf("%d audit events have the ID of the provider, want 3", n)
+	}
+
+	other := openidtest.Start(t)
+	in.boot("PARCEL_OIDC_PRIVATE_ORIGINS=" + idp.Issuer + "," + other.Issuer)
+	provider := admin.newProvider(other, "Other")
+	id := provider["id"].(string)
+	provider["id"] = strings.ToUpper(id)
+	if got := admin.want(201, "POST", identityProviders, provider).str("id"); got != id {
+		t.Errorf("id = %s, want %s", got, id)
+	}
+	for _, r := range []response{admin.want(200, "POST", capitals(id)+"/test", nil), admin.want(200, "POST", capitals(idp.id)+"/test", nil)} {
+		if strings.Contains(string(r.body), `"failed"`) {
+			t.Errorf("test = %s", r.body)
+		}
+	}
+}

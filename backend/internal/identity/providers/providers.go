@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -204,7 +205,7 @@ func (s *Store) checkConnection(fields *validate.Fields, in *Connection) {
 func (s *Store) Create(ctx context.Context, in NewProvider) (Provider, error) {
 	var fields validate.Fields
 	in.Name = fields.Name("name", in.Name)
-	if !validate.UUID(in.ID) {
+	if in.ID = strings.ToLower(in.ID); !validate.UUID(in.ID) {
 		fields.Add("id", "must be the ID of new_provider")
 	}
 	s.checkConnection(&fields, &in.Connection)
@@ -260,7 +261,7 @@ func (s *Store) Update(ctx context.Context, id string, change Change) (Provider,
 		}
 		var sealed []byte
 		if change.ClientSecret != nil {
-			sealed = s.vault.Seal(id, *change.ClientSecret)
+			sealed = s.vault.Seal(before.ID, *change.ClientSecret)
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE identity_providers SET name = coalesce($2, name), client_id = coalesce($3, client_id),

@@ -98,12 +98,13 @@ func (s *Service) Disconnect(ctx context.Context, principal authz.Principal, pro
 		if err != nil {
 			return err
 		}
-		removed := link{providerID: providerID}
+		var removed link
 		var alternative bool
 		err = tx.QueryRow(ctx, `
-			SELECT p.name, i.email, can_sign_in_without(i.user_id, p.id)
+			SELECT p.id::text, p.name, i.email, can_sign_in_without(i.user_id, p.id)
 			FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id
-			WHERE i.user_id = $1 AND i.provider_id = $2`, user.ID, providerID).Scan(&removed.providerName, &removed.email, &alternative)
+			WHERE i.user_id = $1 AND i.provider_id = $2`, user.ID, providerID).Scan(
+			&removed.providerID, &removed.providerName, &removed.email, &alternative)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return providers.NotFound()
 		}

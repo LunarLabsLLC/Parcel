@@ -146,7 +146,7 @@ func (s *Service) ReturnFromProvider(ctx context.Context, providerID, secret str
 	if err != nil {
 		return Return{}, err
 	}
-	r.providerName = provider.Name
+	r.providerID, r.providerName = provider.ID, provider.Name
 	r.identity, err = s.openid.Finish(ctx, connection, proof, answer)
 	if errors.Is(err, openid.ErrCancelled) {
 		return r.refuse(ctx, reasonCancelled, nil)
