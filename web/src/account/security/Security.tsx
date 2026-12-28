@@ -109,7 +109,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
             {label}
           </Button>
         </section>
-        <Result inline query={methods} layout="form">
+        <Result inline query={methods} layout="methods">
           {(state) => (
             <Methods
               state={state}

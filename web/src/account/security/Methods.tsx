@@ -5,6 +5,7 @@ import { Failure } from "../../api/Feedback";
 import { Authenticator } from "./Authenticator";
 import { Passkeys } from "./Passkeys";
 import { passkey } from "../../auth/steps/passkey";
+import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import Recent from "../../auth/steps/Recent";
 import { loginDestination } from "../../auth/destination";
 import { usePage } from "../../shell/location";
@@ -58,10 +59,16 @@ export function Methods({
     !!remove?.key && !!app,
     keys.some((k) => k.usable && k.id !== remove?.key?.id),
   );
-  const reason = (key?: Key) =>
-    required && (key ? !app && !keys.some((k) => k.id !== key.id && k.usable) : !usable)
-      ? required
-      : "This is your only way to sign in. Add another one first.";
+  const removalReason = (key?: Key) => {
+    if (key ? key.can_remove : app?.can_remove) return;
+    if (required && (key ? !app && !keys.some((k) => k.id !== key.id && k.usable) : !usable))
+      return { id: "required-by" };
+    return {
+      id: "only-method-" + (key?.id ?? "app"),
+      text: "This is your only way to sign in. Add another one first.",
+    };
+  };
+  const appReason = app && removalReason();
   function open(next?: Dialog) {
     job.reset();
     set(next);
@@ -185,18 +192,24 @@ export function Methods({
             {state.on ? <Status tone="success">On</Status> : <Status>Off</Status>}
           </div>
           {how && !none && <p className="small">You sign in with {how}.</p>}
-          {required && <p className="small muted">{required}</p>}
+          {required && (
+            <p id="required-by" className="small muted">
+              {required} {twoStepSignIn}. You cannot turn it off while you are a member.
+            </p>
+          )}
         </div>
         {none ? (
           <Notice tone={codes?.left ? "caution" : "danger"}>
             <div className="stack">
               <p>
                 None of your methods works here at the moment. You can sign in with a recovery code only, and{" "}
-                {codes?.left
-                  ? codes.left + " of " + codes.total + " are left."
-                  : "none is left. Only the operator of " +
-                    location.host +
-                    " can reset your sign-in. Write to them."}
+                {codes?.left ? (
+                  codes.left + " of " + codes.total + " are left."
+                ) : (
+                  <>
+                    none is left. Only the operator of {location.host} can reset your {signIn}. Write to them.
+                  </>
+                )}
               </p>
               <div>{setup}</div>
             </div>
@@ -222,13 +235,13 @@ export function Methods({
                   label: "Remove",
                   icon: "trash",
                   disabled: disabled || !app.can_remove,
-                  reason: !app.can_remove ? reason() : undefined,
+                  descriptionId: appReason?.id,
                   danger: true,
                   run: () => open({ kind: "remove" }),
                 },
               ]}
             />
-            {!app.can_remove && <small>{reason()}</small>}
+            {appReason?.text && <small id={appReason.id}>{appReason.text}</small>}
           </div>
         ) : (
           <div>{setup}</div>
@@ -267,7 +280,7 @@ export function Methods({
         error={adding && !recent ? job.error : null}
         add={() => change({ kind: "add" })}
         open={open}
-        reason={reason}
+        reason={removalReason}
       />
       {active?.kind === "app" && (
         <Authenticator
@@ -353,10 +366,10 @@ export function Methods({
           locked={busy}
         >
           <p>
-            {after && "You will sign in with " + after + ". "}Other sessions that you opened with it are
+            {after && "You will sign in with " + after + ". "}Other sessions that used it or added it are
             signed out.
           </p>
-          {last && <strong>This turns two-step sign-in off, and your recovery codes stop working.</strong>}
+          {last && <strong>This turns {twoStepSignIn} off, and your recovery codes stop working.</strong>}
           {error}
           <div className="actions">
             {cancel}

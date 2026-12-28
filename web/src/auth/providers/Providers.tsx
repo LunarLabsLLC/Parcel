@@ -37,6 +37,7 @@ export function Providers({
   const online = useOnline();
   const { search } = usePage();
   const start = useSingleMutation({
+    mutationKey: ["provider-sign-in"],
     mutationFn: async (provider_id: string) => {
       const { data } = await api.POST("/auth/providers/{provider_id}/start", {
         params: { path: { provider_id } },

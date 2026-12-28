@@ -1,3 +1,4 @@
+import { signIn } from "../../auth/steps/Terms";
 import { useState } from "react";
 import { Button, Choose, Copy, Field, Form, Status } from "@parcel/ui";
 import { api, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
@@ -172,14 +173,14 @@ export function ProviderForm({
               {saved.requires_auth_time ? (
                 <>
                   <bdi>{saved.name}</bdi> tells Parcel when it last checked a person, and Parcel now needs
-                  that with every sign-in. A sign-in without it does not count as recent, so keep{" "}
+                  that with every {signIn}. A {signIn} without it does not count as recent, so keep{" "}
                   <code>auth_time</code> turned on at <bdi>{saved.name}</bdi>. Only removing this provider
                   resets this, and that also removes every connection to it.
                 </>
               ) : (
                 <>
                   <bdi>{saved.name}</bdi> has not told Parcel when it last checked a person. Someone it still
-                  remembers can open pages that need a recent sign-in without signing in again. Turn{" "}
+                  remembers can open pages that need a recent {signIn} without signing in again. Turn{" "}
                   <code>auth_time</code> on at <bdi>{saved.name}</bdi> if it leaves it out.
                 </>
               )}

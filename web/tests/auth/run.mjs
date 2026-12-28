@@ -85,6 +85,12 @@ async function page() {
   return p;
 }
 async function prepare(page, name) {
+  if (name === "security-offline") {
+    const logo = page.getByRole("img", { name: "Parcel", exact: true }).first();
+    if (await logo.isVisible()) await logo.evaluate((img) => img.decode());
+  }
+  if (name === "org-many-page")
+    await page.getByRole("link", { name: /All .* in Members/ }).scrollIntoViewIfNeeded();
   if (name === "app-menu" && !(await page.getByRole("menu").isVisible()))
     await page.getByRole("button", { name: "Actions for authenticator app" }).click();
   if (name.startsWith("passkey-") && !(await page.getByRole("dialog").count()))

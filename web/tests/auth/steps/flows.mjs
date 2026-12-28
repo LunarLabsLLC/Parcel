@@ -16,7 +16,9 @@ import {
 export async function run({ page, setup, check }) {
   const p = await page();
   const { pwd } = await register(p, setup);
-  await p.goto(security);
+  await p.goto("/account/appearance");
+  await role(p, "link", "Sign-in and security").click();
+  await p.waitForURL("**" + security);
   await button(p, "Set up an authenticator app").waitFor();
   await check(p, "security-off");
   const { key, codes } = await setupApp(p, check);
@@ -26,6 +28,7 @@ export async function run({ page, setup, check }) {
   await signIn(login, owner, pwd);
   await check(login, "second-app");
   await button(login, "I cannot use any of these").click();
+  await heading(login, "Ask the operator");
   await text(login, "Back").waitFor();
   await check(login, "second-help");
   await button(login, "Back").click();

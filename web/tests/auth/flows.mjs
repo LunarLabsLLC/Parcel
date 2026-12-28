@@ -137,6 +137,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await visitor.locator("button[data-pending]").waitFor();
   await visitor.mouse.move(0, 0);
   assert.equal(await tip.isVisible(), false);
+  assert.ok(await button(visitor, "Sign in").isDisabled());
   await check(visitor, "provider-pending");
   departure.resolve();
   await heading(visitor, "Connect Dex to Parcel");
@@ -163,7 +164,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await text(visitor, "No buckets").waitFor();
   await visitor.context().clearCookies();
   await role(visitor, "link", "Activity").click();
-  await text(visitor, "Your session expired. Sign in to continue.").waitFor();
+  await text(visitor, "Your session ended. Sign in to continue.").waitFor();
   await start.waitFor();
   assert.equal(await label(dialog(visitor), "Password").count(), 0);
   await check(visitor, "workspace-expired-provider");

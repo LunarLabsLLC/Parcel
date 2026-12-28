@@ -63,6 +63,12 @@ export async function sheet(p, check, label) {
     for await (const chunk of await file.createReadStream()) lines.push(chunk);
     assert.ok(Buffer.concat(lines).toString() === list.join("\n"));
     await file.delete();
+    await p.evaluate(() => history.back());
+    await heading(p, "Leave without storing these recovery codes?");
+    await check(p, "codes-leave");
+    await button(dialog(p), "Cancel").click();
+    await heading(p, "Save your recovery codes");
+    assert.deepEqual(await modal.getByRole("listitem").allTextContents(), list);
   }
   await check(p, label);
   await modal.getByText("I have stored the codes.").click();
@@ -74,8 +80,13 @@ export async function signIn(p, mail, password) {
   await p.goto("/login?next=%2Faccount%2Fsecurity");
   await field(p, "Email").fill(mail);
   await field(p, "Password").fill(password);
+  await p.evaluate(() => document.fonts.ready);
+  const mark = p.getByRole("img", { name: "Parcel", exact: true });
+  const before = await mark.boundingBox();
   await button(p, "Sign in").click();
   await heading(p, "Enter your code");
+  const after = await mark.boundingBox();
+  assert.ok(Math.abs(after.y - before.y) <= 1, `Mark moved from ${before.y} to ${after.y}`);
 }
 
 export async function enter(p, value) {

@@ -37,6 +37,9 @@
   gap: var(--pc-space-4);
   min-width: 0;
 }
+:root[data-scope="sign-in"] .column {
+  margin-block: min(var(--sign-in-offset), 25svh) auto;
+}
 .stage {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -72,6 +75,11 @@
   flex-direction: column;
   gap: var(--pc-space-4);
   animation: enter var(--pc-duration-slow) var(--pc-ease-out);
+}
+.methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pc-space-4);
 }
 .form[data-stage] {
   view-transition-name: project-form;

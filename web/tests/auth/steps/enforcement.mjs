@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { button, heading, text } from "../../sharing/fixture.mjs";
+import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { security, dialog, field, owner, email, api, register, code, setupApp } from "./fixture.mjs";
 
 export async function run({ page, setup, check }) {
@@ -18,6 +18,12 @@ export async function run({ page, setup, check }) {
   await p.goto(security);
   const start = await api(p, "/me/two-step/authenticator-app", {});
   await api(p, "/me/two-step/authenticator-app/confirm", { code: code(start.key) });
+  const account = await p.context().newPage();
+  await account.goto(security);
+  await button(account, "Actions for authenticator app").click();
+  await role(account, "menuitem", "Remove").click();
+  await heading(account, "Remove authenticator app?");
+  await p.bringToFront();
   await p.goto("/acme/-/security");
   const require = button(p, "Require two-step sign-in");
   await require.waitFor();
@@ -28,6 +34,15 @@ export async function run({ page, setup, check }) {
   await button(dialog(p), "Require two-step sign-in").click();
   await text(p, "Acme now requires two-step sign-in.").waitFor();
   await check(p, "org-required");
+  await account.bringToFront();
+  const refusal = account.waitForResponse((r) => r.request().method() === "DELETE" && r.status() === 409);
+  await button(dialog(account), "Remove").click();
+  assert.equal((await (await refusal).json()).code, "two_step_required_by_organization");
+  await dialog(account)
+    .getByText(/You cannot turn two-step sign-in off.*Acme/)
+    .waitFor();
+  await check(account, "app-remove-required");
+  await account.close();
   await p.goto("/acme/-/members");
   await text(p, "Shut out").waitFor();
   await check(p, "members");
@@ -54,7 +69,13 @@ export async function run({ page, setup, check }) {
     .getByText(/Acme requires two-step/)
     .first()
     .waitFor();
+  assert.equal(await other.getByText(/Acme requires two-step/).count(), 1);
   await check(other, "security-required");
+  await button(other, "Actions for authenticator app").click();
+  const remove = role(other, "menuitem", "Remove");
+  assert.ok(await remove.isDisabled());
+  assert.match(await remove.getAttribute("aria-describedby"), /required-by/);
+  await other.keyboard.press("Escape");
   await p.goto("/acme/-/security");
   await text(p, "Every member uses two-step sign-in.").waitFor();
   await check(p, "org-all");
@@ -86,12 +107,25 @@ export async function run({ page, setup, check }) {
   await button(dialog(p), "Reset two-step sign-in").click();
   await p.getByText(/They are signed out everywhere/).waitFor();
   await check(p, "people-reset");
-  await other.goto("/login");
-  await field(other, "Email").fill(email);
-  await field(other, "Password").fill(jon.pwd);
-  await button(other, "Sign in").click();
+  const signIn = async (tab) => {
+    await tab.goto("/login?next=%2Facme%2F-%2Fsecurity");
+    await field(tab, "Email").fill(email);
+    await field(tab, "Password").fill(jon.pwd);
+    await button(tab, "Sign in").click();
+  };
+  const seen = other.waitForResponse((r) => r.url().endsWith("/me/two-step/notices/seen"));
+  await signIn(other);
   await text(other, "An administrator reset your two-step sign-in").waitFor();
+  await other.getByText(/Then set up two-step sign-in again/).waitFor();
+  assert.equal((await seen).status(), 204);
+  assert.equal((await api(other, "/me/two-step")).notice_pending, false);
   await check(other, "security-reset");
+  const returning = await page();
+  await signIn(returning);
+  await returning.waitForURL("**/acme/-/security");
+  await returning.getByText(/Only owners can change/).waitFor();
+  await check(returning, "notice-seen");
+  await returning.context().close();
   const app = await api(other, "/me/two-step/authenticator-app", {});
   await api(other, "/me/two-step/authenticator-app/confirm", { code: code(app.key) });
   await api(other, "/me/two-step/authenticator-app", undefined, "DELETE");

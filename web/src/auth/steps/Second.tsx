@@ -6,13 +6,14 @@ import { usePage } from "../../shell/location";
 import { Auth, Stage, DisabledAccount } from "../Stage";
 import { useQuery } from "@tanstack/react-query";
 import { Code, codeValue, selectInput, waitMessage } from "./Code";
+import { signIn } from "./Terms";
 import { signWithPasskey, supportsPasskeys } from "./passkey";
 import s from "../Stage.module.css";
 
 type Method = Schema["SecondStepMethod"];
 type Props = {
-  finish: (me: Schema["Me"]) => void | Promise<void>;
-  dialog?: (title: string, body: ReactNode) => ReactNode;
+  finish: (me: Schema["Me"], method: Method) => void | Promise<void>;
+  dialog?: (title: string, body: ReactNode, dismiss?: () => void) => ReactNode;
   cancel?: () => void;
   cancelLabel?: string;
 };
@@ -28,7 +29,7 @@ export function Challenge(props: Props) {
   const body = (
     <>
       <Result inline query={attempt}>
-        {() => <Notice>This sign-in took too long and was stopped. Start again.</Notice>}
+        {() => <Notice>This {signIn} took too long and was stopped. Start again.</Notice>}
       </Result>
       <Button onPress={props.cancel}>{props.cancelLabel ?? "Cancel"}</Button>
     </>
@@ -76,7 +77,7 @@ export function Second({
         method === "passkey"
           ? await signWithPasskey(true)
           : (await api.POST("/auth/attempt/code", { body: { method, code: value } })).data!;
-      await finish(me);
+      await finish(me, method);
     },
     onError: (error) => {
       if (error instanceof ApiError && error.problem.code === "sign_in_stopped")
@@ -97,7 +98,33 @@ export function Second({
       : method === "authenticator_app" && until > 0
         ? waitMessage(until)
         : undefined;
-  const title = key ? "Use your passkey" : recovery ? "Enter a recovery code" : "Enter your code";
+  const title =
+    help || !method
+      ? "Ask the operator"
+      : key
+        ? "Use your passkey"
+        : recovery
+          ? "Enter a recovery code"
+          : "Enter your code";
+  const alternatives = methods
+    .filter((m) => m !== method)
+    .map((m) => (
+      <Button
+        key={m}
+        isDisabled={busy}
+        variant="link"
+        onPress={() => {
+          submit.reset();
+          set(m);
+        }}
+      >
+        {m === "passkey"
+          ? "Use a passkey"
+          : m === "recovery_code"
+            ? "Use a recovery code"
+            : "Use your authenticator app"}
+      </Button>
+    ));
   const cancelButton = (
     <Button
       variant={dialog ? "secondary" : "link"}
@@ -112,7 +139,7 @@ export function Second({
     return (
       <Auth
         register={false}
-        notice={<Notice tone="info">This sign-in took too long and was stopped. Start again.</Notice>}
+        notice={<Notice tone="info">This {signIn} took too long and was stopped. Start again.</Notice>}
       />
     );
   if (issue?.code === "account_disabled")
@@ -134,7 +161,9 @@ export function Second({
         </>
       ) : help || !method ? (
         <>
-          <p>Only the operator of {location.host} can reset your sign-in. Write to them.</p>
+          <p>
+            Only the operator of {location.host} can reset your {signIn}. Write to them.
+          </p>
           {method ? (
             <Button variant="link" onPress={() => show(false)}>
               Back
@@ -177,6 +206,7 @@ export function Second({
               ) ? (
               <Notice>{submit.error.message}</Notice>
             ) : null}
+            {dialog && alternatives.length > 0 && <div className={s.methods}>{alternatives}</div>}
             <div className={dialog ? "actions" : s.submit}>
               {dialog && cancelButton}
               <Button
@@ -195,25 +225,7 @@ export function Second({
               </Button>
             </div>
           </Form>
-          {methods
-            .filter((m) => m !== method)
-            .map((m) => (
-              <Button
-                key={m}
-                isDisabled={busy}
-                variant="link"
-                onPress={() => {
-                  submit.reset();
-                  set(m);
-                }}
-              >
-                {m === "passkey"
-                  ? "Use a passkey"
-                  : m === "recovery_code"
-                    ? "Use a recovery code"
-                    : "Use your authenticator app"}
-              </Button>
-            ))}
+          {!dialog && alternatives}
           {!dialog && (
             <>
               <Button isDisabled={busy} variant="link" onPress={() => show(true)}>
@@ -228,7 +240,9 @@ export function Second({
     </>
   );
   return dialog ? (
-    dialog(title, body)
+    dialog(title, body, () => {
+      if (!busy) end.mutate();
+    })
   ) : (
     <Stage title={title} sub={<code>{location.host}</code>}>
       {body}

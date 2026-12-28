@@ -4,6 +4,9 @@
   font-weight: 100 800;
   font-display: swap;
 }
+.term {
+  white-space: nowrap;
+}
 .refreshing {
   block-size: var(--pc-space-half);
   background: var(--pc-accent-border);
@@ -41,6 +44,12 @@
   border: var(--pc-border-hairline) solid var(--pc-border-default);
   box-shadow: var(--pc-shadow-2);
   z-index: var(--pc-z-toast);
+  pointer-events: none;
   font: var(--pc-text-small);
   overflow-wrap: anywhere;
+}
+@media (max-width: 47.9375rem) {
+  body:has([role="dialog"]) .toast {
+    inset-block: max(var(--pc-space-4), env(safe-area-inset-top)) auto;
+  }
 }

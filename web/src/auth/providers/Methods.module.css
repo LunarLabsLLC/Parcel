@@ -75,7 +75,26 @@
   display: block;
   max-width: 28ch;
 }
+.methods tr:has(+ .reason) > :is(th, td) {
+  border-bottom: none;
+  padding-block-end: 0;
+}
+.methods .reason td:last-child {
+  text-align: start;
+  padding-block-start: var(--pc-space-1);
+  grid-column: 1 / -1;
+}
+.methods .reason small {
+  max-width: none;
+}
 @media (max-width: 47.9375rem) {
+  .methods tr:has(+ .reason) {
+    padding-block-end: 0;
+  }
+  .methods tr.reason {
+    padding-block-start: 0;
+    border-top: none;
+  }
   .methods thead {
     display: none;
   }

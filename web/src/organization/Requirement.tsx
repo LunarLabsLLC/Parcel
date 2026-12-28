@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button, Loading, Notice, Panel, Status, Time, visibleName } from "@parcel/ui";
 import {
@@ -14,12 +14,17 @@ import {
   type Schema,
 } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
+import { twoStepSignIn } from "../auth/steps/Terms";
 import Recent from "../auth/steps/Recent";
+import { orgPath } from "../shell/location";
 import { List } from "./Members";
 
 type Requirement = Schema["TwoStepRequirement"];
 function count(m: Schema["TwoStepMembers"]) {
   return m.using + " of " + m.total + (m.total === 1 ? " member uses" : " members use");
+}
+function without(m: Schema["TwoStepMembers"]) {
+  return m.total - m.using;
 }
 
 export default function RequirementPage({ member, user }: { member: Membership; user: Schema["User"] }) {
@@ -34,8 +39,11 @@ export default function RequirementPage({ member, user }: { member: Membership; 
   const [review, show] = useState<Requirement>();
   const [changed, warn] = useState(false);
   const [recent, ask] = useState(false);
-  const [notice, tell] = useState("");
-  const table = useRef<HTMLHeadingElement>(null);
+  const [notice, tell] = useState<ReactNode>();
+  const members = {
+    to: "/" + orgPath(member.organization) + "/-/members",
+    search: { without_two_step: "true" },
+  };
   function close() {
     set(false);
     warn(false);
@@ -63,7 +71,11 @@ export default function RequirementPage({ member, user }: { member: Membership; 
     },
     onSuccess: (data) => {
       client.setQueryData([path], data);
-      tell(name + (data.required ? " now requires" : " no longer requires") + " two-step sign-in.");
+      tell(
+        <>
+          {name} {data.required ? "now requires" : "no longer requires"} {twoStepSignIn}.
+        </>,
+      );
       close();
       void refresh("/me", "/orgs/" + org + "/members");
     },
@@ -88,16 +100,19 @@ export default function RequirementPage({ member, user }: { member: Membership; 
   const info = (r: Requirement) =>
     providers.length > 0 &&
     !r.provider_sign_in_counts && (
-      <p className="small muted">
+      <p className="muted">
         Signing in with {via} does not count. Every member needs a passkey or an authenticator app in Parcel,
         also those who use a second step at {providers.length === 1 ? via : "their provider"}.
       </p>
     );
   const m = review?.members;
-  const blocked = m?.without ?? [];
+  const blocked = m ? without(m) : 0;
   const busy = save.isPending || read.isPending;
-  const action = (required: boolean) =>
-    required ? "Stop requiring two-step sign-in" : "Require two-step sign-in";
+  const action = (required: boolean) => (
+    <span>
+      {required ? "Stop requiring" : "Require"} {twoStepSignIn}
+    </span>
+  );
   const back = () => {
     ask(false);
     save.reset();
@@ -123,11 +138,19 @@ export default function RequirementPage({ member, user }: { member: Membership; 
                 <div className="row wrap between">
                   <div className="grow stack tight" style={{ flexBasis: "16rem" }}>
                     <p>
-                      {r.required
-                        ? "Members need two-step sign-in to open " + name + "."
-                        : "Members can open " + name + " with a password alone."}
+                      {r.required ? (
+                        <>
+                          Members need {twoStepSignIn} to open {name}.
+                        </>
+                      ) : (
+                        "Members can open " + name + " with a password alone."
+                      )}
                     </p>
-                    {r.members && <p className="small muted">{count(r.members)} two-step sign-in.</p>}
+                    {r.members && (
+                      <p className="small muted">
+                        {count(r.members)} {twoStepSignIn}.
+                      </p>
+                    )}
                   </div>
                   {r.members && (
                     <Button
@@ -144,28 +167,35 @@ export default function RequirementPage({ member, user }: { member: Membership; 
                     </Button>
                   )}
                 </div>
-                {info(r)}
                 {!r.members ? (
                   <small>Only owners can change this setting.</small>
                 ) : (
                   !r.required &&
                   !r.members.own_two_step && (
                     <p>
-                      <Link to="/account/security">Set up two-step sign-in for your own account first.</Link>
+                      <Link to="/account/security">Set up {twoStepSignIn} for your own account first.</Link>
                     </p>
                   )
                 )}
+                {info(r)}
               </section>
               {r.members && (
                 <section className="stack">
-                  <h2 className="row between" ref={table} tabIndex={-1}>
-                    {r.required ? "Shut out until they set it up" : "Members without two-step sign-in"}
-                    <small>{r.members.without.length}</small>
+                  <h2 className="row between">
+                    <span>
+                      {r.required ? "Shut out until they set it up" : <>Members without {twoStepSignIn}</>}
+                    </span>
+                    <small>{without(r.members)}</small>
                   </h2>
-                  {r.members.without.length ? (
+                  {without(r.members) ? (
                     <List rows={r.members.without} joined={false} />
                   ) : (
-                    <p>Every member uses two-step sign-in.</p>
+                    <p>Every member uses {twoStepSignIn}.</p>
+                  )}
+                  {without(r.members) > r.members.without.length && (
+                    <p>
+                      <Link {...members}>All {without(r.members)} in Members</Link>
+                    </p>
                   )}
                 </section>
               )}
@@ -173,7 +203,15 @@ export default function RequirementPage({ member, user }: { member: Membership; 
           )}
         </Result>
         {open && (
-          <Panel title={action(!!review?.required) + " for “" + name + "”?"} close={close} locked={busy}>
+          <Panel
+            title={
+              <>
+                {action(!!review?.required)} for “{name}”?
+              </>
+            }
+            close={close}
+            locked={busy}
+          >
             {changed && (
               <Notice tone="caution">Not saved. The members changed while this dialog was open.</Notice>
             )}
@@ -186,36 +224,27 @@ export default function RequirementPage({ member, user }: { member: Membership; 
               m &&
               (review.required ? (
                 <p>
-                  Members can again open {name} with a password alone. Nobody’s own two-step sign-in is turned
+                  Members can again open {name} with a password alone. Nobody’s own {twoStepSignIn} is turned
                   off.
                 </p>
               ) : (
                 <>
                   {info(review)}
                   <p>{count(m)} it already.</p>
-                  {blocked.length > 0 && (
+                  {blocked > 0 && (
                     <>
                       <p>
-                        {blocked.length} {blocked.length === 1 ? "member does" : "members do"} not. They keep
-                        their accounts and their other organizations, but they cannot open {name} until they
-                        set it up.
+                        {blocked} {blocked === 1 ? "member does" : "members do"} not. They keep their accounts
+                        and their other organizations, but they cannot open {name} until they set it up.
                       </p>
                       <div className="stack tight">
-                        {blocked.slice(0, 10).map((row) => (
+                        {m.without.map((row) => (
                           <span key={row.user_id}>
                             {visibleName(row.name)} · {row.role.name}
                           </span>
                         ))}
-                        {blocked.length > 10 && (
-                          <Button
-                            variant="link"
-                            onPress={() => {
-                              close();
-                              requestAnimationFrame(() => table.current?.focus());
-                            }}
-                          >
-                            and {blocked.length - 10} more
-                          </Button>
+                        {blocked > m.without.length && (
+                          <Link {...members}>and {blocked - m.without.length} more</Link>
                         )}
                       </div>
                     </>

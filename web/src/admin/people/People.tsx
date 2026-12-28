@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Button, Field, Form, Notice, Status, Time, visibleName } from "@parcel/ui";
 import { ApiError, api, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
+import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { ProviderEmail } from "../../auth/providers/Providers";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
@@ -57,7 +58,7 @@ export default function People({ own }: { own: string }) {
       {issue?.status === 404 && <Notice tone="caution">This account no longer exists.</Notice>}
       {reset.isSuccess && account && (
         <Notice tone="success">
-          Reset two-step sign-in for <ProviderEmail email={account.email} />. They are signed out everywhere
+          Reset {twoStepSignIn} for <ProviderEmail email={account.email} />. They are signed out everywhere
           and sign in with their password or provider alone.
         </Notice>
       )}
@@ -129,7 +130,7 @@ export default function People({ own }: { own: string }) {
           </dl>
           {account.id === own || self ? (
             <p>
-              This is your account. Change your own two-step sign-in in{" "}
+              This is your account. Change your own {twoStepSignIn} in{" "}
               <Link to="/account/security">Sign-in and security</Link>.
             </p>
           ) : (
@@ -139,9 +140,9 @@ export default function People({ own }: { own: string }) {
                 aria-describedby={account.two_step ? undefined : "off"}
                 onPress={() => show(true)}
               >
-                Reset two-step sign-in
+                <span>Reset {twoStepSignIn}</span>
               </Button>
-              {!account.two_step && <small id="off">This account does not use two-step sign-in.</small>}
+              {!account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
             </div>
           )}
         </section>
@@ -150,7 +151,7 @@ export default function People({ own }: { own: string }) {
         <ScopedPanel
           title={
             <>
-              Reset two-step sign-in for <ProviderEmail email={account.email} />?
+              Reset {twoStepSignIn} for <ProviderEmail email={account.email} />?
             </>
           }
           close={close}
@@ -159,12 +160,12 @@ export default function People({ own }: { own: string }) {
           <p>
             This removes <bdi>{visibleName(account.name)}</bdi>’s authenticator app, every passkey and the
             recovery codes, and signs them out everywhere. They then sign in with their password or provider
-            alone. Organizations that require two-step sign-in keep them out until they set it up again.
+            alone. Organizations that require {twoStepSignIn} keep them out until they set it up again.
           </p>
           <p>
             <strong>
               Make sure that <bdi>{visibleName(account.name)}</bdi> asked for this. After the reset, anyone
-              who has their password, or their sign-in at a provider, gets into the account.
+              who has their password, or their {signIn} at a provider, gets into the account.
             </strong>
           </p>
           <p>
@@ -189,7 +190,7 @@ export default function People({ own }: { own: string }) {
                 pending={reset.isPending}
                 onPress={() => reset.mutate(account.id)}
               >
-                Reset two-step sign-in
+                <span>Reset {twoStepSignIn}</span>
               </Button>
             )}
           </div>

@@ -26,7 +26,7 @@ export function usePage() {
       to: to.split("?")[0],
       search: to.includes("?") ? parseQuery(to.slice(to.indexOf("?") + 1)) : {},
       replace,
-      viewTransition: location.pathname === "/welcome" || location.pathname === "/register",
+      viewTransition: ["/welcome", "/register", "/login", "/login/continue"].includes(location.pathname),
     });
   const update = (values: Record<string, string | string[] | undefined>, replace = true) => {
     const next = new URLSearchParams(search);

@@ -5,6 +5,7 @@ import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api
 import { Failure, Result } from "../api/Feedback";
 import { orgPath, usePage } from "../shell/location";
 import { Providers } from "./providers/Providers";
+import { twoStepSignIn } from "./steps/Terms";
 import { signedIn } from "./steps/account";
 import { LoginForm, Stage } from "./Stage";
 
@@ -65,7 +66,7 @@ export function Invite({ session }: { session: UseQueryResult<Schema["Me"] | nul
               </p>
               {invite.requires_two_step && (
                 <Notice tone="info">
-                  {invite.organization_name} requires two-step sign-in. You will set it up after you join.
+                  {invite.organization_name} requires {twoStepSignIn}. You will set it up after you join.
                 </Notice>
               )}
               <Result query={config}>

@@ -38,6 +38,7 @@ export async function run({ page, setup, check }) {
   await button(dialog(p), "Create new codes").click();
   await stale;
   await heading(p, "Sign in again");
+  await text(p, "Your session ended. Sign in to continue.").waitFor();
   await check(p, "expired-after-removal", session);
   await field(dialog(p), "Password").fill(pwd);
   await button(dialog(p), "Sign in").click();

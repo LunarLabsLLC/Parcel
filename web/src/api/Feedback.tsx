@@ -62,11 +62,11 @@ export function Unavailable({
     </div>
   );
 }
-export function AdminDenied({ to }: { to: () => void }) {
+export function AdminDenied({ to, project = true }: { to: () => void; project?: boolean }) {
   const path = useLocation({ select: (location) => location.pathname });
   return (
     <div className="content">
-      <Unavailable denied back={to} label="Back to project">
+      <Unavailable denied back={to} label={project ? "Back to project" : "Back to Parcel"}>
         <p>
           Only an administrator of this instance can open{" "}
           {path === "/admin/people"

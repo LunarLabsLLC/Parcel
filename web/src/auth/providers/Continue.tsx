@@ -14,6 +14,7 @@ import {
 import { Failure, Result } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { Auth, DisabledAccount, LoginForm, Stage } from "../Stage";
+import { signIn } from "../steps/Terms";
 import { Second } from "../steps/Second";
 import { signedIn } from "../steps/account";
 import { loginDestination } from "../destination";
@@ -87,7 +88,9 @@ export default function Continue({ connected }: { connected: (name: string) => v
       </Stage>
     );
   if (result.step === "second_step" && result.second_step)
-    return <Second key={attempt.dataUpdatedAt} methods={result.second_step.methods} finish={finish} />;
+    return (
+      <Second key={attempt.dataUpdatedAt} methods={result.second_step.methods} finish={(me) => finish(me)} />
+    );
   if (result.reason === "sign_in_not_recent")
     return <RepeatSignIn message={refusal(result)} returnTo={next ?? "/"} finish={finish} />;
   if (result.reason === "account_disabled") return <DisabledAccount notice={result.notice} />;
@@ -120,14 +123,14 @@ export default function Continue({ connected }: { connected: (name: string) => v
       </p>
       {step === "login" && (
         <p>
-          After you sign in, this <bdi>{provider}</bdi> sign-in opens your Parcel account.
+          After you sign in, this <bdi>{provider}</bdi> {signIn} opens your Parcel account.
         </p>
       )}
       {step === "register" && <p>Your new account gets this address.</p>}
       {step === "choose" ? (
         <>
           <p>
-            This sign-in is not connected to a Parcel account. Parcel never connects accounts by email
+            This {signIn} is not connected to a Parcel account. Parcel never connects accounts by email
             address.
           </p>
           <Button size="lg" variant="stage" onPress={() => set("login")}>

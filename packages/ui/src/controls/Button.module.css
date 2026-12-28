@@ -46,6 +46,14 @@
     color: var(--pc-accent-text);
     padding: 0;
   }
+  &[data-variant="muted-link"] {
+    color: var(--pc-text-secondary);
+    border: none;
+    font: inherit;
+    padding: 0;
+    background: none;
+    text-decoration: underline;
+  }
   &[data-variant="link"][data-hovered] {
     text-decoration: underline;
     background: none;

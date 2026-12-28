@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { heading, button, text } from "../../sharing/fixture.mjs";
+import { heading, button, role, text } from "../../sharing/fixture.mjs";
 import { availability, show } from "../states.mjs";
-import { register, api, field, dialog, email } from "./fixture.mjs";
+import { register, api, field, dialog, email, enter, code } from "./fixture.mjs";
 import { fail, attempt } from "./states.mjs";
 
 export async function run({ page, setup, check }) {
@@ -42,27 +42,48 @@ export async function run({ page, setup, check }) {
     "Freya Holt",
     "Reese Evans",
   ];
-  const without = names.map((name, i) => ({
+  const without = names.sort().map((name, i) => ({
     ...data.members.without[0],
     user_id: randomUUID(),
     name,
-    role: { id: randomUUID(), key: "developer", name: i % 2 ? "Developer" : "Viewer" },
+    role: { id: randomUUID(), key: i % 2 ? "developer" : "viewer", name: i % 2 ? "Developer" : "Viewer" },
     email: name.toLowerCase().replace(" ", ".") + "@example.org",
   }));
   const requirement = {
     ...data,
-    members: { ...data.members, total: 22, using: 8, own_two_step: true, without },
+    members: { ...data.members, total: 22, using: 8, own_two_step: true, without: without.slice(0, 10) },
   };
+  await p.route("**/api/v1" + base + "/members?*", (r) =>
+    new URL(r.request().url()).searchParams.get("without_two_step") === "true"
+      ? r.fulfill({ json: { data: without, next_cursor: null } })
+      : r.fallback(),
+  );
   await p.route(pattern, (r) =>
     r.request().method() === "GET" ? r.fulfill({ json: requirement }) : r.fallback(),
   );
   await p.goto(path);
   await p.getByText(/Signing in with Keycloak/).waitFor();
+  await heading(p, "Members without two-step sign-in 14");
+  assert.equal(await p.locator("tbody tr").count(), 10);
   await check(p, "org-provider");
+  const all = role(p, "link", "All 14 in Members");
+  const filtered = "/acme/-/members?without_two_step=true";
+  assert.equal(await all.getAttribute("href"), filtered);
+  await check(p, "org-many-page");
   await button(p, require).click();
-  await button(p, "and 4 more").waitFor();
+  await dialog(p)
+    .getByText(/14 members do not/)
+    .waitFor();
+  const more = role(dialog(p), "link", "and 4 more");
+  assert.equal(await more.getAttribute("href"), filtered);
   await check(p, "org-many");
-  await button(p, "and 4 more").click();
+  await more.click();
+  await p.waitForURL(filtered);
+  await p.locator("tbody tr").nth(13).waitFor();
+  assert.ok(await role(p, "checkbox", "Without two-step sign-in").isChecked());
+  assert.equal(await p.locator("tbody tr").count(), 14);
+  assert.equal(await dialog(p).count(), 0);
+  await check(p, "members-all-without");
   requirement.members.without = without.slice(0, 3);
   requirement.members.total = 11;
   await p.route(
@@ -85,6 +106,7 @@ export async function run({ page, setup, check }) {
   await fail(p, url, 403, "recent_sign_in_required");
   await buttonFor().click();
   await heading(p, "Sign in again");
+  await button(dialog(p), "Close").waitFor();
   await check(p, "org-recent");
   await fail(p, "/auth/login", 401, "second_step_required");
   await p.route("**/api/v1/auth/attempt", (r) => r.fulfill({ json: attempt }), { times: 1 });
@@ -94,6 +116,19 @@ export async function run({ page, setup, check }) {
   await check(p, "org-second");
   await button(dialog(p), "Cancel").click();
   await buttonFor().waitFor();
+  const app = await api(p, "/me/two-step/authenticator-app", {});
+  const { recovery_codes } = await api(p, "/me/two-step/authenticator-app/confirm", { code: code(app.key) });
+  await fail(p, url, 403, "recent_sign_in_required");
+  await buttonFor().click();
+  await field(dialog(p), "Password").fill(pwd);
+  await button(dialog(p), "Sign in").click();
+  await button(dialog(p), "Use a recovery code").click();
+  await enter(dialog(p), recovery_codes[0]);
+  await text(p, "You signed in with a recovery code. 9 of 10 are left.").waitFor();
+  await check(p, "org-recovery-toast");
+  await buttonFor().waitFor();
+  assert.equal(new URL(p.url()).pathname, path);
+  await api(p, "/me/two-step/authenticator-app", undefined, "DELETE");
   await p.unroute(pattern);
   await fail(p, url, 409, "own_two_step_off");
   await buttonFor().click();

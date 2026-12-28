@@ -7,11 +7,10 @@ import s from "./Security.module.css";
 export function Codes({ codes, done }: { codes: string[]; done: () => void }) {
   const [saved, set] = useState(false);
   const text = codes.join("\n");
-  useBlocker({
-    enableBeforeUnload: true,
-    shouldBlockFn: () =>
-      !saved &&
-      !window.confirm("Leave without storing these recovery codes? You won’t be able to see them again."),
+  const leave = useBlocker({
+    enableBeforeUnload: !saved,
+    shouldBlockFn: () => !saved,
+    withResolver: true,
   });
   return (
     <Panel locked silent title="Save your recovery codes" close={done}>
@@ -37,6 +36,19 @@ export function Codes({ codes, done }: { codes: string[]; done: () => void }) {
           Done
         </Button>
       </div>
+      {leave.status === "blocked" && (
+        <Panel compact title="Leave without storing these recovery codes?" close={leave.reset}>
+          <p>You won’t be able to see them again.</p>
+          <div className="actions">
+            <Button autoFocus onPress={leave.reset}>
+              Cancel
+            </Button>
+            <Button variant="confirm" onPress={leave.proceed}>
+              Leave
+            </Button>
+          </div>
+        </Panel>
+      )}
     </Panel>
   );
 }

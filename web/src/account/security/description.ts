@@ -19,8 +19,6 @@ export function signInMethods(password: boolean, providers: string[], app: boole
 export function requiredBy(orgs: Schema["TwoStepSignIn"]["required_by"]) {
   if (!orgs.length) return "";
   return (
-    new Intl.ListFormat("en").format(orgs.map((o) => o.name)) +
-    (orgs.length === 1 ? " requires" : " require") +
-    " two-step sign-in. You cannot turn it off while you are a member."
+    new Intl.ListFormat("en").format(orgs.map((o) => o.name)) + (orgs.length === 1 ? " requires" : " require")
   );
 }

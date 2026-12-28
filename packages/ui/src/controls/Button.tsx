@@ -8,7 +8,7 @@ type Props = Omit<ButtonProps, "children" | "className"> & {
   icon?: Glyph;
   tip?: string;
   tipCloseDelay?: number;
-  variant?: "primary" | "quiet" | "danger" | "confirm" | "link" | "secondary" | "stage";
+  variant?: "primary" | "quiet" | "danger" | "confirm" | "link" | "muted-link" | "secondary" | "stage";
   size?: "sm" | "md" | "lg";
   className?: string;
   pending?: boolean;

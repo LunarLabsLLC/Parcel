@@ -51,7 +51,7 @@ export function Authenticator({
             <Button isDisabled={busy} onPress={close}>
               Cancel
             </Button>
-            <Button variant="primary" isDisabled={busy || !online} onPress={restart}>
+            <Button autoFocus variant="primary" isDisabled={busy || !online} onPress={restart}>
               Start again
             </Button>
           </div>

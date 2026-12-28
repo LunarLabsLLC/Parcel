@@ -63,6 +63,17 @@
   inline-size: 40%;
   height: var(--pc-space-8);
 }
+.loading[data-layout="methods"] {
+  padding: 0;
+  & div:nth-child(odd) {
+    width: 30%;
+    height: var(--pc-space-6);
+  }
+  & div:nth-child(even) {
+    height: var(--pc-space-10);
+    margin-block-end: var(--pc-space-4);
+  }
+}
 .loading[data-layout="case"] div:nth-child(2) {
   height: var(--pc-space-10);
 }

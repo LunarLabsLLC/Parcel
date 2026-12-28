@@ -174,7 +174,9 @@ export async function capture(page, name, prepare, activeSession) {
   const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
   const trigger = field ? page.locator('[data-rule="' + field + '"] button') : null;
   try {
-    for (const [width, height] of name === "codes-first" ? [...sizes, [320, 780]] : sizes) {
+    for (const [width, height] of ["codes-first", "org-stop", "org-review", "people-confirm"].includes(name)
+      ? [...sizes, [320, 780]]
+      : sizes) {
       const touch = width <= 390;
       if (name === "links-menu" && !touch) continue;
       if (trigger) {
@@ -224,7 +226,7 @@ export async function capture(page, name, prepare, activeSession) {
                 : /^(setup-|codes-|replace-|app-)/.test(name)
                   ? [
                       page
-                        .getByRole("dialog")
+                        .locator('[role="dialog"]')
                         .locator(
                           'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
                         ),

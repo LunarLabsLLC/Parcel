@@ -122,6 +122,7 @@ export type Action = {
   danger?: boolean;
   disabled?: boolean;
   reason?: string;
+  descriptionId?: string;
 };
 export function ActionMenu({
   label,
@@ -141,6 +142,7 @@ export function ActionMenu({
           textValue={a.label}
           data-danger={a.danger || undefined}
           isDisabled={a.disabled}
+          aria-describedby={a.descriptionId}
           onAction={() => {
             close?.();
             a.run();

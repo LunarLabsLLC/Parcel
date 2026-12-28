@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { fail } from "./states.mjs";
 import { register, security, dialog, field, api, sheet, owner, email } from "./fixture.mjs";
@@ -56,12 +57,22 @@ export async function run({ page, setup, check: audit }) {
   await button(p, "Sign in with a passkey").click();
   await text(p, "Desk key").waitFor();
   await check(p, "passkey-used");
+  const methods = await api(p, "/me/two-step");
   await api(p, "/auth/logout", {});
   await register(p, undefined, email);
   await p.goto(security);
   await fail(p, "/me/two-step/authenticator-app", 403, "recent_sign_in_required");
   await button(p, "Set up an authenticator app").click();
   await heading(p, "Sign in again");
+  assert.equal(await button(dialog(p), "Use a passkey").count(), 0);
+  await button(dialog(p), "Cancel").click();
+  await p.route("**/api/v1/me/two-step", (r) => r.fulfill({ json: methods }), { times: 1 });
+  await p.goto(security);
+  await text(p, "Desk key").waitFor();
+  await fail(p, "/me/two-step/authenticator-app", 403, "recent_sign_in_required");
+  await button(p, "Set up an authenticator app").click();
+  await button(dialog(p), "Use a passkey").waitFor();
+  await check(p, "recent-with-passkey");
   await button(dialog(p), "Use a passkey").click();
   await text(p, "You are now signed in as " + owner + ".").waitFor();
   await check(p, "account-switched");

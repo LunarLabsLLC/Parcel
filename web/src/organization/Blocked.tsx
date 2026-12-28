@@ -12,6 +12,7 @@ import {
   type Schema,
 } from "../api/client";
 import { Failure } from "../api/Feedback";
+import { twoStepSignIn } from "../auth/steps/Terms";
 import { orgPath, usePage } from "../shell/location";
 import s from "../shell/Shell.module.css";
 
@@ -40,7 +41,9 @@ export default function Blocked({ member, me }: { member: Membership; me: Schema
   return (
     <div className={s.suspended + " content"}>
       <Status tone="caution">Set-up needed</Status>
-      <h2>{name} requires two-step sign-in</h2>
+      <h2>
+        {name} requires {twoStepSignIn}
+      </h2>
       <p>
         Set up a passkey or an authenticator app to open this organization. Your other organizations are not
         affected.
@@ -57,15 +60,10 @@ export default function Blocked({ member, me }: { member: Membership; me: Schema
             go("/account/security?return=" + encodeURIComponent(location.pathname + location.search))
           }
         >
-          Set up two-step sign-in
+          <span>Set up {twoStepSignIn}</span>
         </Button>
         <Link to="/orgs">Switch organization</Link>
-        <Button
-          variant="link"
-          style={{ color: "var(--pc-text-secondary)" }}
-          isDisabled={!online}
-          onPress={() => set(true)}
-        >
+        <Button variant="muted-link" isDisabled={!online} onPress={() => set(true)}>
           Leave organization
         </Button>
       </div>

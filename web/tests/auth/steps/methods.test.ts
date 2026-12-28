@@ -22,7 +22,7 @@ test("session counts and sign-in methods describe the remaining choices", () => 
   expect(signInMethods(false, ["Dex"], true, false)).toBe("Dex and a code");
   expect(requiredBy([{ id: "1", name: "Acme", slug: "acme" }])).toStartWith("Acme requires");
 });
-test("the newest sign-in notice opens once per account in memory", () => {
+test("only a pending notice or a recovery sign-in changes the sign-in destination", () => {
   const state: Schema["TwoStepSignIn"] = {
     on: false,
     passkeys: [],
@@ -31,16 +31,15 @@ test("the newest sign-in notice opens once per account in memory", () => {
     recovery_codes: null,
     used_recovery_code: false,
     wrong_codes: null,
-    reset_at: null,
+    reset_at: "2026-12-26T10:00:00Z",
+    notice_pending: false,
   };
-  expect(showSecurity("owner", state)).toBe(false);
-  state.reset_at = "2026-12-26T10:00:00Z";
-  expect(showSecurity("owner", state)).toBe(true);
-  expect(showSecurity("owner", state)).toBe(false);
-  expect(showSecurity("another", state)).toBe(true);
+  expect(showSecurity(state)).toBe(false);
+  state.notice_pending = true;
+  expect(showSecurity(state)).toBe(true);
+  state.notice_pending = false;
   state.wrong_codes = { at: "2026-12-26T12:00:00Z", ip: null, user_agent: "" };
-  expect(showSecurity("owner", state)).toBe(true);
-  expect(showSecurity("owner", state)).toBe(false);
+  expect(showSecurity(state)).toBe(false);
   state.used_recovery_code = true;
-  expect(showSecurity("owner", state)).toBe(true);
+  expect(showSecurity(state)).toBe(true);
 });

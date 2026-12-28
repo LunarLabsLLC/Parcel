@@ -57,7 +57,14 @@ export async function run({ page, setup, check }) {
   };
   const step = async (methods = attempt.second_step.methods) => {
     await show(p, "/login/continue", pending, { ...attempt, second_step: { methods } });
-    await heading(p, methods[0] === "passkey" ? "Use your passkey" : "Enter your code");
+    await heading(
+      p,
+      !methods.length
+        ? "Ask the operator"
+        : methods[0] === "passkey"
+          ? "Use your passkey"
+          : "Enter your code",
+    );
   };
   const code = async (status, key) => {
     await fail(p, pending + "/code", status, key);
@@ -111,21 +118,36 @@ export async function run({ page, setup, check }) {
   };
   const app = { added_at: now, last_used_at: now, can_remove: true };
   const on = { ...details, on: true, recovery_codes: codes, passkeys: [key] };
+  const wrong_codes = {
+    at: now,
+    ip: "203.0.113.7",
+    user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/123.0",
+  };
   await read(
     path,
-    {
-      ...on,
-      authenticator_app: app,
-      reset_at: now,
-      wrong_codes: {
-        at: now,
-        ip: "203.0.113.7",
-        user_agent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/123.0",
-      },
-    },
+    { ...on, authenticator_app: app, reset_at: now, wrong_codes },
     "security-notices",
     /Firefox on Linux/,
   );
+  const manual = p.waitForResponse((r) => r.url().endsWith(path + "/notices/seen"));
+  await fail(p, path + "/notices/seen", 503, "service_unavailable");
+  await show(p, security, path, { ...on, notice_pending: true, wrong_codes: { ...wrong_codes, ip: null } });
+  assert.equal((await manual).status(), 503);
+  await p.getByText(/Firefox on Linux\./).waitFor();
+  assert.equal(await p.getByText(/Parcel could not finish/).count(), 0);
+  await check(p, "security-wrong-no-address");
+  const me = await api(p, "/me");
+  const connection = { email: me.user.email, connected_at: now, last_used_at: now };
+  const data = [{ ...provider, enabled: true, connection, can_disconnect: true }];
+  await p.route("**/api/v1/me/providers", (r) => r.fulfill({ json: { data, next_cursor: null } }), {
+    times: 2,
+  });
+  const notice = { ...on, authenticator_app: app, passkeys: [], wrong_codes };
+  await read(path, notice, "security-wrong-mixed", /entered your password or signed in at Keycloak/);
+  const user = { ...me.user, password_changed_at: null };
+  data[0].can_disconnect = false;
+  await p.route("**/api/v1/me", (r) => r.fulfill({ json: { ...me, user } }), { times: 1 });
+  await read(path, notice, "security-wrong-provider", /They had already signed in at Keycloak/);
   await read(
     path,
     { ...on, wrong_codes: { at: now, ip: null, user_agent: "Visit untrusted.example" } },
@@ -164,6 +186,7 @@ export async function run({ page, setup, check }) {
   await fail(p, path + "/authenticator-app/confirm", 409, "setup_stopped");
   await enter(p, "123456");
   await button(p, "Start again").waitFor();
+  await p.waitForFunction(() => document.activeElement?.textContent === "Start again");
   await check(p, "replace-stopped");
   await button(p, "Start again").click();
   await p.locator('input[name="code"]').waitFor();
@@ -173,17 +196,20 @@ export async function run({ page, setup, check }) {
   await fail(p, path + "/authenticator-app/confirm", 409, "setup_stopped");
   await enter(p, "123456");
   await button(p, "Start again").waitFor();
+  await p.waitForFunction(() => document.activeElement?.textContent === "Start again");
   await check(p, "setup-stopped");
   await button(dialog(p), "Cancel").click();
   await fail(p, path + "/authenticator-app", 403, "recent_sign_in_required");
   await button(p, "Set up an authenticator app").click();
   await heading(p, "Sign in again");
+  assert.equal(await button(dialog(p), "Use a passkey").count(), 0);
   await check(p, "security-recent");
   await fail(p, "/auth/login", 401, "second_step_required");
   await p.route("**/api/v1/auth/attempt", (r) => r.fulfill({ json: attempt }), { times: 1 });
   await field(dialog(p), "Password").fill(pwd);
   await button(dialog(p), "Sign in").click();
   await button(dialog(p), "Use a recovery code").waitFor();
+  await button(dialog(p), "Close").waitFor();
   await check(p, "security-second");
   await recentCodes(p, check, "security");
   await button(dialog(p), "Cancel").click();

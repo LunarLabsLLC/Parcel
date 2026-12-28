@@ -14,7 +14,7 @@ import {
   type Membership,
 } from "../api/client";
 import { AdminDenied, Failure, Offline, Result, PageFailure } from "../api/Feedback";
-import { Auth } from "../auth/Stage";
+import { Auth, Stage } from "../auth/Stage";
 import { orgPath, usePage } from "./location";
 const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
 const Continue = lazy(() => import("../auth/providers/Continue"));
@@ -25,6 +25,18 @@ const Expired = lazy(() => import("../auth/Session").then((m) => ({ default: m.E
 
 const Admin = lazy(() => import("../admin/Admin"));
 const Shell = lazy(() => import("./Shell").then((m) => ({ default: m.Shell })));
+function SigningIn() {
+  return (
+    <Stage title="Signing in" sub={<code>{location.host}</code>}>
+      <Loading />
+    </Stage>
+  );
+}
+
+function Opening() {
+  return document.documentElement.dataset.scope === "sign-in" ? <SigningIn /> : <Loading />;
+}
+
 export function App() {
   const { path, search, org, project } = usePage();
   const [connected, setConnected] = useState("");
@@ -58,6 +70,11 @@ export function App() {
     return () => window.removeEventListener("parcel-expired", show);
   }, []);
   const auth = path === "/login" || path === "/login/continue" || path === "/register";
+  useEffect(() => {
+    if (!auth) return;
+    document.documentElement.dataset.scope = "sign-in";
+    if (path !== "/login/continue") document.documentElement.style.removeProperty("--sign-in-offset");
+  }, [auth, path]);
   const session = useQuery<Schema["Me"] | null>({
     queryKey: ["/me"],
     queryFn: async ({ signal }) => {
@@ -101,7 +118,7 @@ export function App() {
     );
   if (path === "/login/continue")
     return (
-      <Suspense fallback={<Loading />}>
+      <Suspense fallback={<SigningIn />}>
         <Continue connected={(name) => setConnected("Connected " + name + " to your account.")} />
       </Suspense>
     );
@@ -152,10 +169,10 @@ export function App() {
       />
     );
   return (
-    <Suspense fallback={<Loading />}>
+    <Suspense fallback={<Opening />}>
       <Transfers members={me.organizations} key={me.user.id} expired={expired}>
         <CatchBoundary getResetKey={() => path} errorComponent={PageFailure}>
-          <Suspense fallback={<Loading />}>{body}</Suspense>
+          <Suspense fallback={<Opening />}>{body}</Suspense>
         </CatchBoundary>
         {connected && (
           <div className="toast" role="status">
@@ -186,6 +203,8 @@ function WorkspaceEntry({
   const org = orgPath(member.organization);
   const list = useCollection(projectList(member.organization.id));
   const { go, path } = usePage();
+  const entering = document.documentElement.dataset.scope === "sign-in";
+  if (entering && list.isPending) return <SigningIn />;
   return (
     <Result query={list} permission="project:read">
       {(items) => {
@@ -197,7 +216,7 @@ function WorkspaceEntry({
           if (admin)
             return (
               <main>
-                <AdminDenied to={() => go("/")} />
+                <AdminDenied project={false} to={() => go("/")} />
               </main>
             );
           if (!project && member.permissions.includes("project:create"))
@@ -212,9 +231,15 @@ function WorkspaceEntry({
           );
         }
         const root = "/" + org + "/" + current.slug;
-        if (!admin && !project) return <Navigate to={root} replace />;
+        if (!admin && !project)
+          return (
+            <>
+              {entering && <SigningIn />}
+              <Navigate to={root} replace />
+            </>
+          );
         return (
-          <Suspense fallback={<Loading />}>
+          <Suspense fallback={<Opening />}>
             <Shell
               key={root}
               workspace={{

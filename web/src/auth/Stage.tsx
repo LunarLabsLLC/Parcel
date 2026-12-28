@@ -1,10 +1,10 @@
 import { type ReactNode, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { Button, Field, Form, Status } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg";
-import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
-import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline";
+import small from "../../../packages/brand/logo/small/primary.svg";
+import smallDark from "../../../packages/brand/logo/small/reverse.svg";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
@@ -143,6 +143,7 @@ export function LoginForm({
 }) {
   const online = useOnline();
   const { go, search, path } = usePage();
+  const startingProvider = useIsMutating({ mutationKey: ["provider-sign-in"] }) > 0;
   const verify = !!cancel || repeat;
   const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
@@ -196,6 +197,12 @@ export function LoginForm({
       className={s.form}
       onSubmit={(e) => {
         e.preventDefault();
+        if (startingProvider) return;
+        const column = e.currentTarget.closest("section");
+        if (column?.parentElement && !registration && !dialog) {
+          const padding = parseFloat(getComputedStyle(column.parentElement).paddingBlockStart);
+          document.documentElement.style.setProperty("--sign-in-offset", column.offsetTop - padding + "px");
+        }
         auth.mutate(new FormData(e.currentTarget));
       }}
     >
@@ -278,7 +285,7 @@ export function LoginForm({
           type="submit"
           size={cancel ? "md" : "lg"}
           variant={dialog ? "primary" : "stage"}
-          isDisabled={!online}
+          isDisabled={!online || startingProvider}
           pending={auth.isPending}
         >
           {connect
