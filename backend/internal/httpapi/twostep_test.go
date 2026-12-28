@@ -320,7 +320,7 @@ func TestTheOwnerLearnsAboutWrongCodes(t *testing.T) {
 		t.Errorf("recorded = %s", recorded)
 	}
 	r := app.want(200, "GET", twoStep, nil)
-	if at, err := time.Parse(time.RFC3339, r.str("wrong_codes.at")); err != nil || time.Since(at) > time.Minute || r.str("wrong_codes.ip") != guesser.ip || r.str("wrong_codes.user_agent") == "" {
+	if at, err := time.Parse(time.RFC3339, r.str("wrong_codes.at")); err != nil || time.Since(at) > time.Minute || r.str("wrong_codes.ip") != guesser.ip || r.str("wrong_codes.user_agent") == "" || r.value("notice_pending") != true {
 		t.Errorf("the owner reads %s", r.body)
 	}
 	line := regexp.MustCompile(`\{[^\n]*"msg":"an account has to wait after wrong codes"[^\n]*`).FindString(in.logs.String())
