@@ -17,3 +17,20 @@ func TestUUID(t *testing.T) {
 		}
 	}
 }
+
+func TestEmail(t *testing.T) {
+	t.Parallel()
+	for given, want := range map[string]string{
+		" Mira@Example.TEST ": "mira@example.test", "mira+tag@example.test": "mira+tag@example.test", "\u017Dofie@p\u0159\u00EDklad.test": "\u017Eofie@p\u0159\u00EDklad.test",
+		"m\u0131ra@example.test": "m\u0131ra@example.test", "\u043Cira@example.test": "\u043Cira@example.test",
+		"mi\u212Ae@example.test": "", "\uFF4Dike@example.test": "", "mike\uFF20example.test": "", "mike@ex\u017Fample.test": "", "m\u0130ke@example.test": "",
+		"\uFB01n@example.test": "", "e\u0301mile@example.test": "", "mira": "", "Mira <mira@example.test>": "", "mira@example.test, x@example.test": "",
+		strings.Repeat("m", 250) + "@example.test": "",
+	} {
+		var fields Fields
+		got := fields.Email("email", given)
+		if refused := fields.Err() != nil; refused != (want == "") || !refused && got != want {
+			t.Errorf("Email(%+q) = %+q, refused %v, want %+q", given, got, refused, want)
+		}
+	}
+}

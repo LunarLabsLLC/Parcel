@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
@@ -50,12 +51,20 @@ func (f *Fields) Slug(field, value string, low, high int) string {
 }
 
 func (f *Fields) Email(field, value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
+	typed := strings.TrimSpace(value)
+	value = strings.ToLower(typed)
 	parsed, err := mail.ParseAddress(value)
-	if err != nil || parsed.Address != value || len(value) > 254 {
+	switch {
+	case err != nil || parsed.Address != value || len(value) > 254:
 		f.Add(field, "must be an email address")
+	case !norm.NFKC.IsNormalString(typed) || strings.ContainsFunc(typed, becomesASCII):
+		f.Add(field, "has a character that looks like another one")
 	}
 	return value
+}
+
+func becomesASCII(r rune) bool {
+	return r > unicode.MaxASCII && unicode.ToLower(r) <= unicode.MaxASCII
 }
 
 func UUID(value string) bool {

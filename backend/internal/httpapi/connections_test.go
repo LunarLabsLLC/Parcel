@@ -294,3 +294,21 @@ func TestConnectedAccountsDoNotNeedAVerifiedAddress(t *testing.T) {
 		t.Errorf("an unverified address replaced the verified one: %s", email)
 	}
 }
+
+func TestLookAlikeAddresses(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mike := in.register("mike", nil)
+	for _, email := range []string{"mi\u212Ae@example.test", "\uFF4Dike@example.test", "mike@ex\u017Fample.test", "m\u0130ke@example.test"} {
+		in.visitor().refused(422, "validation_failed", "POST", "/auth/register", object{"email": email, "password": secret, "name": "Mike"})
+		idp.as("subject-"+email, email, true)
+		browser := in.visitor()
+		browser.wantStep("refused email_unverified", idp.signIn(browser))
+	}
+	in.visitor().want(201, "POST", "/auth/register", object{"email": "\u017Dofie@p\u0159\u00EDklad.test", "password": secret, "name": "Zofie"})
+	in.visitor().want(200, "POST", "/auth/login", object{"email": "\u017Eofie@P\u0158\u00CDKLAD.test", "password": secret})
+	in.visitor().want(200, "POST", "/auth/login", object{"email": strings.ToUpper(mike.email), "password": secret})
+	if n := in.count(`SELECT count(*) FROM users`); n != 3 {
+		t.Errorf("%d accounts, want 3", n)
+	}
+}
