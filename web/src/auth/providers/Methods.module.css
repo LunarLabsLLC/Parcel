@@ -1,0 +1,80 @@
+.group {
+  border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  padding-block-start: var(--pc-space-6);
+}
+.methods {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--pc-text-small);
+  overflow-wrap: anywhere;
+}
+.methods :is(th, td) {
+  text-align: start;
+  padding: var(--pc-space-3) var(--pc-space-4) var(--pc-space-3) 0;
+  border-bottom: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.methods tr:has(a) {
+  position: relative;
+}
+.methods tbody a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.methods tr:has(a:hover) {
+  background: var(--pc-bg-hover);
+}
+.methods thead th {
+  color: var(--pc-text-secondary);
+  font: var(--pc-text-caption);
+}
+.methods tbody th {
+  width: 24%;
+  font-weight: var(--pc-weight-semibold);
+}
+.methods :is(th, td):last-child {
+  text-align: end;
+  padding-inline-end: 0;
+}
+.methods .number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.methods time {
+  white-space: nowrap;
+}
+.methods small {
+  display: block;
+  max-width: 28ch;
+}
+@media (max-width: 47.9375rem) {
+  .methods thead {
+    display: none;
+  }
+  .methods tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--pc-space-1) var(--pc-space-2);
+    padding-block: var(--pc-space-4);
+    border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  }
+  .methods tbody :is(th, td) {
+    grid-column: 1;
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .methods td:empty {
+    display: none;
+  }
+  .methods td:last-child {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+  .methods .number,
+  .methods td:has(time) {
+    text-align: start;
+    color: var(--pc-text-secondary);
+    font: var(--pc-text-caption);
+  }
+}

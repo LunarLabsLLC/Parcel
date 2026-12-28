@@ -150,3 +150,25 @@
 .organizations code {
   font: var(--pc-text-code-small);
 }
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--pc-space-3);
+  font: var(--pc-text-small);
+  color: var(--pc-text-secondary);
+}
+.or::before,
+.or::after {
+  content: "";
+  flex: 1;
+  border-top: var(--pc-border-hairline) solid var(--pc-border-subtle);
+}
+.providers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--pc-space-3);
+}
+.providers button,
+.heading h1 {
+  overflow-wrap: anywhere;
+}

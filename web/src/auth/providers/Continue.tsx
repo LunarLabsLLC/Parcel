@@ -1,0 +1,150 @@
+import { useEffect, useState } from "react";
+import { Button, Field, Form, Notice } from "@parcel/ui/core";
+import { ApiError, api, client, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import { Failure, OperatorMessage, Result } from "../../api/Feedback";
+import { usePage } from "../../shell/location";
+import { Auth, LoginForm, Stage } from "../Stage";
+import { loginDestination } from "../destination";
+import { refusal, useAttempt } from "./attempt";
+import s from "../Stage.module.css";
+
+export default function Continue({ connected }: { connected: (name: string) => void }) {
+  const attempt = useAttempt();
+  const { go } = usePage();
+  const [next] = useState(() => loginDestination(sessionStorage.getItem("parcel.sign-in"), location.origin));
+  const [step, set] = useState<"choose" | "login" | "register">("choose");
+  const online = useOnline();
+  const cancel = useSingleMutation({
+    mutationFn: async () => {
+      await api.DELETE("/auth/attempt");
+      sessionStorage.removeItem("parcel.sign-in");
+      await go("/login", true);
+    },
+  });
+  const register = useSingleMutation({
+    mutationFn: async (name: string) => {
+      const { data } = await api.POST("/auth/attempt/register", { body: { name } });
+      await finish(data!, true);
+    },
+  });
+  const result = attempt.data;
+  const provider = result?.provider?.name;
+  useEffect(() => {
+    if (!result || result.step === "connect") return;
+    sessionStorage.removeItem("parcel.sign-in");
+    if (result.step === "signed_in")
+      void go(next?.split("?")[0] === "/login/continue" ? "/" : (next ?? "/"), true);
+    if (result.step === "connected") void go("/account/security", true);
+  }, [result, next, go]);
+  async function finish(me: Schema["Me"], created = false) {
+    sessionStorage.removeItem("parcel.sign-in");
+    client.clear();
+    client.setQueryData(["/me"], me);
+    if (!created && provider) connected(provider);
+    await go(next ?? (created ? "/welcome" : "/"), true);
+  }
+  if (!result || result.step === "signed_in" || result.step === "connected")
+    return (
+      <Stage title="Signing in" sub={<code>{location.host}</code>}>
+        <Result inline query={attempt}>
+          {() => null}
+        </Result>
+      </Stage>
+    );
+  if (result.reason === "account_disabled")
+    return (
+      <Stage title="This account is disabled" sub={<code>{location.host}</code>}>
+        <p>The operator of {location.host} has disabled this account. You cannot sign in.</p>
+        <OperatorMessage notice={result.notice} contest />
+        <Button size="lg" onPress={() => go("/login", true)}>
+          Use another account
+        </Button>
+      </Stage>
+    );
+  if (result.step !== "connect" || !result.reported || !provider)
+    return <Auth register={false} notice={<Notice tone="info">{refusal(result)}</Notice>} />;
+  const { name, email } = result.reported;
+  return (
+    <Stage
+      title={
+        step === "choose"
+          ? `Connect ${provider} to Parcel`
+          : step === "login"
+            ? "Sign in to your Parcel account"
+            : "Create your account"
+      }
+      sub={<code>{location.host}</code>}
+    >
+      {step === "choose" ? (
+        <>
+          <p>
+            {provider} signed you in as
+            <br />
+            <strong>
+              {name && name + " · "}
+              {email}
+            </strong>
+          </p>
+          <p>
+            This sign-in is not connected to a Parcel account. Parcel never connects accounts by email
+            address.
+          </p>
+          <Button size="lg" variant="stage" onPress={() => set("login")}>
+            Sign in to my Parcel account
+          </Button>
+          {result.may_register ? (
+            <Button size="lg" onPress={() => set("register")}>
+              Create a new account
+            </Button>
+          ) : (
+            <p>New accounts need an invitation on this instance.</p>
+          )}
+        </>
+      ) : step === "login" ? (
+        <LoginForm connect resume={finish} />
+      ) : (
+        <Form
+          className={s.form}
+          onSubmit={(e) => {
+            e.preventDefault();
+            register.mutate(String(new FormData(e.currentTarget).get("name")).trim());
+          }}
+        >
+          <p>{email}</p>
+          <Field
+            label="Name"
+            name="name"
+            autoComplete="name"
+            defaultValue={name}
+            autoFocus
+            isRequired
+            maxLength={100}
+          />
+          {register.error instanceof ApiError && register.error.problem.code === "email_taken" ? (
+            <Notice>
+              An account with this address exists.{" "}
+              <Button variant="link" onPress={() => set("login")}>
+                Sign in to it to connect {provider}
+              </Button>
+              .
+            </Notice>
+          ) : (
+            <Failure login error={register.error} />
+          )}
+          <Button type="submit" size="lg" variant="stage" pending={register.isPending} isDisabled={!online}>
+            Create account
+          </Button>
+        </Form>
+      )}
+      <Failure error={cancel.error} />
+      <Button
+        variant="link"
+        pending={cancel.isPending}
+        isDisabled={!online || register.isPending}
+        onPress={() => (step === "choose" ? cancel.mutate() : set("choose"))}
+      >
+        {step === "choose" ? "Sign in another way" : "Back"}
+      </Button>
+    </Stage>
+  );
+}

@@ -15,15 +15,17 @@ import {
 } from "@parcel/ui";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
 import { AdminDenied, Denied, Failure, Offline, OperatorMessage, PageFailure } from "../api/Feedback";
-import { Logo, ProjectForm } from "../auth/Stage";
+import { Logo } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
 import { usePreferences } from "../account/preferences";
 import { useTransfers } from "../transfers/Transfers";
 import s from "./Shell.module.css";
 
+const ProjectForm = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.ProjectForm })));
 const Switcher = lazy(() => import("./Switcher"));
 const Policy = lazy(() => import("../sharing/settings/Settings"));
 const Sharing = lazy(() => import("../sharing/Sharing"));
+const Security = lazy(() => import("../account/security/Security"));
 const Settings = lazy(() => import("../account/Settings").then((m) => ({ default: m.Settings })));
 const Access = lazy(() => import("../access/Access").then((m) => ({ default: m.Access })));
 const Browser = lazy(() => import("../storage/browser/Browser").then((m) => ({ default: m.Browser })));
@@ -38,6 +40,10 @@ const navigation: Area[] = [
   { id: "sharing", label: "Sharing", icon: "link-2", permission: "shares.read.own" },
   { id: "activity", label: "Activity", icon: "activity", permission: "audit:read" },
   { id: "access", label: "Access", icon: "key", permission: "api_key:read" },
+];
+const accountPages: Area[] = [
+  { id: "security", label: "Sign-in and security", icon: "lock" },
+  { id: "appearance", label: "Appearance", icon: "setting-2" },
 ];
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 function Refreshing() {
@@ -64,23 +70,28 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const organization = !project && !suspended;
   const root = w.root ?? (organization ? "/" + orgPath(member.organization) + "/-" : "/orgs");
   const switchLabel = !project ? "Switch organization" : "Switch project";
-  const appearance = path === "/account/appearance";
+  const security = path === "/account/security";
+  const account = security || path === "/account/appearance";
   const adminDenied = path === "/admin" || path.startsWith("/admin/");
-  const area = appearance ? "appearance" : path.slice(root.length + 1).split("/")[0];
+  const area = account ? path.slice("/account/".length) : path.slice(root.length + 1).split("/")[0];
   const restricted = path === root + "/storage/-/restricted";
   const creating = path.endsWith("/access/create");
   const anchor = useRef<HTMLButtonElement | null>(null);
-  const page = navigation.find((n) => n.id === area);
+  const page = (account ? accountPages : navigation).find((n) => n.id === area);
   const allowed = (item: Area) =>
     !item.permission ||
     !!can?.(item.permission) ||
     (item.id === "sharing" &&
       !!(can?.("shares.read.all") || can?.("shares.create") || can?.("shares.settings.manage")));
-  const links = suspended
-    ? []
-    : organization
-      ? navigation.filter((n) => n.id === "sharing" && member.permissions.includes("shares.settings.manage"))
-      : navigation.filter(allowed);
+  const links = account
+    ? accountPages
+    : suspended
+      ? []
+      : organization
+        ? navigation.filter(
+            (n) => n.id === "sharing" && member.permissions.includes("shares.settings.manage"),
+          )
+        : navigation.filter(allowed);
   const [dialog, show] = useState<Dialog>(null);
   const [add, setAdd] = useState<typeof member>();
   const desktop = useMedia("(min-width: 80rem)");
@@ -107,9 +118,11 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   });
   const toggleRail = () => (desktop ? collapse(!collapsed) : show(dialog === "nav" ? null : "nav"));
   const title = adminDenied
-    ? "Moderation"
-    : appearance
-      ? "Appearance"
+    ? path.startsWith("/admin/authentication")
+      ? "Authentication"
+      : "Moderation"
+    : account
+      ? page!.label
       : suspended
         ? member.organization.name
         : creating
@@ -117,15 +130,11 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
           : restricted
             ? "Restricted objects"
             : (bucket ?? page?.label ?? "Page unavailable");
-  useTitle(title + " · " + (appearance ? "Account" : (project?.name ?? member.organization.name)));
+  useTitle(title + " · " + (account ? "Account" : (project?.name ?? member.organization.name)));
   useEffect(() => {
     if (project) localStorage.setItem("parcel.last." + me.user.id, root.slice(1));
-    document.documentElement.dataset.scope = appearance
-      ? "account"
-      : organization
-        ? "organization"
-        : "project";
-  }, [root, me, appearance, organization, project]);
+    document.documentElement.dataset.scope = account ? "account" : organization ? "organization" : "project";
+  }, [root, me, account, organization, project]);
   const [previousPath, setPath] = useState(path);
   if (previousPath !== path) {
     setPath(path);
@@ -134,7 +143,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   }
   useKeys(
     {
-      "mod+k": () => (suspended ? go("/orgs") : show("search")),
+      "mod+k": () => (suspended || account ? go("/orgs") : show("search")),
       "[": toggleRail,
       "?": () => show("shortcuts"),
     },
@@ -158,9 +167,45 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
     !prefs.shortcuts,
   );
   const close = () => show(null);
+  const accountMenu = (mini: boolean) => (
+    <Actions
+      label="Account"
+      items={[
+        me.user.instance_admin && {
+          label: "Instance administration",
+          icon: "shield-security",
+          run: () => go("/admin/moderation"),
+        },
+        ...(account ? [] : accountPages).map(({ label, icon, id }) => ({
+          label,
+          icon,
+          run: () => go("/account/" + id),
+        })),
+        { label: "Keyboard shortcuts", icon: "command", run: () => show("shortcuts") },
+        {
+          label: "Sign out",
+          icon: "logout",
+          run: () => (transfers.active() ? show("logout") : logout.mutate()),
+          disabled: !online || logout.isPending,
+        },
+      ]}
+    >
+      <Button variant="quiet" aria-label="Account" className={s.foot}>
+        <span className="avatar">{account ? initials(me.user.name) : me.user.name[0].toUpperCase()}</span>
+        {!mini && (
+          <>
+            <span className="truncate grow">{me.user.name}</span>
+            <Icon name="3-dots-more" />
+          </>
+        )}
+      </Button>
+    </Actions>
+  );
   const sidebar = (mini: boolean, drawer = false) => (
     <nav
-      aria-label={organization ? "Organization navigation" : "Project navigation"}
+      aria-label={
+        account ? "Account navigation" : organization ? "Organization navigation" : "Project navigation"
+      }
       className={s.nav}
       data-rail={mini || undefined}
       data-drawer={drawer || undefined}
@@ -181,33 +226,48 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
         </div>
       )}
       {mini && <Button tip="Expand sidebar" icon="sidebar-left" variant="quiet" onPress={toggleRail} />}
-      <Button
-        variant="quiet"
-        tip={mini ? switchLabel : undefined}
-        aria-label={switchLabel}
-        className={s.switcher}
-        onPress={(event) => {
-          if (suspended) return void go("/orgs");
-          anchor.current = event.target as HTMLButtonElement;
-          show("switch");
-        }}
-      >
-        <span className="tile">{initials(member.organization.name)}</span>
-        {!mini && (
-          <>
-            <span className="grow stack tight">
-              <small className="truncate">{member.organization.name}</small>
-              {suspended ? (
-                <Status tone="danger">Suspended</Status>
-              ) : (
-                <b className="truncate">{project?.name ?? "Organization"}</b>
-              )}
-            </span>
-            <Icon name="arrow-down4" />
-          </>
-        )}
-      </Button>
-      {!suspended && (
+      {account ? (
+        <>
+          {accountMenu(mini)}
+          <Button
+            variant="quiet"
+            className={s.foot}
+            icon="arrow-left3"
+            tip={mini ? "Back" : undefined}
+            onPress={() => go("/")}
+          >
+            {!mini && "Back"}
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="quiet"
+          tip={mini ? switchLabel : undefined}
+          aria-label={switchLabel}
+          className={s.switcher}
+          onPress={(event) => {
+            if (suspended) return void go("/orgs");
+            anchor.current = event.target as HTMLButtonElement;
+            show("switch");
+          }}
+        >
+          <span className="tile">{initials(member.organization.name)}</span>
+          {!mini && (
+            <>
+              <span className="grow stack tight">
+                <small className="truncate">{member.organization.name}</small>
+                {suspended ? (
+                  <Status tone="danger">Suspended</Status>
+                ) : (
+                  <b className="truncate">{project?.name ?? "Organization"}</b>
+                )}
+              </span>
+              <Icon name="arrow-down4" />
+            </>
+          )}
+        </Button>
+      )}
+      {!suspended && !account && (
         <Button
           variant="quiet"
           icon="search-normal"
@@ -226,7 +286,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
         {links.map((n) => (
           <Link
             key={n.id}
-            to={root + (n.id ? "/" + n.id : "")}
+            to={account ? "/account/" + n.id : root + (n.id ? "/" + n.id : "")}
             onClick={close}
             aria-label={n.label}
             title={mini ? n.label : undefined}
@@ -259,34 +319,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
           )}
         </Button>
       )}
-      <Actions
-        label="Account"
-        items={[
-          me.user.instance_admin && {
-            label: "Instance administration",
-            icon: "shield-security",
-            run: () => go("/admin/moderation"),
-          },
-          { label: "Appearance", icon: "setting-2", run: () => go("/account/appearance") },
-          { label: "Keyboard shortcuts", icon: "command", run: () => show("shortcuts") },
-          {
-            label: "Sign out",
-            icon: "logout",
-            run: () => (transfers.active() ? show("logout") : logout.mutate()),
-            disabled: !online || logout.isPending,
-          },
-        ]}
-      >
-        <Button variant="quiet" aria-label="Account" className={s.foot}>
-          <span className="avatar">{me.user.name[0].toUpperCase()}</span>
-          {!mini && (
-            <>
-              <span className="truncate grow">{me.user.name}</span>
-              <Icon name="3-dots-more" />
-            </>
-          )}
-        </Button>
-      </Actions>
+      {!account && accountMenu(mini)}
     </nav>
   );
   const denied = !project
@@ -316,7 +349,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
             onPress={() => show("nav")}
           />
           <div className={s.breadcrumb}>
-            {appearance ? (
+            {account ? (
               <>
                 <span className="wide">Account</span>
                 <span className="wide">/</span>
@@ -365,7 +398,9 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
         <Failure error={logout.error} retry={logout.mutate} />
         <CatchBoundary getResetKey={() => path} errorComponent={PageFailure}>
           <Suspense fallback={<Loading />}>
-            {appearance ? (
+            {security ? (
+              <Security user={me.user} />
+            ) : account ? (
               <Settings />
             ) : suspended ? (
               <div className={s.suspended + " content"}>
@@ -459,7 +494,9 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
       )}
       {add && (
         <Panel title={"Create project in " + add.organization.name} close={() => setAdd(undefined)}>
-          <ProjectForm member={add} close={() => setAdd(undefined)} />
+          <Suspense fallback={<Loading />}>
+            <ProjectForm member={add} close={() => setAdd(undefined)} />
+          </Suspense>
         </Panel>
       )}
       {dialog === "shortcuts" && (

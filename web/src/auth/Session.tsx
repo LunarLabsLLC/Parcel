@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Button, Status, initials, Field, ListBox, ListBoxItem, Panel } from "@parcel/ui";
-import { Offline } from "../api/Feedback";
+import { Offline, Result } from "../api/Feedback";
 import s from "./Stage.module.css";
-import { client, type Schema } from "../api/client";
+import { client, useConfig, type Schema } from "../api/client";
 import { orgPath, usePage } from "../shell/location";
-import { LoginForm, ProjectForm, Stage } from "./Stage";
+import { Providers } from "./providers/Providers";
+import { ProjectForm } from "./Welcome";
+import { LoginForm, Stage } from "./Stage";
 
 export function Expired({
   me,
@@ -15,22 +17,35 @@ export function Expired({
   me: Schema["Me"];
   close: () => void;
 }) {
+  const config = useConfig();
   return (
     <Panel locked title="Sign in again" close={close}>
       <p>Your session expired. Sign in to continue.</p>
       <Offline />
-      <LoginForm
-        email={me.user.email}
-        resume={(user) => {
-          if (user.user.id !== me.user.id) {
-            changeIdentity();
-            return;
+      {me.user.password_changed_at === null ? (
+        <Result inline query={config}>
+          {({ oidc_providers }) =>
+            oidc_providers.length ? (
+              <Providers providers={oidc_providers} resume />
+            ) : (
+              <Button onPress={() => location.replace("/login")}>Go to sign-in</Button>
+            )
           }
-          client.setQueryData(["/me"], user);
-          void client.invalidateQueries();
-          close();
-        }}
-      />
+        </Result>
+      ) : (
+        <LoginForm
+          email={me.user.email}
+          resume={(user) => {
+            if (user.user.id !== me.user.id) {
+              changeIdentity();
+              return;
+            }
+            client.setQueryData(["/me"], user);
+            void client.invalidateQueries();
+            close();
+          }}
+        />
+      )}
     </Panel>
   );
 }

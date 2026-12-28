@@ -4,6 +4,7 @@ import { Button, Notice } from "@parcel/ui/core";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
 import { orgPath, usePage } from "../shell/location";
+import { Providers } from "./providers/Providers";
 import { LoginForm, Stage } from "./Stage";
 
 export function Invite({ session }: { session: UseQueryResult<Schema["Me"] | null> }) {
@@ -59,18 +60,21 @@ export function Invite({ session }: { session: UseQueryResult<Schema["Me"] | nul
                       Accept invitation
                     </Button>
                   ) : (
-                    <LoginForm
-                      email={invite.email}
-                      invitation={token}
-                      registration={!invite.account_exists}
-                      minimum={cfg.password_min_length}
-                      resume={async (me) => {
-                        client.clear();
-                        client.setQueryData(["/me"], me);
-                        if (invite.account_exists) join.mutate();
-                        else await go("/orgs", true);
-                      }}
-                    />
+                    <>
+                      <LoginForm
+                        email={invite.email}
+                        invitation={token}
+                        registration={!invite.account_exists}
+                        minimum={cfg.password_min_length}
+                        resume={async (me) => {
+                          client.clear();
+                          client.setQueryData(["/me"], me);
+                          if (invite.account_exists) join.mutate();
+                          else await go("/orgs", true);
+                        }}
+                      />
+                      <Providers providers={cfg.oidc_providers} invitation={token} />
+                    </>
                   )
                 }
               </Result>

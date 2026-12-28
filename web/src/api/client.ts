@@ -76,7 +76,9 @@ export class NotSent extends Error {}
 async function transport(input: Request, deadline?: AbortSignal): Promise<Response> {
   const path = new URL(input.url).pathname.slice(7);
   const method = input.method;
-  if (path.startsWith("/admin/") && method !== "GET" && !path.endsWith("/dry-run")) {
+  const sensitive =
+    path.startsWith("/admin/") || path.startsWith("/me/providers/") || path === "/me/password";
+  if (sensitive && method !== "GET" && !path.endsWith("/dry-run")) {
     const account = client.getQueryData<Schema["Me"]>(["/me"])?.user.id;
     await client
       .refetchQueries({ queryKey: ["/me"], exact: true }, { throwOnError: true, cancelRefetch: false })
