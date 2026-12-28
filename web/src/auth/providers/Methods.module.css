@@ -16,6 +16,28 @@
 .methods tr:has(a) {
   position: relative;
 }
+.methods tbody a {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+.methods tbody a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+@media (min-width: 48rem) {
+  .admin {
+    table-layout: fixed;
+  }
+  .admin thead th:first-child {
+    width: 30%;
+  }
+  .admin thead th:last-child {
+    width: var(--pc-control-sm);
+  }
+  .admin tbody tr {
+    height: calc(var(--pc-control-sm) + 2 * var(--pc-space-3) + var(--pc-border-hairline));
+  }
+}
 .methods tbody a::after {
   content: "";
   position: absolute;
@@ -40,7 +62,7 @@
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
-.methods time {
+.methods :is(time, button) {
   white-space: nowrap;
 }
 .methods small {

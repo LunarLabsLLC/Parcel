@@ -1,9 +1,21 @@
-import { Button } from "@parcel/ui/core";
+import { Button, visibleName } from "@parcel/ui/core";
 import { api, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { loginDestination } from "../destination";
 import s from "../Stage.module.css";
+
+export function ProviderEmail({ email }: { email: string }) {
+  const address = visibleName(email);
+  const domain = address.lastIndexOf("@") + 1;
+  return (
+    <bdi dir="ltr">
+      {address.slice(0, domain)}
+      <wbr />
+      {address.slice(domain)}
+    </bdi>
+  );
+}
 
 export function Providers({
   providers,

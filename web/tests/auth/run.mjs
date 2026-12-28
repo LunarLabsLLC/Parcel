@@ -84,9 +84,18 @@ async function page() {
   p.on("pageerror", (e) => problems.push(e.name));
   return p;
 }
+async function prepare(page, name) {
+  if (name === "test-failed" || name === "edit")
+    await page.getByRole("button", { name: "Save provider" }).scrollIntoViewIfNeeded();
+  if (name === "provider-menu" && !(await page.getByRole("menu").isVisible())) {
+    await page.getByRole("button", { name: "Actions for Dex" }).click();
+    await page.getByRole("menu").waitFor();
+  }
+}
 async function check(p, label) {
+  if (screens) await (await import("../sharing/captures/capture.mjs")).capture(p, label, prepare);
+  if (label === "connected-toast") assert.ok(await p.getByText("Connected Dex to your account.").isVisible());
   await auditPage(p, label, problems);
-  if (screens) await (await import("../sharing/captures/capture.mjs")).capture(p, label);
 }
 try {
   await signOn({ page, dex, setup, expire, check });

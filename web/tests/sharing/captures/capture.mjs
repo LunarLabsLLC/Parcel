@@ -168,7 +168,7 @@ async function mouse(page, snap) {
   await page.mouse.move(0, 0);
 }
 
-export async function capture(page, name) {
+export async function capture(page, name, prepare) {
   const session = await page.context().newCDPSession(page);
   const expanded = page.locator('tr[data-rule]:has(button[aria-expanded="true"])');
   const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
@@ -204,6 +204,7 @@ export async function capture(page, name) {
             (theme) => document.documentElement.dataset.theme === theme,
             colorScheme,
           );
+        await prepare?.(page, name);
         if (name !== "closed-link-stopped") await frame(page, name);
         await verify(page, name, width);
         if (trigger) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { button, heading, role, text } from "../sharing/fixture.mjs";
+import { providerStates } from "./states.mjs";
 
 const adminPath = "/admin/authentication";
 const security = "/account/security";
@@ -11,7 +12,7 @@ const account = "kilgore@kilgore.trout";
 async function signIn(page, email, password) {
   await label(page, "Email").fill(email);
   await label(page, "Password").fill(password);
-  await button(page, "Sign in").click();
+  await button(page, "Sign in and connect").click();
 }
 
 async function abandon(page, action) {
@@ -54,6 +55,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await label(admin, "Client secret").fill(randomUUID());
   await button(admin, "Test provider").click();
   await text(admin, "Failed").waitFor();
+  await check(admin, "test-failed");
   await label(admin, "Client secret").fill(dex.secret);
   await button(admin, "Test provider").click();
   await text(admin, "Passed").nth(2).waitFor();
@@ -67,7 +69,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await role(admin, "link", name).click();
   assert.equal(await label(admin, "Redirect address").inputValue(), redirect);
   assert.equal(await label(admin, "Client secret").inputValue(), "");
-  assert.equal(await label(admin, "Issuer").getAttribute("readonly"), "");
+  assert.ok(await label(admin, "Issuer").isDisabled());
   await button(admin, "Test provider").click();
   await text(admin, "Passed").nth(2).waitFor();
   await check(admin, "edit");
@@ -86,7 +88,19 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await start.waitFor();
   assert.equal(await start.locator("img,svg").count(), 0);
   await check(visitor, "login");
+  const departure = Promise.withResolvers();
+  await visitor.route(
+    "**/auth/providers/*/start",
+    async (route) => {
+      await departure.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
   await start.click();
+  await visitor.locator("button[data-pending]").waitFor();
+  await check(visitor, "provider-pending");
+  departure.resolve();
   await heading(visitor, "Connect Dex to Parcel");
   await text(visitor, account).waitFor();
   await check(visitor, "connect");
@@ -94,11 +108,13 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await start.click();
   await button(visitor, "Sign in to my Parcel account").click();
   await text(visitor, account).waitFor();
+  await visitor.getByText("After you sign in, this Dex sign-in opens your Parcel account.").waitFor();
   await check(visitor, "connect-password");
   await abandon(visitor, button(visitor, "Cancel"));
   await start.click();
   await button(visitor, "Create a new account").click();
   await text(visitor, account).waitFor();
+  await text(visitor, "Your new account gets this address.").waitFor();
   await label(visitor, "Name").fill("Kilgore Trout");
   await check(visitor, "register");
   await button(visitor, "Create account").click();
@@ -135,7 +151,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await check(visitor, "password-added");
   await button(visitor, "Change password").click();
   await dialog(visitor)
-    .getByText(/still sign in through connected providers/)
+    .getByText(/Dex stays connected and still signs in to this account/)
     .waitFor();
   await check(visitor, "change-password");
   await label(visitor, "Current password").fill(password);
@@ -167,6 +183,8 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await check(returning, "disconnect");
   await button(dialog(returning), "Disconnect").click();
   await text(returning, "Disconnected Dex.").waitFor();
+  await button(returning, "Connect").waitFor();
+  await check(returning, "disconnected");
   await button(returning, "Connect").click();
   await text(returning, "Connected Dex.").waitFor();
   await check(returning, "connected");
@@ -190,18 +208,31 @@ export async function signOn({ page, dex, setup, expire, check }) {
   const existing = await page();
   await existing.goto("/login?next=%2Faccount%2Fsecurity");
   await button(existing, "Continue with Dex").click();
-  await button(existing, "Sign in to my Parcel account").click();
+  await button(existing, "Create a new account").click();
+  await button(existing, "Create account").click();
+  await existing.getByText(/An account with this address exists/).waitFor();
+  await check(existing, "email-taken");
+  await button(existing, "Sign in to it to connect Dex").click();
   assert.equal(await label(existing, "Email").inputValue(), "");
   await signIn(existing, account, randomUUID());
   await existing.getByText(/Check your email and password/).waitFor();
   await signIn(existing, account, password);
   await text(existing, "Connected Dex to your account.").waitFor();
   await text(existing, account).waitFor();
+  await check(existing, "connected-toast");
+  await providerStates({ page, admin, existing, check, adminPath, security });
   await admin.reload();
-  await actions("Turn off");
+  await button(admin, "Actions for Dex").click();
+  await role(admin, "menuitem", "Turn off").waitFor();
+  await check(admin, "provider-menu");
+  await role(admin, "menuitem", "Turn off").click();
+  await button(dialog(admin), "Turn off").waitFor();
+  await check(admin, "turn-off");
   await button(dialog(admin), "Turn off").click();
   await text(admin, "Off").waitFor();
   await actions("Remove");
+  await button(dialog(admin), "Remove").waitFor();
+  await check(admin, "remove");
   await button(dialog(admin), "Remove").click();
   await text(admin, "No sign-in provider is set up.").waitFor();
 }

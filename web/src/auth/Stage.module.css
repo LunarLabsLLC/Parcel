@@ -114,6 +114,9 @@
   .stage {
     padding-block: clamp(var(--pc-space-16), 16svh, 160px) max(var(--pc-space-6), env(safe-area-inset-bottom));
   }
+  .stage:has(.providers):has(input[name="name"]) {
+    padding-block-start: var(--pc-space-24);
+  }
   .folds svg {
     width: 85vw;
     height: min(22svh, 40vw);

@@ -15,6 +15,7 @@ import { usePage } from "../../shell/location";
 import { Auth, LoginForm, Stage } from "../Stage";
 import { loginDestination } from "../destination";
 import { refusal, useAttempt } from "./attempt";
+import { ProviderEmail } from "./Providers";
 import s from "../Stage.module.css";
 
 export default function Continue({ connected }: { connected: (name: string) => void }) {
@@ -94,9 +95,15 @@ export default function Continue({ connected }: { connected: (name: string) => v
         )}
         <br />
         <strong>
-          <bdi dir="ltr">{email}</bdi>
+          <ProviderEmail email={email} />
         </strong>
       </p>
+      {step === "login" && (
+        <p>
+          After you sign in, this <bdi>{provider}</bdi> sign-in opens your Parcel account.
+        </p>
+      )}
+      {step === "register" && <p>Your new account gets this address.</p>}
       {step === "choose" ? (
         <>
           <p>

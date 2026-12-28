@@ -17,6 +17,12 @@ test("a cancelled connection does not tell someone that they signed out", () => 
   expect(refusal({ ...attempt, reason: null, step: "none", provider: null })).toContain("Start again");
 });
 
+test("a provider outage only suggests another sign-in method when signed out", () => {
+  const failed = { ...attempt, reason: "provider_failed" as const };
+  expect(refusal(failed, true)).toBe("Dex did not answer. Try again.");
+  expect(refusal(failed)).toBe("Dex did not answer. Try again, or sign in another way.");
+});
+
 test("the connect step never identifies a different account", () => {
   const other = { ...attempt, reason: "connected_elsewhere" as const, notice: "private" };
   expect(refusal(other, true)).toBe("That Dex sign-in is connected to another Parcel account.");

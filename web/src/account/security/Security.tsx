@@ -13,6 +13,7 @@ import {
 import { Failure, Result } from "../../api/Feedback";
 import { LoginForm } from "../../auth/Stage";
 import { refusal, useAttempt, useProviders } from "../../auth/providers/attempt";
+import { ProviderEmail } from "../../auth/providers/Providers";
 import { SignInAgain } from "../../auth/providers/SignInAgain";
 import s from "../../auth/providers/Methods.module.css";
 
@@ -22,6 +23,9 @@ type Action = "password" | Provider;
 export default function Security({ user }: { user: Schema["User"] }) {
   const online = useOnline();
   const list = useProviders();
+  const connected = list.data?.data
+    .filter((provider) => provider.connection)
+    .map((provider) => provider.name);
   const config = useConfig();
   const attempt = useAttempt();
   const [dialog, setDialog] = useState<Action>();
@@ -119,7 +123,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
                         <tr key={item.id}>
                           <th scope="row">{item.name}</th>
                           <td>
-                            {c ? <bdi>{c.email}</bdi> : "Not connected"}
+                            {c ? <ProviderEmail email={c.email} /> : "Not connected"}
                             {only && (
                               <small id={item.id}>
                                 This is your only way to sign in. Add a password first.
@@ -209,8 +213,9 @@ export default function Security({ user }: { user: Schema["User"] }) {
                       <PasswordFields current={!!changed} minimum={password_min_length} />
                       <p className="small muted">
                         This signs you out of every other session.
-                        {list.data?.data.some((provider) => provider.connection) &&
-                          " You can still sign in through connected providers."}
+                        {connected?.length
+                          ? ` ${new Intl.ListFormat("en").format(connected)} ${connected.length === 1 ? "stays connected and still signs" : "stay connected and still sign"} in to this account.`
+                          : null}
                       </p>
                     </>
                   )}

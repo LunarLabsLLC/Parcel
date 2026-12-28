@@ -76,14 +76,14 @@ function Methods({ data }: { data: Schema["Authentication"] }) {
       <section className="stack">
         <h2>Sign-in methods</h2>
         {!confirm && <Failure error={change.error} />}
-        <table className={s.methods} aria-label="Sign-in methods">
+        <table className={s.methods + " " + s.admin} aria-label="Sign-in methods">
           <thead>
             <tr>
               <th>Method</th>
               <th>Kind</th>
               <th>Status</th>
               <th className={s.number}>Accounts</th>
-              {data.providers.length > 0 && <th>Last sign-in</th>}
+              <th>Last sign-in</th>
               <th>
                 <span className="sr">Actions</span>
               </th>
@@ -104,19 +104,17 @@ function Methods({ data }: { data: Schema["Authentication"] }) {
                     {count.toLocaleString()}
                     <span className="phone">{count === 1 ? " account" : " accounts"}</span>
                   </td>
-                  {data.providers.length > 0 && (
-                    <td>
-                      {item &&
-                        (item.last_sign_in_at ? (
-                          <>
-                            <span className="phone">Last sign-in </span>
-                            <Time value={item.last_sign_in_at} inline />
-                          </>
-                        ) : (
-                          "No sign-ins"
-                        ))}
-                    </td>
-                  )}
+                  <td>
+                    {item &&
+                      (item.last_sign_in_at ? (
+                        <>
+                          <span className="phone">Last sign-in </span>
+                          <Time value={item.last_sign_in_at} inline />
+                        </>
+                      ) : (
+                        "No sign-ins"
+                      ))}
+                  </td>
                   <td>
                     {item && (
                       <Actions

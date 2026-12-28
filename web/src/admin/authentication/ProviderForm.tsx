@@ -36,7 +36,7 @@ export function ProviderForm({
       const fields = new FormData(form);
       const connection = {
         kind,
-        issuer: kind === "oidc" ? String(fields.get("issuer")) : undefined,
+        issuer: kind === "oidc" ? (saved?.issuer ?? String(fields.get("issuer"))) : undefined,
         client_id: clientId,
         client_secret: String(fields.get("client_secret")),
       };
@@ -108,7 +108,8 @@ export function ProviderForm({
           maxLength={300}
           spellCheck="false"
           defaultValue={saved?.issuer ?? (kind === "google" ? "https://accounts.google.com" : "")}
-          isReadOnly={!!saved || kind === "google" || busy}
+          isDisabled={!!saved || kind === "google"}
+          isReadOnly={busy}
           hint={saved ? "The issuer cannot change after saving." : "Use the provider’s HTTPS address."}
         />
         <Field
@@ -158,6 +159,7 @@ export function ProviderForm({
         )}
         {submit.data && (
           <div className="stack small" role="status">
+            <h3>Test</h3>
             {submit.data.checks.map(({ name, result, detail }) => (
               <div key={name} className="stack tight">
                 <div className="row between">

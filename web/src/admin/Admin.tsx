@@ -156,7 +156,7 @@ export default function Admin({
                 data-current={auth || undefined}
                 title={rail ? "Authentication" : undefined}
               >
-                <Icon name="lock" variant={auth ? "bold" : "linear"} size="md" />
+                <Icon name="security-user" variant={auth ? "bold" : "linear"} size="md" />
                 {!rail && "Authentication"}
               </Link>
             </div>
@@ -169,7 +169,7 @@ export default function Admin({
                 label="Instance navigation"
                 items={[
                   { label: "Moderation", icon: "flag", run: () => go(root) },
-                  { label: "Authentication", icon: "lock", run: () => go(authentication) },
+                  { label: "Authentication", icon: "security-user", run: () => go(authentication) },
                 ]}
               >
                 <Button variant="quiet" icon="sidebar-left" tip="Instance navigation" />

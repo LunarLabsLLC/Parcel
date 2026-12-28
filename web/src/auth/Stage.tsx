@@ -3,8 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import { Button, Field, Form } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg";
-import small from "../../../packages/brand/logo/small/primary.svg";
-import smallDark from "../../../packages/brand/logo/small/reverse.svg";
+import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
+import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
@@ -251,13 +251,15 @@ export function LoginForm({
           isDisabled={!online}
           pending={auth.isPending}
         >
-          {invitation
-            ? registration
-              ? "Create account and join"
-              : "Sign in and join"
-            : registration
-              ? "Create account"
-              : "Sign in"}
+          {connect
+            ? "Sign in and connect"
+            : invitation
+              ? registration
+                ? "Create account and join"
+                : "Sign in and join"
+              : registration
+                ? "Create account"
+                : "Sign in"}
         </Button>
       </div>
     </Form>
@@ -286,7 +288,7 @@ export function Auth({ register, notice }: { register: boolean; notice?: ReactNo
               minimum={cfg.password_min_length}
               setup={create && mode === "setup"}
             />
-            {!create && <Providers providers={cfg.oidc_providers} />}
+            {mode !== "setup" && <Providers providers={cfg.oidc_providers} />}
             {mode !== "invite_only" && !(create && mode === "setup") && (
               <div className={s.alternate}>
                 {create

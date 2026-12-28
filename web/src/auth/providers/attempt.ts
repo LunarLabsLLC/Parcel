@@ -24,7 +24,9 @@ export function refusal(attempt: Schema["SignInAttempt"], connecting = false) {
     cancelled: connecting
       ? `Not connected. The sign-in at ${name} was cancelled.`
       : `Sign-in with ${name} was cancelled.`,
-    provider_failed: `${name} did not answer. Try again, or sign in another way.`,
+    provider_failed: connecting
+      ? `${name} did not answer. Try again.`
+      : `${name} did not answer. Try again, or sign in another way.`,
     email_unverified: `Verify your email address at ${name} and try again.`,
     account_disabled: "This account is disabled. You cannot sign in.",
     connected_elsewhere: `That ${name} sign-in is connected to another Parcel account.`,
