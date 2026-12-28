@@ -524,3 +524,31 @@ func TestARecentSignInAtAProvider(t *testing.T) {
 	silent.wantStep("signed_in", idp.signIn(silent))
 	silent.want(200, "GET", administration, nil)
 }
+
+func TestAnAccountFromASilentSignIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	checked := func(name string, ago time.Duration) {
+		idp.SignInAs(openidtest.Claims{
+			"sub": "subject-" + name, "email": name + "@provider.test", "email_verified": true, "auth_time": time.Now().Add(-ago).Unix(),
+		})
+	}
+	stranger := in.visitor()
+	checked("mira", 5*time.Hour)
+	stranger.wantStep("connect", idp.signIn(stranger))
+	mira := stranger.want(201, "POST", "/auth/attempt/register", object{"name": "Mira"}).str("user.id")
+	stranger.refused(403, "recent_sign_in_required", "POST", "/me/password", object{"new_password": secret})
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira)
+	stranger.refused(403, "recent_sign_in_required", "GET", "/admin/authentication", nil)
+
+	checked("mira", time.Minute)
+	stranger.wantStep("signed_in", idp.signIn(stranger))
+	stranger.want(204, "POST", "/me/password", object{"new_password": secret})
+
+	olive, browser := in.register("olive", nil), in.visitor()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, olive.userID)
+	checked("olive", 5*time.Hour)
+	browser.wantStep("connect", idp.signIn(browser))
+	browser.want(200, "POST", "/auth/attempt/connect", object{"email": olive.email, "password": secret})
+	browser.want(200, "GET", "/admin/authentication", nil)
+}

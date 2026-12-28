@@ -46,6 +46,7 @@ CREATE TABLE sign_in_attempts (
     email text,
     name text,
     user_id uuid REFERENCES users (id) ON DELETE CASCADE,
+    authenticated_at timestamptz,
     expires_at timestamptz NOT NULL,
     CONSTRAINT sign_in_attempts_token_hash_length CHECK (octet_length(token_hash) = 32),
     CONSTRAINT sign_in_attempts_stage CHECK (stage IN ('provider', 'returned', 'connect', 'connected', 'refused')),

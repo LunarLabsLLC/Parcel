@@ -66,6 +66,8 @@ type attempt struct {
 	email        *string
 	name         *string
 	userID       *string
+
+	authenticatedAt *time.Time
 }
 
 func newAttempt() NewAttempt {
@@ -270,8 +272,8 @@ func (r returning) offer(ctx context.Context) (Return, error) {
 	}
 	next := newAttempt()
 	_, err := r.accounts.pool.Exec(ctx, `
-		UPDATE sign_in_attempts SET token_hash = $2, stage = 'connect', subject = $3, email = $4, name = $5, expires_at = $6 WHERE token_hash = $1`,
-		token.Hash(r.secret), token.Hash(next.Token), r.identity.Subject, email, displayName(r.identity.Name), next.ExpiresAt)
+		UPDATE sign_in_attempts SET token_hash = $2, stage = 'connect', subject = $3, email = $4, name = $5, expires_at = $6, authenticated_at = $7 WHERE token_hash = $1`,
+		token.Hash(r.secret), token.Hash(next.Token), r.identity.Subject, email, displayName(r.identity.Name), next.ExpiresAt, r.identity.AuthenticatedAt)
 	if err != nil {
 		return Return{}, fmt.Errorf("keep provider sign-in: %w", err)
 	}
@@ -365,7 +367,7 @@ type Reported struct {
 }
 
 const liveAttempt = `
-	SELECT a.method, a.provider_id::text, p.name, a.session_id::text, a.invitation_hash, a.stage, a.reason, a.subject, a.email, a.name, a.user_id::text
+	SELECT a.method, a.provider_id::text, p.name, a.session_id::text, a.invitation_hash, a.stage, a.reason, a.subject, a.email, a.name, a.user_id::text, a.authenticated_at
 	FROM sign_in_attempts a LEFT JOIN identity_providers p ON p.id = a.provider_id
 	WHERE a.token_hash = $1 AND a.expires_at > now() AND a.stage = ANY ($2) AND (a.provider_id IS NULL OR p.enabled)`
 
@@ -376,7 +378,7 @@ func signInStopped() error {
 func readAttempt(ctx context.Context, db database.Querier, secret, lock string, stages ...string) (attempt, error) {
 	var a attempt
 	err := db.QueryRow(ctx, liveAttempt+lock, token.Hash(secret), stages).Scan(
-		&a.method, &a.providerID, &a.providerName, &a.sessionID, &a.invitation, &a.stage, &a.reason, &a.subject, &a.email, &a.name, &a.userID)
+		&a.method, &a.providerID, &a.providerName, &a.sessionID, &a.invitation, &a.stage, &a.reason, &a.subject, &a.email, &a.name, &a.userID, &a.authenticatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, signInStopped()
 	}
@@ -457,7 +459,7 @@ func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string, user
 	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE token_hash = $1`, token.Hash(secret)); err != nil {
 		return a, arrival{}, fmt.Errorf("use sign-in attempt: %w", err)
 	}
-	by := arrival{invitation: a.invitation}
+	by := arrival{invitation: a.invitation, authenticatedAt: a.authenticatedAt}
 	if a.subject != nil {
 		by.connects = &link{providerID: *a.providerID, providerName: *a.providerName, subject: *a.subject, email: *a.email}
 	}
@@ -477,7 +479,7 @@ func (s *Service) ConnectWithPassword(ctx context.Context, attemptSecret, email,
 		if err != nil {
 			return err
 		}
-		by.method, by.password, by.replaces = methodPassword, checked, replacedSession
+		by.method, by.password, by.replaces, by.authenticatedAt = methodPassword, checked, replacedSession, nil
 		in, err = s.signIn(ctx, tx, userID, by)
 		return err
 	})

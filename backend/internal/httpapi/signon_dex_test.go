@@ -74,7 +74,7 @@ func TestSignInWithDex(t *testing.T) {
 	if again.signedInAs() != created.str("user.id") {
 		t.Error("the second sign-in opened another account")
 	}
-	if n := in.count(`SELECT count(*) FROM sessions WHERE authenticated_at > now() - interval '1 minute'`); n != 1 {
+	if n := in.count(`SELECT count(*) FROM sessions WHERE authenticated_at > now() - interval '1 minute'`); n != 2 {
 		t.Error("Dex does not say when it checked the person, although Parcel asks for it")
 	}
 }

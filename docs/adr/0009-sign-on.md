@@ -83,6 +83,7 @@ A sign-in at a provider opens the same session as a password does. The session r
 - Parcel sends `max_age` with every sign-in, and asks for `auth_time` as an essential claim, because Google [needs that](https://developers.google.com/identity/openid-connect/reference). [The standard](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) then requires `auth_time` in the ID token: when the provider last checked the person. That time counts, not the start of the session.
 - A browser that has a session already asks for a check during the last minute. A first sign-in accepts any age, so nobody types a password more often than their provider wants.
 - If the provider still lets the person through, the sign-in is refused with `sign_in_not_recent` and the session stays as it is.
+- Someone who creates an account keeps this time, so a remembered person cannot set its first password. Connecting an account with its password counts as checked at that moment.
 - A time that cannot be right, such as one in the future, counts as long ago.
 - **A provider that has sent `auth_time` once must always send it.** Both requests go through the browser, where the person can delete them. So a sign-in without the time then counts as long ago.
 - If a provider has never sent it, the moment of the sign-in counts. Otherwise people who only have such a provider could never set a password or manage the instance.
