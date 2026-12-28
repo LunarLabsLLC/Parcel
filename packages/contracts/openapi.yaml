@@ -1020,6 +1020,29 @@ paths:
       responses:
         "204": { description: Removed. }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/members/{user_id}/access:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/UserId"
+    get:
+      operationId: getMemberAccess
+      tags: [members]
+      summary: Read what a member can reach, and why
+      description: |
+        The role in the organization, and each project access with its source. In a project the member has the permissions of the
+        organization role and of every entry for that project together. Projects where the caller has no access themselves are
+        left out.
+      x-parcel-permission: member:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The role, which is the same on each page, and project access, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberAccess" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/invitations:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -4758,7 +4781,7 @@ components:
     HolderAccess:
       type: object
       additionalProperties: false
-      required: [id, project, role, created_at]
+      required: [id, project, role, team, created_at]
       properties:
         id: { type: string, format: uuid }
         project:
@@ -4770,7 +4793,23 @@ components:
             slug: { type: string }
             name: { type: string }
         role: { $ref: "#/components/schemas/RoleRef" }
+        team:
+          type: [object, "null"]
+          description: The team that gives this access. Null when the member or service account has it directly.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
         created_at: { type: string, format: date-time }
+    MemberAccess:
+      type: object
+      additionalProperties: false
+      required: [role, data, next_cursor]
+      properties:
+        role: { $ref: "#/components/schemas/RoleRef" }
+        data: { type: array, items: { $ref: "#/components/schemas/HolderAccess" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
     HolderAccessList:
       type: object
       additionalProperties: false

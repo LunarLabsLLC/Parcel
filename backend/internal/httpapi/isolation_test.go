@@ -36,7 +36,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 88 {
+	if len(routes) < 89 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes

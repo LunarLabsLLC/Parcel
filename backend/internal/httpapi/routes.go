@@ -284,6 +284,7 @@ func (s *Server) register() {
 	s.handle("DELETE "+org+"/roles/{role_id}", can(authz.RoleManage), s.deleteRole)
 	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
 	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)
+	s.handle("GET "+org+"/members/{user_id}/access", can(authz.MemberRead), s.getMemberAccess)
 	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead).orLeaving(), s.removeMember)
 	s.handle("GET "+org+"/invitations", can(authz.MemberManage), s.listInvitations)
 	s.handle("POST "+org+"/invitations", can(authz.MemberManage).withSession(), s.createInvitation, returnsSecretOnce)

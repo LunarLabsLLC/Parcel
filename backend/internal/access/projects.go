@@ -49,7 +49,18 @@ type HolderAccess struct {
 	ID        string          `json:"id"`
 	Project   ProjectRef      `json:"project"`
 	Role      tenancy.RoleRef `json:"role"`
+	Team      *TeamRef        `json:"team"`
 	CreatedAt time.Time       `json:"created_at"`
+}
+
+type TeamRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type MemberAccess struct {
+	Role tenancy.RoleRef `json:"role"`
+	paging.List[HolderAccess]
 }
 
 const selectAccess = `
@@ -87,10 +98,7 @@ func (s *Service) ListProjectAccess(ctx context.Context, grant authz.Grant, page
 }
 
 func (s *Service) ProjectsOf(ctx context.Context, grant authz.Grant, holder authz.Holder, page paging.Page) (paging.List[HolderAccess], error) {
-	at, id, err := page.After()
-	if err != nil {
-		return paging.List[HolderAccess]{}, err
-	}
+	var err error
 	if holder.TeamID != "" {
 		_, err = findTeam(ctx, s.pool, grant, holder.TeamID)
 	} else {
@@ -99,20 +107,48 @@ func (s *Service) ProjectsOf(ctx context.Context, grant authz.Grant, holder auth
 	if err != nil {
 		return paging.List[HolderAccess]{}, err
 	}
+	return s.accessOf(ctx, grant, holder, page)
+}
+
+func (s *Service) AccessOfMember(ctx context.Context, grant authz.Grant, userID string, page paging.Page) (MemberAccess, error) {
+	var access MemberAccess
+	err := s.pool.QueryRow(ctx, `SELECT r.id::text, r.key, r.name FROM memberships m JOIN roles r ON r.id = m.role_id WHERE m.organization_id = $1 AND m.user_id = $2`,
+		grant.OrgID, userID).Scan(&access.Role.ID, &access.Role.Key, &access.Role.Name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return access, problem.NotFound("member")
+	}
+	if err != nil {
+		return access, fmt.Errorf("read role of member: %w", err)
+	}
+	access.List, err = s.accessOf(ctx, grant, authz.Holder{UserID: userID}, page)
+	return access, err
+}
+
+func (s *Service) accessOf(ctx context.Context, grant authz.Grant, holder authz.Holder, page paging.Page) (paging.List[HolderAccess], error) {
+	at, id, err := page.After()
+	if err != nil {
+		return paging.List[HolderAccess]{}, err
+	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT a.id::text, p.id::text, p.slug, p.name, r.id::text, r.key, r.name, a.created_at
-		FROM project_access a JOIN projects p ON p.id = a.project_id JOIN roles r ON r.id = a.role_id
-		WHERE a.organization_id = $1 AND (a.team_id = nullif($2, '')::uuid OR a.service_account_id = nullif($3, '')::uuid)
+		SELECT a.id::text, p.id::text, p.slug, p.name, r.id::text, r.key, r.name, t.id::text, t.name, a.created_at
+		FROM project_access a JOIN projects p ON p.id = a.project_id JOIN roles r ON r.id = a.role_id LEFT JOIN teams t ON t.id = a.team_id
+		WHERE a.organization_id = $1 AND (a.team_id = nullif($2, '')::uuid OR a.service_account_id = nullif($3, '')::uuid OR a.user_id = nullif($10, '')::uuid
+			OR a.team_id IN (SELECT m.team_id FROM team_members m WHERE m.organization_id = $1 AND m.user_id = nullif($10, '')::uuid))
 			AND ($4::timestamptz IS NULL OR (a.created_at, a.id) > ($4, $5::uuid))
 			AND ($7 OR EXISTS (SELECT 1 FROM project_permissions o WHERE o.organization_id = $1 AND o.project_id = a.project_id AND o.actor_id = $8 AND o.permissions && $9))
 		ORDER BY a.created_at, a.id LIMIT $6`,
-		grant.OrgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1, grant.ReachesProjects(), grant.ActorID(), authz.InProject)
+		grant.OrgID, holder.TeamID, holder.ServiceAccountID, at, id, page.Limit+1, grant.ReachesProjects(), grant.ActorID(), authz.InProject, holder.UserID)
 	if err != nil {
 		return paging.List[HolderAccess]{}, fmt.Errorf("list projects with access: %w", err)
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (HolderAccess, error) {
 		var a HolderAccess
-		return a, row.Scan(&a.ID, &a.Project.ID, &a.Project.Slug, &a.Project.Name, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.CreatedAt)
+		var teamID, teamName *string
+		err := row.Scan(&a.ID, &a.Project.ID, &a.Project.Slug, &a.Project.Name, &a.Role.ID, &a.Role.Key, &a.Role.Name, &teamID, &teamName, &a.CreatedAt)
+		if teamID != nil && teamName != nil {
+			a.Team = &TeamRef{ID: *teamID, Name: *teamName}
+		}
+		return a, err
 	})
 	if err != nil {
 		return paging.List[HolderAccess]{}, fmt.Errorf("read projects with access: %w", err)

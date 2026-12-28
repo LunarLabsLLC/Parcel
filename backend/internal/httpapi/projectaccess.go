@@ -78,3 +78,19 @@ func (s *Server) listProjectsOf(rq *transport.Request, holder authz.Holder) erro
 	}
 	return rq.JSON(http.StatusOK, list)
 }
+
+func (s *Server) getMemberAccess(rq *transport.Request) error {
+	userID, err := pathID(rq, "user_id", "member")
+	if err != nil {
+		return err
+	}
+	page, err := rq.Page()
+	if err != nil {
+		return err
+	}
+	access, err := s.Access.AccessOfMember(rq.Context(), rq.Grant, userID, page)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, access)
+}

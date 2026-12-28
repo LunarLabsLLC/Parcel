@@ -272,3 +272,67 @@ func TestTheListOfProjectsShowsWhatTheCallerCanRead(t *testing.T) {
 	in.exec(`UPDATE api_keys SET scopes = '{org:read}'`)
 	in.keyClient(token).refused(403, "permission_denied", "GET", owner.within("/projects"), nil)
 }
+
+func TestWhatAMemberCanReach(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, stranger := in.tenant("olive"), in.tenant("mallory")
+	other := owner.secondProject()
+	vera := owner.colleague("vera", "project-member")
+	viewer, developer := owner.role("viewer"), owner.role("developer")
+	design, both, idle := owner.team("Design", vera.userID), owner.team("Both", vera.userID, owner.userID), owner.team("Idle")
+	direct := owner.give("member", vera.userID, developer)
+	viaDesign := owner.give("team", design, viewer)
+	viaBoth := other.want(201, "POST", other.within("/projects/other/access"), object{"holder": object{"type": "team", "id": both}, "role_id": viewer}).str("id")
+	owner.give("team", idle, viewer)
+	owner.give("service_account", owner.serviceAccount("ci", viewer), viewer)
+	path := owner.within("/members/" + vera.userID + "/access")
+
+	all := owner.want(200, "GET", path, nil)
+	if all.str("role.key") != "project-member" || !slices.Equal(all.items("data", "id"), []string{direct, viaDesign, viaBoth}) ||
+		!slices.Equal(all.items("data", "project.slug"), []string{"app", "app", "other"}) || !slices.Equal(all.items("data", "role.key"), []string{"developer", "viewer", "viewer"}) ||
+		all.value("data.0.team") != nil || all.str("data.1.team.id") != design || all.str("data.2.team.name") != "Both" {
+		t.Errorf("access = %s", all.body)
+	}
+	var pages []string
+	for next := any(""); next != nil; {
+		page := owner.want(200, "GET", path+"?limit=1&cursor="+next.(string), nil)
+		pages, next = append(pages, page.items("data", "id")...), page.value("next_cursor")
+		if page.str("role.key") != "project-member" {
+			t.Errorf("page = %s", page.body)
+		}
+	}
+	if !slices.Equal(pages, []string{direct, viaDesign, viaBoth}) {
+		t.Errorf("pages = %v", pages)
+	}
+	if own := owner.want(200, "GET", owner.within("/members/"+owner.userID+"/access"), nil); own.str("role.key") != "owner" || !slices.Equal(own.items("data", "id"), []string{viaBoth}) {
+		t.Errorf("access of the owner = %s", own.body)
+	}
+
+	vera.refused(403, "permission_denied", "GET", path, nil)
+	reader := owner.newcomer("rita", authz.MemberRead)
+	if got := reader.want(200, "GET", path, nil); len(got.items("data", "id")) != 0 || got.str("role.key") != "project-member" {
+		t.Errorf("someone without projects reads %s", got.body)
+	}
+	owner.want(204, "PUT", owner.within("/teams/"+both+"/members/"+reader.userID), nil)
+	if got := reader.want(200, "GET", path, nil).items("data", "id"); !slices.Equal(got, []string{viaBoth}) {
+		t.Errorf("someone with one project reads %v", got)
+	}
+	owner.refused(404, "not_found", "GET", owner.within("/members/"+stranger.userID+"/access"), nil)
+	owner.refused(404, "not_found", "GET", owner.within("/members/vera/access"), nil)
+	stranger.refused(404, "not_found", "GET", stranger.within("/members/"+vera.userID+"/access"), nil)
+	stranger.refused(404, "not_found", "GET", path, nil)
+
+	theirs := stranger.team("Theirs")
+	stranger.give("team", theirs, stranger.role("viewer"))
+	stranger.rejoins(vera, "project-member")
+	stranger.want(204, "PUT", stranger.within("/teams/"+theirs+"/members/"+vera.userID), nil)
+	if got := owner.want(200, "GET", path, nil).items("data", "id"); len(got) != 3 {
+		t.Errorf("access in another organization is in the list: %v", got)
+	}
+	owner.want(204, "DELETE", owner.within("/teams/"+design), nil)
+	if got := owner.want(200, "GET", path, nil).items("data", "id"); !slices.Equal(got, []string{direct, viaBoth}) {
+		t.Errorf("access without the team = %v", got)
+	}
+}

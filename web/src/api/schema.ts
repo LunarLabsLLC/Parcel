@@ -599,6 +599,25 @@ export interface paths {
         patch: operations["updateMember"];
         trace?: never;
     };
+    "/orgs/{org}/members/{user_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getMemberAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/invitations": {
         parameters: {
             query?: never;
@@ -2429,7 +2448,16 @@ export interface components {
                 name: string;
             };
             role: components["schemas"]["RoleRef"];
+            team: {
+                id: string;
+                name: string;
+            } | null;
             created_at: string;
+        };
+        MemberAccess: {
+            role: components["schemas"]["RoleRef"];
+            data: components["schemas"]["HolderAccess"][];
+            next_cursor: components["schemas"]["NextCursor"];
         };
         HolderAccessList: {
             data: components["schemas"]["HolderAccess"][];
@@ -4400,6 +4428,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Member"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMemberAccess: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccess"];
                 };
             };
             default: components["responses"]["Problem"];
