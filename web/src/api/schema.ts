@@ -2185,6 +2185,11 @@ export interface components {
             name: string;
             description: string;
             built_in: boolean;
+            holders: {
+                members: number;
+                teams: number;
+                service_accounts: number;
+            };
             assigned: number;
             permissions: components["schemas"]["Permission"][];
         };

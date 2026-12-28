@@ -20,7 +20,14 @@ type Role struct {
 	Description string    `json:"description"`
 	BuiltIn     bool      `json:"built_in"`
 	Permissions authz.Set `json:"permissions"`
+	Holders     Holders   `json:"holders"`
 	Assigned    int       `json:"assigned"`
+}
+
+type Holders struct {
+	Members         int `json:"members"`
+	Teams           int `json:"teams"`
+	ServiceAccounts int `json:"service_accounts"`
 }
 
 func (r Role) Ref() RoleRef {
@@ -35,7 +42,14 @@ func (r RoleRef) Label() string {
 }
 
 const selectRoles = `
-	SELECT r.id::text, r.key, r.name, r.description, r.organization_id IS NULL, r.permissions,
+	SELECT r.id::text, r.key, r.name, r.description, r.organization_id IS NULL, r.permissions, (
+			SELECT jsonb_build_object('members', count(DISTINCT user_id), 'teams', count(DISTINCT team_id), 'service_accounts', count(DISTINCT service_account_id))
+			FROM (
+				SELECT user_id, team_id, service_account_id FROM project_access WHERE role_id = r.id AND organization_id = $1
+				UNION ALL SELECT user_id, NULL, NULL FROM memberships WHERE role_id = r.id AND organization_id = $1
+				UNION ALL SELECT NULL, NULL, id FROM service_accounts WHERE role_id = r.id AND organization_id = $1
+			) h
+		),
 		(SELECT count(*) FROM memberships m WHERE m.role_id = r.id AND m.organization_id = $1)
 		+ (SELECT count(*) FROM invitations i WHERE i.role_id = r.id AND i.organization_id = $1 AND i.expires_at > now())
 		+ (SELECT count(*) FROM service_accounts s WHERE s.role_id = r.id AND s.organization_id = $1)

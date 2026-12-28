@@ -4334,16 +4334,27 @@ components:
     Role:
       type: object
       additionalProperties: false
-      required: [id, key, name, description, built_in, permissions, assigned]
+      required: [id, key, name, description, built_in, permissions, holders, assigned]
       properties:
         id: { type: string, format: uuid }
         key: { type: string }
         name: { type: string }
         description: { type: string }
         built_in: { type: boolean, description: Built-in roles cannot be changed or deleted. }
+        holders:
+          type: object
+          description: |
+            Who has the role, in the organization or in a project. Each of them counts once, however often they have it.
+          additionalProperties: false
+          required: [members, teams, service_accounts]
+          properties:
+            members: { type: integer, description: Members who have the role themselves. Those who have it through a team do not count. }
+            teams: { type: integer }
+            service_accounts: { type: integer }
         assigned:
           type: integer
-          description: How many members, open invitations, service accounts and project access entries use the role.
+          description: |
+            How many members, open invitations, service accounts and project access entries use the role. It can be deleted at 0.
         permissions:
           type: array
           items: { $ref: "#/components/schemas/Permission" }

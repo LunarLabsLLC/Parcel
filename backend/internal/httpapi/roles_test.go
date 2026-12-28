@@ -89,6 +89,39 @@ func TestCustomRoles(t *testing.T) {
 	}
 }
 
+func TestHoldersOfARoleCountOnce(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, stranger := in.tenant("olive"), in.tenant("mallory")
+	other := owner.secondProject()
+	role := owner.customRole("Shipper", authz.ProjectRead)
+	vera, dave := owner.newcomer("vera"), owner.join("dave", "viewer")
+	crew, robot := owner.team("Crew", vera.userID, dave.userID), owner.serviceAccount("deploy", role)
+	holders := func(role string) string {
+		r := owner.want(200, "GET", owner.within("/roles"), nil)
+		return fmt.Sprint(r.value(fmt.Sprintf("data.%d.holders", slices.Index(r.items("data", "id"), role))))
+	}
+	if got := holders(role); got != "map[members:0 service_accounts:1 teams:0]" {
+		t.Errorf("holders of a role that a service account has in the organization = %s", got)
+	}
+	owner.want(200, "PATCH", owner.within("/members/"+vera.userID), object{"role_id": role})
+	for _, tn := range []tenant{owner, other} {
+		tn.give("member", vera.userID, role)
+		tn.give("team", crew, role)
+		tn.give("service_account", robot, role)
+	}
+	if got := holders(role); got != "map[members:1 service_accounts:1 teams:1]" {
+		t.Errorf("holders of a role that everyone has in several places = %s", got)
+	}
+	viewer := owner.role("viewer")
+	before := holders(viewer)
+	stranger.want(201, "POST", stranger.within("/service-accounts"), object{"name": "theirs", "role_id": viewer})
+	if got := holders(viewer); got != before {
+		t.Errorf("holders of Viewer = %s after another organization used it, was %s", got, before)
+	}
+}
+
 func TestARoleInUseCannotBeDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)
