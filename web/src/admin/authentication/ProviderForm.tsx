@@ -158,7 +158,34 @@ export function ProviderForm({
         >
           <Copy value={redirect_url} label="Copy redirect address" />
         </Field>
-        {!saved && (
+        {saved ? (
+          <div className="stack tight small">
+            <div className="row wrap">
+              <strong>Sign-in time</strong>
+              {saved.requires_auth_time ? (
+                <Status tone="success">Reported</Status>
+              ) : (
+                <Status>Not reported</Status>
+              )}
+            </div>
+            <p className="muted">
+              {saved.requires_auth_time ? (
+                <>
+                  <bdi>{saved.name}</bdi> tells Parcel when it last checked a person, and Parcel now needs
+                  that with every sign-in. A sign-in without it does not count as recent, so keep{" "}
+                  <code>auth_time</code> turned on at <bdi>{saved.name}</bdi>. Only removing this provider
+                  resets this, and that also removes every connection to it.
+                </>
+              ) : (
+                <>
+                  <bdi>{saved.name}</bdi> has not told Parcel when it last checked a person. Someone it still
+                  remembers can open pages that need a recent sign-in without signing in again. Turn{" "}
+                  <code>auth_time</code> on at <bdi>{saved.name}</bdi> if it leaves it out.
+                </>
+              )}
+            </p>
+          </div>
+        ) : (
           <p className="small muted">
             New providers start off. Turn this one on from Sign-in methods after saving.
           </p>
