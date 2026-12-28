@@ -225,39 +225,37 @@ func oneUser(rows pgx.Rows, err error) (User, error) {
 }
 
 func (s *Service) Login(ctx context.Context, email, secret, replacedSession string) (User, NewSession, error) {
-	userID, err := s.checkPassword(ctx, email, secret)
+	userID, checked, err := s.checkPassword(ctx, email, secret)
 	if err != nil {
 		return User{}, NewSession{}, err
 	}
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		user, session, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, replaces: replacedSession})
+		user, session, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, password: checked, replaces: replacedSession})
 		return err
 	})
 	return user, session, err
 }
 
-func (s *Service) checkPassword(ctx context.Context, email, secret string) (userID string, err error) {
+func (s *Service) checkPassword(ctx context.Context, email, secret string) (userID string, hash *string, err error) {
 	email = new(validate.Fields).Email("email", email)
-	var hash *string
-	var disabled bool
-	err = s.pool.QueryRow(ctx, `SELECT id::text, password_hash, disabled_at IS NOT NULL FROM users WHERE email = $1`, email).
-		Scan(&userID, &hash, &disabled)
+	err = s.pool.QueryRow(ctx, `SELECT id::text, password_hash FROM users WHERE email = $1`, email).Scan(&userID, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("find account: %w", err)
+		return "", nil, fmt.Errorf("find account: %w", err)
 	}
 	valid, err := s.hasher.Verify(ctx, hash, secret)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !valid {
-		return "", problem.New(http.StatusUnauthorized, "invalid_credentials", "The email address or password is wrong.")
+		return "", nil, invalidCredentials()
 	}
-	if disabled {
-		return "", s.accountDisabled(ctx, userID)
-	}
-	return userID, nil
+	return userID, hash, nil
+}
+
+func invalidCredentials() error {
+	return problem.New(http.StatusUnauthorized, "invalid_credentials", "The email address or password is wrong.")
 }
 
 const (
@@ -267,6 +265,7 @@ const (
 
 type arrival struct {
 	method       string
+	password     *string
 	providerID   *string
 	providerName string
 	replaces     string
@@ -284,7 +283,30 @@ func (a arrival) describe() map[string]any {
 	return out
 }
 
+func keepAccount(ctx context.Context, tx pgx.Tx, userID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+		return fmt.Errorf("lock account: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arrival) (User, NewSession, error) {
+	if err := keepAccount(ctx, tx, userID); err != nil {
+		return User{}, NewSession{}, err
+	}
+	var disabled, passwordChanged bool
+	err := tx.QueryRow(ctx, `
+		SELECT disabled_at IS NOT NULL, $2::text IS NOT NULL AND password_hash IS DISTINCT FROM $2 FROM users WHERE id = $1`,
+		userID, by.password).Scan(&disabled, &passwordChanged)
+	if err != nil {
+		return User{}, NewSession{}, fmt.Errorf("read account: %w", err)
+	}
+	if passwordChanged {
+		return User{}, NewSession{}, invalidCredentials()
+	}
+	if disabled {
+		return User{}, NewSession{}, accountDisabled(ctx, tx, userID)
+	}
 	user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 	if err != nil {
 		return User{}, NewSession{}, err
@@ -306,9 +328,9 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arriv
 	return user, session, recordAccount(ctx, tx, "account.login", user, by.describe())
 }
 
-func (s *Service) accountDisabled(ctx context.Context, userID string) error {
+func accountDisabled(ctx context.Context, db database.Querier, userID string) error {
 	refusal := problem.Forbidden("account_disabled", "The operator of this instance has disabled this account.")
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT notice FROM organization_suspensions WHERE $1::uuid = ANY (disabled_accounts) AND notice IS NOT NULL
 		ORDER BY created_at DESC LIMIT 1`, userID).Scan(&refusal.Notice)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {

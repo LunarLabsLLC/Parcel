@@ -364,3 +364,47 @@ func TestTurningAProviderOffStopsItsSignIns(t *testing.T) {
 		t.Error("a sign-in went on after its provider was off")
 	}
 }
+
+func (in *instance) changesDuring(running func() response, account, change string, args ...any) response {
+	in.t.Helper()
+	ctx := context.WithoutCancel(in.t.Context())
+	tx, err := in.pool.Begin(ctx)
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, account); err != nil {
+		in.t.Fatal(err)
+	}
+	var wait sync.WaitGroup
+	var answer response
+	wait.Go(func() { answer = running() })
+	in.wantWaiting(1)
+	if _, err := tx.Exec(ctx, change, args...); err != nil {
+		in.t.Error(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		in.t.Error(err)
+	}
+	wait.Wait()
+	return answer
+}
+
+func TestASignInChecksTheAccountAgain(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	for name, change := range map[string]struct{ sql, code string }{
+		"mira": {`UPDATE users SET password_hash = 'changed' WHERE id = $1`, "invalid_credentials"},
+		"zoe":  {`UPDATE users SET disabled_at = now() WHERE id = $1`, "account_disabled"},
+	} {
+		account, phone := in.register(name, nil), in.visitor()
+		login := func() response {
+			return phone.send("POST", "/auth/login", object{"email": account.email, "password": secret})
+		}
+		if r := in.changesDuring(login, account.userID, change.sql, account.userID); r.StatusCode < 400 || r.str("code") != change.code {
+			t.Errorf("%s = %d %s", name, r.StatusCode, r.body)
+		}
+		phone.refused(401, "unauthenticated", "GET", "/me", nil)
+	}
+}

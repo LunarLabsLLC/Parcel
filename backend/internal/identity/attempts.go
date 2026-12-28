@@ -204,18 +204,13 @@ func (r returning) verifiedEmail() string {
 
 func (r returning) signIn(ctx context.Context) (Return, error) {
 	var userID string
-	var disabled bool
-	err := r.accounts.pool.QueryRow(ctx, `
-		SELECT u.id::text, u.disabled_at IS NOT NULL FROM user_identities i JOIN users u ON u.id = i.user_id
-		WHERE i.provider_id = $1 AND i.subject = $2`, r.providerID, r.identity.Subject).Scan(&userID, &disabled)
+	err := r.accounts.pool.QueryRow(ctx, `SELECT user_id::text FROM user_identities WHERE provider_id = $1 AND subject = $2`,
+		r.providerID, r.identity.Subject).Scan(&userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r.offer(ctx)
 	}
 	if err != nil {
 		return Return{}, fmt.Errorf("find connected account: %w", err)
-	}
-	if disabled {
-		return r.refuse(ctx, reasonAccountDisabled, &userID)
 	}
 	if stated := r.identity.AuthenticatedAt; stated != nil && !(authz.Principal{SignedInAt: *stated}).SignedInRecently() {
 		current, err := r.accounts.Authenticate(ctx, r.currentSession)
@@ -229,6 +224,9 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	var session NewSession
 	err = database.InTx(ctx, r.accounts.pool, func(tx pgx.Tx) error {
 		if err := r.keepOpen(ctx, tx); err != nil {
+			return err
+		}
+		if err := keepAccount(ctx, tx, userID); err != nil {
 			return err
 		}
 		touched, err := tx.Exec(ctx, `
@@ -253,7 +251,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 		return r.refuse(ctx, reasonProviderFailed, nil)
 	}
 	if refusal, known := errors.AsType[*problem.Error](err); known {
-		return r.refuse(ctx, refusal.Code, nil)
+		return r.refuse(ctx, refusal.Code, &userID)
 	}
 	return Return{Session: &session}, err
 }
@@ -390,7 +388,7 @@ func (s *Service) Attempt(ctx context.Context, secret, currentSession string) (A
 	}
 	view := AttemptView{Step: a.stage, Reason: a.reason, Provider: &providers.Button{ID: a.providerID, Name: a.providerName}}
 	if a.userID != nil {
-		if disabled, ok := errors.AsType[*problem.Error](s.accountDisabled(ctx, *a.userID)); ok {
+		if disabled, ok := errors.AsType[*problem.Error](accountDisabled(ctx, s.pool, *a.userID)); ok {
 			view.Notice = disabled.Notice
 		}
 	}
@@ -412,7 +410,7 @@ func (s *Service) DropAttempt(ctx context.Context, secret string) error {
 	return nil
 }
 
-func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string) (attempt, arrival, error) {
+func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string, userID *string) (attempt, arrival, error) {
 	a, err := readAttempt(ctx, tx, secret, "", stepConnect)
 	if err != nil {
 		return a, arrival{}, err
@@ -421,6 +419,11 @@ func (s *Service) useAttempt(ctx context.Context, tx pgx.Tx, secret string) (att
 		return a, arrival{}, signInStopped()
 	} else if err != nil {
 		return a, arrival{}, err
+	}
+	if userID != nil {
+		if err := keepAccount(ctx, tx, *userID); err != nil {
+			return a, arrival{}, err
+		}
 	}
 	a, err = readAttempt(ctx, tx, secret, " FOR UPDATE OF a", stepConnect)
 	if err != nil {
@@ -439,18 +442,18 @@ func (s *Service) ConnectWithPassword(ctx context.Context, attemptSecret, email,
 	if _, err := readAttempt(ctx, s.pool, attemptSecret, "", stepConnect); err != nil {
 		return User{}, NewSession{}, err
 	}
-	userID, err := s.checkPassword(ctx, email, secret)
+	userID, checked, err := s.checkPassword(ctx, email, secret)
 	if err != nil {
 		return User{}, NewSession{}, err
 	}
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		a, by, err := s.useAttempt(ctx, tx, attemptSecret)
+		a, by, err := s.useAttempt(ctx, tx, attemptSecret, &userID)
 		if err != nil {
 			return err
 		}
-		by.method, by.providerID, by.replaces, by.invitation = methodPassword, nil, replacedSession, a.invitation
+		by.method, by.password, by.providerID, by.replaces, by.invitation = methodPassword, checked, nil, replacedSession, a.invitation
 		user, session, err = s.signIn(ctx, tx, userID, by)
 		return err
 	})
@@ -474,7 +477,7 @@ func (s *Service) RegisterWithProvider(ctx context.Context, attemptSecret, name,
 	var user User
 	var session NewSession
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		_, by, err := s.useAttempt(ctx, tx, attemptSecret)
+		_, by, err := s.useAttempt(ctx, tx, attemptSecret, nil)
 		if err != nil {
 			return err
 		}
