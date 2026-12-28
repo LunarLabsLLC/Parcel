@@ -416,6 +416,25 @@ func TestAcceptingAnInvitationWhileItIsSentAgain(t *testing.T) {
 	}
 }
 
+func TestAcceptingAnInvitationWhileItsSenderIsDemoted(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, guest := in.tenant("olive"), in.register("guest", nil)
+	ada := owner.colleague("ada", "admin")
+	token := ada.want(201, "POST", owner.within("/invitations"), object{"email": guest.email, "role_id": owner.role("viewer")}).str("token")
+	answers := in.inTurn(`organizations WHERE id = $1`, owner.org,
+		func() response {
+			return owner.send("PATCH", owner.within("/members/"+ada.userID), object{"role_id": owner.role("viewer")})
+		},
+		func() response { return guest.send("POST", "/auth/invitations/accept", object{"token": token}) })
+	answers[0].is(200, "")
+	answers[1].is(404, "invitation_invalid")
+	if n := in.count(`SELECT count(*) FROM memberships WHERE organization_id = $1 AND user_id = $2`, owner.org, guest.userID); n != 0 {
+		t.Error("the guest joined with an invitation that no longer counts")
+	}
+}
+
 func TestSomethingNewInAProjectThatIsDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -461,6 +480,9 @@ func TestSomethingNewInAProjectThatIsDeleted(t *testing.T) {
 		}
 		answer := in.changesWhile(func() response { return owner.send("POST", path, body) }, r.gone, held, `DELETE FROM `+r.gone+` WHERE id = $1`, held)
 		answer.is(404, "not_found")
+		if !strings.Contains(string(answer.body), "This "+strings.TrimSuffix(r.gone, "s")+" ") {
+			t.Errorf("%s without its place in %s = %s", r.path, r.gone, answer.body)
+		}
 	}
 	id, token := owner.key(authz.Set{authz.ObjectRead, authz.SharesCreate}, nil)
 	in.changesWhile(func() response {

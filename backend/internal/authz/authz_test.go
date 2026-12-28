@@ -45,6 +45,17 @@ func TestProjectAccessOnlyAddsWhatCountsInAProject(t *testing.T) {
 	}
 }
 
+func TestAccessToOneProjectDoesNotReachTheOthers(t *testing.T) {
+	member := Grant{UserID: "person", orgRole: Set{OrgRead, MemberRead}}
+	if only := member.with(All).OnlyProjectsOf(); only == nil || *only != "person" {
+		t.Errorf("someone with one project reaches all, not only those of %v", only)
+	}
+	member.orgRole = Set{ProjectRead}
+	if only := member.with(nil).OnlyProjectsOf(); only != nil {
+		t.Errorf("a role for all projects reaches only those of %s", *only)
+	}
+}
+
 func TestAKeyIsLimitedByItsKind(t *testing.T) {
 	everything := APIKeyPrincipal{Scopes: All}
 	if got := everything.limit(Principal{UserID: "person"}); !got.Covers(Scopes) || len(got) != len(Scopes) {
