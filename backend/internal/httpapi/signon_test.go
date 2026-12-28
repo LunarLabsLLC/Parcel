@@ -254,6 +254,29 @@ func TestSignInBelongsToTheBrowserThatBeganIt(t *testing.T) {
 	}
 }
 
+func TestANewSignInEndsTheOldOne(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
+	mira := in.register("mira", nil)
+	app := in.register("zoe", nil).setsUpApp()
+	for name, starts := range map[string]func(*client){
+		"a passkey":  func(b *client) { b.challenge("/auth/passkey") },
+		"a provider": func(b *client) { idp.departs(b) },
+		"a password": func(b *client) { b.refused(401, "second_step_required", "POST", "/auth/login", app.credentials()) },
+	} {
+		b := in.visitor()
+		b.wantStep("connect", idp.as("subject-new", "new@provider.test", true).signIn(b))
+		old := "Cookie: parcel_sign_in=" + b.attemptCookie()
+		starts(b)
+		if r := in.visitor().send("POST", "/auth/attempt/connect", mira.credentials(), old); r.StatusCode != 409 || r.str("code") != "sign_in_stopped" {
+			t.Errorf("after starting with %s = %d %s", name, r.StatusCode, r.body)
+		}
+	}
+	if in.connected(mira.userID) != 0 {
+		t.Error("a sign-in that was replaced connected a provider")
+	}
+}
+
 func TestCallbackWorksOnce(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)

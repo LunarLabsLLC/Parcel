@@ -40,7 +40,9 @@ func (s *Server) startPasskeySignIn(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	s.setCookie(rq.W, attemptCookie, attempt.Token, attempt.ExpiresAt)
+	if err := s.replaceAttempt(rq, attempt); err != nil {
+		return err
+	}
 	return rq.JSON(http.StatusOK, passkeyChallenge{Options: options})
 }
 

@@ -18,8 +18,18 @@ type departure struct {
 	AuthorizationURL string `json:"authorization_url"`
 }
 
+func (s *Server) replaceAttempt(rq *transport.Request, next identity.NewAttempt) error {
+	if err := s.Accounts.DropAttempt(rq.Context(), s.cookieValue(rq.Request, attemptCookie)); err != nil {
+		return err
+	}
+	s.setCookie(rq.W, attemptCookie, next.Token, next.ExpiresAt)
+	return nil
+}
+
 func (s *Server) depart(rq *transport.Request, address string, attempt identity.NewAttempt) error {
-	s.setCookie(rq.W, attemptCookie, attempt.Token, attempt.ExpiresAt)
+	if err := s.replaceAttempt(rq, attempt); err != nil {
+		return err
+	}
 	return rq.JSON(http.StatusOK, departure{AuthorizationURL: address})
 }
 

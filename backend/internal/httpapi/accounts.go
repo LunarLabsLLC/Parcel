@@ -183,7 +183,9 @@ func (s *Server) enter(rq *transport.Request, in identity.SignIn, err error) err
 	}
 	if in.SecondStep != nil {
 		s.loginResults.WithLabelValues("second_step").Inc()
-		s.setCookie(rq.W, attemptCookie, in.SecondStep.Token, in.SecondStep.ExpiresAt)
+		if err := s.replaceAttempt(rq, *in.SecondStep); err != nil {
+			return err
+		}
 		return problem.New(http.StatusUnauthorized, "second_step_required", "This account uses two-step sign-in. Finish with the second step.")
 	}
 	s.loginResults.WithLabelValues("accepted").Inc()
