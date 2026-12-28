@@ -1,0 +1,250 @@
+package twostep
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
+)
+
+const (
+	AuthenticatorApp = "authenticator_app"
+	Passkey          = "passkey"
+	RecoveryCode     = "recovery_code"
+)
+
+type Store struct {
+	pool   *pgxpool.Pool
+	vault  *sealing.Vault
+	issuer string
+}
+
+func New(pool *pgxpool.Pool, vault *sealing.Vault, publicURL *url.URL) *Store {
+	return &Store{pool: pool, vault: vault, issuer: publicURL.Hostname()}
+}
+
+type Account struct {
+	ID     string
+	Email  string
+	UsesIt bool
+}
+
+func Lock(ctx context.Context, tx pgx.Tx, userID string) (Account, error) {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR UPDATE`, userID); err != nil {
+		return Account{}, fmt.Errorf("lock account: %w", err)
+	}
+	a := Account{ID: userID}
+	err := tx.QueryRow(ctx, `SELECT email, uses_two_step(id) FROM users WHERE id = $1`, userID).Scan(&a.Email, &a.UsesIt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, problem.NotFound("account")
+	}
+	if err != nil {
+		return a, fmt.Errorf("read account: %w", err)
+	}
+	return a, nil
+}
+
+func LockOwn(ctx context.Context, tx pgx.Tx, principal authz.Principal) (Account, error) {
+	account, err := Lock(ctx, tx, principal.UserID)
+	if err != nil {
+		return account, err
+	}
+	return account, principal.StillSignedIn(ctx, tx)
+}
+
+func (a Account) Record(ctx context.Context, tx pgx.Tx, action string, metadata map[string]any) error {
+	return audit.Record(ctx, tx, audit.Entry{Action: action, Resource: audit.Resource{Type: "account", ID: &a.ID, Name: a.Email}, Metadata: metadata})
+}
+
+type Added struct {
+	RecoveryCodes []string `json:"recovery_codes"`
+	EndedSessions int64    `json:"ended_sessions"`
+}
+
+func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Principal, method string) (Added, error) {
+	if a.UsesIt {
+		return Added{}, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET second_step = $2 WHERE id = $1`, principal.SessionID, method); err != nil {
+		return Added{}, fmt.Errorf("mark session: %w", err)
+	}
+	ended, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, a.ID, principal.SessionID)
+	if err != nil {
+		return Added{}, fmt.Errorf("end other sessions: %w", err)
+	}
+	codes, err := a.newRecoveryCodes(ctx, tx)
+	return Added{RecoveryCodes: codes, EndedSessions: ended.RowsAffected()}, err
+}
+
+func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx) error {
+	var uses bool
+	if err := tx.QueryRow(ctx, `SELECT uses_two_step($1)`, a.ID).Scan(&uses); err != nil {
+		return fmt.Errorf("check for other methods: %w", err)
+	}
+	if uses {
+		return nil
+	}
+	requiring, err := requiredBy(ctx, tx, a.ID)
+	if err != nil {
+		return err
+	}
+	if len(requiring) > 0 {
+		names := make([]string, len(requiring))
+		for i, org := range requiring {
+			names[i] = org.Name
+		}
+		return problem.Conflict("two_step_required_by_organization",
+			"You cannot turn two-step sign-in off while you are a member of an organization that requires it: "+strings.Join(names, ", ")+".")
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM recovery_codes WHERE user_id = $1`, a.ID); err != nil {
+		return fmt.Errorf("delete recovery codes: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, a.ID); err != nil {
+		return fmt.Errorf("end sign-in attempts: %w", err)
+	}
+	return nil
+}
+
+type Organization struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+func requiredBy(ctx context.Context, db database.Querier, userID string) ([]Organization, error) {
+	rows, err := db.Query(ctx, `
+		SELECT o.id::text, o.slug, o.name FROM organizations o JOIN memberships m ON m.organization_id = o.id
+		WHERE m.user_id = $1 AND o.two_step_required_at IS NOT NULL ORDER BY o.name, o.id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list organizations that require two-step sign-in: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Organization])
+}
+
+type App struct {
+	AddedAt    time.Time  `json:"added_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CanRemove  bool       `json:"can_remove"`
+}
+
+type Codes struct {
+	Left      int        `json:"left"`
+	Total     int        `json:"total"`
+	CreatedAt *time.Time `json:"created_at"`
+}
+
+type Status struct {
+	App              *App           `json:"authenticator_app"`
+	Codes            *Codes         `json:"recovery_codes"`
+	RequiredBy       []Organization `json:"required_by"`
+	UsedRecoveryCode bool           `json:"used_recovery_code"`
+	OtherWayIn       bool           `json:"-"`
+}
+
+func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, error) {
+	var added, used *time.Time
+	var codes Codes
+	var status Status
+	err := s.pool.QueryRow(ctx, `
+		SELECT a.created_at, a.last_used_at, coalesce(s.second_step = $3, false), c.unused, c.total, c.created_at,
+			u.password_hash IS NOT NULL OR EXISTS (
+				SELECT 1 FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id WHERE i.user_id = u.id AND p.enabled)
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		LEFT JOIN authenticator_apps a ON a.user_id = s.user_id
+		CROSS JOIN LATERAL (
+			SELECT count(*) FILTER (WHERE used_at IS NULL) AS unused, count(*) AS total, max(created_at) AS created_at FROM recovery_codes WHERE user_id = s.user_id
+		) c
+		WHERE s.id = $1 AND s.user_id = $2`, principal.SessionID, principal.UserID, RecoveryCode,
+	).Scan(&added, &used, &status.UsedRecoveryCode, &codes.Left, &codes.Total, &codes.CreatedAt, &status.OtherWayIn)
+	if err != nil {
+		return status, fmt.Errorf("read two-step sign-in: %w", err)
+	}
+	if added != nil {
+		status.App = &App{AddedAt: *added, LastUsedAt: used}
+	}
+	if codes.Total > 0 {
+		status.Codes = &codes
+	}
+	status.RequiredBy, err = requiredBy(ctx, s.pool, principal.UserID)
+	return status, err
+}
+
+func (s *Store) Methods(ctx context.Context, userID string) ([]string, error) {
+	methods := []string{}
+	for _, m := range []struct{ name, query string }{
+		{AuthenticatorApp, `SELECT EXISTS (SELECT 1 FROM authenticator_apps WHERE user_id = $1)`},
+		{Passkey, `SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1)`},
+		{RecoveryCode, `SELECT EXISTS (SELECT 1 FROM recovery_codes WHERE user_id = $1 AND used_at IS NULL)`},
+	} {
+		var has bool
+		if err := s.pool.QueryRow(ctx, m.query, userID).Scan(&has); err != nil {
+			return nil, fmt.Errorf("list second steps: %w", err)
+		}
+		if has {
+			methods = append(methods, m.name)
+		}
+	}
+	return methods, nil
+}
+
+func (s *Store) Reset(ctx context.Context, accountID string) error {
+	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		account, err := Lock(ctx, tx, accountID)
+		if err != nil {
+			return err
+		}
+		if !account.UsesIt {
+			return off("This account does not use two-step sign-in.")
+		}
+		methods := []string{}
+		err = tx.QueryRow(ctx, `
+			SELECT array_agg(method ORDER BY method) FROM (
+				SELECT $2::text AS method FROM authenticator_apps WHERE user_id = $1 UNION SELECT $3::text FROM passkeys WHERE user_id = $1
+			) held`, account.ID, AuthenticatorApp, Passkey).Scan(&methods)
+		if err != nil {
+			return fmt.Errorf("read methods: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT reset_two_step($1)`, account.ID); err != nil {
+			return fmt.Errorf("reset two-step sign-in: %w", err)
+		}
+		if err := account.KeepsAWayIn(ctx, tx, "A passkey is the only way to sign in to this account, so resetting it would lock the person out."); err != nil {
+			return err
+		}
+		return account.Record(ctx, tx, "account.two_step_reset", map[string]any{"methods": methods})
+	})
+}
+
+func (a Account) KeepsAWayIn(ctx context.Context, tx pgx.Tx, refusal string) error {
+	var remains bool
+	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, NULL)`, a.ID).Scan(&remains); err != nil {
+		return fmt.Errorf("check for another way to sign in: %w", err)
+	}
+	if !remains {
+		return problem.Conflict("last_sign_in_method", refusal)
+	}
+	return nil
+}
+
+func off(detail string) error {
+	return problem.Conflict("two_step_off", detail)
+}
+
+func SetupStopped() error {
+	return problem.Conflict("setup_stopped", "This set-up took too long and was stopped. Start again.")
+}
+
+func invalidCode() error {
+	return problem.New(http.StatusUnauthorized, "invalid_code", "That code did not work, or was used before.")
+}
