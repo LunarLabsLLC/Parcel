@@ -1,3 +1,4 @@
+UPDATE roles SET key = 'custom-' || id WHERE organization_id IS NOT NULL AND key = 'project-member';
 ALTER TABLE roles
     ADD COLUMN updated_at timestamptz NOT NULL DEFAULT now(),
     DROP CONSTRAINT roles_custom_key,

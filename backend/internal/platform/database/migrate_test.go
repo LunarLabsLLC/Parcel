@@ -221,3 +221,39 @@ func TestS3KeysOfFormerMembersAreRevoked(t *testing.T) {
 		t.Errorf("working keys: %s %v", working, err)
 	}
 }
+
+func TestRolesMadeByHandDoNotStopTheUpgrade(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0014")
+	long := strings.Repeat("x", 100)
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team'), ('other', 'Other', 'team')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO roles (organization_id, key, name, permissions, created_at)
+		SELECT o.id, v.key, v.name, v.permissions::text[], now() + v.n * interval '1 second' FROM organizations o
+		JOIN (VALUES ('acme', 1, 'first', 'Support', '{org:read}'), ('acme', 2, 'second', 'SUPPORT', '{org:read,member:read}'), ('acme', 3, 'third', 'support', '{org:read,audit:read}'),
+			('acme', 4, 'long-one', $1, '{org:read}'), ('acme', 5, 'long-two', upper($1), '{org:read,object:read}'),
+			('acme', 6, 'project-member', 'Freelancer', '{org:read,project:read}'), ('other', 7, 'project-member', 'Support', '{org:read}')) v (slug, n, key, name, permissions) USING (slug)`, long); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(replace(name, left(id::text, 8), '<id>') || ' ' || replace(key, id::text, '<id>') || ' ' || permissions::text, E'\n' ORDER BY created_at) FROM roles`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Join([]string{
+		"Support first {org:read}", "SUPPORT <id> second {org:read,member:read}", "support <id> third {org:read,audit:read}",
+		long + " long-one {org:read}", strings.Repeat("X", 91) + " <id> long-two {org:read,object:read}",
+		"Freelancer custom-<id> {org:read,project:read}", "Support custom-<id> {org:read}",
+	}, "\n"); got != want {
+		t.Errorf("roles after the upgrade:\n%s\nwant:\n%s", got, want)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE roles SET key = 'project-member' WHERE key LIKE 'custom-%'`); err == nil {
+		t.Error("a custom role can have the key of Project Member")
+	}
+}

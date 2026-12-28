@@ -241,7 +241,7 @@ Migration `0014` only adds tables, columns and constraints. No member, role, inv
 - Members keep their role, and nobody has project access at first. The formula then gives the same result as before.
 - Admin and Owner get the four new permissions at the next start, like every change of the built-in roles. No permission is taken away from anyone.
 - Existing keys do not get the new permissions, because no key of a person can have them.
-- If someone made a role by hand in the database with the key of a built-in role, it gets a new key. Its permissions stay.
+- Parcel had no way to make a role before, but someone can have made one by hand in the database. Such a role never stops the update, and its permissions stay. If it has the key of a built-in role, also `project-member`, it gets a new key. If several roles of one organization have the same name, whatever its case, the oldest keeps it and the others get the first eight characters of their ID added. They can be renamed afterwards.
 - Migration `0015` revokes the S3 access keys of people who are no longer members. They did not work any more, but would have come back with the person.
 - Migration `0016` adds the version of a role, leads, the maximum for keys, the notices, S3 access keys for service accounts and the disabled state. No access changes with it.
 - `404` in place of `403` for a project that someone was not given is new. It changes only answers that refuse something.

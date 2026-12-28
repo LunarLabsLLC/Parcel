@@ -4,6 +4,9 @@ ALTER TABLE roles
 UPDATE roles SET key = 'custom-' || id WHERE organization_id IS NOT NULL AND key IN ('owner', 'admin', 'developer', 'viewer');
 ALTER TABLE roles
     ADD CONSTRAINT roles_custom_key CHECK (organization_id IS NULL OR key NOT IN ('owner', 'admin', 'developer', 'viewer'));
+UPDATE roles r SET name = left(r.name, 91) || ' ' || left(r.id::text, 8)
+FROM (SELECT id, row_number() OVER (PARTITION BY organization_id, lower(name) ORDER BY created_at, id) AS n FROM roles WHERE organization_id IS NOT NULL) same
+WHERE same.id = r.id AND same.n > 1;
 CREATE UNIQUE INDEX roles_custom_name_key ON roles (organization_id, lower(name)) WHERE organization_id IS NOT NULL;
 CREATE INDEX invitations_role_idx ON invitations (role_id);
 
