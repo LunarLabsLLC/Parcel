@@ -245,8 +245,9 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	return status, err
 }
 
-func (s *Store) SeeNotices(ctx context.Context, userID string) error {
-	if _, err := s.pool.Exec(ctx, `UPDATE users SET two_step_notices_seen_at = now() WHERE id = $1`, userID); err != nil {
+func (s *Store) SeeNotices(ctx context.Context, userID string, through time.Time) error {
+	if _, err := s.pool.Exec(ctx, `
+		UPDATE users SET two_step_notices_seen_at = greatest(two_step_notices_seen_at, least($2, now())) WHERE id = $1`, userID, through); err != nil {
 		return fmt.Errorf("mark two-step notices as seen: %w", err)
 	}
 	return nil

@@ -1714,6 +1714,9 @@ export interface components {
             recovery_codes: components["schemas"]["RecoveryCodes"] | null;
             ended_sessions: number;
         };
+        SeeTwoStepNoticesRequest: {
+            through: string;
+        };
         SignInMethodRemoved: {
             ended_sessions: number;
         };
@@ -3208,7 +3211,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeeTwoStepNoticesRequest"];
+            };
+        };
         responses: {
             204: {
                 headers: {

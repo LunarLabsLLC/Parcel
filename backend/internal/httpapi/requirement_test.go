@@ -344,34 +344,36 @@ func TestNoticesArePendingUntilTheyAreSeen(t *testing.T) {
 			guesser.refused(401, "invalid_code", "POST", "/auth/attempt/code", with("authenticator_app", app.wrong()))
 		}
 	}
-	marks := func() {
+	marks := func(notice string) {
 		t.Helper()
+		drawn := object{"through": app.want(200, "GET", twoStep, nil).str(notice)}
 		for range 2 {
-			app.want(204, "POST", seen, nil)
+			app.want(204, "POST", seen, drawn)
 		}
 	}
+	now := func() object { return object{"through": time.Now()} }
 
-	marks()
+	app.want(204, "POST", seen, now())
 	pending("nothing happened", false, "")
 	waits(5)
 	pending("after wrong codes", true, "wrong_codes")
-	zoe.want(204, "POST", seen, nil)
-	in.visitor().refused(401, "unauthenticated", "POST", seen, nil)
-	app.refused(403, "cross_origin_request", "POST", seen, nil, "Sec-Fetch-Site: cross-site")
+	zoe.want(204, "POST", seen, now())
+	in.visitor().refused(401, "unauthenticated", "POST", seen, now())
+	app.refused(403, "cross_origin_request", "POST", seen, now(), "Sec-Fetch-Site: cross-site")
 	pending("nobody else can mark them", true, "wrong_codes")
 	app.ages()
-	marks()
+	marks("wrong_codes.at")
 	pending("after wrong codes were seen", false, "wrong_codes")
 	waits(1)
 	pending("after another wrong code", true, "wrong_codes")
-	marks()
+	marks("wrong_codes.at")
 
 	admin.want(204, "DELETE", "/admin/accounts/"+app.userID+"/two-step", nil)
 	for _, b := range []*client{app.client, other} {
 		b.want(200, "POST", "/auth/login", app.credentials())
 	}
 	pending("after a reset", true, "reset_at")
-	marks()
+	marks("reset_at")
 	pending("after the reset was seen", false, "reset_at")
 
 	app.key = app.setsUpApp().key
@@ -381,6 +383,49 @@ func TestNoticesArePendingUntilTheyAreSeen(t *testing.T) {
 	other.want(200, "POST", "/auth/login", app.credentials())
 	pending("wrong codes after the reset was seen", true, "wrong_codes")
 	pending("wrong codes after the reset was seen", true, "reset_at")
+}
+
+func TestOnlyNoticesThatWereDrawnAreSeen(t *testing.T) {
+	t.Parallel()
+	in, _ := startWithPasskeys(t)
+	mira := in.register("mira", nil)
+	const seen = twoStep + "/notices/seen"
+	arrives := func(ago string) {
+		t.Helper()
+		in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
+			VALUES ('account.two_step_wait', 'system', 'Parcel', 'account', $1, now() - $2::interval)`, mira.userID, ago)
+	}
+	pending := func(when string, want bool) string {
+		t.Helper()
+		r := mira.want(200, "GET", twoStep, nil)
+		if r.value("notice_pending") != want {
+			t.Errorf("%s: %s", when, r.body)
+		}
+		return r.str("wrong_codes.at")
+	}
+
+	arrives("2 minutes")
+	drawn := pending("the first notice", true)
+	arrives("1 minute")
+	mira.want(204, "POST", seen, object{"through": drawn})
+	newest := pending("a notice arrived after the page was drawn", true)
+	mira.want(204, "POST", seen, object{"through": newest})
+	pending("the newest was drawn", false)
+	mira.want(204, "POST", seen, object{"through": drawn})
+	pending("an older page answers late", false)
+	mira.want(204, "POST", seen, object{"through": time.Now().Add(time.Hour)})
+	arrives("0")
+	pending("a time in the future", true)
+
+	for name, body := range map[string]any{
+		"nothing": object{}, "null": object{"through": nil}, "a number": object{"through": 1}, "no time": object{"through": "yesterday"}, "a date": object{"through": "2026-12-28"},
+	} {
+		if r := mira.send("POST", seen, body); r.StatusCode != 422 || !strings.Contains(string(r.body), `"field":"through"`) {
+			t.Errorf("%s = %d %s", name, r.StatusCode, r.body)
+		}
+	}
+	mira.refused(400, "malformed_json", "POST", seen, "", "Content-Type: application/json")
+	pending("nothing valid was sent", true)
 }
 
 func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {

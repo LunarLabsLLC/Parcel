@@ -573,10 +573,16 @@ paths:
       tags: [me]
       summary: Mark the notices about two-step sign-in as seen
       description: |
-        `notice_pending` is false from then on, in every browser, until there is a new notice. `reset_at` and `wrong_codes`
-        do not change. Can be repeated, also when nothing is pending.
+        Marks every notice up to `through`. `notice_pending` is then false in every browser, until there is a newer one.
+        `reset_at` and `wrong_codes` do not change. Can be repeated: an earlier time than before changes nothing, and a time
+        in the future counts as now.
       security:
         - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeeTwoStepNoticesRequest" }
       responses:
         "204": { description: Marked as seen. }
         default: { $ref: "#/components/responses/Problem" }
@@ -3291,7 +3297,7 @@ components:
         notice_pending:
           type: boolean
           description: |
-            Whether `reset_at` or `wrong_codes` is newer than the last `POST /me/two-step/notices/seen` of this account.
+            Whether `reset_at` or `wrong_codes` is newer than what this account marked with `POST /me/two-step/notices/seen`.
     Passkey:
       type: object
       additionalProperties: false
@@ -3353,6 +3359,17 @@ components:
           description: |
             Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
             those that began with a code of the old one or added it.
+    SeeTwoStepNoticesRequest:
+      type: object
+      additionalProperties: false
+      required: [through]
+      properties:
+        through:
+          type: string
+          format: date-time
+          description: |
+            The later one of `reset_at` and `wrong_codes.at` on the page that was shown. Send the text as it was received: a
+            time cut to milliseconds is earlier than the notice, which then stays pending.
     SignInMethodRemoved:
       type: object
       additionalProperties: false

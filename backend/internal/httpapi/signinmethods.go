@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
@@ -75,7 +76,17 @@ func (s *Server) getMyTwoStep(rq *transport.Request) error {
 }
 
 func (s *Server) seeTwoStepNotices(rq *transport.Request) error {
-	if err := s.TwoStep.SeeNotices(rq.Context(), rq.Principal.UserID); err != nil {
+	in, err := transport.Decode[struct {
+		Through string `json:"through"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	through, err := time.Parse(time.RFC3339, in.Through)
+	if err != nil {
+		return problem.InvalidField("through", "must be an RFC 3339 time such as 2026-01-31T12:00:00Z")
+	}
+	if err := s.TwoStep.SeeNotices(rq.Context(), rq.Principal.UserID, through); err != nil {
 		return err
 	}
 	return rq.NoContent()
