@@ -85,6 +85,10 @@ async function page() {
   return p;
 }
 async function prepare(page, name) {
+  if (name === "app-menu" && !(await page.getByRole("menu").isVisible()))
+    await page.getByRole("button", { name: "Actions for authenticator app" }).click();
+  if (name.startsWith("passkey-") && !(await page.getByRole("dialog").count()))
+    await page.getByRole("heading", { name: "Passkeys", exact: true }).first().scrollIntoViewIfNeeded();
   if (name === "provider-pending") assert.equal(await page.getByRole("tooltip").isVisible(), false);
   if (name === "test-failed" || name === "edit")
     await page.getByRole("button", { name: "Save provider" }).scrollIntoViewIfNeeded();
@@ -93,13 +97,19 @@ async function prepare(page, name) {
     await page.getByRole("menu").waitFor();
   }
 }
-async function check(p, label) {
-  if (screens) await (await import("../sharing/captures/capture.mjs")).capture(p, label, prepare);
+async function check(p, label, session) {
+  if (screens) await (await import("../sharing/captures/capture.mjs")).capture(p, label, prepare, session);
   if (label === "connected-toast") assert.ok(await p.getByText("Connected Dex to your account.").isVisible());
   await auditPage(p, label, problems);
 }
 try {
-  await signOn({ page, dex, setup, expire, check });
+  const suite = process.env.PARCEL_TEST_TWO_STEP;
+  if (suite) {
+    assert.ok(["flows", "passkeys", "states", "org", "exceptions", "enforcement"].includes(suite));
+    if (suite === "passkeys") assert.equal(engine.name(), "chromium");
+    const { run } = await import("./steps/" + suite + ".mjs");
+    await run({ page, setup, check });
+  } else await signOn({ page, dex, setup, expire, check });
   assert.deepEqual(problems, []);
   console.log(engine.name(), "sign-on completed");
 } finally {

@@ -294,7 +294,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await button(dialog(admin), "Turn off").click();
   await text(admin, "Off").waitFor();
   await existing.goto(security);
-  await text(existing, "Off").waitFor();
+  await text(role(existing, "table", "Sign-in providers"), "Off").waitFor();
   await text(existing, account).waitFor();
   assert.equal(await button(existing, "Connect").count(), 0);
   assert.ok(await button(existing, "Disconnect").isEnabled());
@@ -308,7 +308,7 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await label(existing, "New password").fill(randomUUID());
   await button(dialog(existing), "Change password").click();
   await text(existing, "Password changed.").waitFor();
-  await text(existing, "Off").waitFor();
+  await text(role(existing, "table", "Sign-in providers"), "Off").waitFor();
   await check(existing, "password-changed-off");
   await actions("Remove");
   await button(dialog(admin), "Remove").waitFor();

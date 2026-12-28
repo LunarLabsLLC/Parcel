@@ -1,0 +1,46 @@
+import { expect, test } from "bun:test";
+import { device } from "../../../src/account/security/device";
+import { sessions, signInMethods, requiredBy } from "../../../src/account/security/description";
+import { showSecurity } from "../../../src/auth/steps/account";
+import type { Schema } from "../../../src/api/client";
+
+test("only recognized device names reach the security notice", () => {
+  expect(device("Firefox/99 (Linux) <unsafe>")).toEqual({ browser: "Firefox", system: "Linux" });
+  expect(device("Mozilla/5.0 (Windows NT 10.0) Chrome/111.0 Safari/537.36 Edg/111.0")).toEqual({
+    browser: "Edge",
+    system: "Windows",
+  });
+  expect(device("Sign in now at example.org")).toEqual({ browser: undefined, system: undefined });
+});
+test("session counts and sign-in methods describe the remaining choices", () => {
+  expect(sessions(0)).toBe("");
+  expect(sessions(1)).toBe(" 1 other session was signed out.");
+  expect(sessions(2)).toBe(" 2 other sessions were signed out.");
+  expect(signInMethods(false, [], false, true)).toBe("a passkey alone");
+  expect(signInMethods(true, [], false, true)).toBe("a passkey alone");
+  expect(signInMethods(true, [], true, true)).toBe("your password and a code, or with a passkey alone");
+  expect(signInMethods(false, ["Dex"], true, false)).toBe("Dex and a code");
+  expect(requiredBy([{ id: "1", name: "Acme", slug: "acme" }])).toStartWith("Acme requires");
+});
+test("the newest sign-in notice opens once per account in memory", () => {
+  const state: Schema["TwoStepSignIn"] = {
+    on: false,
+    passkeys: [],
+    authenticator_app: null,
+    required_by: [],
+    recovery_codes: null,
+    used_recovery_code: false,
+    wrong_codes: null,
+    reset_at: null,
+  };
+  expect(showSecurity("owner", state)).toBe(false);
+  state.reset_at = "2026-12-26T10:00:00Z";
+  expect(showSecurity("owner", state)).toBe(true);
+  expect(showSecurity("owner", state)).toBe(false);
+  expect(showSecurity("another", state)).toBe(true);
+  state.wrong_codes = { at: "2026-12-26T12:00:00Z", ip: null, user_agent: "" };
+  expect(showSecurity("owner", state)).toBe(true);
+  expect(showSecurity("owner", state)).toBe(false);
+  state.used_recovery_code = true;
+  expect(showSecurity("owner", state)).toBe(true);
+});

@@ -168,14 +168,14 @@ async function mouse(page, snap) {
   await page.mouse.move(0, 0);
 }
 
-export async function capture(page, name, prepare) {
-  const session = await page.context().newCDPSession(page);
+export async function capture(page, name, prepare, activeSession) {
+  const session = activeSession ?? (await page.context().newCDPSession(page));
   const expanded = page.locator('tr[data-rule]:has(button[aria-expanded="true"])');
   const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
   const trigger = field ? page.locator('[data-rule="' + field + '"] button') : null;
   try {
-    for (const [width, height] of sizes) {
-      const touch = width === 390;
+    for (const [width, height] of name === "codes-first" ? [...sizes, [320, 780]] : sizes) {
+      const touch = width <= 390;
       if (name === "links-menu" && !touch) continue;
       if (trigger) {
         await page.keyboard.press("Escape");
@@ -218,7 +218,18 @@ export async function capture(page, name, prepare) {
         const snap = (label) =>
           page.screenshot({
             path: join(directory, label + "-" + width + "-" + colorScheme + ".png"),
-            mask: name === "signed-url-created" ? [page.getByRole("dialog").locator(".well code")] : [],
+            mask:
+              name === "signed-url-created"
+                ? [page.getByRole("dialog").locator(".well code")]
+                : /^(setup-|codes-|replace-|app-)/.test(name)
+                  ? [
+                      page
+                        .getByRole("dialog")
+                        .locator(
+                          'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
+                        ),
+                    ]
+                  : [],
             maskColor: "#746675",
             animations: "disabled",
             caret: "hide",
@@ -230,7 +241,7 @@ export async function capture(page, name, prepare) {
     console.log(name);
   } finally {
     await session.send("Emulation.setTouchEmulationEnabled", { enabled: false });
-    await session.detach();
+    if (!activeSession) await session.detach();
     await page.setViewportSize({ width: sizes[0][0], height: sizes[0][1] });
     await page.emulateMedia({ colorScheme: "light" });
   }

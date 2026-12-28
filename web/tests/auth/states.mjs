@@ -15,7 +15,7 @@ const attempt = {
   second_step: null,
 };
 
-async function show(page, path, endpoint, json) {
+export async function show(page, path, endpoint, json) {
   await page.route("**/api/v1" + endpoint, (route) => route.fulfill({ json }), { times: 1 });
   await page.goto(path);
 }
@@ -72,7 +72,7 @@ export async function repeatSignIn(page, check, password) {
   assert.equal(await text(page, "Connected Dex to your account.").count(), 0);
 }
 
-async function availability(page, path, endpoint, name, ready, check) {
+export async function availability(page, path, endpoint, name, ready, check) {
   const pattern = "**/api/v1" + endpoint;
   const gate = Promise.withResolvers();
   await page.route(pattern, async (route) => {
