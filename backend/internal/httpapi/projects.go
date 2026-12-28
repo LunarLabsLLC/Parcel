@@ -13,7 +13,7 @@ func (s *Server) listProjects(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Tenancy.ListProjects(rq.Context(), rq.Grant.OrgID, page)
+	list, err := s.Tenancy.ListProjects(rq.Context(), rq.Grant, page)
 	if err != nil {
 		return err
 	}
@@ -29,7 +29,7 @@ func (s *Server) createProject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	project, err := s.Tenancy.CreateProject(rq.Context(), rq.Grant.OrgID, rq.Principal.UserID, in.Name, in.Slug, in.Description)
+	project, err := s.Tenancy.CreateProject(rq.Context(), rq.Grant, in.Name, in.Slug, in.Description)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func (s *Server) createProject(rq *transport.Request) error {
 }
 
 func (s *Server) getProject(rq *transport.Request) error {
-	project, err := s.Tenancy.GetProject(rq.Context(), rq.Grant.OrgID, rq.Grant.ProjectID)
+	project, err := s.Tenancy.GetProject(rq.Context(), rq.Grant)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (s *Server) updateProject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	project, err := s.Tenancy.UpdateProject(rq.Context(), rq.Grant.OrgID, rq.Grant.ProjectID, in.Name, in.Description)
+	project, err := s.Tenancy.UpdateProject(rq.Context(), rq.Grant, in.Name, in.Description)
 	if err != nil {
 		return err
 	}
@@ -60,7 +60,7 @@ func (s *Server) updateProject(rq *transport.Request) error {
 }
 
 func (s *Server) deleteProject(rq *transport.Request) error {
-	if err := s.Tenancy.DeleteProject(rq.Context(), rq.Grant.OrgID, rq.Grant.ProjectID); err != nil {
+	if err := s.Tenancy.DeleteProject(rq.Context(), rq.Grant); err != nil {
 		return err
 	}
 	return rq.NoContent()

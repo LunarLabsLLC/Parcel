@@ -15,14 +15,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
 
-type Role struct {
-	ID          string    `json:"id"`
-	Key         string    `json:"key"`
-	Name        string    `json:"name"`
-	BuiltIn     bool      `json:"built_in"`
-	Permissions authz.Set `json:"permissions"`
-}
-
 type Member struct {
 	UserID   string    `json:"user_id"`
 	Email    string    `json:"email"`
@@ -33,42 +25,6 @@ type Member struct {
 }
 
 const twoStepOn = "on"
-
-func (s *Service) ListRoles(ctx context.Context, orgID string) (paging.List[Role], error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id::text, key, name, organization_id IS NULL, permissions
-		FROM roles WHERE organization_id IS NULL OR organization_id = $1
-		ORDER BY position, name`, orgID)
-	if err != nil {
-		return paging.List[Role]{}, fmt.Errorf("list roles: %w", err)
-	}
-	roles, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Role])
-	return paging.Whole(roles), err
-}
-
-func roleForGrant(ctx context.Context, db database.Querier, grant authz.Grant, roleID string) (Role, error) {
-	rows, err := db.Query(ctx, `
-		SELECT id::text, key, name, organization_id IS NULL, permissions
-		FROM roles WHERE id = $1 AND (organization_id IS NULL OR organization_id = $2)`, roleID, grant.OrgID)
-	if err != nil {
-		return Role{}, fmt.Errorf("get role: %w", err)
-	}
-	role, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Role])
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Role{}, problem.InvalidField("role_id", "is not a role in this organization")
-	}
-	if err != nil {
-		return Role{}, fmt.Errorf("get role: %w", err)
-	}
-	return role, mayManage(grant, role)
-}
-
-func mayManage(grant authz.Grant, role Role) error {
-	if !grant.Permissions.Covers(role.Permissions) {
-		return problem.Forbidden("role_exceeds_your_own", fmt.Sprintf("The %s role has permissions you do not have.", role.Name))
-	}
-	return nil
-}
 
 const memberColumns = `u.id::text, u.email, u.name, r.id::text, r.key, r.name, m.created_at,
 	CASE WHEN uses_two_step(u.id) THEN 'on' WHEN o.two_step_required_at IS NOT NULL THEN 'shut_out' ELSE 'off' END`
@@ -114,12 +70,12 @@ func (s *Service) ListMembers(ctx context.Context, grant authz.Grant, withoutTwo
 
 func (s *Service) SetMemberRole(ctx context.Context, grant authz.Grant, userID, roleID string) (Member, error) {
 	var member Member
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		before, err := lockManagedMember(ctx, tx, grant, userID)
+	err := Administer(ctx, s.pool, grant, authz.MemberManage, func(tx pgx.Tx, grant authz.Grant) error {
+		before, err := managedMember(ctx, tx, grant, userID)
 		if err != nil {
 			return err
 		}
-		role, err := roleForGrant(ctx, tx, grant, roleID)
+		role, err := RoleForGrant(ctx, tx, grant, roleID)
 		if err != nil {
 			return err
 		}
@@ -133,43 +89,55 @@ func (s *Service) SetMemberRole(ctx context.Context, grant authz.Grant, userID, 
 			return fmt.Errorf("change role: %w", err)
 		}
 		member = before
-		member.Role = RoleRef{ID: role.ID, Key: role.Key, Name: role.Name}
-		return recordMember(ctx, tx, "member.update", grant.OrgID, member, map[string]any{"from": before.Role.Key, "to": role.Key})
+		member.Role = role.Ref()
+		return recordMember(ctx, tx, "member.update", grant.OrgID, member, map[string]any{"from": before.Role.Label(), "to": member.Role.Label()})
 	})
 	return member, err
 }
 
 func (s *Service) RemoveMember(ctx context.Context, grant authz.Grant, userID string, leaving bool) error {
 	if leaving {
-		grant.Permissions = authz.All
-	} else if err := grant.Require(authz.MemberManage); err != nil {
-		return err
-	}
-	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		member, err := lockManagedMember(ctx, tx, grant, userID)
-		if err != nil {
-			return err
-		}
-		if member.Role.Key == authz.RoleOwner {
-			if err := requireAnotherOwner(ctx, tx, grant.OrgID, userID); err != nil {
+		return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			if err := lockOrg(ctx, tx, grant.OrgID); err != nil {
 				return err
 			}
+			grant.Permissions = authz.All
+			return removeMember(ctx, tx, grant, userID)
+		})
+	}
+	return Administer(ctx, s.pool, grant, authz.MemberManage, func(tx pgx.Tx, grant authz.Grant) error {
+		if err := grant.RequireAccessOf(ctx, tx, authz.Holder{UserID: userID}); err != nil {
+			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE organization_id = $1 AND created_by = $2 AND revoked_at IS NULL`,
-			grant.OrgID, userID); err != nil {
-			return fmt.Errorf("revoke member keys: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2`, grant.OrgID, userID); err != nil {
-			return fmt.Errorf("remove member: %w", err)
-		}
-		return recordMember(ctx, tx, "member.remove", grant.OrgID, member, nil)
+		return removeMember(ctx, tx, grant, userID)
 	})
 }
 
-func lockManagedMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID string) (Member, error) {
-	if err := lockOrg(ctx, tx, grant.OrgID); err != nil {
-		return Member{}, err
+func removeMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID string) error {
+	member, err := managedMember(ctx, tx, grant, userID)
+	if err != nil {
+		return err
 	}
+	if member.Role.Key == authz.RoleOwner {
+		if err := requireAnotherOwner(ctx, tx, grant.OrgID, userID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE organization_id = $1 AND created_by = $2 AND revoked_at IS NULL`,
+		grant.OrgID, userID); err != nil {
+		return fmt.Errorf("revoke member keys: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE s3_access_keys SET revoked_at = now(), sealed_secret = NULL WHERE organization_id = $1 AND created_by = $2 AND revoked_at IS NULL`,
+		grant.OrgID, userID); err != nil {
+		return fmt.Errorf("revoke S3 access keys of member: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2`, grant.OrgID, userID); err != nil {
+		return fmt.Errorf("remove member: %w", err)
+	}
+	return recordMember(ctx, tx, "member.remove", grant.OrgID, member, nil)
+}
+
+func managedMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID string) (Member, error) {
 	rows, err := tx.Query(ctx, `SELECT `+memberColumns+memberSource+`WHERE m.organization_id = $1 AND m.user_id = $2`, grant.OrgID, userID)
 	if err != nil {
 		return Member{}, fmt.Errorf("get member: %w", err)
@@ -181,7 +149,7 @@ func lockManagedMember(ctx context.Context, tx pgx.Tx, grant authz.Grant, userID
 	if err != nil {
 		return Member{}, fmt.Errorf("get member: %w", err)
 	}
-	_, err = roleForGrant(ctx, tx, grant, member.Role.ID)
+	_, err = RoleForGrant(ctx, tx, grant, member.Role.ID)
 	return member, err
 }
 

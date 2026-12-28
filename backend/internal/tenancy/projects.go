@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -25,20 +24,25 @@ type Project struct {
 	Description    string    `json:"description"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+	Permissions    authz.Set `json:"permissions"`
 }
 
 const projectColumns = `id::text, organization_id::text, slug, name, description, created_at, updated_at`
 
-func (s *Service) ListProjects(ctx context.Context, orgID string, page paging.Page) (paging.List[Project], error) {
+func (s *Service) ListProjects(ctx context.Context, grant authz.Grant, page paging.Page) (paging.List[Project], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[Project]{}, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+projectColumns+` FROM projects
-		WHERE organization_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid))
+		SELECT `+projectColumns+`, coalesce(a.permissions, '{}') FROM projects
+		LEFT JOIN (
+			SELECT project_id, array_agg(DISTINCT permission) AS permissions FROM project_permissions, unnest(permissions) permission
+			WHERE organization_id = $1 AND actor_id = $5 GROUP BY project_id
+		) a ON a.project_id = id
+		WHERE organization_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3::uuid)) AND ($6 OR $7 = ANY (a.permissions))
 		ORDER BY created_at DESC, id DESC
-		LIMIT $4`, orgID, at, id, page.Limit+1)
+		LIMIT $4`, grant.OrgID, at, id, page.Limit+1, grant.ActorID(), grant.Permissions.Has(authz.ProjectRead), authz.ProjectRead)
 	if err != nil {
 		return paging.List[Project]{}, fmt.Errorf("list projects: %w", err)
 	}
@@ -46,16 +50,19 @@ func (s *Service) ListProjects(ctx context.Context, orgID string, page paging.Pa
 	if err != nil {
 		return paging.List[Project]{}, fmt.Errorf("read projects: %w", err)
 	}
+	for i := range projects {
+		projects[i].Permissions = grant.WithAccess(projects[i].Permissions)
+	}
 	return paging.Cut(projects, page.Limit, func(p Project) paging.TimeCursor {
 		return paging.TimeCursor{At: p.CreatedAt, ID: p.ID}
 	}), nil
 }
 
-func (s *Service) CreateProject(ctx context.Context, orgID, userID, name, slug, description string) (Project, error) {
+func (s *Service) CreateProject(ctx context.Context, grant authz.Grant, name, slug, description string) (Project, error) {
 	var fields validate.Fields
 	name = fields.Name("name", name)
 	slug = fields.Slug("slug", slug, 2, 48)
-	description = checkDescription(&fields, description)
+	description = fields.Description("description", description)
 	if err := fields.Err(); err != nil {
 		return Project{}, err
 	}
@@ -63,8 +70,8 @@ func (s *Service) CreateProject(ctx context.Context, orgID, userID, name, slug, 
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
 		project, err = oneProject(tx.Query(ctx, `
-			INSERT INTO projects (organization_id, slug, name, description, created_by) VALUES ($1, $2, $3, $4, $5)
-			RETURNING `+projectColumns, orgID, slug, name, description, userID))
+			INSERT INTO projects (organization_id, slug, name, description, created_by) VALUES ($1, $2, $3, $4, nullif($5, '')::uuid)
+			RETURNING `+projectColumns+`, $6::text[]`, grant.OrgID, slug, name, description, grant.UserID, grant.Permissions))
 		if err != nil {
 			return err
 		}
@@ -76,11 +83,12 @@ func (s *Service) CreateProject(ctx context.Context, orgID, userID, name, slug, 
 	return project, err
 }
 
-func (s *Service) GetProject(ctx context.Context, orgID, projectID string) (Project, error) {
-	return oneProject(s.pool.Query(ctx, `SELECT `+projectColumns+` FROM projects WHERE organization_id = $1 AND id = $2`, orgID, projectID))
+func (s *Service) GetProject(ctx context.Context, grant authz.Grant) (Project, error) {
+	return oneProject(s.pool.Query(ctx, `SELECT `+projectColumns+`, $3::text[] FROM projects WHERE organization_id = $1 AND id = $2`,
+		grant.OrgID, grant.ProjectID, grant.Permissions))
 }
 
-func (s *Service) UpdateProject(ctx context.Context, orgID, projectID string, name, description *string) (Project, error) {
+func (s *Service) UpdateProject(ctx context.Context, grant authz.Grant, name, description *string) (Project, error) {
 	var fields validate.Fields
 	if name == nil && description == nil {
 		fields.Add("body", "must change at least one field")
@@ -89,7 +97,7 @@ func (s *Service) UpdateProject(ctx context.Context, orgID, projectID string, na
 		*name = fields.Name("name", *name)
 	}
 	if description != nil {
-		*description = checkDescription(&fields, *description)
+		*description = fields.Description("description", *description)
 	}
 	if err := fields.Err(); err != nil {
 		return Project{}, err
@@ -99,7 +107,8 @@ func (s *Service) UpdateProject(ctx context.Context, orgID, projectID string, na
 		var err error
 		project, err = oneProject(tx.Query(ctx, `
 			UPDATE projects SET name = coalesce($3, name), description = coalesce($4, description), updated_at = now()
-			WHERE organization_id = $1 AND id = $2 RETURNING `+projectColumns, orgID, projectID, name, description))
+			WHERE organization_id = $1 AND id = $2 RETURNING `+projectColumns+`, $5::text[]`,
+			grant.OrgID, grant.ProjectID, name, description, grant.Permissions))
 		if err != nil {
 			return err
 		}
@@ -108,10 +117,11 @@ func (s *Service) UpdateProject(ctx context.Context, orgID, projectID string, na
 	return project, err
 }
 
-func (s *Service) DeleteProject(ctx context.Context, orgID, projectID string) error {
+func (s *Service) DeleteProject(ctx context.Context, grant authz.Grant) error {
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		project, err := oneProject(tx.Query(ctx, `
-			DELETE FROM projects WHERE organization_id = $1 AND id = $2 RETURNING `+projectColumns, orgID, projectID))
+			DELETE FROM projects WHERE organization_id = $1 AND id = $2 RETURNING `+projectColumns+`, $3::text[]`,
+			grant.OrgID, grant.ProjectID, grant.Permissions))
 		if err != nil {
 			return err
 		}
@@ -132,14 +142,6 @@ func oneProject(rows pgx.Rows, err error) (Project, error) {
 		return Project{}, problem.NotFound("project")
 	}
 	return project, err
-}
-
-func checkDescription(fields *validate.Fields, value string) string {
-	value = strings.TrimSpace(value)
-	if utf8.RuneCountInString(value) > 500 {
-		fields.Add("description", "must have at most 500 characters")
-	}
-	return value
 }
 
 func recordProject(ctx context.Context, tx pgx.Tx, action string, project Project) error {

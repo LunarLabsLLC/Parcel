@@ -26,7 +26,7 @@ func signer(t *testing.T, current, previous string) *Signer {
 
 func TestVerifyAcceptsOnlyTheSignedRequest(t *testing.T) {
 	s := signer(t, secret, "")
-	c := Claims{Method: http.MethodPut, BucketID: "bucket", Key: "a/b.png", ExpiresAt: now.Add(time.Minute), ContentType: "image/png", MaxSize: 100}
+	c := Claims{Method: http.MethodPut, BucketID: "bucket", Key: "a/b.png", ExpiresAt: now.Add(time.Minute), ContentType: "image/png", MaxSize: 100, Signer: "pcl_key"}
 	if _, err := s.Verify(c.Method, c.BucketID, c.Key, "", s.Query(c), now); err != nil {
 		t.Fatalf("valid URL rejected: %v", err)
 	}
@@ -38,6 +38,8 @@ func TestVerifyAcceptsOnlyTheSignedRequest(t *testing.T) {
 		"content type": tamper(s, c, "type", "text/html"),
 		"max size":     tamper(s, c, "max", "999999"),
 		"dropped max":  tamper(s, c, "max", ""),
+		"signer":       tamper(s, c, "signer", "pcl_other"),
+		"dropped key":  tamper(s, c, "signer", ""),
 		"signature":    tamper(s, c, "signature", strings.Repeat("A", 43)),
 		"missing":      tamper(s, c, "signature", ""),
 	} {

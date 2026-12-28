@@ -536,11 +536,30 @@ export interface paths {
         };
         get: operations["listRoles"];
         put?: never;
-        post?: never;
+        post: operations["createRole"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/roles/{role_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                role_id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        patch: operations["updateRole"];
         trace?: never;
     };
     "/orgs/{org}/members": {
@@ -580,6 +599,25 @@ export interface paths {
         patch: operations["updateMember"];
         trace?: never;
     };
+    "/orgs/{org}/members/{user_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getMemberAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/invitations": {
         parameters: {
             query?: never;
@@ -612,6 +650,367 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["revokeInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listTeams"];
+        put?: never;
+        post: operations["createTeam"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/teams/{team_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getTeam"];
+        put?: never;
+        post?: never;
+        delete: operations["deleteTeam"];
+        options?: never;
+        head?: never;
+        patch: operations["updateTeam"];
+        trace?: never;
+    };
+    "/orgs/{org}/teams/{team_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listTeamMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/teams/{team_id}/members/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["addTeamMember"];
+        post?: never;
+        delete: operations["removeTeamMember"];
+        options?: never;
+        head?: never;
+        patch: operations["setTeamLead"];
+        trace?: never;
+    };
+    "/orgs/{org}/teams/{team_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listTeamProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-account-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["getServiceAccountSettings"];
+        put: operations["setServiceAccountSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/key-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listKeyNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/key-notices/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["seeKeyNotices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listServiceAccounts"];
+        put?: never;
+        post: operations["createServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getServiceAccount"];
+        put?: never;
+        post?: never;
+        delete: operations["deleteServiceAccount"];
+        options?: never;
+        head?: never;
+        patch: operations["updateServiceAccount"];
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disableServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["enableServiceAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listServiceAccountProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listServiceAccountKeys"];
+        put?: never;
+        post: operations["createServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/keys/{api_key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rotateServiceAccountKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/keys/{api_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeServiceAccountKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listServiceAccountS3Keys"];
+        put?: never;
+        post: operations["createServiceAccountS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rotateServiceAccountS3Key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeServiceAccountS3Key"];
         options?: never;
         head?: never;
         patch?: never;
@@ -799,6 +1198,45 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get: operations["listProjectAccess"];
+        put?: never;
+        post: operations["giveProjectAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/access/{access_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                access_id: components["parameters"]["AccessId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["endProjectAccess"];
+        options?: never;
+        head?: never;
+        patch: operations["changeProjectAccess"];
         trace?: never;
     };
     "/orgs/{org}/projects/{project}/restricted-objects": {
@@ -1580,6 +2018,7 @@ export interface components {
             notice?: string;
             current_case?: components["schemas"]["ModerationCaseDetail"];
             current_policy?: components["schemas"]["ModerationPolicy"];
+            current_role?: components["schemas"]["Role"];
             current_suspension?: components["schemas"]["Suspension"];
         };
         Sha256: string;
@@ -1590,8 +2029,9 @@ export interface components {
         Metadata: {
             [key: string]: string;
         };
-        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "shares.settings.manage" | "org.security.manage";
+        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "shares.settings.manage" | "org.security.manage" | "role:manage" | "team:manage" | "project:grant" | "service_account:manage";
         Scope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all";
+        ServiceAccountScope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "member:manage" | "role:manage" | "team:manage" | "project:grant";
         NextCursor: string | null;
         AuthConfig: {
             registration: "open" | "invite_only" | "setup";
@@ -1914,12 +2354,209 @@ export interface components {
             id: string;
             key: string;
             name: string;
+            description: string;
             built_in: boolean;
+            holders: {
+                members: number;
+                teams: number;
+                service_accounts: number;
+            };
+            assigned: number;
+            updated_at: string;
             permissions: components["schemas"]["Permission"][];
         };
         RoleList: {
             data: components["schemas"]["Role"][];
             next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreateRoleRequest: {
+            name: components["schemas"]["DisplayName"];
+            description: string;
+            permissions: components["schemas"]["Permission"][];
+        };
+        UpdateRoleRequest: {
+            expected_updated_at: string;
+            name?: components["schemas"]["DisplayName"];
+            description?: string;
+            permissions?: components["schemas"]["Permission"][];
+        };
+        CreateTeamRequest: {
+            name: components["schemas"]["DisplayName"];
+            description: string;
+        };
+        UpdateTeamRequest: {
+            name?: components["schemas"]["DisplayName"];
+            description?: string;
+        };
+        Team: {
+            id: string;
+            name: string;
+            description: string;
+            member_count: number;
+            project_count: number;
+            created_at: string;
+            you_lead: boolean;
+        };
+        TeamList: {
+            data: components["schemas"]["Team"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        TeamMember: {
+            user_id: string;
+            email: string;
+            name: string;
+            added_at: string;
+            lead: boolean;
+        };
+        SetTeamLeadRequest: {
+            lead: boolean;
+        };
+        TeamMemberList: {
+            data: components["schemas"]["TeamMember"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        HolderType: "team" | "member" | "service_account";
+        ProjectAccess: {
+            id: string;
+            holder: {
+                type: components["schemas"]["HolderType"];
+                id: string;
+                name: string;
+            };
+            role: components["schemas"]["RoleRef"];
+            created_at: string;
+        };
+        ProjectAccessList: {
+            data: components["schemas"]["ProjectAccess"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        GiveProjectAccessRequest: {
+            holder: {
+                type: components["schemas"]["HolderType"];
+                id: string;
+            };
+            role_id: string;
+        };
+        ChangeProjectAccessRequest: {
+            role_id: string;
+        };
+        HolderAccess: {
+            id: string;
+            project: {
+                id: string;
+                slug: string;
+                name: string;
+            };
+            role: components["schemas"]["RoleRef"];
+            team: {
+                id: string;
+                name: string;
+            } | null;
+            created_at: string;
+        };
+        MemberAccess: {
+            role: components["schemas"]["RoleRef"];
+            data: components["schemas"]["HolderAccess"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        HolderAccessList: {
+            data: components["schemas"]["HolderAccess"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreateServiceAccountRequest: {
+            name: components["schemas"]["DisplayName"];
+            description: string;
+            role_id: string;
+        };
+        UpdateServiceAccountRequest: {
+            name?: components["schemas"]["DisplayName"];
+            description?: string;
+            role_id?: string;
+        };
+        ServiceAccount: {
+            id: string;
+            name: string;
+            description: string;
+            role: components["schemas"]["RoleRef"];
+            working_key_count: number;
+            working_s3_key_count: number;
+            project_count: number;
+            last_used_at: string | null;
+            disabled_at: string | null;
+            created_at: string;
+        };
+        ServiceAccountList: {
+            data: components["schemas"]["ServiceAccount"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreateServiceAccountKeyRequest: {
+            name: components["schemas"]["DisplayName"];
+            scopes: components["schemas"]["ServiceAccountScope"][];
+            project_id?: string | null;
+            bucket_id?: string | null;
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
+        };
+        ServiceAccountKeyEnd: string;
+        ServiceAccountSettings: {
+            max_key_lifetime_days: number;
+            default_key_lifetime_days: number;
+        };
+        SetServiceAccountSettingsRequest: {
+            max_key_lifetime_days: number;
+        };
+        KeyNotice: {
+            kind: "api_key" | "s3_key";
+            key: {
+                id: string;
+                name: string;
+            };
+            service_account: {
+                id: string;
+                name: string;
+            };
+            expires_at: string;
+            noticed_at: string;
+            seen: boolean;
+        };
+        KeyNoticeList: {
+            data: components["schemas"]["KeyNotice"][];
+            next_cursor: components["schemas"]["NextCursor"];
+            unseen: number;
+        };
+        SeeKeyNoticesRequest: {
+            through: string;
+        };
+        RotateServiceAccountKeyRequest: {
+            grace_period_seconds: number;
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
+        };
+        PreviousSecretEnd: string | null;
+        ServiceAccountKey: {
+            id: string;
+            name: string;
+            prefix: string;
+            scopes: components["schemas"]["ServiceAccountScope"][];
+            project_id: string | null;
+            bucket_id: string | null;
+            created_by: {
+                id: string;
+                name: string;
+            };
+            created_at: string;
+            expires_at: string;
+            last_used_at: string | null;
+            revoked_at: string | null;
+            expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
+            share_expires_in_seconds: null;
+        };
+        ServiceAccountKeyList: {
+            data: components["schemas"]["ServiceAccountKey"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreatedServiceAccountKey: {
+            api_key: components["schemas"]["ServiceAccountKey"];
+            token: string;
         };
         Member: {
             user_id: string;
@@ -1998,6 +2635,8 @@ export interface components {
             expires_at: string | null;
             last_used_at: string | null;
             revoked_at: string | null;
+            expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
             share_expires_in_seconds: components["schemas"]["ApiKeyShareLifetime"];
         };
         ApiKeyList: {
@@ -2023,6 +2662,7 @@ export interface components {
             scopes: components["schemas"]["S3Scope"][];
             project_id: string | null;
             bucket_id: string | null;
+            prefix: null;
             created_by: {
                 id: string;
                 name: string;
@@ -2031,6 +2671,8 @@ export interface components {
             expires_at: string | null;
             last_used_at: string | null;
             revoked_at: string | null;
+            expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
         };
         S3Access: {
             endpoint: string;
@@ -2043,6 +2685,42 @@ export interface components {
         };
         CreatedS3Key: {
             s3_key: components["schemas"]["S3Key"];
+            secret_access_key: string;
+            s3: components["schemas"]["S3Access"];
+        };
+        ServiceAccountS3Scope: "object:list" | "object:read" | "object:write" | "object:delete";
+        CreateServiceAccountS3KeyRequest: {
+            name: components["schemas"]["DisplayName"];
+            scopes: components["schemas"]["ServiceAccountS3Scope"][];
+            bucket_id: string;
+            prefix?: string | null;
+            expires_at?: components["schemas"]["ServiceAccountKeyEnd"];
+        };
+        ServiceAccountS3Key: {
+            id: string;
+            name: string;
+            access_key_id: string;
+            scopes: components["schemas"]["ServiceAccountS3Scope"][];
+            project_id: string;
+            bucket_id: string;
+            prefix: string | null;
+            created_by: {
+                id: string;
+                name: string;
+            };
+            created_at: string;
+            expires_at: string;
+            last_used_at: string | null;
+            revoked_at: string | null;
+            expires_soon: boolean;
+            previous_secret_expires_at: components["schemas"]["PreviousSecretEnd"];
+        };
+        ServiceAccountS3KeyList: {
+            data: components["schemas"]["ServiceAccountS3Key"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreatedServiceAccountS3Key: {
+            s3_key: components["schemas"]["ServiceAccountS3Key"];
             secret_access_key: string;
             s3: components["schemas"]["S3Access"];
         };
@@ -2063,6 +2741,7 @@ export interface components {
             description: string;
             created_at: string;
             updated_at: string;
+            permissions: components["schemas"]["Permission"][];
         };
         ProjectList: {
             data: components["schemas"]["Project"][];
@@ -2386,7 +3065,7 @@ export interface components {
             ErrorMessage: string;
         };
         AuditActor: {
-            type: "user" | "api_key" | "s3_key" | "signed_url" | "system";
+            type: "user" | "api_key" | "s3_key" | "service_account" | "signed_url" | "system";
             id: string | null;
             name: string;
         };
@@ -2663,6 +3342,10 @@ export interface components {
         Project: string;
         Bucket: string;
         UserId: string;
+        RoleId: string;
+        TeamId: string;
+        ServiceAccountId: string;
+        AccessId: string;
         ApiKeyId: string;
         ShareId: string;
         S3KeyId: string;
@@ -3605,6 +4288,83 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    createRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRoleRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                role_id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                role_id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRoleRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Role"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listMembers: {
         parameters: {
             query?: {
@@ -3679,6 +4439,32 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    getMemberAccess: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberAccess"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listInvitations: {
         parameters: {
             query?: {
@@ -3739,6 +4525,761 @@ export interface operations {
             path: {
                 org: components["parameters"]["Org"];
                 invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listTeams: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createTeam: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateTeam: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listTeamMembers: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeTeamMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setTeamLead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+                user_id: components["parameters"]["UserId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetTeamLeadRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listTeamProjects: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                team_id: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolderAccessList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServiceAccountSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setServiceAccountSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetServiceAccountSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listKeyNotices: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyNoticeList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    seeKeyNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeeKeyNoticesRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServiceAccounts: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateServiceAccountRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    disableServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    enableServiceAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServiceAccountProjects: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HolderAccessList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServiceAccountKeys: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountKeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountKey"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountKey"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeServiceAccountKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                api_key_id: components["parameters"]["ApiKeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listServiceAccountS3Keys: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceAccountS3KeyList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateServiceAccountS3KeyRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateServiceAccountKeyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedServiceAccountS3Key"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeServiceAccountS3Key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                service_account_id: components["parameters"]["ServiceAccountId"];
+                s3_key_id: components["parameters"]["S3KeyId"];
             };
             cookie?: never;
         };
@@ -4205,6 +5746,112 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Project"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listProjectAccess: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAccessList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    giveProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GiveProjectAccessRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    "Idempotency-Replayed": components["headers"]["IdempotencyReplayed"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAccess"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                access_id: components["parameters"]["AccessId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    changeProjectAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+                access_id: components["parameters"]["AccessId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeProjectAccessRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAccess"];
                 };
             };
             default: components["responses"]["Problem"];

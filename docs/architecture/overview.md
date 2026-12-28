@@ -32,10 +32,13 @@ browser, CLI, CI ─────┐                    ┌───── anyone
 
 ```text
 organization
-├── members with a role
+├── members and service accounts with a role
+├── custom roles
+├── teams of members
 ├── API keys and S3 access keys
 ├── audit events
 └── project
+    ├── access for teams, members and service accounts
     ├── bucket
     │   └── object
     └── share link to one object
@@ -89,6 +92,7 @@ Files are served from a separate origin, so a script in an uploaded file cannot 
 | `backend/internal/httpapi` | Routes, hosts, headers, content delivery |
 | `backend/internal/authz` | Permissions, roles and the one place that decides |
 | `backend/internal/identity`, `apikeys`, `tenancy` | Accounts, keys, organizations and projects |
+| `backend/internal/access` | Custom roles, teams and their leads, access to projects, service accounts |
 | `backend/internal/buckets`, `objects`, `signing`, `shares` | Storage product |
 | `backend/internal/s3api` | S3-compatible endpoint: signatures, operations, XML |
 | `backend/internal/attached` | Buckets in other S3-compatible storage: index, reading, credentials |
@@ -103,7 +107,7 @@ Files are served from a separate origin, so a script in an uploaded file cannot 
 
 ## Background work
 
-Once a minute the server ends old multipart uploads, deletes files that are due, and removes expired sessions and idempotency keys. It also deletes kept evidence when its retention time is over and no legal hold is set. Scans run in their own loop. Several servers can do this at the same time without conflict, because each takes different rows.
+Once a minute the server ends old multipart uploads, deletes files that are due, removes expired sessions and idempotency keys, and gives notice of keys of service accounts that end soon. It also deletes kept evidence when its retention time is over and no legal hold is set. Scans run in their own loop. Several servers can do this at the same time without conflict, because each takes different rows.
 
 ## Watching it
 

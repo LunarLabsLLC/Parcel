@@ -1,6 +1,9 @@
 package authz
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 type Permission string
 
@@ -10,6 +13,8 @@ const (
 	OrgDelete     Permission = "org:delete"
 	MemberRead    Permission = "member:read"
 	MemberManage  Permission = "member:manage"
+	RoleManage    Permission = "role:manage"
+	TeamManage    Permission = "team:manage"
 	APIKeyRead    Permission = "api_key:read"
 	APIKeyCreate  Permission = "api_key:create"
 	APIKeyRevoke  Permission = "api_key:revoke"
@@ -18,6 +23,7 @@ const (
 	ProjectRead   Permission = "project:read"
 	ProjectUpdate Permission = "project:update"
 	ProjectDelete Permission = "project:delete"
+	ProjectGrant  Permission = "project:grant"
 	BucketCreate  Permission = "bucket:create"
 	BucketRead    Permission = "bucket:read"
 	BucketUpdate  Permission = "bucket:update"
@@ -35,25 +41,42 @@ const (
 	SharesRevokeAll      Permission = "shares.revoke.all"
 	SharesSettingsManage Permission = "shares.settings.manage"
 
-	OrgSecurityManage Permission = "org.security.manage"
+	OrgSecurityManage    Permission = "org.security.manage"
+	ServiceAccountManage Permission = "service_account:manage"
+
+	ObjectList Permission = "object:list"
 )
 
 var All = Set{
-	OrgRead, OrgUpdate, OrgDelete, MemberRead, MemberManage, APIKeyRead, APIKeyCreate, APIKeyRevoke, AuditRead,
-	ProjectCreate, ProjectRead, ProjectUpdate, ProjectDelete,
+	OrgRead, OrgUpdate, OrgDelete, MemberRead, MemberManage, RoleManage, TeamManage, ServiceAccountManage,
+	APIKeyRead, APIKeyCreate, APIKeyRevoke, AuditRead,
+	ProjectCreate, ProjectRead, ProjectUpdate, ProjectDelete, ProjectGrant,
 	BucketCreate, BucketRead, BucketUpdate, BucketDelete,
 	ObjectRead, ObjectWrite, ObjectDelete,
 	SharesCreate, SharesReadOwn, SharesReadAll, SharesUpdateOwn, SharesUpdateAll, SharesRevokeOwn, SharesRevokeAll, SharesSettingsManage,
 	OrgSecurityManage,
 }
 
-var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage, OrgSecurityManage}
+var OwnerOnly = Set{OrgDelete, OrgSecurityManage}
 
-var Scopes = All.Without(sessionOnly)
+var administration = Set{MemberManage, RoleManage, TeamManage, ProjectGrant}
+
+var Scopes = ServiceAccountScopes.Without(administration)
+
+var ServiceAccountScopes = All.Without(Set{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage})
+
+var InProject = Set{
+	ProjectRead, ProjectUpdate, ProjectDelete, ProjectGrant,
+	BucketCreate, BucketRead, BucketUpdate, BucketDelete,
+	ObjectRead, ObjectWrite, ObjectDelete,
+	SharesCreate, SharesReadOwn, SharesReadAll, SharesUpdateOwn, SharesUpdateAll, SharesRevokeOwn, SharesRevokeAll, SharesSettingsManage,
+}
 
 var BucketScopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete, SharesCreate}
 
 var S3Scopes = Set{BucketRead, ObjectRead, ObjectWrite, ObjectDelete}
+
+var ServiceAccountS3Scopes = Set{ObjectList, ObjectRead, ObjectWrite, ObjectDelete}
 
 type Set []Permission
 
@@ -85,11 +108,23 @@ func (s Set) Without(other Set) Set {
 	return out
 }
 
+func (s Set) WithListing() Set {
+	if s.Has(ObjectRead) {
+		return s.Union(Set{ObjectList})
+	}
+	return s
+}
+
+func (s Set) Union(other Set) Set {
+	return append(s.Without(nil), other.Without(s)...)
+}
+
 const (
-	RoleOwner     = "owner"
-	RoleAdmin     = "admin"
-	RoleDeveloper = "developer"
-	RoleViewer    = "viewer"
+	RoleOwner         = "owner"
+	RoleAdmin         = "admin"
+	RoleDeveloper     = "developer"
+	RoleViewer        = "viewer"
+	RoleProjectMember = "project-member"
 )
 
 type builtInRole struct {
@@ -99,7 +134,7 @@ type builtInRole struct {
 
 var builtInRoles = []builtInRole{
 	{RoleOwner, "Owner", All},
-	{RoleAdmin, "Admin", All.Without(Set{OrgDelete, OrgSecurityManage})},
+	{RoleAdmin, "Admin", All.Without(OwnerOnly)},
 	{RoleDeveloper, "Developer", Set{
 		OrgRead, MemberRead, APIKeyRead, APIKeyCreate,
 		ProjectCreate, ProjectRead, ProjectUpdate,
@@ -108,4 +143,9 @@ var builtInRoles = []builtInRole{
 		SharesCreate, SharesReadOwn, SharesUpdateOwn, SharesRevokeOwn,
 	}},
 	{RoleViewer, "Viewer", Set{OrgRead, MemberRead, ProjectRead, BucketRead, ObjectRead}},
+	{RoleProjectMember, "Project Member", Set{OrgRead}},
+}
+
+func IsBuiltInRoleName(name string) bool {
+	return slices.ContainsFunc(builtInRoles, func(r builtInRole) bool { return strings.EqualFold(r.name, name) })
 }

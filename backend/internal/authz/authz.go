@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,9 @@ type Principal struct {
 	SignedInAt time.Time
 	APIKey     *APIKeyPrincipal
 
+	ServiceAccountID   string
+	ServiceAccountName string
+
 	InstanceAdmin bool
 }
 
@@ -40,12 +44,31 @@ type APIKeyPrincipal struct {
 	BucketID  string
 	Scopes    Set
 	S3        bool
+	Prefix    string
+	PublicID  string
+	ExpiresAt *time.Time
 
 	ShareLifetime *int64
 }
 
 func (k APIKeyPrincipal) allows(grant Grant) bool {
 	return k.OrgID == grant.OrgID && (k.ProjectID == "" || k.ProjectID == grant.ProjectID) && (k.BucketID == "" || k.BucketID == grant.BucketID)
+}
+
+func (k APIKeyPrincipal) limit(p Principal) Set {
+	switch {
+	case k.S3 && p.ServiceAccountID != "":
+		return k.Scopes.Intersect(ServiceAccountS3Scopes)
+	case k.S3:
+		return k.Scopes.Intersect(S3Scopes).WithListing()
+	case p.ServiceAccountID != "":
+		return k.Scopes.Intersect(ServiceAccountScopes)
+	}
+	return k.Scopes.Intersect(Scopes)
+}
+
+func (p Principal) actorID() string {
+	return cmp.Or(p.UserID, p.ServiceAccountID)
 }
 
 func (p Principal) ID() string {
@@ -94,15 +117,58 @@ type Target struct {
 	Project string
 	Bucket  string
 	Leaving bool
+
+	AnyProject bool
+
+	TeamID string
+	AsLead bool
 }
 
 type Grant struct {
-	OrgID           string
-	ProjectID       string
-	BucketID        string
-	UserID          string
-	Permissions     Set
-	RolePermissions Set
+	OrgID            string
+	ProjectID        string
+	BucketID         string
+	UserID           string
+	ServiceAccountID string
+	Permissions      Set
+	RolePermissions  Set
+
+	TeamID string
+	AsLead bool
+
+	orgRole  Set
+	keyLimit Set
+}
+
+func (g Grant) ActorID() string {
+	return cmp.Or(g.UserID, g.ServiceAccountID)
+}
+
+func (g Grant) KeepServiceAccount(ctx context.Context, tx pgx.Tx) error {
+	if g.ServiceAccountID == "" {
+		return nil
+	}
+	kept, err := tx.Exec(ctx, `SELECT 1 FROM service_accounts WHERE id = $1 FOR KEY SHARE`, g.ServiceAccountID)
+	if err != nil {
+		return fmt.Errorf("keep service account: %w", err)
+	}
+	if kept.RowsAffected() == 0 {
+		return Unauthenticated()
+	}
+	return nil
+}
+
+func (g Grant) with(projectAccess Set) Grant {
+	g.RolePermissions = g.orgRole.Union(projectAccess.Intersect(InProject))
+	g.Permissions = g.RolePermissions
+	if g.keyLimit != nil {
+		g.Permissions = g.RolePermissions.WithListing().Intersect(g.keyLimit)
+	}
+	return g
+}
+
+func (g Grant) ReachesProjects() bool {
+	return len(g.RolePermissions.Intersect(InProject)) > 0
 }
 
 func (g Grant) Require(anyOf ...Permission) error {
@@ -117,15 +183,15 @@ func require(held Set, anyOf []Permission) error {
 	if slices.ContainsFunc(anyOf, held.Has) {
 		return nil
 	}
-	return problem.Forbidden("permission_denied", fmt.Sprintf("This needs the %s permission.", join(anyOf)))
+	return problem.Forbidden("permission_denied", fmt.Sprintf("This needs the %s permission.", strings.Join(names(anyOf), " or ")))
 }
 
-func join(permissions []Permission) string {
+func names(permissions []Permission) []string {
 	names := make([]string, len(permissions))
 	for i, p := range permissions {
 		names[i] = string(p)
 	}
-	return strings.Join(names, " or ")
+	return names
 }
 
 type Authorizer struct {
@@ -137,60 +203,92 @@ func New(db database.Querier) *Authorizer {
 }
 
 func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, anyOf ...Permission) (Grant, error) {
-	if p.UserID == "" || target.Org == "" || (target.Bucket != "" && target.Project == "") {
+	if p.actorID() == "" || target.Org == "" || (target.Bucket != "" && target.Project == "") {
 		return Grant{}, Unauthenticated()
 	}
-	grant, err := a.resolve(ctx, p, target)
+	grant, projectAccess, err := a.resolve(ctx, p, target)
 	if err != nil {
 		return Grant{}, err
 	}
-	grant.UserID, grant.RolePermissions = p.UserID, grant.Permissions
 	if p.APIKey != nil {
 		if !p.APIKey.allows(grant) {
 			return Grant{}, notFound(target)
 		}
-		grant.Permissions = grant.Permissions.Intersect(p.APIKey.Scopes).Intersect(Scopes)
+		grant.keyLimit = p.APIKey.limit(p)
 	}
-	if err := grant.Require(anyOf...); err != nil {
-		return Grant{}, err
+	if target.AnyProject {
+		if grant.keyLimit != nil {
+			err = require(grant.keyLimit, anyOf)
+		}
+		return grant.with(nil), err
 	}
-	return grant, nil
+	grant = grant.with(projectAccess)
+	if target.Project != "" && !grant.ReachesProjects() {
+		return Grant{}, notFound(target)
+	}
+	err = grant.Require(anyOf...)
+	if err != nil && target.AsLead && p.APIKey == nil {
+		grant.TeamID = target.TeamID
+		if grant.AsLead, err = a.leads(ctx, grant); err == nil && !grant.AsLead {
+			err = grant.Require(anyOf...)
+		}
+	}
+	return grant, err
 }
 
-func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (Grant, error) {
+func (a *Authorizer) leads(ctx context.Context, grant Grant) (bool, error) {
+	if grant.TeamID != "" && !validate.UUID(grant.TeamID) {
+		return false, nil
+	}
+	var leads bool
+	err := a.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM team_members WHERE organization_id = $1 AND user_id = $2 AND lead AND ($3 = '' OR team_id = nullif($3, '')::uuid))`,
+		grant.OrgID, grant.UserID, grant.TeamID).Scan(&leads)
+	if err != nil {
+		return false, fmt.Errorf("find led teams: %w", err)
+	}
+	return leads, nil
+}
+
+func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (grant Grant, projectAccess Set, err error) {
 	orgID, orgSlug := reference(target.Org)
 	projectID, projectSlug := reference(target.Project)
 	bucketID, bucketName := reference(target.Bucket)
-	var grant Grant
+	grant.UserID, grant.ServiceAccountID = p.UserID, p.ServiceAccountID
 	var suspended, shutOut bool
-	err := a.db.QueryRow(ctx, `
+	err = a.db.QueryRow(ctx, `
 		SELECT o.id::text, coalesce(p.id::text, ''), coalesce(b.id::text, ''), r.permissions,
+			ARRAY(SELECT DISTINCT unnest(a.permissions) FROM project_permissions a WHERE a.organization_id = o.id AND a.actor_id = m.actor_id AND a.project_id = p.id),
 			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 			$8 AND o.two_step_required_at IS NOT NULL AND NOT uses_two_step(m.user_id)
-		FROM memberships m
+		FROM (
+			SELECT organization_id, role_id, user_id AS actor_id, user_id FROM memberships WHERE user_id = nullif($1, '')::uuid
+			UNION ALL
+			SELECT organization_id, role_id, id, NULL FROM service_accounts WHERE id = nullif($9, '')::uuid AND disabled_at IS NULL
+		) m
 		JOIN organizations o ON o.id = m.organization_id
 		JOIN roles r ON r.id = m.role_id AND (r.organization_id IS NULL OR r.organization_id = o.id)
 		LEFT JOIN projects p ON p.organization_id = o.id AND (p.id = $4 OR p.slug = $5)
 		LEFT JOIN buckets b ON b.organization_id = o.id AND b.project_id = p.id AND (b.id = $6 OR b.name = $7)
-		WHERE m.user_id = $1 AND (o.id = $2 OR o.slug = $3)`,
-		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil,
-	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.Permissions, &suspended, &shutOut)
+		WHERE o.id = $2 OR o.slug = $3`,
+		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil, p.ServiceAccountID,
+	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.orgRole, &projectAccess, &suspended, &shutOut)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Grant{}, notFound(target)
+		return Grant{}, nil, notFound(target)
 	}
 	if err != nil {
-		return Grant{}, fmt.Errorf("resolve access: %w", err)
+		return Grant{}, nil, fmt.Errorf("resolve access: %w", err)
 	}
 	if suspended {
-		return Grant{}, problem.Forbidden("organization_suspended", "The operator of this instance has suspended this organization.")
+		return Grant{}, nil, problem.Forbidden("organization_suspended", "The operator of this instance has suspended this organization.")
 	}
 	if shutOut && !target.Leaving {
-		return Grant{}, problem.Forbidden("two_step_required", "This organization requires two-step sign-in. Set up a passkey or an authenticator app to open it.")
+		return Grant{}, nil, problem.Forbidden("two_step_required", "This organization requires two-step sign-in. Set up a passkey or an authenticator app to open it.")
 	}
 	if (target.Project != "" && grant.ProjectID == "") || (target.Bucket != "" && grant.BucketID == "") {
-		return Grant{}, notFound(target)
+		return Grant{}, nil, notFound(target)
 	}
-	return grant, nil
+	return grant, projectAccess, nil
 }
 
 func reference(ref string) (id pgtype.UUID, slug pgtype.Text) {

@@ -200,7 +200,7 @@ const currentStatus = `CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.
 const selectShares = `
 	SELECT l.id::text, l.slug, l.organization_id::text, l.project_id::text, l.bucket_id::text, b.name, coalesce(l.object_id::text, ''), l.object_key,
 		` + currentStatus + `, l.password_hash, l.expires_at, l.max_downloads, l.downloads, l.last_downloaded_at, l.show_sender, l.embed,
-		l.created_at, l.revoked_at, l.unlock_key::text, u.id::text, u.name, r.id::text, r.name, CASE WHEN k.id IS NOT NULL THEN 'api_key' ELSE 'user' END,
+		l.created_at, l.revoked_at, l.unlock_key::text, coalesce(u.id, su.id)::text, coalesce(u.name, su.name), coalesce(r.id, sr.id)::text, coalesce(r.name, sr.name), CASE WHEN k.id IS NOT NULL THEN 'api_key' ELSE 'user' END,
 		coalesce(k.id, u.id)::text, coalesce(k.name, u.name), o.size, o.content_type, o.moderation_state, coalesce(o.hash_checked, false),
 		(SELECT a.trusted FROM bucket_attachments a WHERE a.bucket_id = l.bucket_id)
 	FROM share_links l
@@ -208,6 +208,8 @@ const selectShares = `
 	LEFT JOIN objects o ON o.id = l.object_id
 	LEFT JOIN users u ON u.id = l.created_by
 	LEFT JOIN users r ON r.id = l.revoked_by
+	LEFT JOIN service_accounts su ON su.id = l.service_account_id
+	LEFT JOIN service_accounts sr ON sr.id = l.revoked_by_service_account_id
 	LEFT JOIN api_keys k ON k.id = l.created_with `
 
 func (s *Service) scan(row pgx.CollectableRow) (Share, error) {
@@ -276,7 +278,7 @@ func (s *Service) hash(ctx context.Context, value *string) (*string, error) {
 	return &encoded, err
 }
 
-func (s *Service) Create(ctx context.Context, object objects.Object, loc objects.Location, userID string, in Settings) (Share, error) {
+func (s *Service) Create(ctx context.Context, object objects.Object, loc objects.Location, grant authz.Grant, in Settings) (Share, error) {
 	if err := s.Check(&in); err != nil {
 		return Share{}, err
 	}
@@ -289,11 +291,14 @@ func (s *Service) Create(ctx context.Context, object objects.Object, loc objects
 		return Share{}, err
 	}
 	var keyID *string
-	if actor := audit.ActorFrom(ctx); actor.Type == "api_key" {
-		keyID = actor.ID
+	if p, _ := authz.PrincipalFrom(ctx); p.APIKey != nil {
+		keyID = &p.APIKey.ID
 	}
 	var share Share
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := grant.KeepServiceAccount(ctx, tx); err != nil {
+			return err
+		}
 		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
 			return err
 		}
@@ -306,15 +311,15 @@ func (s *Service) Create(ctx context.Context, object objects.Object, loc objects
 		}
 		var id string
 		err = tx.QueryRow(ctx, `
-			INSERT INTO share_links (slug, organization_id, project_id, bucket_id, object_id, object_key, password_hash, expires_at, max_downloads, show_sender, embed, created_by, created_with)
-			SELECT $1, b.organization_id, b.project_id, b.id, o.id, o.key, $2, $3, $4, $5, $6, $7, $11
+			INSERT INTO share_links (slug, organization_id, project_id, bucket_id, object_id, object_key, password_hash, expires_at, max_downloads, show_sender, embed, created_by, service_account_id, created_with)
+			SELECT $1, b.organization_id, b.project_id, b.id, o.id, o.key, $2, $3, $4, $5, $6, nullif($7, '')::uuid, nullif($12, '')::uuid, $11
 			FROM objects o JOIN buckets b ON b.id = o.bucket_id
 			WHERE o.id = $8 AND o.organization_id = $9 AND o.bucket_id = $10
 			FOR KEY SHARE OF o
 			RETURNING id::text`,
-			strings.ToLower(rand.Text()[:16]), hash, in.ExpiresAt, in.MaxDownloads, in.ShowSender, in.Embed, userID,
-			object.ID, loc.OrgID, loc.BucketID, keyID).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
+			strings.ToLower(rand.Text()[:16]), hash, in.ExpiresAt, in.MaxDownloads, in.ShowSender, in.Embed, grant.UserID,
+			object.ID, loc.OrgID, loc.BucketID, keyID, grant.ServiceAccountID).Scan(&id)
+		if _, gone := database.ForeignKeyViolation(err); gone || errors.Is(err, pgx.ErrNoRows) {
 			return problem.NotFound("object")
 		}
 		if err != nil {
@@ -382,7 +387,7 @@ func (s *Service) Revoke(ctx context.Context, grant authz.Grant, id string) erro
 			return false, errUnchanged
 		}
 		now := time.Now()
-		l.RevokedAt, l.RevokedBy = &now, &Person{ID: grant.UserID}
+		l.RevokedAt, l.RevokedBy = &now, &Person{ID: grant.ActorID()}
 		return true, nil
 	})
 	return err
@@ -393,7 +398,7 @@ func (s *Service) Restore(ctx context.Context, grant authz.Grant, id string) (Sh
 		if l.RevokedAt == nil {
 			return false, errUnchanged
 		}
-		if !l.RevokedBy.is(grant.UserID) {
+		if !l.RevokedBy.is(grant.ActorID()) {
 			if err := grant.Require(authz.SharesUpdateAll); err != nil {
 				return false, err
 			}
@@ -413,6 +418,9 @@ func (s *Service) change(ctx context.Context, grant authz.Grant, id, action stri
 	}
 	var share Share
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := grant.KeepServiceAccount(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		if share, err = s.find(ctx, tx, grant, id, needs, " FOR UPDATE OF l"); err != nil {
 			return err
@@ -431,7 +439,8 @@ func (s *Service) change(ctx context.Context, grant authz.Grant, id, action stri
 			revokedBy = &share.RevokedBy.ID
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE share_links SET password_hash = $2, expires_at = $3, max_downloads = $4, show_sender = $5, embed = $6, revoked_at = $7, revoked_by = $8,
+			UPDATE share_links SET password_hash = $2, expires_at = $3, max_downloads = $4, show_sender = $5, embed = $6, revoked_at = $7,
+				revoked_by = (SELECT id FROM users WHERE id = $8), revoked_by_service_account_id = (SELECT id FROM service_accounts WHERE id = $8),
 				unlock_key = CASE WHEN $9 THEN gen_random_uuid() ELSE unlock_key END
 			WHERE id = $1`,
 			share.ID, share.passwordHash, share.ExpiresAt, share.MaxDownloads, share.ShowSender, share.Embed, share.RevokedAt, revokedBy, relock); err != nil {
@@ -441,7 +450,7 @@ func (s *Service) change(ctx context.Context, grant authz.Grant, id, action stri
 			return err
 		}
 		return record(ctx, tx, action, share, nil, map[string]any{
-			"before": before.terms(), "after": share.terms(), "administrative": !share.Owner.is(grant.UserID),
+			"before": before.terms(), "after": share.terms(), "administrative": !share.Owner.is(grant.ActorID()),
 			"password_changed": action == "share.update" && relock,
 		})
 	})

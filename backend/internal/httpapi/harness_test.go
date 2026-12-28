@@ -401,11 +401,12 @@ func checkContract(t *testing.T, sent *http.Request, body []byte, r response) {
 
 type tenant struct {
 	*client
-	org, project, bucket                           string
-	orgSlug                                        string
-	apiKeyID, apiKey, invitationID, upload, member string
-	shareID                                        string
-	s3KeyID                                        string
+	org, project, bucket                                        string
+	orgSlug                                                     string
+	apiKeyID, apiKey, invitationID, upload, member              string
+	shareID                                                     string
+	s3KeyID                                                     string
+	roleID, teamID, accessID, accountID, serviceID, serviceS3ID string
 }
 
 func (tn tenant) at(path string) string {

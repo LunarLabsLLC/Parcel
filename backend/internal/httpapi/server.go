@@ -21,7 +21,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
@@ -55,7 +57,9 @@ type Services struct {
 	TwoStep       *twostep.Store
 	Passkeys      *passkeys.Store
 	Tenancy       *tenancy.Service
+	Access        *access.Service
 	APIKeys       *apikeys.Service
+	KeyNotices    *notices.Service
 	Buckets       *buckets.Service
 	Objects       *objects.Service
 	Shares        *shares.Service

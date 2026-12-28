@@ -80,7 +80,7 @@ func (s *Service) Invite(ctx context.Context, grant authz.Grant, inviterID, emai
 	}
 	secret := token.New()
 	var invitation Invitation
-	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err := Administer(ctx, s.pool, grant, authz.MemberManage, func(tx pgx.Tx, grant authz.Grant) error {
 		org, err := getOrg(ctx, tx, grant.OrgID)
 		if err != nil {
 			return err
@@ -88,7 +88,7 @@ func (s *Service) Invite(ctx context.Context, grant authz.Grant, inviterID, emai
 		if org.Kind == KindPersonal {
 			return problem.Conflict("personal_workspace", "A personal workspace cannot be shared. Create an organization instead.")
 		}
-		role, err := roleForGrant(ctx, tx, grant, roleID)
+		role, err := RoleForGrant(ctx, tx, grant, roleID)
 		if err != nil {
 			return err
 		}
@@ -122,7 +122,7 @@ func (s *Service) Invite(ctx context.Context, grant authz.Grant, inviterID, emai
 			Action:   "invitation.create",
 			OrgID:    grant.OrgID,
 			Resource: audit.Resource{Type: "invitation", ID: &invitation.ID, Name: email},
-			Metadata: map[string]any{"role": role.Key},
+			Metadata: map[string]any{"role": role.Ref().Label()},
 		})
 	})
 	return invitation, secret, err
@@ -199,6 +199,12 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secretHash []byte, userID,
 	if err != nil {
 		return Organization{}, err
 	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR KEY SHARE`, p.orgID); err != nil {
+		return Organization{}, fmt.Errorf("lock organization: %w", err)
+	}
+	if p, err = findInvitation(ctx, tx, secretHash); err != nil {
+		return Organization{}, err
+	}
 	if p.email != email {
 		return Organization{}, problem.Forbidden("invitation_for_another_email", "This invitation was sent to a different email address.")
 	}
@@ -222,7 +228,7 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secretHash []byte, userID,
 		OrgID:    p.orgID,
 		Actor:    &audit.Actor{Type: "user", ID: &userID, Name: email},
 		Resource: audit.Resource{Type: "member", ID: &userID, Name: email},
-		Metadata: map[string]any{"role": p.roleKey},
+		Metadata: map[string]any{"role": RoleRef{Key: p.roleKey, Name: p.roleName}.Label()},
 	}); err != nil {
 		return Organization{}, err
 	}

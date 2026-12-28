@@ -245,7 +245,7 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 		}
 		bucket, err = one(tx.Query(ctx, `
 			INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, created_by)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+columns, grant.OrgID, grant.ProjectID, name, visibility, quota, userID))
+			VALUES ($1, $2, $3, $4, $5, nullif($6, '')::uuid) RETURNING `+columns, grant.OrgID, grant.ProjectID, name, visibility, quota, userID))
 		if err != nil {
 			return err
 		}

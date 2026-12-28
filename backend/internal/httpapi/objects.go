@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
@@ -163,6 +165,8 @@ type presigned struct {
 	ExpiresAt time.Time         `json:"expires_at"`
 }
 
+var signedMethods = map[string]authz.Set{http.MethodGet: {authz.ObjectRead, authz.SharesCreate}, http.MethodPut: {authz.ObjectWrite}}
+
 func (s *Server) presignObject(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
 		Method           string `json:"method"`
@@ -174,7 +178,7 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	needed := map[string]authz.Set{http.MethodGet: {authz.ObjectRead, authz.SharesCreate}, http.MethodPut: {authz.ObjectWrite}}[in.Method]
+	needed := signedMethods[in.Method]
 	switch {
 	case needed == nil:
 		return problem.InvalidField("method", "must be GET or PUT")
@@ -217,8 +221,15 @@ func (s *Server) presignObject(rq *transport.Request) error {
 	}
 	claims := signing.Claims{
 		Method: in.Method, BucketID: loc.BucketID, Key: in.Key, ContentType: in.ContentType, MaxSize: in.MaxSizeBytes,
-		ExpiresAt: time.Now().Add(lifetime).Truncate(time.Second),
+		ExpiresAt: time.Now().Add(lifetime),
 	}
+	if key := rq.Principal.APIKey; key != nil {
+		claims.Signer = key.PublicID
+		if key.ExpiresAt != nil && key.ExpiresAt.Before(claims.ExpiresAt) {
+			claims.ExpiresAt = *key.ExpiresAt
+		}
+	}
+	claims.ExpiresAt = claims.ExpiresAt.Truncate(time.Second)
 	if err := s.Objects.RecordPresign(rq.Context(), loc, in.Method, in.Key, claims.ExpiresAt); err != nil {
 		return err
 	}
@@ -230,6 +241,26 @@ func (s *Server) presignObject(rq *transport.Request) error {
 		out.Headers["Content-Type"] = in.ContentType
 	}
 	return rq.JSON(http.StatusOK, out)
+}
+
+func (s *Server) checkSigner(ctx context.Context, loc objects.Location, claims signing.Claims) (*authz.APIKeyPrincipal, error) {
+	if claims.Signer == "" {
+		return nil, nil
+	}
+	revoked := problem.Forbidden("signature_revoked", "The key that made this link was revoked, has ended or may no longer use this file.")
+	signer, err := s.APIKeys.Signer(ctx, claims.Signer)
+	if errors.Is(err, apikeys.ErrInvalid) {
+		return nil, revoked
+	}
+	if err != nil {
+		return nil, err
+	}
+	needed := signedMethods[claims.Method]
+	grant, err := s.Authorizer.Authorize(ctx, signer, authz.Target{Org: loc.OrgID, Project: loc.ProjectID, Bucket: loc.BucketID}, needed...)
+	if _, refused := errors.AsType[*problem.Error](err); refused || err == nil && !grant.Permissions.Covers(needed) {
+		return nil, revoked
+	}
+	return signer.APIKey, err
 }
 
 func (s *Server) checkPresigned(ctx context.Context, loc objects.Location, method string, lifetime time.Duration) error {

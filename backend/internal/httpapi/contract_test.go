@@ -45,6 +45,9 @@ func TestRoutesMatchContract(t *testing.T) {
 		if recent := route.InstanceAdmin || operation.Extensions["x-parcel-recent-sign-in"] == true; recent != route.RecentSignIn {
 			t.Errorf("%s documents recent-sign-in=%v but serves recent-sign-in=%v", name, recent, route.RecentSignIn)
 		}
+		if lead := operation.Extensions["x-parcel-team-lead"] == true; lead != route.TeamLead {
+			t.Errorf("%s documents team-lead=%v but serves team-lead=%v", name, lead, route.TeamLead)
+		}
 		acceptsKey := slices.ContainsFunc(operation.Parameters, func(p *openapi3.ParameterRef) bool { return p.Value.Name == "Idempotency-Key" })
 		if acceptsKey != route.Idempotent {
 			t.Errorf("%s documents idempotency=%v but serves idempotency=%v", name, acceptsKey, route.Idempotent)

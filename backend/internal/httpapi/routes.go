@@ -36,38 +36,50 @@ const (
 	administrators
 )
 
-type access struct {
+type guard struct {
 	audience    audience
 	permissions authz.Set
 	sessionOnly bool
 	recent      bool
 	leaving     bool
+	anyProject  bool
+	teamLead    bool
 }
 
 var (
-	public        = access{audience: everyone}
-	anyCaller     = access{audience: signedIn}
-	sessionUser   = access{audience: signedIn, sessionOnly: true}
-	recentUser    = access{audience: signedIn, sessionOnly: true, recent: true}
-	instanceAdmin = access{audience: administrators, sessionOnly: true, recent: true}
+	public        = guard{audience: everyone}
+	anyCaller     = guard{audience: signedIn}
+	sessionUser   = guard{audience: signedIn, sessionOnly: true}
+	recentUser    = guard{audience: signedIn, sessionOnly: true, recent: true}
+	instanceAdmin = guard{audience: administrators, sessionOnly: true, recent: true}
 )
 
-func can(anyOf ...authz.Permission) access {
-	return access{audience: members, permissions: anyOf}
+func can(anyOf ...authz.Permission) guard {
+	return guard{audience: members, permissions: anyOf}
 }
 
-func (a access) withSession() access {
+func (a guard) withSession() guard {
 	a.sessionOnly = true
 	return a
 }
 
-func (a access) withRecentSignIn() access {
+func (a guard) withRecentSignIn() guard {
 	a.sessionOnly, a.recent = true, true
 	return a
 }
 
-func (a access) orLeaving() access {
+func (a guard) orLeaving() guard {
 	a.leaving = true
+	return a
+}
+
+func (a guard) orLead() guard {
+	a.teamLead = true
+	return a
+}
+
+func (a guard) inAnyProject() guard {
+	a.anyProject = true
 	return a
 }
 
@@ -84,14 +96,14 @@ func replayedBy(current transport.Handler) option {
 type route struct {
 	method          string
 	path            string
-	access          access
+	access          guard
 	throttled       bool
 	idempotent      bool
 	withholdsSecret bool
 	replay          transport.Handler
 }
 
-func (s *Server) handle(pattern string, a access, h transport.Handler, options ...option) {
+func (s *Server) handle(pattern string, a guard, h transport.Handler, options ...option) {
 	method, path, found := strings.Cut(pattern, " ")
 	if !found || a.audience == undeclared || (a.audience == members && (len(a.permissions) == 0 || !strings.HasPrefix(path, "/orgs/{org}"))) ||
 		(a.audience == administrators) != strings.HasPrefix(path, "/admin/") {
@@ -134,6 +146,9 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.sessionOnly && principal.APIKey != nil {
 		return problem.Forbidden("session_required", "API keys cannot do this. Sign in instead.")
 	}
+	if r.access.audience == signedIn && principal.ServiceAccountID != "" {
+		return problem.Forbidden("service_account_key", "This is about a person. A key of a service account only works on its organization.")
+	}
 	if r.access.audience == signedIn && principal.APIKey != nil && principal.APIKey.BucketID != "" {
 		return problem.Forbidden("bucket_key", "This API key only works on one bucket.")
 	}
@@ -145,7 +160,8 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.audience == members {
 		target := authz.Target{
 			Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket"),
-			Leaving: r.access.leaving && principal.IsSessionOf(req.PathValue("user_id")),
+			Leaving: r.access.leaving && principal.IsSessionOf(req.PathValue("user_id")), AnyProject: r.access.anyProject,
+			TeamID: req.PathValue("team_id"), AsLead: r.access.teamLead,
 		}
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
@@ -263,11 +279,15 @@ func (s *Server) register() {
 	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
 	s.handle("PUT "+org+"/two-step", can(authz.OrgSecurityManage).withRecentSignIn(), s.setTwoStepRequirement)
 	s.handle("GET "+org+"/roles", can(authz.MemberRead), s.listRoles)
+	s.handle("POST "+org+"/roles", can(authz.RoleManage), s.createRole, idempotent)
+	s.handle("PATCH "+org+"/roles/{role_id}", can(authz.RoleManage), s.updateRole)
+	s.handle("DELETE "+org+"/roles/{role_id}", can(authz.RoleManage), s.deleteRole)
 	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
 	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)
+	s.handle("GET "+org+"/members/{user_id}/access", can(authz.MemberRead), s.getMemberAccess)
 	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead).orLeaving(), s.removeMember)
 	s.handle("GET "+org+"/invitations", can(authz.MemberManage), s.listInvitations)
-	s.handle("POST "+org+"/invitations", can(authz.MemberManage), s.createInvitation, returnsSecretOnce)
+	s.handle("POST "+org+"/invitations", can(authz.MemberManage).withSession(), s.createInvitation, returnsSecretOnce)
 	s.handle("DELETE "+org+"/invitations/{invitation_id}", can(authz.MemberManage), s.revokeInvitation)
 	s.handle("GET "+org+"/api-keys", can(authz.APIKeyRead), s.listAPIKeys)
 	s.handle("POST "+org+"/api-keys", can(authz.APIKeyCreate).withSession(), s.createAPIKey, returnsSecretOnce)
@@ -277,8 +297,44 @@ func (s *Server) register() {
 	s.handle("GET "+org+"/s3-keys", can(authz.APIKeyRead), s.listS3Keys)
 	s.handle("POST "+org+"/s3-keys", can(authz.APIKeyCreate).withSession(), s.createS3Key, returnsSecretOnce)
 	s.handle("DELETE "+org+"/s3-keys/{s3_key_id}", can(authz.APIKeyRead).withSession(), s.revokeS3Key)
+
+	const team = org + "/teams/{team_id}"
+	s.handle("GET "+org+"/teams", can(authz.MemberRead).orLead(), s.listTeams)
+	s.handle("POST "+org+"/teams", can(authz.TeamManage), s.createTeam, idempotent)
+	s.handle("GET "+team, can(authz.MemberRead).orLead(), s.getTeam)
+	s.handle("PATCH "+team, can(authz.TeamManage).orLead(), s.updateTeam)
+	s.handle("DELETE "+team, can(authz.TeamManage), s.deleteTeam)
+	s.handle("GET "+team+"/members", can(authz.MemberRead).orLead(), s.listTeamMembers)
+	s.handle("PUT "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.addTeamMember)
+	s.handle("PATCH "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.setTeamLead)
+	s.handle("DELETE "+team+"/members/{user_id}", can(authz.TeamManage).orLead(), s.removeTeamMember)
+	s.handle("GET "+team+"/projects", can(authz.TeamManage).orLead(), s.listTeamProjects)
+
+	const serviceAccount = org + "/service-accounts/{service_account_id}"
+	manageServiceAccounts := can(authz.ServiceAccountManage).withSession()
+	s.handle("GET "+org+"/service-account-settings", can(authz.MemberRead), s.getServiceAccountSettings)
+	s.handle("PUT "+org+"/service-account-settings", can(authz.OrgSecurityManage).withRecentSignIn(), s.setServiceAccountSettings)
+	s.handle("GET "+org+"/key-notices", manageServiceAccounts, s.listKeyNotices)
+	s.handle("POST "+org+"/key-notices/seen", manageServiceAccounts, s.seeKeyNotices)
+	s.handle("GET "+org+"/service-accounts", can(authz.MemberRead), s.listServiceAccounts)
+	s.handle("POST "+org+"/service-accounts", manageServiceAccounts, s.createServiceAccount, idempotent)
+	s.handle("GET "+serviceAccount, can(authz.MemberRead), s.getServiceAccount)
+	s.handle("PATCH "+serviceAccount, manageServiceAccounts, s.updateServiceAccount)
+	s.handle("DELETE "+serviceAccount, manageServiceAccounts, s.deleteServiceAccount)
+	s.handle("POST "+serviceAccount+"/disable", manageServiceAccounts, s.disableServiceAccount)
+	s.handle("POST "+serviceAccount+"/enable", manageServiceAccounts, s.enableServiceAccount)
+	s.handle("GET "+serviceAccount+"/projects", manageServiceAccounts, s.listServiceAccountProjects)
+	s.handle("GET "+serviceAccount+"/keys", can(authz.APIKeyRead), s.listServiceAccountKeys)
+	s.handle("POST "+serviceAccount+"/keys", manageServiceAccounts, s.createServiceAccountKey, returnsSecretOnce)
+	s.handle("POST "+serviceAccount+"/keys/{api_key_id}/rotate", manageServiceAccounts, s.rotateServiceAccountKey, returnsSecretOnce)
+	s.handle("DELETE "+serviceAccount+"/keys/{api_key_id}", can(authz.ServiceAccountManage, authz.APIKeyRevoke).withSession(), s.revokeServiceAccountKey)
+	s.handle("GET "+serviceAccount+"/s3-keys", can(authz.APIKeyRead), s.listServiceAccountS3Keys)
+	s.handle("POST "+serviceAccount+"/s3-keys", manageServiceAccounts, s.createServiceAccountS3Key, returnsSecretOnce)
+	s.handle("POST "+serviceAccount+"/s3-keys/{s3_key_id}/rotate", manageServiceAccounts, s.rotateServiceAccountS3Key, returnsSecretOnce)
+	s.handle("DELETE "+serviceAccount+"/s3-keys/{s3_key_id}", can(authz.ServiceAccountManage, authz.APIKeyRevoke).withSession(), s.revokeServiceAccountS3Key)
+
 	s.handle("GET "+org+"/audit-events", can(authz.AuditRead), s.listAuditEvents)
-	s.handle("GET "+org+"/projects", can(authz.ProjectRead), s.listProjects)
+	s.handle("GET "+org+"/projects", can(authz.ProjectRead).inAnyProject(), s.listProjects)
 	s.handle("POST "+org+"/projects", can(authz.ProjectCreate), s.createProject, idempotent)
 
 	s.handle("GET "+org+"/share-settings", can(authz.SharesSettingsManage).withSession(), s.getShareSettings)
@@ -288,6 +344,10 @@ func (s *Server) register() {
 	s.handle("GET "+project, can(authz.ProjectRead), s.getProject)
 	s.handle("PATCH "+project, can(authz.ProjectUpdate), s.updateProject)
 	s.handle("DELETE "+project, can(authz.ProjectDelete), s.deleteProject)
+	s.handle("GET "+project+"/access", can(authz.MemberRead, authz.ProjectGrant), s.listProjectAccess)
+	s.handle("POST "+project+"/access", can(authz.ProjectGrant), s.giveProjectAccess, idempotent)
+	s.handle("PATCH "+project+"/access/{access_id}", can(authz.ProjectGrant), s.changeProjectAccess)
+	s.handle("DELETE "+project+"/access/{access_id}", can(authz.ProjectGrant), s.endProjectAccess)
 	s.handle("GET "+project+"/buckets", can(authz.BucketRead), s.listBuckets)
 	s.handle("POST "+project+"/buckets", can(authz.BucketCreate), s.createBucket, idempotent)
 	s.handle("POST "+project+"/attached-buckets", can(authz.BucketCreate), s.attachBucket, idempotent)

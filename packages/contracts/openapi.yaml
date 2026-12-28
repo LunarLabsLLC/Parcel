@@ -19,7 +19,9 @@ info:
 
     **Hidden resources.** A resource the caller has no membership for answers `404`, the same as one that does
     not exist. `403` means the caller belongs to the organization but lacks the permission named in
-    `x-parcel-permission`. A list there means one of them is enough to call the operation.
+    `x-parcel-permission`. A list there means one of them is enough to call the operation. A project counts as hidden, with
+    everything in it, for a member whose role and project access give nothing in it. Their lists leave it out. A lead of a
+    team can call operations with `x-parcel-team-lead` for that team without the permission, but only signed in.
 
     **Pagination.** Lists return `data` and `next_cursor`. Pass `next_cursor` back as `cursor` until it is null.
     Cursors are opaque.
@@ -39,7 +41,8 @@ info:
     suspension need the time of the version you read: `expected_updated_at` or `expected_created_at`. Send the string
     exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
     is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
-    `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again.
+    `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again. Changing a
+    custom role works the same way, with `role_changed` and `current_role`.
 
     **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
     quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
@@ -63,7 +66,19 @@ info:
     answers `403` `share_password_wrong`, and too many answer `429`. Passwords need HTTPS on the content origin, except on
     a loopback address: without it, setting or sending one answers `409` `share_password_needs_https`.
 
-    **Who may use a share link.** A link belongs to the person who made it, also when one of their API keys did.
+    **Who may do what.** Every member has one role in the organization, which counts in every project. Project access adds
+    a role in one project for a team, a member or a service account. The built-in role Project Member gives nothing in a
+    project, so these members see only the projects they get. Nothing takes permissions away. Nobody can give,
+    change or remove access that they do not have themselves: `403` `role_exceeds_your_own`. A limit on the number of
+    roles, teams, accounts, keys or entries answers `409` `limit_reached`.
+
+    **Service accounts.** They act through API keys that end after at most 366 days, and cannot sign in. Their keys work on
+    their organization only: `/me` and `/orgs` answer `403` `service_account_key`. Such a key can manage members, roles,
+    teams and project access when its role and its scopes allow that, but never the access of a service account: `403`
+    `own_access`.
+
+    **Who may use a share link.** A link belongs to the person or the service account that made it, also when one of their
+    API keys did.
     `shares.read.own`, `shares.update.own` and `shares.revoke.own` cover the caller's own links, and the `.all` permissions
     cover every link of the project. A link that the caller may not read answers `404` like one that does not exist.
 
@@ -116,6 +131,8 @@ tags:
   - name: me
   - name: organizations
   - name: members
+  - name: teams
+  - name: service-accounts
   - name: projects
   - name: api-keys
   - name: s3-keys
@@ -882,6 +899,68 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RoleList" }
         default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createRole
+      tags: [members]
+      summary: Create a custom role
+      description: |
+        A role can only have permissions that the caller has. `403` `role_exceeds_your_own` otherwise. An organization can have
+        50 custom roles.
+      x-parcel-permission: role:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRoleRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/roles/{role_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/RoleId"
+    patch:
+      operationId: updateRole
+      tags: [members]
+      summary: Change a custom role
+      description: |
+        The caller must have every permission that the role has now and gets. The change counts at once for everyone with this
+        role. Built-in roles answer `409` `built_in_role`. A service account cannot change a role that it has itself: `403`
+        `own_access`.
+
+        `expected_updated_at` is the `updated_at` of the role that the person saw. If the role changed since, nothing is saved
+        and the answer is `409` `role_changed` with `current_role`.
+      x-parcel-permission: role:manage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateRoleRequest" }
+      responses:
+        "200":
+          description: The changed role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteRole
+      tags: [members]
+      summary: Delete a custom role
+      description: |
+        A role that members, invitations, service accounts or project access still use answers `409` `role_in_use`.
+      x-parcel-permission: role:manage
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/members:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -934,10 +1013,35 @@ paths:
       summary: Remove a member, or leave
       description: |
         Members can always remove themselves, also while `two_step_required` keeps them out. Removing someone else needs
-        `member:manage`. The last owner cannot be removed. API keys created by the member stop working.
+        `member:manage` and everything that the member can do, in the organization and in each of their projects. The last
+        owner cannot be removed. API keys and S3 access keys created by the member are revoked, and stay revoked if they come
+        back. The member leaves all teams.
       x-parcel-permission: org:read
       responses:
         "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/members/{user_id}/access:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/UserId"
+    get:
+      operationId: getMemberAccess
+      tags: [members]
+      summary: Read what a member can reach, and why
+      description: |
+        The role in the organization, and each project access with its source. In a project the member has the permissions of the
+        organization role and of every entry for that project together. Projects where the caller has no access themselves are
+        left out.
+      x-parcel-permission: member:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The role, which is the same on each page, and project access, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberAccess" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/invitations:
     parameters:
@@ -963,8 +1067,11 @@ paths:
       summary: Invite an email address
       description: |
         Returns the invitation link once. Parcel does not send email yet, so the caller delivers the link. A new
-        invitation replaces a pending one for the same address.
+        invitation replaces a pending one for the same address. It works as long as the person who sent it could still
+        send it, so only people can invite.
       x-parcel-permission: member:manage
+      security:
+        - session: []
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -991,6 +1098,606 @@ paths:
       tags: [members]
       summary: Revoke a pending invitation
       x-parcel-permission: member:manage
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/teams:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listTeams
+      tags: [teams]
+      summary: List teams
+      description: Someone who has no `member:read` but leads a team gets only the teams that they lead.
+      x-parcel-permission: member:read
+      x-parcel-team-lead: true
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Teams, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createTeam
+      tags: [teams]
+      summary: Create a team
+      description: |
+        A team has no rights until it gets access to a project. An organization can have 100 teams.
+      x-parcel-permission: team:manage
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTeamRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/teams/{team_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      operationId: getTeam
+      tags: [teams]
+      summary: Read a team
+      x-parcel-permission: member:read
+      x-parcel-team-lead: true
+      responses:
+        "200":
+          description: The team.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateTeam
+      tags: [teams]
+      summary: Rename or describe a team
+      description: A lead of the team can do this without the permission.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTeamRequest" }
+      responses:
+        "200":
+          description: The changed team.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteTeam
+      tags: [teams]
+      summary: Delete a team
+      description: |
+        Its members lose the project access that came from the team. The caller must have everything that the team can do in each
+        of its projects: `403` `role_exceeds_your_own` otherwise.
+      x-parcel-permission: team:manage
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/teams/{team_id}/members:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      operationId: listTeamMembers
+      tags: [teams]
+      summary: List the members of a team
+      x-parcel-permission: member:read
+      x-parcel-team-lead: true
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Members, in the order they were added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamMemberList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/teams/{team_id}/members/{user_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/TeamId"
+      - $ref: "#/components/parameters/UserId"
+    put:
+      operationId: addTeamMember
+      tags: [teams]
+      summary: Add a member to a team
+      description: |
+        Only members of the organization can be in a team, at most 500. The caller must have everything that the team can do in
+        each of its projects. A lead of the team has that, and needs no permission. Nothing changes when the member is in the
+        team already.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      responses:
+        "204": { description: The member is in the team. }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: setTeamLead
+      tags: [teams]
+      summary: Make a member a lead of the team, or no longer
+      description: |
+        A lead can change the name and description of this team and add and remove its members. This gives nothing in a project
+        or in the organization. The caller must have everything that the team can do in each of its projects. A lead can step
+        down without the permission, and can do nothing else here.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetTeamLeadRequest" }
+      responses:
+        "204": { description: Changed. }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removeTeamMember
+      tags: [teams]
+      summary: Remove a member from a team
+      description: |
+        The caller must have everything that the team can do in each of its projects. A lead of the team can remove members and
+        themselves without the permission, but not another lead.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      responses:
+        "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/teams/{team_id}/projects:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/TeamId"
+    get:
+      operationId: listTeamProjects
+      tags: [teams]
+      summary: List the projects a team has access to
+      description: Projects where the caller has no access themselves are left out.
+      x-parcel-permission: team:manage
+      x-parcel-team-lead: true
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Project access of the team, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HolderAccessList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-account-settings:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getServiceAccountSettings
+      tags: [service-accounts]
+      summary: Read how long keys of service accounts may last
+      x-parcel-permission: member:read
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setServiceAccountSettings
+      tags: [service-accounts]
+      summary: Change how long keys of service accounts may last
+      description: |
+        Counts for new keys and for rotations. Keys that exist keep their end. Needs a sign-in during the last hour: `403`
+        `recent_sign_in_required`.
+      x-parcel-permission: org.security.manage
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetServiceAccountSettingsRequest" }
+      responses:
+        "200":
+          description: The settings as they are now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/key-notices:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listKeyNotices
+      tags: [service-accounts]
+      summary: List keys of service accounts that end soon
+      description: |
+        A key gets a notice 14 days and again 3 days before it ends, if it was issued before that point. A notice goes away when
+        the key is rotated or revoked, when it ends, and while its service account is disabled. The audit log keeps an event for
+        each notice, `api_key.expires_soon` or `s3_key.expires_soon`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Notices, newest first, with one for each key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeyNoticeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/key-notices/seen:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    post:
+      operationId: seeKeyNotices
+      tags: [service-accounts]
+      summary: Mark key notices as seen
+      description: |
+        Marks every notice up to `through` as seen by the caller. Other members keep their own mark. A time that is earlier than
+        the last mark changes nothing.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeeKeyNoticesRequest" }
+      responses:
+        "204": { description: Marked as seen. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listServiceAccounts
+      tags: [service-accounts]
+      summary: List service accounts
+      x-parcel-permission: member:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Service accounts, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createServiceAccount
+      tags: [service-accounts]
+      summary: Create a service account
+      description: |
+        A service account acts through API keys and cannot sign in. The caller must have every permission of its role, and the
+        role cannot be Owner. An organization can have 100 service accounts.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServiceAccountRequest" }
+      responses:
+        "201":
+          description: Created.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    get:
+      operationId: getServiceAccount
+      tags: [service-accounts]
+      summary: Read a service account
+      x-parcel-permission: member:read
+      responses:
+        "200":
+          description: The service account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateServiceAccount
+      tags: [service-accounts]
+      summary: Change a service account
+      description: |
+        The caller must have everything that the account can do now, in each of its projects, and every permission of a new role.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateServiceAccountRequest" }
+      responses:
+        "200":
+          description: The changed service account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteServiceAccount
+      tags: [service-accounts]
+      summary: Delete a service account
+      description: |
+        Its keys stop working at once. Its share links stay and then belong to nobody. The caller must have everything that the
+        account can do.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      responses:
+        "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    post:
+      operationId: disableServiceAccount
+      tags: [service-accounts]
+      summary: Stop a service account
+      description: |
+        All its keys stop working at once, and no key can be made or rotated: `409` `service_account_disabled`. The account, its
+        keys, its project access and its share links stay. This works for every account, however much it can do.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The service account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    post:
+      operationId: enableServiceAccount
+      tags: [service-accounts]
+      summary: Let a service account work again
+      description: |
+        Its keys work again, except those that were revoked or have ended. The caller must have everything that the account can
+        do: `403` `role_exceeds_your_own` otherwise.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The service account as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/projects:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    get:
+      operationId: listServiceAccountProjects
+      tags: [service-accounts]
+      summary: List the projects a service account has access to
+      description: Projects where the caller has no access themselves are left out.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Project access of the service account, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HolderAccessList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/keys:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    get:
+      operationId: listServiceAccountKeys
+      tags: [service-accounts]
+      summary: List the keys of a service account
+      x-parcel-permission: api_key:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountKeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createServiceAccountKey
+      tags: [service-accounts]
+      summary: Create a key for a service account
+      description: |
+        The key acts with the overlap of its scopes and the permissions of the service account. The caller must have every scope
+        of the key and everything that the account can do. A service account can have 10 working keys.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServiceAccountKeyRequest" }
+      responses:
+        "201":
+          description: Created. The token is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/keys/{api_key_id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/ApiKeyId"
+    post:
+      operationId: rotateServiceAccountKey
+      tags: [service-accounts]
+      summary: Replace the secret of a key of a service account
+      description: |
+        Sets a new end too. The previous secret keeps working for `grace_period_seconds`, but not longer than it would have. A
+        secret that still worked from an earlier rotation ends at once, because a key has at most two.
+        The caller must have every scope of the key: `403` `scopes_exceed_your_own` otherwise.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateServiceAccountKeyRequest" }
+      responses:
+        "200":
+          description: Rotated. The new token is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountKey" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/keys/{api_key_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/ApiKeyId"
+    delete:
+      operationId: revokeServiceAccountKey
+      tags: [service-accounts]
+      summary: Revoke a key of a service account
+      x-parcel-permission: [service_account:manage, api_key:revoke]
+      security:
+        - session: []
+      responses:
+        "204": { description: Revoked. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+    get:
+      operationId: listServiceAccountS3Keys
+      tags: [service-accounts]
+      summary: List the S3 access keys of a service account
+      x-parcel-permission: api_key:read
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Keys, newest first. Secrets are never included.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccountS3KeyList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Create an S3 access key for a service account
+      description: |
+        For one bucket, or one prefix in it. The caller must have every scope of the key and everything that the account can do,
+        and the account must have these permissions in the project now. Later the key never does more than its account can at
+        that moment. A service account can have 10 working S3 access keys. Answers `s3_endpoint_disabled` while the operator has
+        not set `PARCEL_S3_API_URL`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServiceAccountS3KeyRequest" }
+      responses:
+        "201":
+          description: Created. The secret access key is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountS3Key" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/S3KeyId"
+    post:
+      operationId: rotateServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Replace the secret of an S3 access key of a service account
+      description: |
+        Gives a new access key ID and a new secret, and sets a new end. The previous pair keeps working for
+        `grace_period_seconds`, but not longer than it would have. A pair that still worked from an earlier rotation ends at
+        once, because a key has at most two. The caller must have every scope of the key: `403` `scopes_exceed_your_own`
+        otherwise. A revoked key answers `409` `s3_key_revoked`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RotateServiceAccountKeyRequest" }
+      responses:
+        "200":
+          description: Rotated. The new secret access key is shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedServiceAccountS3Key" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/service-accounts/{service_account_id}/s3-keys/{s3_key_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/ServiceAccountId"
+      - $ref: "#/components/parameters/S3KeyId"
+    delete:
+      operationId: revokeServiceAccountS3Key
+      tags: [service-accounts]
+      summary: Revoke an S3 access key of a service account
+      description: Requests and presigned URLs signed with the key stop working at once, also with the pair from before a rotation.
+      x-parcel-permission: [service_account:manage, api_key:revoke]
+      security:
+        - session: []
       responses:
         "204": { description: Revoked. }
         default: { $ref: "#/components/responses/Problem" }
@@ -1083,7 +1790,8 @@ paths:
       summary: Replace the secret of an API key
       description: |
         Only the creator can rotate, because the key acts as them. The previous secret keeps working for
-        `grace_period_seconds`.
+        `grace_period_seconds`, but not longer than it would have. A secret that still worked from an earlier rotation ends at
+        once, because a key has at most two.
       x-parcel-permission: api_key:create
       security:
         - session: []
@@ -1110,7 +1818,7 @@ paths:
       summary: List S3 access keys
       description: |
         S3 access keys are a kind of credential of their own, with their own list. Both lists have the newest first, so an
-        app can show them in one table with a filter for the kind.
+        app can show them in one table with a filter for the kind. Keys of service accounts are in neither.
       x-parcel-permission: api_key:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1294,7 +2002,10 @@ paths:
     get:
       operationId: listProjects
       tags: [projects]
-      summary: List projects
+      summary: List the projects the caller can read
+      description: |
+        Only projects where the caller has `project:read` are in the list, by their role or their project access. For someone
+        without any it is empty, not refused. An API key needs the scope.
       x-parcel-permission: project:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1367,6 +2078,85 @@ paths:
       x-parcel-permission: project:delete
       responses:
         "204": { description: Deleted. }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/access:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: listProjectAccess
+      tags: [projects]
+      summary: List who has access to only this project
+      x-parcel-permission: [member:read, project:grant]
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Project access, oldest first. Organization roles are not in it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectAccessList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: giveProjectAccess
+      tags: [projects]
+      summary: Give a team, a member or a service account access to a project
+      description: |
+        Adds the permissions of the role that are about projects, buckets, objects and share links, in this project only. The
+        caller must have them in this project: `403` `role_exceeds_your_own` otherwise. Nobody can give access to themselves, and
+        a service account not to any service account: `403` `own_access`. One holder has one role in a project: `409`
+        `access_exists`. The role cannot be Owner. A project can have 200 entries, and one holder 200 projects.
+      x-parcel-permission: project:grant
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GiveProjectAccessRequest" }
+      responses:
+        "201":
+          description: Given.
+          headers:
+            Idempotency-Replayed: { $ref: "#/components/headers/IdempotencyReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectAccess" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/access/{access_id}:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+      - $ref: "#/components/parameters/AccessId"
+    patch:
+      operationId: changeProjectAccess
+      tags: [projects]
+      summary: Change the role of project access
+      description: |
+        The caller must have what the old role and the new role allow in this project. Nobody can change their own access.
+      x-parcel-permission: project:grant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangeProjectAccessRequest" }
+      responses:
+        "200":
+          description: The changed access.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectAccess" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: endProjectAccess
+      tags: [projects]
+      summary: End project access
+      description: |
+        The caller must have what the role allows in this project. People can end their own access.
+      x-parcel-permission: project:grant
+      responses:
+        "204": { description: Ended. }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/restricted-objects:
     parameters:
@@ -1979,6 +2769,10 @@ paths:
         `object_quarantined`, and for a flagged object `409` `object_under_review`. While the instance does not allow
         signed links, `GET` answers `403` `public_exposure_blocked`, and URLs created earlier stop working. `PUT` is not
         affected.
+
+        A URL made with an API key ends with this key: `expires_at` is never later than the end of the key, or of the
+        previous secret when that made it. Using the URL answers `403` `signature_revoked` after the key was revoked or
+        its owner was disabled, deleted or lost the permission. A URL made with a session works until it expires.
 
         A signed URL cannot be revoked alone, so it is not a share link, but the sharing settings limit both methods. A
         lifetime longer than a share link may have answers `422` `share_policy_violation`. With `require_revocable_links`,
@@ -2844,6 +3638,26 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    RoleId:
+      name: role_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TeamId:
+      name: team_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ServiceAccountId:
+      name: service_account_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AccessId:
+      name: access_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     ApiKeyId:
       name: api_key_id
       in: path
@@ -2965,6 +3779,10 @@ components:
           description: The policy as it is now. Only with `policy_changed`.
           allOf:
             - $ref: "#/components/schemas/ModerationPolicy"
+        current_role:
+          description: The role as it is now. Only with `role_changed`.
+          allOf:
+            - $ref: "#/components/schemas/Role"
         current_suspension:
           description: The suspension as it is now. Only with `suspension_changed`.
           allOf:
@@ -3003,6 +3821,12 @@ components:
       description: Custom key/value pairs. Keys are 1 to 64 characters of `a-z`, `0-9`, `-` and `_`.
     Permission:
       type: string
+      description: |
+        Two permissions of the organization also show things from projects that the reader cannot open:
+
+        - `api_key:read` lists every key of the organization, with the ID of its project and bucket and its prefix. Whoever looks
+          after keys has to see all of them to revoke them.
+        - `audit:read` lists every event of the organization, and so the names of projects, buckets and files.
       enum:
         - org:read
         - org:update
@@ -3033,9 +3857,13 @@ components:
         - shares.revoke.all
         - shares.settings.manage
         - org.security.manage
+        - role:manage
+        - team:manage
+        - project:grant
+        - service_account:manage
     Scope:
       type: string
-      description: Permissions an API key can carry.
+      description: Permissions an API key can carry. They mean the same as in `Permission`.
       enum:
         - org:read
         - org:update
@@ -3060,6 +3888,37 @@ components:
         - shares.update.all
         - shares.revoke.own
         - shares.revoke.all
+    ServiceAccountScope:
+      type: string
+      description: Permissions a key of a service account can carry. The last four are not possible in a key of a person.
+      enum:
+        - org:read
+        - org:update
+        - member:read
+        - api_key:read
+        - audit:read
+        - project:create
+        - project:read
+        - project:update
+        - project:delete
+        - bucket:create
+        - bucket:read
+        - bucket:update
+        - bucket:delete
+        - object:read
+        - object:write
+        - object:delete
+        - shares.create
+        - shares.read.own
+        - shares.read.all
+        - shares.update.own
+        - shares.update.all
+        - shares.revoke.own
+        - shares.revoke.all
+        - member:manage
+        - role:manage
+        - team:manage
+        - project:grant
     NextCursor:
       type: [string, "null"]
     AuthConfig:
@@ -3697,7 +4556,9 @@ components:
               role: { $ref: "#/components/schemas/RoleRef" }
               permissions:
                 type: array
-                description: Effective permissions. For an API key this is the overlap with its scopes.
+                description: |
+                  Permissions of the organization role. For an API key this is the overlap with its scopes. Inside a project,
+                  use `permissions` of the project.
                 items: { $ref: "#/components/schemas/Permission" }
     Session:
       type: object
@@ -3762,17 +4623,35 @@ components:
       required: [id, key, name]
       properties:
         id: { type: string, format: uuid }
-        key: { type: string, description: "`owner`, `admin`, `developer`, `viewer`, or a custom key." }
+        key: { type: string, description: "`owner`, `admin`, `developer`, `viewer`, `project-member`, or `custom-` and the ID of the role." }
         name: { type: string }
     Role:
       type: object
       additionalProperties: false
-      required: [id, key, name, built_in, permissions]
+      required: [id, key, name, description, built_in, permissions, holders, assigned, updated_at]
       properties:
         id: { type: string, format: uuid }
         key: { type: string }
         name: { type: string }
-        built_in: { type: boolean }
+        description: { type: string }
+        built_in: { type: boolean, description: Built-in roles cannot be changed or deleted. }
+        holders:
+          type: object
+          description: |
+            Who has the role, in the organization or in a project. Each of them counts once, however often they have it.
+            Projects that the caller cannot reach do not count.
+          additionalProperties: false
+          required: [members, teams, service_accounts]
+          properties:
+            members: { type: integer, description: Members who have the role themselves. Those who have it through a team do not count. }
+            teams: { type: integer }
+            service_accounts: { type: integer }
+        assigned:
+          type: integer
+          description: |
+            How many members, open invitations, service accounts and project access entries use the role. Entries in projects
+            that the caller cannot reach do not count, but deleting the role still answers `409` `role_in_use` because of them.
+        updated_at: { type: string, format: date-time, description: The version of the role. }
         permissions:
           type: array
           items: { $ref: "#/components/schemas/Permission" }
@@ -3783,6 +4662,351 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Role" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreateRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [name, permissions]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500, default: "" }
+        permissions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: |
+            Must have `org:read`. `org:delete` and `org.security.manage` are only in the Owner role.
+          items: { $ref: "#/components/schemas/Permission" }
+    UpdateRoleRequest:
+      type: object
+      additionalProperties: false
+      required: [expected_updated_at]
+      minProperties: 2
+      properties:
+        expected_updated_at: { type: string, format: date-time, description: The `updated_at` of the role that the person saw. }
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500 }
+        permissions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: |
+            Must have `org:read`. `org:delete` and `org.security.manage` are only in the Owner role.
+          items: { $ref: "#/components/schemas/Permission" }
+    CreateTeamRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500, default: "" }
+    UpdateTeamRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500 }
+    Team:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, member_count, project_count, created_at, you_lead]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        member_count: { type: integer }
+        project_count: { type: integer, description: Projects that the caller can reach. }
+        created_at: { type: string, format: date-time }
+        you_lead: { type: boolean, description: The caller is a lead of this team. It counts only signed in. }
+    TeamList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Team" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required: [user_id, email, name, added_at, lead]
+      properties:
+        user_id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        added_at: { type: string, format: date-time }
+        lead: { type: boolean }
+    SetTeamLeadRequest:
+      type: object
+      additionalProperties: false
+      required: [lead]
+      properties:
+        lead: { type: boolean }
+    TeamMemberList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TeamMember" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    HolderType:
+      type: string
+      enum: [team, member, service_account]
+    ProjectAccess:
+      type: object
+      additionalProperties: false
+      required: [id, holder, role, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        holder:
+          type: object
+          additionalProperties: false
+          required: [type, id, name]
+          properties:
+            type: { $ref: "#/components/schemas/HolderType" }
+            id: { type: string, format: uuid, description: "ID of the team, the user or the service account." }
+            name: { type: string }
+        role: { $ref: "#/components/schemas/RoleRef" }
+        created_at: { type: string, format: date-time }
+    ProjectAccessList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ProjectAccess" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    GiveProjectAccessRequest:
+      type: object
+      additionalProperties: false
+      required: [holder, role_id]
+      properties:
+        holder:
+          type: object
+          additionalProperties: false
+          required: [type, id]
+          properties:
+            type: { $ref: "#/components/schemas/HolderType" }
+            id: { type: string, format: uuid }
+        role_id: { type: string, format: uuid }
+    ChangeProjectAccessRequest:
+      type: object
+      additionalProperties: false
+      required: [role_id]
+      properties:
+        role_id: { type: string, format: uuid }
+    HolderAccess:
+      type: object
+      additionalProperties: false
+      required: [id, project, role, team, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        project:
+          type: object
+          additionalProperties: false
+          required: [id, slug, name]
+          properties:
+            id: { type: string, format: uuid }
+            slug: { type: string }
+            name: { type: string }
+        role: { $ref: "#/components/schemas/RoleRef" }
+        team:
+          type: [object, "null"]
+          description: The team that gives this access. Null when the member or service account has it directly.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+    MemberAccess:
+      type: object
+      additionalProperties: false
+      required: [role, data, next_cursor]
+      properties:
+        role: { $ref: "#/components/schemas/RoleRef" }
+        data: { type: array, items: { $ref: "#/components/schemas/HolderAccess" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    HolderAccessList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/HolderAccess" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreateServiceAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [name, role_id]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500, default: "" }
+        role_id: { type: string, format: uuid }
+    UpdateServiceAccountRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        description: { type: string, maxLength: 500 }
+        role_id: { type: string, format: uuid }
+    ServiceAccount:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, role, working_key_count, working_s3_key_count, project_count, last_used_at, disabled_at, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        role: { $ref: "#/components/schemas/RoleRef" }
+        working_key_count: { type: integer, description: Keys that are neither revoked nor expired. They stop while the account is disabled. }
+        working_s3_key_count: { type: integer, description: The same for S3 access keys. }
+        project_count: { type: integer, description: Projects that the caller can reach. }
+        last_used_at: { type: [string, "null"], format: date-time, description: When one of its keys was last used. }
+        disabled_at: { type: [string, "null"], format: date-time, description: None of its keys work while this is set. }
+        created_at: { type: string, format: date-time }
+    ServiceAccountList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ServiceAccount" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreateServiceAccountKeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, scopes]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/ServiceAccountScope" }
+        project_id:
+          type: [string, "null"]
+          format: uuid
+          description: Limit the key to one project.
+        bucket_id:
+          type: [string, "null"]
+          format: uuid
+          description: Limit the key to one bucket. It can then carry the same scopes as a key of a person for one bucket.
+        expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
+    ServiceAccountKeyEnd:
+      type: string
+      format: date-time
+      description: |
+        A key of a service account always ends. Without this field it ends after `default_key_lifetime_days`, and it can be at
+        most `max_key_lifetime_days` ahead. Prefer short lifetimes.
+    ServiceAccountSettings:
+      type: object
+      additionalProperties: false
+      required: [max_key_lifetime_days, default_key_lifetime_days]
+      properties:
+        max_key_lifetime_days: { type: integer, minimum: 1, maximum: 366 }
+        default_key_lifetime_days: { type: integer, minimum: 1, maximum: 90, description: "90, or the maximum if that is less." }
+    SetServiceAccountSettingsRequest:
+      type: object
+      additionalProperties: false
+      required: [max_key_lifetime_days]
+      properties:
+        max_key_lifetime_days: { type: integer, minimum: 1, maximum: 366 }
+    KeyNotice:
+      type: object
+      additionalProperties: false
+      required: [kind, key, service_account, expires_at, noticed_at, seen]
+      properties:
+        kind: { type: string, enum: [api_key, s3_key] }
+        key:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        service_account:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        expires_at: { type: string, format: date-time }
+        noticed_at: { type: string, format: date-time }
+        seen: { type: boolean, description: The caller marked this notice as seen. }
+    KeyNoticeList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor, unseen]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/KeyNotice" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        unseen: { type: integer, minimum: 0, description: "Notices that the caller has not marked as seen, on all pages together." }
+    SeeKeyNoticesRequest:
+      type: object
+      additionalProperties: false
+      required: [through]
+      properties:
+        through:
+          type: string
+          format: date-time
+          description: The `noticed_at` of the newest notice that the caller saw, exactly as the list returned it.
+    RotateServiceAccountKeyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        grace_period_seconds:
+          type: integer
+          minimum: 0
+          maximum: 604800
+          default: 86400
+          description: How long the previous secret keeps working. `0` ends it at once.
+        expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
+    PreviousSecretEnd:
+      type: [string, "null"]
+      format: date-time
+      description: |
+        The secret from before the last rotation works until then, next to the new one. `null` if no old secret works any more.
+        In a list of S3 access keys this is the previous access key ID with its secret.
+    ServiceAccountKey:
+      type: object
+      additionalProperties: false
+      required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
+         expires_soon, previous_secret_expires_at, share_expires_in_seconds]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        prefix: { type: string, description: "Start of the token, safe to display." }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ServiceAccountScope" } }
+        project_id: { type: [string, "null"], format: uuid }
+        bucket_id: { type: [string, "null"], format: uuid }
+        created_by:
+          type: object
+          description: The service account that the key acts as. The audit log says who made the key.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: Using a signed URL that the key made counts too. }
+        revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
+        share_expires_in_seconds: { type: "null", description: Links that the key makes follow the project. }
+    ServiceAccountKeyList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ServiceAccountKey" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedServiceAccountKey:
+      type: object
+      additionalProperties: false
+      required: [api_key, token]
+      properties:
+        api_key: { $ref: "#/components/schemas/ServiceAccountKey" }
+        token: { type: string }
     Member:
       type: object
       additionalProperties: false
@@ -3914,7 +5138,7 @@ components:
       type: object
       additionalProperties: false
       required: [id, name, prefix, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at,
-         share_expires_in_seconds]
+         expires_soon, previous_secret_expires_at, share_expires_in_seconds]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -3931,8 +5155,10 @@ components:
             name: { type: string }
         created_at: { type: string, format: date-time }
         expires_at: { type: [string, "null"], format: date-time }
-        last_used_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: Using a signed URL that the key made counts too. }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
         share_expires_in_seconds: { $ref: "#/components/schemas/ApiKeyShareLifetime" }
     ApiKeyList:
       type: object
@@ -3983,7 +5209,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, name, access_key_id, scopes, project_id, bucket_id, created_by, created_at, expires_at, last_used_at, revoked_at]
+        [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at, revoked_at,
+         expires_soon, previous_secret_expires_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -3991,6 +5218,7 @@ components:
         scopes: { type: array, items: { $ref: "#/components/schemas/S3Scope" } }
         project_id: { type: [string, "null"], format: uuid }
         bucket_id: { type: [string, "null"], format: uuid }
+        prefix: { type: "null", description: Only keys of service accounts can have one. }
         created_by:
           type: object
           additionalProperties: false
@@ -4002,6 +5230,8 @@ components:
         expires_at: { type: [string, "null"], format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
     S3Access:
       type: object
       additionalProperties: false
@@ -4030,6 +5260,79 @@ components:
         s3_key: { $ref: "#/components/schemas/S3Key" }
         secret_access_key: { type: string }
         s3: { $ref: "#/components/schemas/S3Access" }
+    ServiceAccountS3Scope:
+      type: string
+      description: |
+        What an S3 access key of a service account can do. Listing is separate from reading here. In a key of a person,
+        `object:read` covers both.
+      enum:
+        - object:list
+        - object:read
+        - object:write
+        - object:delete
+    CreateServiceAccountS3KeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, scopes, bucket_id]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/ServiceAccountS3Scope" }
+        bucket_id: { type: string, format: uuid }
+        prefix:
+          type: [string, "null"]
+          maxLength: 1024
+          pattern: /$
+          description: |
+            Limit the key to objects whose key begins with this. It ends with a slash. A client then has to list with this
+            prefix, or a longer one.
+        expires_at: { $ref: "#/components/schemas/ServiceAccountKeyEnd" }
+    ServiceAccountS3Key:
+      type: object
+      additionalProperties: false
+      required:
+        [id, name, access_key_id, scopes, project_id, bucket_id, prefix, created_by, created_at, expires_at, last_used_at,
+         revoked_at, expires_soon, previous_secret_expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        access_key_id: { type: string, description: Not a secret. Changes with a rotation. }
+        scopes: { type: array, items: { $ref: "#/components/schemas/ServiceAccountS3Scope" } }
+        project_id: { type: string, format: uuid }
+        bucket_id: { type: string, format: uuid }
+        prefix: { type: [string, "null"] }
+        created_by:
+          type: object
+          description: The service account that the key acts as. The audit log says who made the key.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        expires_soon: { type: boolean, description: The key works and ends within 14 days. }
+        previous_secret_expires_at: { $ref: "#/components/schemas/PreviousSecretEnd" }
+    ServiceAccountS3KeyList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ServiceAccountS3Key" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedServiceAccountS3Key:
+      type: object
+      additionalProperties: false
+      required: [s3_key, secret_access_key, s3]
+      properties:
+        s3_key: { $ref: "#/components/schemas/ServiceAccountS3Key" }
+        secret_access_key: { type: string }
+        s3: { $ref: "#/components/schemas/S3Access" }
     CreateProjectRequest:
       type: object
       additionalProperties: false
@@ -4048,7 +5351,7 @@ components:
     Project:
       type: object
       additionalProperties: false
-      required: [id, organization_id, slug, name, description, created_at, updated_at]
+      required: [id, organization_id, slug, name, description, created_at, updated_at, permissions]
       properties:
         id: { type: string, format: uuid }
         organization_id: { type: string, format: uuid }
@@ -4057,6 +5360,12 @@ components:
         description: { type: string }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        permissions:
+          type: array
+          description: |
+            What the caller can do in this project, by their organization role, their project access and that of their teams.
+            For an API key this is the overlap with its scopes.
+          items: { $ref: "#/components/schemas/Permission" }
     ProjectList:
       type: object
       additionalProperties: false
@@ -4309,7 +5618,7 @@ components:
       properties:
         method: { type: string, enum: [GET, PUT] }
         key: { $ref: "#/components/schemas/ObjectKey" }
-        expires_in_seconds: { type: integer, minimum: 1, maximum: 604800 }
+        expires_in_seconds: { type: integer, minimum: 1, maximum: 604800, description: The URL ends earlier if the API key that makes it does. }
         content_type:
           type: string
           maxLength: 255
@@ -4330,7 +5639,7 @@ components:
           type: object
           additionalProperties: { type: string }
           description: Headers the request must send.
-        expires_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: When the URL ends. It can be earlier than asked for. }
     PreviewRequest:
       type: object
       additionalProperties: false
@@ -4604,8 +5913,8 @@ components:
         embed: { $ref: "#/components/schemas/ShareEmbed" }
         owner:
           description: |
-            The person the link belongs to: who made it, or whose API key did. Null when the account is gone, and then only
-            the `.all` permissions reach the link.
+            The person or service account the link belongs to: who made it, or whose API key did. Null when the account is
+            gone, and then only the `.all` permissions reach the link.
           oneOf:
             - $ref: "#/components/schemas/SharePerson"
             - type: "null"
@@ -4730,7 +6039,7 @@ components:
       additionalProperties: false
       required: [type, id, name]
       properties:
-        type: { type: string, enum: [user, api_key, s3_key, signed_url, system] }
+        type: { type: string, enum: [user, api_key, s3_key, service_account, signed_url, system] }
         id: { type: [string, "null"], format: uuid }
         name: { type: string }
     AuditEvent:
@@ -4750,7 +6059,12 @@ components:
             id: { type: [string, "null"], format: uuid }
             name: { type: string }
         project_id: { type: [string, "null"], format: uuid }
-        metadata: { type: object, additionalProperties: true }
+        metadata:
+          type: object
+          additionalProperties: true
+          description: |
+            Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
+            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

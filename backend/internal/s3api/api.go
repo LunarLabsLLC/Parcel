@@ -118,14 +118,39 @@ func (c *call) serve(known bool) error {
 		c.Grant, err = c.api.Authorizer.Authorize(c.Context(), principal, authz.Target{Org: key.OrgID, Project: key.ProjectID, Bucket: key.BucketID}, c.op.needs...)
 	} else {
 		c.loc, c.Grant, err = c.locate(c.bucket, c.op.needs)
+		if err == nil {
+			err = c.checkLimits()
+		}
 	}
 	if err == nil && claim.Presigned {
-		err = c.checkPresigned(c.loc, c.Grant, c.op.needs.Has(authz.ObjectRead))
+		err = c.checkPresigned(c.loc, c.Grant, c.op.reads())
 	}
 	if err != nil {
 		return err
 	}
 	return c.op.handle(c)
+}
+
+func (c *call) checkLimits() error {
+	if c.op.level == onObject {
+		return c.checkPrefix(c.key)
+	}
+	if !slices.Contains(c.op.queries, "prefix") {
+		return nil
+	}
+	if c.Principal.ServiceAccountID != "" {
+		if err := c.Grant.Require(authz.ObjectList); err != nil {
+			return err
+		}
+	}
+	return c.checkPrefix(c.claim.Query().Get("prefix"))
+}
+
+func (c *call) checkPrefix(key string) error {
+	if strings.HasPrefix(key, c.Principal.APIKey.Prefix) {
+		return nil
+	}
+	return fault.Denied("This access key works only for keys that begin with " + strconv.Quote(c.Principal.APIKey.Prefix) + ".")
 }
 
 func (c *call) checkPresigned(loc objects.Location, grant authz.Grant, reads bool) error {

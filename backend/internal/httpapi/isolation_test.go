@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
@@ -24,21 +25,32 @@ func (in *instance) furnished(name string) tenant {
 	tn.upload = tn.want(201, "POST", tn.at("/multipart-uploads"), object{"key": "big.bin"}).str("id")
 	tn.shareID = tn.link("secret.txt", nil).id
 	tn.member = tn.join(name+"-member", "developer").userID
+	tn.roleID = tn.customRole("Auditor", authz.AuditRead)
+	tn.teamID = tn.team("Design", tn.member)
+	tn.accessID = tn.give("team", tn.teamID, tn.role("viewer"))
+	tn.accountID = tn.serviceAccount("Deploys", tn.role("developer"))
+	tn.serviceID, _ = tn.serviceKey(tn.accountID, authz.Set{authz.ObjectRead}, nil)
+	tn.serviceS3ID = tn.serviceS3(tn.accountID, authz.Set{authz.ObjectRead}, nil).keyID
 	return tn
 }
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 45 {
+	if len(routes) < 89 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
 }
 
 func (tn tenant) fill(path string) string {
+	key, s3Key := tn.apiKeyID, tn.s3KeyID
+	if strings.Contains(path, "/service-accounts/") {
+		key, s3Key = tn.serviceID, tn.serviceS3ID
+	}
 	filled := strings.NewReplacer(
+		"{role_id}", tn.roleID, "{team_id}", tn.teamID, "{access_id}", tn.accessID, "{service_account_id}", tn.accountID,
 		"{org}", tn.org, "{project}", tn.project, "{bucket}", tn.bucket, "{user_id}", tn.member,
-		"{invitation_id}", tn.invitationID, "{api_key_id}", tn.apiKeyID, "{s3_key_id}", tn.s3KeyID, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
+		"{invitation_id}", tn.invitationID, "{api_key_id}", key, "{s3_key_id}", s3Key, "{upload_id}", tn.upload, "{share_id}", tn.shareID, "{part_number}", "1",
 	).Replace(path)
 	if strings.Contains(path, "/objects") {
 		filled += "?key=secret.txt"
@@ -50,7 +62,32 @@ func attack(tn tenant, r httpapi.Route) any {
 	if strings.HasSuffix(r.Path, "/{bucket}/shares") {
 		return "planted"
 	}
+	if strings.Contains(r.Path, "/service-accounts/") {
+		switch ends := time.Now().Add(24 * time.Hour); r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
+		case "POST keys":
+			return object{"name": "planted", "scopes": []string{"object:read"}, "expires_at": ends}
+		case "POST s3-keys":
+			return object{"name": "planted", "scopes": []string{"object:read"}, "bucket_id": tn.bucket}
+		case "POST rotate":
+			return object{"expires_at": ends}
+		}
+	}
+	if strings.HasSuffix(r.Path, "/teams/{team_id}/members/{user_id}") && r.Method == "PATCH" {
+		return object{"lead": true}
+	}
 	switch r.Method + " " + r.Path[strings.LastIndex(r.Path, "/")+1:] {
+	case "POST roles":
+		return object{"name": "Planted", "permissions": []string{"org:read"}}
+	case "POST teams":
+		return object{"name": "Planted"}
+	case "POST service-accounts":
+		return object{"name": "Planted", "role_id": tn.role("viewer")}
+	case "POST access":
+		return object{"holder": object{"type": "service_account", "id": tn.accountID}, "role_id": tn.role("viewer")}
+	case "PATCH {role_id}":
+		return tn.edit(tn.roleID, object{"name": "Defaced"})
+	case "PATCH {team_id}", "PATCH {service_account_id}":
+		return object{"name": "Defaced"}
 	case "PUT content", "PUT {part_number}":
 		return "overwritten"
 	case "POST presign":
@@ -77,7 +114,7 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"grace_period_seconds": 0}
 	case "POST invitations":
 		return object{"email": "mallory@example.test", "role_id": tn.role("viewer")}
-	case "PATCH {user_id}":
+	case "PATCH {user_id}", "PATCH {access_id}":
 		return object{"role_id": tn.role("viewer")}
 	case "PATCH metadata":
 		return object{"content_type": "text/html"}
@@ -91,6 +128,10 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "planted", "endpoint": "https://s3.example.com", "bucket": "planted", "access_key_id": "x", "secret_access_key": "x"}
 	case "PATCH attachment":
 		return object{"access_key_id": "x", "secret_access_key": "x"}
+	case "POST seen":
+		return object{"through": time.Now()}
+	case "PUT service-account-settings":
+		return object{"max_key_lifetime_days": 30}
 	case "PUT two-step":
 		return object{"required": false}
 	case "PATCH {org}", "PATCH {project}":
@@ -105,6 +146,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 	for table, filter := range map[string]string{
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
 		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "s3_access_keys": "organization_id = $1", "bucket_attachments": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
+		"roles": "organization_id = $1", "teams": "organization_id = $1", "team_members": "organization_id = $1", "service_accounts": "organization_id = $1", "project_access": "organization_id = $1",
 		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
@@ -197,7 +239,8 @@ func TestListsOnlyShowOwnTenant(t *testing.T) {
 			continue
 		}
 		body := string(bob.want(200, r.Method, bob.fill(r.Path), nil).body)
-		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.s3KeyID, alice.upload, alice.member, alice.invitationID, alice.shareID} {
+		for _, foreign := range []string{alice.org, alice.project, alice.bucket, alice.userID, alice.apiKeyID, alice.s3KeyID, alice.upload, alice.member, alice.invitationID, alice.shareID,
+			alice.roleID, alice.teamID, alice.accessID, alice.accountID, alice.serviceID, alice.serviceS3ID} {
 			if strings.Contains(body, foreign) {
 				t.Errorf("GET %s shows another tenant's ID %s", r.Path, foreign)
 			}
@@ -219,7 +262,9 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 	owner := in.furnished("olive")
 	viewer, developer, admin := owner.join("vera", "viewer"), owner.join("dave", "developer"), owner.join("ada", "admin")
 	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
-	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage}
+	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage,
+		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage}
+	member := owner.join("pia", "project-member")
 	untouched := in.fingerprint(owner.org)
 	for _, r := range tenantRoutes(in) {
 		target, body := owner.fill(r.Path), attack(owner, r)
@@ -237,6 +282,11 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 		check(viewer, slices.ContainsFunc(r.Permissions, viewerCan.Has))
 		check(developer, slices.ContainsFunc(r.Permissions, func(p authz.Permission) bool { return !developerCannot.Has(p) }))
 		check(admin, !slices.Equal(r.Permissions, authz.Set{authz.OrgDelete}))
+		if strings.Contains(r.Path, "{project}") {
+			member.refused(404, "not_found", r.Method, target, body)
+		} else {
+			check(member, r.Permissions.Has(authz.OrgRead) || r.Method == "GET" && r.Path == "/orgs/{org}/projects")
+		}
 	}
 	viewer.refused(403, "permission_denied", "DELETE", "/orgs/"+owner.org+"/members/"+owner.member, nil)
 	viewer.refused(403, "permission_denied", "POST", owner.at("/presign"), object{"method": "PUT", "key": "x", "expires_in_seconds": 60})
@@ -270,6 +320,69 @@ func TestAPIKeyScopesAreEnforcedOnEveryRoute(t *testing.T) {
 	}
 }
 
+func TestServiceAccountScopesAreEnforcedOnEveryRoute(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	single := map[authz.Permission]*client{}
+	for _, scope := range authz.ServiceAccountScopes {
+		single[scope] = in.keyClient(second(owner.serviceKey(owner.serviceAccount("only "+string(scope), owner.role("admin")), authz.Set{scope}, nil)))
+	}
+	untouched := in.fingerprint(owner.org)
+	for _, r := range tenantRoutes(in) {
+		target := owner.fill(r.Path)
+		for scope, key := range single {
+			switch {
+			case r.SessionOnly:
+				key.refused(403, "session_required", r.Method, target, attack(owner, r))
+			case !r.Permissions.Has(scope):
+				key.refused(403, "permission_denied", r.Method, target, attack(owner, r))
+			case r.Method == "GET" && strings.HasSuffix(r.Path, "/{share_id}") && scope == authz.SharesReadOwn:
+				key.refused(404, "not_found", r.Method, target, nil)
+			case r.Method == "GET":
+				key.want(200, r.Method, target, nil)
+			}
+		}
+	}
+	if after := in.fingerprint(owner.org); !maps.Equal(untouched, after) {
+		t.Errorf("a refused request changed the organization:\nbefore %v\nafter  %v", untouched, after)
+	}
+}
+
+func TestAServiceAccountCanUseEveryRouteForKeys(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.furnished("olive")
+	_, token := owner.serviceKey(owner.serviceAccount("everything", owner.role("admin")), authz.ServiceAccountScopes, nil)
+	key := owner
+	key.client = in.keyClient(token)
+	removals := func(r httpapi.Route) int {
+		if r.Method != "DELETE" {
+			return 0
+		}
+		return 100 - strings.Count(r.Path, "/")
+	}
+	routes := tenantRoutes(in)
+	slices.SortStableFunc(routes, func(a, b httpapi.Route) int { return removals(a) - removals(b) })
+	for _, r := range routes {
+		if r.SessionOnly || slices.Equal(r.Permissions, authz.Set{authz.OrgDelete}) {
+			continue
+		}
+		if answer := key.send(r.Method, key.fill(r.Path), attack(owner, r)); answer.StatusCode >= 500 && answer.str("code") != "attachment_unavailable" || answer.StatusCode == 401 {
+			t.Errorf("%s %s with a key of a service account = %d %s", r.Method, r.Path, answer.StatusCode, answer.body)
+		}
+	}
+	for _, path := range []string{"/me", "/orgs"} {
+		key.refused(403, "service_account_key", "GET", path, nil)
+	}
+	key.refused(403, "session_required", "POST", "/orgs", object{"name": "Mine", "slug": "mine"})
+	if strings.Contains(in.logs.String(), `"level":"ERROR"`) {
+		t.Error("a request of a service account is an error in the log")
+	}
+}
+
 func TestProjectKeyStaysInItsProject(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -280,19 +393,22 @@ func TestProjectKeyStaysInItsProject(t *testing.T) {
 	other.bucket = owner.want(201, "POST", "/orgs/"+owner.org+"/projects/other/buckets", object{"name": "other-files", "visibility": "private"}).str("id")
 	other.put("secret.txt", "other project")
 	_, token := owner.key(authz.Scopes, owner.project)
-	key := in.keyClient(token)
-	for _, r := range tenantRoutes(in) {
-		if r.SessionOnly {
-			continue
+	_, automated := owner.serviceKey(owner.serviceAccount("one project", owner.role("admin")), authz.ServiceAccountScopes, object{"project_id": owner.project})
+	for name, token := range map[string]string{"person.txt": token, "service.txt": automated} {
+		key := in.keyClient(token)
+		for _, r := range tenantRoutes(in) {
+			if r.SessionOnly {
+				continue
+			}
+			if !strings.Contains(r.Path, "{project}") {
+				key.refused(404, "not_found", r.Method, owner.fill(r.Path), attack(owner, r))
+				continue
+			}
+			key.refused(404, "not_found", r.Method, other.fill(r.Path), attack(owner, r))
 		}
-		if !strings.Contains(r.Path, "{project}") {
-			key.refused(404, "not_found", r.Method, owner.fill(r.Path), attack(owner, r))
-			continue
-		}
-		key.refused(404, "not_found", r.Method, other.fill(r.Path), attack(owner, r))
+		key.want(200, "GET", owner.at("/objects/content?key=secret.txt"), nil)
+		key.want(201, "PUT", owner.at("/objects/content?key="+url.QueryEscape(name)), "new")
 	}
-	key.want(200, "GET", owner.at("/objects/content?key=secret.txt"), nil)
-	key.want(201, "PUT", owner.at("/objects/content?key="+url.QueryEscape("new.txt")), "new")
 }
 
 func TestAPIKeyStaysInItsOrganization(t *testing.T) {
@@ -300,19 +416,21 @@ func TestAPIKeyStaysInItsOrganization(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.furnished("olive")
-	second := owner
-	second.org = owner.want(201, "POST", "/orgs", object{"name": "Second", "slug": "second"}).str("id")
-	second.project = owner.want(201, "POST", "/orgs/second/projects", object{"name": "App", "slug": "app"}).str("id")
-	second.bucket = owner.want(201, "POST", "/orgs/second/projects/app/buckets", object{"name": "files", "visibility": "private"}).str("id")
-	second.put("secret.txt", "second organization")
+	other := owner
+	other.org = owner.want(201, "POST", "/orgs", object{"name": "Second", "slug": "second"}).str("id")
+	other.project = owner.want(201, "POST", "/orgs/second/projects", object{"name": "App", "slug": "app"}).str("id")
+	other.bucket = owner.want(201, "POST", "/orgs/second/projects/app/buckets", object{"name": "files", "visibility": "private"}).str("id")
+	other.put("secret.txt", "second organization")
 	key := in.keyClient(owner.apiKey)
+	_, automated := owner.serviceKey(owner.serviceAccount("one organization", owner.role("admin")), authz.ServiceAccountScopes, nil)
 	for _, r := range tenantRoutes(in) {
 		if !r.SessionOnly {
-			key.refused(404, "not_found", r.Method, second.fill(r.Path), attack(owner, r))
+			key.refused(404, "not_found", r.Method, other.fill(r.Path), attack(owner, r))
+			in.keyClient(automated).refused(404, "not_found", r.Method, other.fill(r.Path), attack(owner, r))
 		}
 	}
 	for _, path := range []string{"/orgs", "/me"} {
-		if body := string(key.want(200, "GET", path, nil).body); strings.Contains(body, second.org) || !strings.Contains(body, owner.org) {
+		if body := string(key.want(200, "GET", path, nil).body); strings.Contains(body, other.org) || !strings.Contains(body, owner.org) {
 			t.Errorf("GET %s with a key = %s", path, body)
 		}
 	}
@@ -381,9 +499,13 @@ func TestMalformedIDsAreNotFound(t *testing.T) {
 		t.Errorf("only %d parameters were checked", checked)
 	}
 	for target, body := range map[string]object{
-		"/orgs/" + tn.org + "/invitations": {"email": "guest@example.test", "role_id": malformed},
-		"/orgs/" + tn.org + "/api-keys":    {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
-		"/orgs/" + tn.org + "/s3-keys":     {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
+		"/orgs/" + tn.org + "/invitations":                                {"email": "guest@example.test", "role_id": malformed},
+		"/orgs/" + tn.org + "/api-keys":                                   {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
+		"/orgs/" + tn.org + "/s3-keys":                                    {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": nil},
+		"/orgs/" + tn.org + "/service-accounts":                           {"name": "account", "role_id": malformed},
+		"/orgs/" + tn.org + "/service-accounts/" + tn.accountID + "/keys": {"name": "key", "scopes": []string{"object:read"}, "project_id": malformed, "expires_at": time.Now().Add(time.Hour)},
+		"/orgs/" + tn.org + "/projects/" + tn.project + "/access":         {"holder": object{"type": "team", "id": malformed}, "role_id": tn.role("viewer")},
+		"/orgs/" + tn.org + "/projects/" + tn.project + "/access?":        {"holder": object{"type": "team", "id": tn.teamID}, "role_id": malformed},
 	} {
 		if answer := tn.send("POST", target, body); answer.StatusCode != 404 && answer.StatusCode != 422 {
 			t.Errorf("POST %s with a malformed ID = %d %s", target, answer.StatusCode, answer.body)

@@ -137,7 +137,7 @@ func (s *Server) share(rq *transport.Request, loc objects.Location, object objec
 	if err := s.Objects.PrepareLink(rq.Context(), loc, object.Key); err != nil {
 		return shares.Share{}, err
 	}
-	return s.Shares.Create(rq.Context(), object, loc, rq.Principal.UserID, link)
+	return s.Shares.Create(rq.Context(), object, loc, rq.Grant, link)
 }
 
 func (s *Server) getShare(rq *transport.Request) error {
@@ -348,7 +348,7 @@ func (s *Server) uploadShare(rq *transport.Request) error {
 }
 
 func (s *Server) memberURL(rq *transport.Request, loc objects.Location, key string) (string, error) {
-	project, err := s.Tenancy.GetProject(rq.Context(), loc.OrgID, loc.ProjectID)
+	project, err := s.Tenancy.GetProject(rq.Context(), rq.Grant)
 	if err != nil {
 		return "", err
 	}
@@ -451,7 +451,7 @@ func (s *Server) createShareXConfig(rq *transport.Request) error {
 	if _, err := in.Upload.plan(rules, loc, asked == settings.Password); err != nil {
 		return err
 	}
-	_, token, err := s.APIKeys.Create(rq.Context(), rq.Grant, rq.Principal.UserID,
+	_, token, err := s.APIKeys.Create(rq.Context(), rq.Grant,
 		apikeys.NewKey{Name: in.Name, Scopes: authz.Set{authz.SharesCreate}, BucketID: &loc.BucketID, ExpiresAt: in.ExpiresAt.Value, ShareLifetime: in.Upload.Expiry})
 	if err != nil {
 		return err
