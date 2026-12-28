@@ -116,7 +116,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL))
+	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL), log)
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,

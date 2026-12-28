@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +24,9 @@ const (
 	AuthenticatorApp = "authenticator_app"
 	Passkey          = "passkey"
 	RecoveryCode     = "recovery_code"
+
+	waited    = "account.two_step_wait"
+	newsLasts = 30 * 24 * time.Hour
 )
 
 type Store struct {
@@ -30,10 +34,11 @@ type Store struct {
 	vault       *sealing.Vault
 	issuer      string
 	passkeyHost string
+	log         *slog.Logger
 }
 
-func New(pool *pgxpool.Pool, vault *sealing.Vault, publicURL *url.URL, passkeyHost string) *Store {
-	return &Store{pool: pool, vault: vault, issuer: publicURL.Hostname(), passkeyHost: passkeyHost}
+func New(pool *pgxpool.Pool, vault *sealing.Vault, publicURL *url.URL, passkeyHost string, log *slog.Logger) *Store {
+	return &Store{pool: pool, vault: vault, issuer: publicURL.Hostname(), passkeyHost: passkeyHost, log: log}
 }
 
 type Account struct {
@@ -157,11 +162,18 @@ type Codes struct {
 	CreatedAt *time.Time `json:"created_at"`
 }
 
+type WrongCodes struct {
+	At        time.Time `json:"at"`
+	IP        *string   `json:"ip"`
+	UserAgent string    `json:"user_agent"`
+}
+
 type Status struct {
 	App              *App           `json:"authenticator_app"`
 	Codes            *Codes         `json:"recovery_codes"`
 	RequiredBy       []Organization `json:"required_by"`
 	UsedRecoveryCode bool           `json:"used_recovery_code"`
+	WrongCodes       *WrongCodes    `json:"wrong_codes"`
 	OtherWayIn       bool           `json:"-"`
 }
 
@@ -189,8 +201,22 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if codes.Total > 0 {
 		status.Codes = &codes
 	}
-	status.RequiredBy, err = requiredBy(ctx, s.pool, principal.UserID)
+	if status.RequiredBy, err = requiredBy(ctx, s.pool, principal.UserID); err != nil {
+		return status, err
+	}
+	wrong, err := s.lately(ctx, principal.UserID, waited)
+	if wrong != nil {
+		status.WrongCodes = &WrongCodes{At: wrong.CreatedAt, IP: wrong.IP, UserAgent: wrong.UserAgent}
+	}
 	return status, err
+}
+
+func (s *Store) lately(ctx context.Context, userID, action string) (*audit.Event, error) {
+	events, err := audit.About(ctx, s.pool, "account", userID, action, 1)
+	if err != nil || len(events) == 0 || time.Since(events[0].CreatedAt) > newsLasts {
+		return nil, err
+	}
+	return &events[0], nil
 }
 
 func (s *Store) Methods(ctx context.Context, userID string) ([]string, error) {

@@ -3207,7 +3207,7 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -3244,6 +3244,19 @@ components:
               slug: { type: string }
               name: { type: string }
         used_recovery_code: { type: boolean, description: Whether this session began with a recovery code. }
+        wrong_codes:
+          description: |
+            The last time during 30 days that the account had to wait, because somebody entered five or more wrong codes in a
+            row. That person already had the password, or the sign-in at a provider. Null when it did not happen.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [at, ip, user_agent]
+              properties:
+                at: { type: string, format: date-time }
+                ip: { type: [string, "null"] }
+                user_agent: { type: string }
+            - type: "null"
     Passkey:
       type: object
       additionalProperties: false

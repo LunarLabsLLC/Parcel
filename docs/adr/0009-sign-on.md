@@ -111,6 +111,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 
 - A code works once, also the one that finished the set-up. A code of the period before or after is accepted, because clocks differ.
 - After five wrong codes in a row the account waits for 30 seconds. Every further wrong code doubles that, up to a day. This counts for the account, whatever the address. Only a right code of the app ends it.
+- Each wait is in the audit log and in the log of the server, and the owner sees the last one of 30 days with its address. Whoever enters wrong codes already knows the password.
 - Recovery codes and passkeys work meanwhile. So someone who knows only the password cannot lock the owner out.
 - The key is encrypted like the client secrets of providers.
 

@@ -17,6 +17,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 )
 
@@ -166,13 +167,18 @@ func (s *Store) Check(ctx context.Context, userID, method, code string) (methodI
 		return nil, s.useRecoveryCode(ctx, userID, code)
 	}
 	var refusal error
+	var wrong int
+	var until *time.Time
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var sealed []byte
 		var last int64
 		var failures int
 		var blocked *time.Time
-		err := tx.QueryRow(ctx, `SELECT id::text, sealed_secret, last_step, failures, blocked_until FROM authenticator_apps WHERE user_id = $1 FOR UPDATE`, userID).
-			Scan(&methodID, &sealed, &last, &failures, &blocked)
+		account := Account{ID: userID}
+		err := tx.QueryRow(ctx, `
+			SELECT a.id::text, a.sealed_secret, a.last_step, a.failures, a.blocked_until, u.email
+			FROM authenticator_apps a JOIN users u ON u.id = a.user_id WHERE a.user_id = $1 FOR UPDATE OF a`, userID).
+			Scan(&methodID, &sealed, &last, &failures, &blocked, &account.Email)
 		if errors.Is(err, pgx.ErrNoRows) {
 			refusal = InvalidCode()
 			return nil
@@ -191,8 +197,9 @@ func (s *Store) Check(ctx context.Context, userID, method, code string) (methodI
 		}
 		step, right := match(key, code, last, now)
 		if !right {
-			refusal = InvalidCode()
-			_, err = tx.Exec(ctx, `UPDATE authenticator_apps SET failures = failures + 1, blocked_until = $2 WHERE user_id = $1`, userID, blockedAfter(failures+1, now))
+			refusal, wrong = InvalidCode(), failures+1
+			until = blockedAfter(wrong, now)
+			_, err = tx.Exec(ctx, `UPDATE authenticator_apps SET failures = $2, blocked_until = $3 WHERE user_id = $1`, userID, wrong, until)
 		} else {
 			_, err = tx.Exec(ctx, `
 				UPDATE authenticator_apps SET last_step = $2, last_used_at = $3, failures = 0, blocked_until = NULL WHERE user_id = $1`, userID, step, now)
@@ -200,10 +207,16 @@ func (s *Store) Check(ctx context.Context, userID, method, code string) (methodI
 		if err != nil {
 			return fmt.Errorf("record authenticator code: %w", err)
 		}
+		if until != nil {
+			return account.Record(ctx, tx, waited, map[string]any{"wrong_codes": wrong})
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if until != nil {
+		s.log.WarnContext(ctx, "an account has to wait after wrong codes", "request_id", reqctx.From(ctx).RequestID, "user_id", userID, "wrong_codes", wrong)
 	}
 	return methodID, refusal
 }

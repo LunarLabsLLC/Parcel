@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"image/png"
 	"regexp"
 	"slices"
@@ -283,6 +284,51 @@ func TestAuthenticatorCodesCannotBeGuessed(t *testing.T) {
 	app.reachesSecondStep().want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
 	app.reachesSecondStep().refused(401, "invalid_code", "POST", "/auth/attempt/code", with("authenticator_app", app.wrong()))
 	app.reachesSecondStep().want(200, "POST", "/auth/attempt/code", with("authenticator_app", app.fresh()))
+}
+
+func TestTheOwnerLearnsAboutWrongCodes(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	app := in.register("mira", nil).setsUpApp()
+	waits := `SELECT count(*) FROM audit_events WHERE action = 'account.two_step_wait' AND resource_id = $1`
+	guesser := app.reachesSecondStep()
+	guess := func() response {
+		return guesser.send("POST", "/auth/attempt/code", with("authenticator_app", app.wrong()))
+	}
+	for range 4 {
+		guess().is(401, "invalid_code")
+	}
+	if r := app.want(200, "GET", twoStep, nil); r.value("wrong_codes") != nil || in.count(waits, app.userID) != 0 {
+		t.Errorf("before the wait = %s", r.body)
+	}
+	guess().is(401, "invalid_code")
+	guess().is(429, "rate_limited")
+	recorded := in.text(`SELECT concat_ws(' ', actor_type, resource_name, metadata::text, host(ip)) FROM audit_events WHERE action = 'account.two_step_wait'`)
+	if recorded != "system "+app.email+` {"wrong_codes": 5} `+guesser.ip {
+		t.Errorf("recorded = %s", recorded)
+	}
+	r := app.want(200, "GET", twoStep, nil)
+	if at, err := time.Parse(time.RFC3339, r.str("wrong_codes.at")); err != nil || time.Since(at) > time.Minute || r.str("wrong_codes.ip") != guesser.ip || r.str("wrong_codes.user_agent") == "" {
+		t.Errorf("the owner reads %s", r.body)
+	}
+	line := regexp.MustCompile(`\{[^\n]*"msg":"an account has to wait after wrong codes"[^\n]*`).FindString(in.logs.String())
+	var logged map[string]any
+	if err := json.Unmarshal([]byte(line), &logged); err != nil || logged["level"] != "WARN" || logged["user_id"] != app.userID || logged["wrong_codes"] != 5.0 || logged["request_id"] == "" || len(logged) != 6 {
+		t.Errorf("logged = %s", line)
+	}
+
+	in.exec(`UPDATE authenticator_apps SET blocked_until = now()`)
+	guess().is(401, "invalid_code")
+	if n := in.count(waits, app.userID); n != 2 {
+		t.Errorf("two waits were recorded %d times", n)
+	}
+	zoe := in.register("zoe", nil).setsUpApp()
+	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
+		VALUES ('account.two_step_wait', 'system', 'Parcel', 'account', $1, now() - interval '31 days')`, zoe.userID)
+	if r := zoe.want(200, "GET", twoStep, nil); r.value("wrong_codes") != nil {
+		t.Errorf("after a month = %s", r.body)
+	}
 }
 
 func TestEveryStepIsLimited(t *testing.T) {

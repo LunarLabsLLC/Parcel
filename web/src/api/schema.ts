@@ -1663,6 +1663,11 @@ export interface components {
                 name: string;
             }[];
             used_recovery_code: boolean;
+            wrong_codes: {
+                at: string;
+                ip: string | null;
+                user_agent: string;
+            } | null;
         };
         Passkey: {
             id: string;
