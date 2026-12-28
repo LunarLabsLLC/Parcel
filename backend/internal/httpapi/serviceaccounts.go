@@ -238,3 +238,31 @@ func (s *Server) revokeServiceAccountKey(rq *transport.Request) error {
 	}
 	return rq.NoContent()
 }
+
+func (s *Server) listKeyNotices(rq *transport.Request) error {
+	page, err := rq.Page()
+	if err != nil {
+		return err
+	}
+	list, err := s.KeyNotices.List(rq.Context(), rq.Grant.OrgID, rq.Grant.UserID, page)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, list)
+}
+
+func (s *Server) seeKeyNotices(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		Through time.Time `json:"through"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	if in.Through.IsZero() {
+		return problem.InvalidField("through", "must be the noticed_at of a notice")
+	}
+	if err := s.KeyNotices.See(rq.Context(), rq.Grant.OrgID, rq.Grant.UserID, in.Through); err != nil {
+		return err
+	}
+	return rq.NoContent()
+}

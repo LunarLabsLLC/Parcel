@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
@@ -63,6 +64,9 @@ func (s *Service) CreateFor(ctx context.Context, grant authz.Grant, accountID st
 		if key, full, err = insert(ctx, tx, grant.OrgID, owner{serviceAccountID: account.ID}, in); err != nil {
 			return err
 		}
+		if err := notices.Plan(ctx, tx, access.APIKeys, key.ID); err != nil {
+			return err
+		}
 		return record(ctx, tx, "api_key.create", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, about(account, key.terms()))
 	})
 	return key, full, err
@@ -110,6 +114,9 @@ func (s *Service) RotateFor(ctx context.Context, grant authz.Grant, accountID, k
 			return err
 		}
 		if key, full, err = rotate(ctx, tx, current, grace, &ends); err != nil {
+			return err
+		}
+		if err := notices.Plan(ctx, tx, access.APIKeys, key.ID); err != nil {
 			return err
 		}
 		return record(ctx, tx, "api_key.rotate", grant.OrgID, "api_key", key.ID, key.Name, key.ProjectID, about(account, map[string]any{

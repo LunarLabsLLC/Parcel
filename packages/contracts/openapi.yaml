@@ -1265,6 +1265,51 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ServiceAccountSettings" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/key-notices:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listKeyNotices
+      tags: [service-accounts]
+      summary: List keys of service accounts that end soon
+      description: |
+        A key gets a notice 14 days and again 3 days before it ends, if it was issued before that point. A notice goes away when
+        the key is rotated or revoked, when it ends, and while its service account is disabled. The audit log keeps an event for
+        each notice, `api_key.expires_soon` or `s3_key.expires_soon`.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Notices, newest first, with one for each key.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KeyNoticeList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/key-notices/seen:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    post:
+      operationId: seeKeyNotices
+      tags: [service-accounts]
+      summary: Mark key notices as seen
+      description: |
+        Marks every notice up to `through` as seen by the caller. Other members keep their own mark. A time that is earlier than
+        the last mark changes nothing.
+      x-parcel-permission: service_account:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeeKeyNoticesRequest" }
+      responses:
+        "204": { description: Marked as seen. }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/service-accounts:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -4772,6 +4817,45 @@ components:
       required: [max_key_lifetime_days]
       properties:
         max_key_lifetime_days: { type: integer, minimum: 1, maximum: 366 }
+    KeyNotice:
+      type: object
+      additionalProperties: false
+      required: [kind, key, service_account, expires_at, noticed_at, seen]
+      properties:
+        kind: { type: string, enum: [api_key, s3_key] }
+        key:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        service_account:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        expires_at: { type: string, format: date-time }
+        noticed_at: { type: string, format: date-time }
+        seen: { type: boolean, description: The caller marked this notice as seen. }
+    KeyNoticeList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/KeyNotice" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    SeeKeyNoticesRequest:
+      type: object
+      additionalProperties: false
+      required: [through]
+      properties:
+        through:
+          type: string
+          format: date-time
+          description: The `noticed_at` of the newest notice that the caller saw, exactly as the list returned it.
     RotateServiceAccountKeyRequest:
       type: object
       additionalProperties: false

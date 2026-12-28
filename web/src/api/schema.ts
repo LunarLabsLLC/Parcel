@@ -749,6 +749,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/key-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listKeyNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/key-notices/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["seeKeyNotices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/service-accounts": {
         parameters: {
             query?: never;
@@ -2434,6 +2470,27 @@ export interface components {
         };
         SetServiceAccountSettingsRequest: {
             max_key_lifetime_days: number;
+        };
+        KeyNotice: {
+            kind: "api_key" | "s3_key";
+            key: {
+                id: string;
+                name: string;
+            };
+            service_account: {
+                id: string;
+                name: string;
+            };
+            expires_at: string;
+            noticed_at: string;
+            seen: boolean;
+        };
+        KeyNoticeList: {
+            data: components["schemas"]["KeyNotice"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        SeeKeyNoticesRequest: {
+            through: string;
         };
         RotateServiceAccountKeyRequest: {
             grace_period_seconds: number;
@@ -4682,6 +4739,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ServiceAccountSettings"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listKeyNotices: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyNoticeList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    seeKeyNotices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeeKeyNoticesRequest"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

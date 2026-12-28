@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
@@ -50,6 +51,9 @@ func (s *Service) CreateS3For(ctx context.Context, grant authz.Grant, accountID 
 			return err
 		}
 		if key, secret, err = s.insertS3(ctx, tx, grant.OrgID, owner{serviceAccountID: account.ID}, in); err != nil {
+			return err
+		}
+		if err := notices.Plan(ctx, tx, access.S3Keys, key.ID); err != nil {
 			return err
 		}
 		return recordS3(ctx, tx, "s3_key.create", grant.OrgID, key, about(account, key.terms()))
@@ -97,6 +101,9 @@ func (s *Service) RotateS3For(ctx context.Context, grant authz.Grant, accountID,
 				WHERE id = $1 RETURNING *
 			) SELECT `+s3KeyColumns+` FROM k `+keyOwner,
 			current.ID, accessKeyID, s.vault.Seal(current.ID, secret), grace > 0, time.Now().Add(grace), ends)); err != nil {
+			return err
+		}
+		if err := notices.Plan(ctx, tx, access.S3Keys, key.ID); err != nil {
 			return err
 		}
 		return recordS3(ctx, tx, "s3_key.rotate", grant.OrgID, key, about(account, map[string]any{

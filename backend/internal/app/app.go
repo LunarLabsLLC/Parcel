@@ -15,6 +15,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
@@ -61,6 +62,7 @@ type App struct {
 	scans       *worker.Worker
 	attachments *attached.Service
 	idempotency *idempotency.Store
+	keyNotices  *notices.Service
 }
 
 func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, links buckets.LinkPolicy, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
@@ -127,6 +129,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		scans:       scans,
 		attachments: attachments,
 		idempotency: idempotency.New(pool),
+		keyNotices:  notices.New(pool),
 	}
 	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
 	shareService := shares.New(pool, signer, policyStore, links, contentURL, cfg.SecureContent())
@@ -148,6 +151,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Tenancy:       tenancy.New(pool),
 		Access:        access.New(pool),
 		APIKeys:       keys,
+		KeyNotices:    a.keyNotices,
 		Buckets:       bucketService,
 		Objects:       a.objects,
 		Attached:      attachments,
@@ -205,6 +209,7 @@ func (a *App) Maintain(ctx context.Context) {
 		"clean storage":            a.objects.CleanUp,
 		"delete expired sessions":  a.accounts.DeleteExpired,
 		"delete idempotency keys":  a.idempotency.DeleteExpired,
+		"note keys that end soon":  a.keyNotices.Give,
 	} {
 		if err := task(ctx); err != nil && ctx.Err() == nil {
 			a.log.ErrorContext(ctx, "maintenance task failed", "task", name, "error", err)

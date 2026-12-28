@@ -23,6 +23,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/access"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
@@ -58,6 +59,7 @@ type Services struct {
 	Tenancy       *tenancy.Service
 	Access        *access.Service
 	APIKeys       *apikeys.Service
+	KeyNotices    *notices.Service
 	Buckets       *buckets.Service
 	Objects       *objects.Service
 	Shares        *shares.Service

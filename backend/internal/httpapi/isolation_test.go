@@ -36,7 +36,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 85 {
+	if len(routes) < 87 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -125,6 +125,8 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"name": "planted", "endpoint": "https://s3.example.com", "bucket": "planted", "access_key_id": "x", "secret_access_key": "x"}
 	case "PATCH attachment":
 		return object{"access_key_id": "x", "secret_access_key": "x"}
+	case "POST seen":
+		return object{"through": time.Now()}
 	case "PUT service-account-settings":
 		return object{"max_key_lifetime_days": 30}
 	case "PUT two-step":
