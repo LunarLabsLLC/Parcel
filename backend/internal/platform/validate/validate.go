@@ -7,7 +7,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/google/uuid"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
@@ -50,15 +51,30 @@ func (f *Fields) Slug(field, value string, low, high int) string {
 }
 
 func (f *Fields) Email(field, value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
+	typed := strings.TrimSpace(value)
+	value = strings.ToLower(typed)
 	parsed, err := mail.ParseAddress(value)
-	if err != nil || parsed.Address != value || len(value) > 254 {
+	switch {
+	case err != nil || parsed.Address != value || len(value) > 254:
 		f.Add(field, "must be an email address")
+	case !norm.NFKC.IsNormalString(typed) || strings.ContainsFunc(typed, becomesASCII):
+		f.Add(field, "has a character that looks like another one")
+	case strings.ContainsFunc(typed, invisible):
+		f.Add(field, "has a character that cannot be seen")
 	}
 	return value
 }
 
+const blanks = "\u2800\U00013441\U00013442\U00016FE4\U0001D159"
+
+func invisible(r rune) bool {
+	return !unicode.IsPrint(r) || unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) || strings.ContainsRune(blanks, r)
+}
+
+func becomesASCII(r rune) bool {
+	return r > unicode.MaxASCII && unicode.ToLower(r) <= unicode.MaxASCII
+}
+
 func UUID(value string) bool {
-	var id pgtype.UUID
-	return len(value) == 36 && id.Scan(value) == nil
+	return len(value) == 36 && uuid.Validate(value) == nil
 }

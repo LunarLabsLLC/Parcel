@@ -12,6 +12,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
@@ -21,9 +22,8 @@ import (
 )
 
 const (
-	apiPrefix    = "/api/v1"
-	recentSignIn = time.Hour
-	claimedTime  = time.Minute
+	apiPrefix   = "/api/v1"
+	claimedTime = time.Minute
 )
 
 type audience int
@@ -40,13 +40,16 @@ type access struct {
 	audience    audience
 	permissions authz.Set
 	sessionOnly bool
+	recent      bool
+	leaving     bool
 }
 
 var (
 	public        = access{audience: everyone}
 	anyCaller     = access{audience: signedIn}
 	sessionUser   = access{audience: signedIn, sessionOnly: true}
-	instanceAdmin = access{audience: administrators, sessionOnly: true}
+	recentUser    = access{audience: signedIn, sessionOnly: true, recent: true}
+	instanceAdmin = access{audience: administrators, sessionOnly: true, recent: true}
 )
 
 func can(anyOf ...authz.Permission) access {
@@ -55,6 +58,16 @@ func can(anyOf ...authz.Permission) access {
 
 func (a access) withSession() access {
 	a.sessionOnly = true
+	return a
+}
+
+func (a access) withRecentSignIn() access {
+	a.sessionOnly, a.recent = true, true
+	return a
+}
+
+func (a access) orLeaving() access {
+	a.leaving = true
 	return a
 }
 
@@ -127,16 +140,19 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 	if r.access.audience == administrators && !principal.InstanceAdmin {
 		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
 	}
-	if r.access.audience == administrators && time.Since(principal.SignedInAt) > recentSignIn {
-		return problem.Forbidden("recent_sign_in_required", "Sign in again to administer this instance.")
-	}
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
 	if r.access.audience == members {
-		target := authz.Target{Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket")}
+		target := authz.Target{
+			Org: req.PathValue("org"), Project: req.PathValue("project"), Bucket: req.PathValue("bucket"),
+			Leaving: r.access.leaving && principal.IsSessionOf(req.PathValue("user_id")),
+		}
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
 		}
+	}
+	if r.access.recent && !principal.SignedInRecently() {
+		return identity.RecentSignInRequired("Sign in again to do this.")
 	}
 	return h(rq)
 }
@@ -203,11 +219,39 @@ func (s *Server) register() {
 	s.handle("POST /auth/invitations/preview", public, s.previewInvitation, throttled)
 	s.handle("POST /auth/invitations/accept", sessionUser, s.acceptInvitation, throttled)
 
+	const provider = "/auth/providers/{provider_id}"
+	s.handle("POST "+provider+"/start", public, s.startSignIn, throttled)
+	s.handle("GET "+provider+"/callback", public, s.returnFromProvider)
+	s.handle("GET /auth/attempt", public, s.getSignInAttempt)
+	s.handle("DELETE /auth/attempt", public, s.dropSignInAttempt)
+	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword, throttled)
+	s.handle("POST /auth/attempt/register", public, s.registerWithProvider, throttled)
+	s.handle("POST /auth/attempt/code", public, s.finishSignInWithCode, throttled)
+	s.handle("POST /auth/attempt/passkey", public, s.finishSignInWithPasskey, throttled)
+	s.handle("POST /auth/attempt/passkey/challenge", public, s.startSecondStepWithPasskey, throttled)
+	s.handle("POST /auth/passkey/challenge", public, s.startPasskeySignIn, throttled)
+
 	s.handle("GET /me", anyCaller, s.getMe)
 	s.handle("PATCH /me", sessionUser, s.updateMe)
 	s.handle("POST /me/password", sessionUser, s.changePassword, throttled)
 	s.handle("GET /me/sessions", sessionUser, s.listSessions)
+	s.handle("DELETE /me/sessions", sessionUser, s.endOtherSessions)
 	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
+
+	s.handle("GET /me/providers", sessionUser, s.listMyProviders)
+	s.handle("POST /me/providers/{provider_id}/connect", recentUser, s.connectProvider, throttled)
+	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
+
+	s.handle("GET /me/two-step", sessionUser, s.getMyTwoStep)
+	s.handle("POST /me/two-step/notices/seen", sessionUser, s.seeTwoStepNotices)
+	s.handle("POST /me/two-step/authenticator-app", recentUser, s.startAuthenticatorApp, throttled)
+	s.handle("POST /me/two-step/authenticator-app/confirm", recentUser, s.confirmAuthenticatorApp, throttled)
+	s.handle("DELETE /me/two-step/authenticator-app", recentUser, s.removeAuthenticatorApp)
+	s.handle("POST /me/two-step/recovery-codes", recentUser, s.replaceRecoveryCodes, throttled)
+	s.handle("POST /me/passkeys/challenge", recentUser, s.startPasskey, throttled)
+	s.handle("POST /me/passkeys", recentUser, s.addPasskey, throttled)
+	s.handle("PATCH /me/passkeys/{passkey_id}", sessionUser, s.renamePasskey)
+	s.handle("DELETE /me/passkeys/{passkey_id}", recentUser, s.removePasskey)
 
 	s.handle("GET /orgs", anyCaller, s.listOrganizations)
 	s.handle("POST /orgs", sessionUser, s.createOrganization, idempotent)
@@ -216,10 +260,12 @@ func (s *Server) register() {
 	s.handle("GET "+org, can(authz.OrgRead), s.getOrganization)
 	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
 	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
+	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
+	s.handle("PUT "+org+"/two-step", can(authz.OrgSecurityManage).withRecentSignIn(), s.setTwoStepRequirement)
 	s.handle("GET "+org+"/roles", can(authz.MemberRead), s.listRoles)
 	s.handle("GET "+org+"/members", can(authz.MemberRead), s.listMembers)
 	s.handle("PATCH "+org+"/members/{user_id}", can(authz.MemberManage), s.updateMember)
-	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead), s.removeMember)
+	s.handle("DELETE "+org+"/members/{user_id}", can(authz.OrgRead).orLeaving(), s.removeMember)
 	s.handle("GET "+org+"/invitations", can(authz.MemberManage), s.listInvitations)
 	s.handle("POST "+org+"/invitations", can(authz.MemberManage), s.createInvitation, returnsSecretOnce)
 	s.handle("DELETE "+org+"/invitations/{invitation_id}", can(authz.MemberManage), s.revokeInvitation)
@@ -286,6 +332,18 @@ func (s *Server) register() {
 	s.handle("POST "+uploads+"/{upload_id}/complete", can(authz.ObjectWrite), s.completeMultipartUpload)
 
 	s.handle("POST /abuse-reports", public, s.reportAbuse)
+
+	const identityProviders = "/admin/authentication/providers"
+	s.handle("GET /admin/authentication", instanceAdmin, s.getAuthentication)
+	s.handle("POST "+identityProviders, instanceAdmin, s.createIdentityProvider)
+	s.handle("POST "+identityProviders+"/test", instanceAdmin, s.testIdentityProvider)
+	s.handle("GET "+identityProviders+"/{provider_id}", instanceAdmin, s.getIdentityProvider)
+	s.handle("PATCH "+identityProviders+"/{provider_id}", instanceAdmin, s.updateIdentityProvider)
+	s.handle("DELETE "+identityProviders+"/{provider_id}", instanceAdmin, s.deleteIdentityProvider)
+	s.handle("POST "+identityProviders+"/{provider_id}/test", instanceAdmin, s.testSavedIdentityProvider)
+
+	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
+	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
 
 	const moderation = "/admin/moderation"
 	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)

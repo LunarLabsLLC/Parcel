@@ -34,6 +34,7 @@ type InvitationPreview struct {
 	Email            string    `json:"email"`
 	RoleName         string    `json:"role_name"`
 	AccountExists    bool      `json:"account_exists"`
+	RequiresTwoStep  bool      `json:"requires_two_step"`
 	ExpiresAt        time.Time `json:"expires_at"`
 }
 
@@ -98,7 +99,7 @@ func (s *Service) Invite(ctx context.Context, grant authz.Grant, inviterID, emai
 			return fmt.Errorf("check membership: %w", err)
 		}
 		if member {
-			return alreadyMember()
+			return AlreadyMember()
 		}
 		rows, err := tx.Query(ctx, `
 			WITH i AS (
@@ -147,13 +148,14 @@ func (s *Service) RevokeInvitation(ctx context.Context, orgID, invitationID stri
 
 type pendingInvitation struct {
 	id, orgID, orgName, email, roleID, roleKey, roleName string
+	requiresTwoStep                                      bool
 	expiresAt                                            time.Time
 }
 
-func findInvitation(ctx context.Context, db database.Querier, secret string) (pendingInvitation, error) {
+func findInvitation(ctx context.Context, db database.Querier, secretHash []byte) (pendingInvitation, error) {
 	var p pendingInvitation
 	err := db.QueryRow(ctx, `
-		SELECT i.id::text, o.id::text, o.name, i.email, r.id::text, r.key, r.name, i.expires_at
+		SELECT i.id::text, o.id::text, o.name, i.email, r.id::text, r.key, r.name, o.two_step_required_at IS NOT NULL, i.expires_at
 		FROM invitations i
 		JOIN organizations o ON o.id = i.organization_id
 		JOIN roles r ON r.id = i.role_id
@@ -161,8 +163,8 @@ func findInvitation(ctx context.Context, db database.Querier, secret string) (pe
 		JOIN roles inviter ON inviter.id = m.role_id
 		WHERE i.token_hash = $1 AND i.expires_at > now()
 			AND $2 = ANY (inviter.permissions) AND inviter.permissions @> r.permissions`,
-		token.Hash(secret), authz.MemberManage,
-	).Scan(&p.id, &p.orgID, &p.orgName, &p.email, &p.roleID, &p.roleKey, &p.roleName, &p.expiresAt)
+		secretHash, authz.MemberManage,
+	).Scan(&p.id, &p.orgID, &p.orgName, &p.email, &p.roleID, &p.roleKey, &p.roleName, &p.requiresTwoStep, &p.expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, problem.New(http.StatusNotFound, "invitation_invalid", "This invitation has expired, was revoked, or was already used.")
 	}
@@ -172,28 +174,28 @@ func findInvitation(ctx context.Context, db database.Querier, secret string) (pe
 	return p, nil
 }
 
-func (s *Service) PreviewInvitation(ctx context.Context, secret string) (InvitationPreview, error) {
-	p, err := findInvitation(ctx, s.pool, secret)
+func (s *Service) PreviewInvitation(ctx context.Context, secretHash []byte) (InvitationPreview, error) {
+	p, err := findInvitation(ctx, s.pool, secretHash)
 	if err != nil {
 		return InvitationPreview{}, err
 	}
-	preview := InvitationPreview{OrganizationName: p.orgName, Email: p.email, RoleName: p.roleName, ExpiresAt: p.expiresAt}
+	preview := InvitationPreview{OrganizationName: p.orgName, Email: p.email, RoleName: p.roleName, RequiresTwoStep: p.requiresTwoStep, ExpiresAt: p.expiresAt}
 	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, p.email).Scan(&preview.AccountExists)
 	return preview, err
 }
 
-func (s *Service) AcceptInvitation(ctx context.Context, secret, userID, email string) (Organization, error) {
+func (s *Service) AcceptInvitation(ctx context.Context, secretHash []byte, userID, email string) (Organization, error) {
 	var org Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		org, err = AcceptInvitation(ctx, tx, secret, userID, email)
+		org, err = AcceptInvitation(ctx, tx, secretHash, userID, email)
 		return err
 	})
 	return org, err
 }
 
-func AcceptInvitation(ctx context.Context, tx pgx.Tx, secret, userID, email string) (Organization, error) {
-	p, err := findInvitation(ctx, tx, secret)
+func AcceptInvitation(ctx context.Context, tx pgx.Tx, secretHash []byte, userID, email string) (Organization, error) {
+	p, err := findInvitation(ctx, tx, secretHash)
 	if err != nil {
 		return Organization{}, err
 	}
@@ -213,7 +215,7 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secret, userID, email stri
 		return Organization{}, fmt.Errorf("join organization: %w", err)
 	}
 	if added.RowsAffected() == 0 {
-		return Organization{}, alreadyMember()
+		return Organization{}, AlreadyMember()
 	}
 	if err := audit.Record(ctx, tx, audit.Entry{
 		Action:   "member.join",
@@ -227,6 +229,6 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secret, userID, email stri
 	return getOrg(ctx, tx, p.orgID)
 }
 
-func alreadyMember() error {
+func AlreadyMember() error {
 	return problem.Conflict("already_member", "This person is already a member.")
 }

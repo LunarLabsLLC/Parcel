@@ -19,6 +19,10 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan"
@@ -77,7 +81,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, attached.SealedCredentials} {
+	for _, column := range []sealing.Column{apikeys.SealedS3Secrets, attached.SealedCredentials, providers.SealedSecrets, twostep.SealedKeys} {
 		resealed, err := vault.Reseal(ctx, pool, column)
 		if err != nil {
 			return nil, err
@@ -106,10 +110,17 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
+	signOn := openid.New(cfg.OIDCPrivate)
+	identityProviders := providers.New(pool, vault, signOn, cfg.PublicURL.String(), passkeys.Host(cfg.PublicURL), log)
+	keyStore, err := passkeys.New(pool, cfg.PublicURL, log)
+	if err != nil {
+		return nil, err
+	}
+	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL), log)
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
-		accounts:    identity.New(pool, cfg.Registration, setupToken, cfg.SessionTTL),
+		accounts:    identity.New(pool, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
@@ -130,6 +141,9 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Pool:          pool,
 		Authorizer:    authorizer,
 		Accounts:      a.accounts,
+		Providers:     identityProviders,
+		TwoStep:       twoStep,
+		Passkeys:      keyStore,
 		Tenancy:       tenancy.New(pool),
 		APIKeys:       keys,
 		Buckets:       bucketService,

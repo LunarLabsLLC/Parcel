@@ -2,10 +2,10 @@
 
 This page is the source of truth for what works. A mark needs evidence: code for "implemented", a passing automated test for "tested", a written security review by someone who did not write the code for "security-reviewed", and a production installation for "production-ready".
 
-- Last updated: 2026-12-27
+- Last updated: 2026-12-28
 - **Nothing is production-ready.** Nobody outside the project has reviewed the security, and no load test has happened.
-- **Security reviews so far**, all inside the project: moderation ([review](design/reviews/opus-code-review-moderation.md)), sharing ([review 1](design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](design/reviews/opus-s3-review-1.md), [review 2](design/reviews/opus-s3-review-2.md)), and sharing and S3 together ([final review](design/reviews/opus-phase2-final-review.md): go, no must-fix).
-- **Changed after the final review, not reviewed again:** what presigned S3 URLs answer while sharing is closed, tags of blocked files, removing an upload whose link cannot be created, and the password of a cancelled quick share. Each has a test that failed before.
+- **Security reviews so far**, all inside the project: moderation ([review](design/reviews/opus-code-review-moderation.md)), sharing ([review 1](design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](design/reviews/opus-s3-review-1.md), [review 2](design/reviews/opus-s3-review-2.md)), and sharing and S3 together ([final review](design/reviews/opus-phase2-final-review.md): go, no must-fix). Sign-in with providers was reviewed three times: no-go twice ([review 1](design/reviews/opus-signon-oidc-review-1.md), [review 2](design/reviews/opus-signon-oidc-review-2.md)), then go without a must-fix ([review 3](design/reviews/opus-signon-oidc-review-3.md)). Two-step sign-in was reviewed once: go without a must-fix ([review 1](design/reviews/opus-signon-two-step-review-1.md)). A [verification](design/reviews/opus-signon-fix-verification.md) then checked all fixes of both, up to commit `24853b0`: go without a must-fix. A [final delta review](design/reviews/opus-signon-final-delta.md) checked the fixes of that verification and the notices of two-step sign-in, up to commit `1ec1b5a`: go without a must-fix. A [review of the last batch](design/reviews/opus-signon-last-batch.md) checked the fixes of S8 and N25 to N30 and ending all other sessions, up to commit `d61627a`: go without a must-fix. It found that N27 was closed only in part. The fix of S9 closes the rest. N31 to N34 are fixed too, and N35 is a known gap in the [threat model](security/threat-model.md).
+- **Changed after the final review, not reviewed again:** what presigned S3 URLs answer while sharing is closed, tags of blocked files, removing an upload whose link cannot be created, and the password of a cancelled quick share. Each has a test that failed before. For sign-on: the fixes of S9, which the reviewer had tried themselves, and of N31, N32 and N34.
 - License: LunarLabs Open Source License (LOSL) 1.0. See `LICENSE`.
 
 ✅ yes, ◐ in part, – no
@@ -34,10 +34,11 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
 | Audit log | ✅ | ✅ | – | – | |
 | Custom roles, teams, service accounts | – | – | – | – | Phase 2 |
-| Single sign-on (OIDC) | – | – | – | – | Phase 2. Only the table for linked identities exists |
+| Single sign-on (OIDC) | ◐ | ✅ | ◐ | – | Server and API. The web app has no pages for it yet. Tested with Dex, not with a real Google account. See [ADR 0009](adr/0009-sign-on.md) |
 | Recent sign-in for instance administration | ✅ | ✅ | – | – | One hour |
 | Disabled accounts learn the reason at sign-in | ✅ | ✅ | – | – | After the right password only |
-| Second factor, passkeys | – | – | – | – | Phase 2 |
+| Two-step sign-in: authenticator app, recovery codes, passkeys | ◐ | ✅ | ◐ | – | Server and API. The web app has no pages for it yet. Passkeys were tested with a device in software and by hand in Chromium 154, not with a real key or phone. See [ADR 0009](adr/0009-sign-on.md#two-step-sign-in) |
+| Requiring two-step sign-in in an organization, reset by an administrator | ◐ | ✅ | ◐ | – | Server and API. API keys of members without it keep working |
 
 ## Storage and sharing
 
@@ -111,7 +112,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 ## Evidence
 
-| Check on 2026-12-27 | Result |
+| Check on 2026-12-27 and 2026-12-28 | Result |
 | --- | --- |
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
 | The same tests on Postgres 16.16, also with the race detector | Pass |
@@ -127,6 +128,11 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 12 rules of the list, the count, the uploads and the page of share links | A test failed each time. Before the sharing settings were added |
 | The same for 67 rules of the sharing settings, the permissions, the password cookie and the review fixes | A test failed each time |
 | The same for 6 rules of the fixes after the final review | A test failed each time |
+| The same for 119 rules of sign-in with providers and the fixes after its three reviews | A test failed for 118. The other rule is a second safeguard: with both removed, a test fails. Before the fixes after the verification |
+| The same for 129 rules of two-step sign-in, passkeys, the requirement of an organization and the fixes after the review | A test failed each time. Before the fixes after the verification |
+| The same for 19 rules of the fixes after the verification of sign-on | A test failed each time |
+| The same for 21 rules of the fixes after the final delta review of sign-on, and of ending all other sessions | A test failed each time |
+| The same for 7 rules of the fixes after the review of the last batch | A test failed each time |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |

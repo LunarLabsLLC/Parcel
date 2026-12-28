@@ -34,6 +34,8 @@ const (
 	SharesRevokeOwn      Permission = "shares.revoke.own"
 	SharesRevokeAll      Permission = "shares.revoke.all"
 	SharesSettingsManage Permission = "shares.settings.manage"
+
+	OrgSecurityManage Permission = "org.security.manage"
 )
 
 var All = Set{
@@ -42,9 +44,10 @@ var All = Set{
 	BucketCreate, BucketRead, BucketUpdate, BucketDelete,
 	ObjectRead, ObjectWrite, ObjectDelete,
 	SharesCreate, SharesReadOwn, SharesReadAll, SharesUpdateOwn, SharesUpdateAll, SharesRevokeOwn, SharesRevokeAll, SharesSettingsManage,
+	OrgSecurityManage,
 }
 
-var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage}
+var sessionOnly = Set{OrgDelete, MemberManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage, OrgSecurityManage}
 
 var Scopes = All.Without(sessionOnly)
 
@@ -96,7 +99,7 @@ type builtInRole struct {
 
 var builtInRoles = []builtInRole{
 	{RoleOwner, "Owner", All},
-	{RoleAdmin, "Admin", All.Without(Set{OrgDelete})},
+	{RoleAdmin, "Admin", All.Without(Set{OrgDelete, OrgSecurityManage})},
 	{RoleDeveloper, "Developer", Set{
 		OrgRead, MemberRead, APIKeyRead, APIKeyCreate,
 		ProjectCreate, ProjectRead, ProjectUpdate,

@@ -141,6 +141,7 @@ jobs:
       PARCEL_TEST_S3_SECRET_ACCESS_KEY: parceltest-secret
       PARCEL_TEST_CLAMAV_ADDR: 127.0.0.1:53310
       PARCEL_TEST_S3_CLIENTS_IMAGE: parcel-s3-clients:local
+      PARCEL_TEST_OIDC_ISSUER: http://127.0.0.1:55556/dex
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,7 +149,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Start Postgres, S3 and ClamAV
+      - name: Start Postgres, S3, ClamAV and Dex
         run: docker compose -f deploy/compose/docker-compose.test.yml up --detach --wait
       - name: Build the image with S3 clients
         run: docker build --tag parcel-s3-clients:local backend/internal/httpapi/testdata/s3-clients

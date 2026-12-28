@@ -196,8 +196,8 @@ func (s *Server) dryRunModerationPolicy(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	if wait, ok := s.dryRuns.Allow(rq.Principal.ID(), time.Now()); !ok {
-		return tooManyRequests(rq.W, wait)
+	if err := s.slowDryRuns(rq); err != nil {
+		return err
 	}
 	closed, err := s.Buckets.ClosedAttachments(rq.Context())
 	if err != nil {

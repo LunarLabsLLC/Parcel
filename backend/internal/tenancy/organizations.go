@@ -33,6 +33,8 @@ type Organization struct {
 	Suspended bool      `json:"suspended"`
 	Notice    *string   `json:"suspension_notice"`
 	CreatedAt time.Time `json:"created_at"`
+
+	RequiresTwoStep bool `json:"requires_two_step"`
 }
 
 type RoleRef struct {
@@ -45,6 +47,8 @@ type OrganizationAccess struct {
 	Organization Organization `json:"organization"`
 	Role         RoleRef      `json:"role"`
 	Permissions  authz.Set    `json:"permissions"`
+
+	TwoStepSetupNeeded bool `json:"two_step_setup_needed"`
 }
 
 type Service struct {
@@ -57,11 +61,11 @@ func New(pool *pgxpool.Pool) *Service {
 
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
-	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at`
+	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL`
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
 	var o Organization
-	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt)
+	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep)
 }
 
 func (s *Service) ListOrganizations(ctx context.Context, p authz.Principal, page paging.Page) (paging.List[Organization], error) {
@@ -98,19 +102,20 @@ func keyOrg(p authz.Principal) string {
 
 func (s *Service) AccessOf(ctx context.Context, p authz.Principal) ([]OrganizationAccess, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT `+orgColumns+`, r.id::text, r.key, r.name, r.permissions
+		SELECT `+orgColumns+`, r.id::text, r.key, r.name, r.permissions, $3 AND o.two_step_required_at IS NOT NULL AND NOT uses_two_step(m.user_id)
 		FROM memberships m
 		JOIN organizations o ON o.id = m.organization_id
 		JOIN roles r ON r.id = m.role_id
 		WHERE m.user_id = $1 AND ($2 = '' OR o.id = nullif($2, '')::uuid)
-		ORDER BY o.created_at, o.id`, p.UserID, keyOrg(p))
+		ORDER BY o.created_at, o.id`, p.UserID, keyOrg(p), p.APIKey == nil)
 	if err != nil {
 		return nil, fmt.Errorf("list access: %w", err)
 	}
 	access, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationAccess, error) {
 		var a OrganizationAccess
 		err := row.Scan(&a.Organization.ID, &a.Organization.Slug, &a.Organization.Name, &a.Organization.Kind,
-			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions)
+			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep,
+			&a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions, &a.TwoStepSetupNeeded)
 		if p.APIKey != nil {
 			a.Permissions = a.Permissions.Intersect(p.APIKey.Scopes).Intersect(authz.Scopes)
 		}
@@ -136,6 +141,13 @@ func getOrg(ctx context.Context, db database.Querier, orgID string) (Organizatio
 		return Organization{}, problem.NotFound("organization")
 	}
 	return org, err
+}
+
+func lockOrg(ctx context.Context, tx pgx.Tx, orgID string) error {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, orgID); err != nil {
+		return fmt.Errorf("lock organization: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug string) (Organization, error) {
@@ -251,7 +263,7 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})
-	if database.ForeignKeyViolation(err) {
+	if _, used := database.ForeignKeyViolation(err); used {
 		return problem.Conflict("organization_not_empty", "Delete the projects in this organization first.")
 	}
 	return err

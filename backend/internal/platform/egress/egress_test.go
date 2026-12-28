@@ -149,6 +149,55 @@ func TestANameThatMovesToAnInternalAddressIsRefused(t *testing.T) {
 	res.Body.Close()
 }
 
+func TestBoundedClientTrustsListedOriginsOnly(t *testing.T) {
+	t.Parallel()
+	var reached atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached.Add(1)
+		_, _ = io.Copy(w, io.LimitReader(endless{}, maxAnswerBytes+int64(len(r.URL.Query().Get("over")))))
+	})
+	listed, other, secure := httptest.NewServer(handler), httptest.NewServer(handler), httptest.NewTLSServer(handler)
+	defer listed.Close()
+	defer other.Close()
+	defer secure.Close()
+	client := NewBoundedClient(Origins{listed.URL})
+	get := func(url string) (int, error) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		return len(body), err
+	}
+	for _, url := range []string{other.URL, secure.URL, strings.Replace(listed.URL, "http://", "http://me@", 1), "ftp://example.com"} {
+		if _, err := get(url); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s = %v", url, err)
+		}
+	}
+	if reached.Load() != 0 {
+		t.Fatal("a refused request reached a server")
+	}
+	if n, err := get(listed.URL); err != nil || n != maxAnswerBytes {
+		t.Errorf("a listed origin = %d bytes, %v", n, err)
+	}
+	var tooLarge *http.MaxBytesError
+	if n, err := get(listed.URL + "?over=x"); !errors.As(err, &tooLarge) || n > maxAnswerBytes {
+		t.Errorf("a larger answer = %d bytes, %v", n, err)
+	}
+	if client.Timeout <= 0 {
+		t.Error("an exchange can take forever")
+	}
+}
+
+type endless struct{}
+
+func (endless) Read(p []byte) (int, error) { return len(p), nil }
+
 func TestNoOtherCodeOpensConnections(t *testing.T) {
 	t.Parallel()
 	opens := regexp.MustCompile(`http\.(DefaultClient|DefaultTransport|Client\{|Transport\{|Get\(|Head\(|Post\(|PostForm\()|net\.(Dial|Dialer\{)|tls\.Dial`)

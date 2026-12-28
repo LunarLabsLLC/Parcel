@@ -88,7 +88,19 @@ info:
 
     **Instance administration.** Operations with `x-parcel-instance-admin` need the session of an instance
     administrator who signed in during the last hour. An older session answers `403` `recent_sign_in_required`:
-    call `POST /auth/login` again. Other operations keep working with it.
+    call `POST /auth/login` again, or sign in at a provider again. A provider can say when it last checked the person, and
+    that time counts then, not the start of the session. Other operations keep working with it. Operations with
+    `x-parcel-recent-sign-in` ask the same of everyone.
+
+    **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
+    binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
+    Parcel, and Parcel sends it on to `/login/continue`, or to `/account/security` when a signed-in person connects a
+    provider. No code, token or error stands in that address: read `GET /auth/attempt` there and show its `step`.
+
+    **Accounts and email addresses.** Parcel never joins a provider's sign-in to an account because the email addresses are
+    the same. The first time, `step` is `connect`: the person proves that an account is theirs with its password, or
+    creates a new account. After that the provider's own identifier of the person signs them in. A provider that does not
+    report the address as verified cannot be connected and cannot create an account.
 
     **Pages for people.** Two answers outside this API are HTML and work without JavaScript. `/report` on the origin of
     this API is a form that does the same as `POST /abuse-reports`. A public or signed URL that answers `404`,
@@ -113,6 +125,7 @@ tags:
   - name: shares
   - name: audit
   - name: moderation
+  - name: authentication
 security:
   - session: []
   - apiKey: []
@@ -137,7 +150,7 @@ paths:
       summary: Create an account and a personal workspace
       description: |
         Allowed when registration is open, when no account exists yet and `setup_token` is correct, or when
-        `invitation_token` is valid for this email address.
+        `invitation_token` is valid for this email address. The new session replaces the one that the request carries.
       security: []
       requestBody:
         required: true
@@ -162,6 +175,10 @@ paths:
         A wrong password and an unknown email address both answer `401` `invalid_credentials`. An account that the
         operator disabled answers `403` `account_disabled` after the right password only, with the operator's `notice`
         when there is one, and gets no session. Signing in ends the session whose cookie the request carries.
+
+        When the account uses two-step sign-in, the right password answers `401` `second_step_required`, sets a cookie and
+        opens no session. Go to the second step: `GET /auth/attempt` then answers `second_step` with the methods of this
+        account. The second step comes before `account_disabled`.
       security: []
       requestBody:
         required: true
@@ -186,6 +203,215 @@ paths:
         - session: []
       responses:
         "204": { description: Signed out. }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/providers/{provider_id}/start:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: startProviderSignIn
+      tags: [auth]
+      summary: Begin a sign-in at a provider
+      description: |
+        Navigate to `authorization_url` in the same browser. `502` `provider_unavailable` means that the provider did not answer.
+        With an `invitation_token` the person joins that organization when they arrive, and may create an account even when
+        registration is by invitation. The invitation is for one email address: the account must have the same one.
+
+        A browser that is signed in begins a repeated sign-in: Parcel asks the provider to check the person again (`max_age`).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StartProviderSignInRequest" }
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderDeparture" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/providers/{provider_id}/callback:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      operationId: returnFromProvider
+      tags: [auth]
+      summary: Return from a provider
+      description: |
+        The redirect address of a provider, for browsers only. It always sends the browser on, also when the sign-in
+        failed. Read `GET /auth/attempt` for the outcome. An answer that this browser did not ask for changes nothing.
+      security: []
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: iss, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: To `/login/continue`, or to `/account/security` when a signed-in person connects a provider.
+          headers:
+            Location: { schema: { type: string, enum: [/login/continue, /account/security] } }
+            Set-Cookie: { schema: { type: string } }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt:
+    get:
+      operationId: getSignInAttempt
+      tags: [auth]
+      summary: Read what this browser has to do next
+      description: |
+        Reads the sign-in that the cookie of `POST /auth/providers/{provider_id}/start` or of a `second_step_required` answer
+        belongs to. It can be read again until it ends, so reloading the page is safe.
+      security: []
+      responses:
+        "200":
+          description: The next step.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInAttempt" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: dropSignInAttempt
+      tags: [auth]
+      summary: Forget this sign-in
+      description: |
+        For "Cancel", and after an outcome was shown. It succeeds when there is none.
+      security: []
+      responses:
+        "204": { description: Forgotten. }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/connect:
+    post:
+      operationId: connectWithPassword
+      tags: [auth]
+      summary: Connect the provider to an existing account and sign in
+      description: |
+        Only in the step `connect`. The answers for a wrong password and for a disabled account are those of `POST /auth/login`,
+        and wrong passwords can be corrected. `409` `sign_in_stopped` means that 10 minutes have passed: start again. `409`
+        `provider_already_connected` means that this account is connected to another sign-in at the same provider. `401`
+        `second_step_required` works as in `POST /auth/login`: the provider is connected after the second step.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Connected and signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/register:
+    post:
+      operationId: registerWithProvider
+      tags: [auth]
+      summary: Create an account from the provider's sign-in
+      description: |
+        Only in the step `connect`, and only while `may_register` is true. The account gets the email address that the provider
+        reported and has no password. `409` `email_taken` means that an account with this address exists: it can be connected
+        with its password. The new session replaces the one that the request carries.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegisterWithProviderRequest" }
+      responses:
+        "201":
+          description: Account created and signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/code:
+    post:
+      operationId: finishSignInWithCode
+      tags: [auth]
+      summary: Finish the second step with a code
+      description: |
+        Only in the step `second_step`. `401` `invalid_code` means that the code is wrong or was used before. After 5 wrong codes
+        of an authenticator app in a row the account has to wait, longer each time: `429` with `Retry-After`. Recovery codes and
+        passkeys work meanwhile. `403` `account_disabled` comes only after the right code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInCodeRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/passkey/challenge:
+    post:
+      operationId: startSecondStepWithPasskey
+      tags: [auth]
+      summary: Ask for a passkey as the second step
+      description: |
+        Only in the step `second_step`. The challenge works once and for 5 minutes. Ask for a new one before every prompt.
+      security: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/attempt/passkey:
+    post:
+      operationId: finishSignInWithPasskey
+      tags: [auth]
+      summary: Finish a sign-in with a passkey
+      description: |
+        For the challenge of `POST /auth/attempt/passkey/challenge` and of `POST /auth/passkey/challenge`. `401` `passkey_refused`
+        means that the passkey is unknown, belongs to another account or did not prove itself. Ask for a new challenge to try
+        again. `409` `sign_in_stopped` means that there is no open challenge.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasskeySignInRequest" }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/passkey/challenge:
+    post:
+      operationId: startPasskeySignIn
+      tags: [auth]
+      summary: Begin a sign-in with a passkey alone
+      description: |
+        A passkey signs in without a password and without a second step, because the device checks the person. Only while
+        `passkeys` in `GET /auth/config` is true, otherwise `409` `passkeys_unavailable`. It also works as the recent sign-in of
+        an account without a password: the new session replaces the one whose cookie the request carries, so compare
+        `user.id` with the person who was signed in.
+      security: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
         default: { $ref: "#/components/responses/Problem" }
   /auth/invitations/preview:
     post:
@@ -258,7 +484,10 @@ paths:
     post:
       operationId: changePassword
       tags: [me]
-      summary: Change the password and end every other session
+      summary: Set or change the password and end every other session
+      description: |
+        An account without a password sets its first one without `current_password`, and needs a sign-in during the last
+        hour for it: `403` `recent_sign_in_required`. Providers stay connected, see `GET /me/providers`.
       security:
         - session: []
       requestBody:
@@ -268,6 +497,253 @@ paths:
             schema: { $ref: "#/components/schemas/ChangePasswordRequest" }
       responses:
         "204": { description: Changed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers:
+    get:
+      operationId: listMyProviders
+      tags: [me]
+      summary: List the sign-in providers and which of them are connected
+      description: |
+        Every provider that is turned on, and those that are connected although they are off. Show the connected ones where a
+        person changes the password too: a new password disconnects none of them.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The providers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MyProviderList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers/{provider_id}/connect:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: connectMyProvider
+      tags: [me]
+      summary: Connect a provider to this account
+      description: |
+        Works like `POST /auth/providers/{provider_id}/start`, and the browser comes back to `/account/security`. There
+        `GET /auth/attempt` answers `connected`, or `refused` with a reason. The session must be the same one at the end.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Where to send the browser.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderDeparture" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/providers/{provider_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    delete:
+      operationId: disconnectMyProvider
+      tags: [me]
+      summary: Disconnect a provider from this account
+      description: |
+        Ends the other sessions that began at this provider. The only way to sign in cannot be removed: `409`
+        `last_sign_in_method`.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Disconnected. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step:
+    get:
+      operationId: getMyTwoStepSignIn
+      tags: [me]
+      summary: Read the two-step sign-in of this account
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The methods and what is left of the recovery codes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepSignIn" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/notices/seen:
+    post:
+      operationId: seeTwoStepNotices
+      tags: [me]
+      summary: Mark the notices about two-step sign-in as seen
+      description: |
+        Marks every notice up to `through`. `notice_pending` is then false in every browser, until there is a newer one.
+        `reset_at` and `wrong_codes` do not change. Can be repeated: an earlier time than before changes nothing, and a time
+        in the future counts as now.
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SeeTwoStepNoticesRequest" }
+      responses:
+        "204": { description: Marked as seen. }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/authenticator-app:
+    post:
+      operationId: startAuthenticatorApp
+      tags: [me]
+      summary: Begin to set up an authenticator app
+      description: |
+        Nothing changes until the first code is confirmed, within 10 minutes and in the same session. An account has one
+        authenticator app: confirming replaces the one it has. That is how a person moves to a new phone, also while an
+        organization requires two-step sign-in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The key, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthenticatorAppSetup" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removeAuthenticatorApp
+      tags: [me]
+      summary: Remove the authenticator app
+      description: |
+        Ends the other sessions that began with a code of this app or added it.
+        Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
+        `two_step_required_by_organization` means that an organization of this person requires it.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodRemoved" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/authenticator-app/confirm:
+    post:
+      operationId: confirmAuthenticatorApp
+      tags: [me]
+      summary: Turn on the authenticator app with its first code
+      description: |
+        A wrong code answers `422` for the field `code` and keeps the key. `409` `setup_stopped` means that the 10 minutes have
+        passed.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfirmAuthenticatorAppRequest" }
+      responses:
+        "200":
+          description: Turned on.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodAdded" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/two-step/recovery-codes:
+    post:
+      operationId: createRecoveryCodes
+      tags: [me]
+      summary: Replace the recovery codes
+      description: |
+        The codes from before stop working. `409` `two_step_off` means that this account does not use two-step sign-in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The new codes, shown once.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NewRecoveryCodes" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys/challenge:
+    post:
+      operationId: startPasskey
+      tags: [me]
+      summary: Begin to add a passkey
+      description: |
+        The challenge works once, for 5 minutes and in this session. It names the passkeys the account has, so the browser
+        refuses a device that is already added. `409` `passkeys_unavailable` while `passkeys` in `GET /auth/config` is false.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What the browser needs for its prompt.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyChallenge" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys:
+    post:
+      operationId: addPasskey
+      tags: [me]
+      summary: Add a passkey
+      description: |
+        Send it as soon as the browser's prompt ends, and rename it afterwards: until then the device holds a passkey that this
+        account does not know. `409` `passkey_exists` means that it is already on an account. `409` `setup_stopped` means that
+        the challenge was used or is too old.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AddPasskeyRequest" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyAdded" }
+        default: { $ref: "#/components/responses/Problem" }
+  /me/passkeys/{passkey_id}:
+    parameters:
+      - $ref: "#/components/parameters/PasskeyId"
+    patch:
+      operationId: renamePasskey
+      tags: [me]
+      summary: Rename a passkey
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RenamePasskeyRequest" }
+      responses:
+        "200":
+          description: Renamed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Passkey" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: removePasskey
+      tags: [me]
+      summary: Remove a passkey
+      description: |
+        Ends the other sessions that began with this passkey or added it.
+        Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
+        `two_step_required_by_organization` means that an organization of this person requires it, and `409`
+        `last_sign_in_method` that this passkey is the only way to sign in.
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInMethodRemoved" }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions:
     get:
@@ -282,6 +758,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SessionList" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: endOtherSessions
+      tags: [me]
+      summary: End all other sessions
+      description: |
+        Ends every session of this account except the one that sends the request. A sign-in of this account that still waits
+        for its second step stops too.
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OtherSessionsEnded" }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions/{session_id}:
     parameters:
@@ -399,6 +891,10 @@ paths:
       summary: List members
       x-parcel-permission: member:read
       parameters:
+        - name: without_two_step
+          in: query
+          schema: { type: boolean, default: false }
+          description: Only members who do not use two-step sign-in. Needs `member:manage`.
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
       responses:
@@ -437,8 +933,8 @@ paths:
       tags: [members]
       summary: Remove a member, or leave
       description: |
-        Members can always remove themselves. Removing someone else needs `member:manage`. The last owner cannot be
-        removed. API keys created by the member stop working.
+        Members can always remove themselves, also while `two_step_required` keeps them out. Removing someone else needs
+        `member:manage`. The last owner cannot be removed. API keys created by the member stop working.
       x-parcel-permission: org:read
       responses:
         "204": { description: Removed. }
@@ -748,6 +1244,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ShareSettings" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/two-step:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: getTwoStepRequirement
+      tags: [organizations]
+      summary: Read whether an organization requires two-step sign-in
+      description: |
+        While it is required, a member without it gets `403` `two_step_required` for every request about this organization that
+        carries a session. API keys, S3 access keys and signed links are not affected.
+      x-parcel-permission: org:read
+      responses:
+        "200":
+          description: The requirement.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepRequirement" }
+        default: { $ref: "#/components/responses/Problem" }
+    put:
+      operationId: setTwoStepRequirement
+      tags: [organizations]
+      summary: Require two-step sign-in, or stop requiring it
+      description: |
+        Applies at once, also to sessions that are open. Requiring it needs the `review` of the answer whose numbers and names
+        the person saw: `409` `members_changed` means that somebody else would be shut out by now, so read it again. `409`
+        `own_two_step_off` means that the caller does not use two-step sign-in. A personal workspace answers `409`
+        `personal_workspace`. Needs a sign-in during the last hour: `403` `recent_sign_in_required`.
+      x-parcel-permission: org.security.manage
+      x-parcel-recent-sign-in: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetTwoStepRequirementRequest" }
+      responses:
+        "200":
+          description: The requirement as it is now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TwoStepRequirement" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects:
     parameters:
@@ -1829,6 +2368,177 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AbuseReportReceipt" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts:
+    get:
+      operationId: findAccounts
+      tags: [authentication]
+      summary: Find an account by its email address
+      description: |
+        The list holds the account with exactly this address, or nothing. Each look-up is in the audit log. It names the
+        account, and not the address when nobody has it.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - { name: email, in: query, required: true, schema: { type: string, maxLength: 254 } }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/two-step:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    delete:
+      operationId: resetTwoStepSignIn
+      tags: [authentication]
+      summary: Reset the two-step sign-in of a person who is locked out
+      description: |
+        Removes the authenticator app, every passkey and the recovery codes, and ends every session of the account. The person
+        then signs in with the password or provider alone, and sets it up again. `409` `two_step_off` means that there is
+        nothing to reset, and `409` `last_sign_in_method` that a passkey is the only way to sign in to this account. `403`
+        `self_reset` means that this is the account of the administrator who asks: they change their own methods under `/me`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Reset. }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication:
+    get:
+      operationId: getAuthentication
+      tags: [authentication]
+      summary: Read how people sign in to this instance
+      description: |
+        `new_provider` is a fresh ID for the next provider, with its redirect address, so that both can be entered at the
+        provider before the form is saved.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The ways to sign in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Authentication" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers:
+    post:
+      operationId: createIdentityProvider
+      tags: [authentication]
+      summary: Add a sign-in provider
+      description: |
+        A new provider is off. Test it, then turn it on with `enabled`. `409` `provider_exists` means that a provider with this
+        issuer is there already.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateIdentityProviderRequest" }
+      responses:
+        "201":
+          description: Added.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/test:
+    post:
+      operationId: testIdentityProvider
+      tags: [authentication]
+      summary: Try a provider without saving it
+      description: |
+        Reads the provider's discovery document and keys, and asks its token endpoint whether it knows the client. Nobody signs
+        in, and nothing is saved. Too many tests in a row answer `429` `rate_limited`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IdentityProviderConnection" }
+      responses:
+        "200":
+          description: What worked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderTest" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/{provider_id}:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    get:
+      operationId: getIdentityProvider
+      tags: [authentication]
+      summary: Read a sign-in provider
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: The provider. The client secret is never returned.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+    patch:
+      operationId: updateIdentityProvider
+      tags: [authentication]
+      summary: Change a sign-in provider, or turn it on or off
+      description: |
+        The issuer cannot change, because accounts are connected to people at that issuer. Turning a provider off ends the
+        sessions that began at it, except the caller's. It is refused with `409` `last_sign_in_method` while the caller has no
+        other way to sign in.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateIdentityProviderRequest" }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProvider" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: deleteIdentityProvider
+      tags: [authentication]
+      summary: Remove a sign-in provider and every connection to it
+      description: |
+        Follows the rules of turning it off. The accounts stay.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Removed. }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/authentication/providers/{provider_id}/test:
+    parameters:
+      - $ref: "#/components/parameters/ProviderId"
+    post:
+      operationId: testSavedIdentityProvider
+      tags: [authentication]
+      summary: Try a saved provider with its stored client secret
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What worked.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityProviderTest" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/moderation/summary:
     get:
       operationId: getModerationSummary
@@ -2154,6 +2864,21 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ProviderId:
+      name: provider_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    PasskeyId:
+      name: passkey_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     CaseId:
       name: case_id
       in: path
@@ -2307,6 +3032,7 @@ components:
         - shares.revoke.own
         - shares.revoke.all
         - shares.settings.manage
+        - org.security.manage
     Scope:
       type: string
       description: Permissions an API key can carry.
@@ -2339,7 +3065,7 @@ components:
     AuthConfig:
       type: object
       additionalProperties: false
-      required: [registration, password_min_length, oidc_providers, content_origin, max_upload_bytes, public_sharing, s3]
+      required: [registration, password_min_length, oidc_providers, passkeys, content_origin, max_upload_bytes, public_sharing, s3]
       properties:
         registration:
           type: string
@@ -2378,15 +3104,13 @@ components:
             - type: "null"
         oidc_providers:
           type: array
-          description: Empty until single sign-on ships.
-          items:
-            type: object
-            additionalProperties: false
-            required: [id, name, start_url]
-            properties:
-              id: { type: string }
-              name: { type: string }
-              start_url: { type: string }
+          description: The providers that are turned on, in the order of their buttons.
+          items: { $ref: "#/components/schemas/SignInProvider" }
+        passkeys:
+          type: boolean
+          description: |
+            Whether passkeys work here. They need `https`, or `localhost`, and a host name that is not an IP address in
+            `PARCEL_PUBLIC_URL`.
     RegisterRequest:
       type: object
       additionalProperties: false
@@ -2404,6 +3128,522 @@ components:
       properties:
         email: { type: string, maxLength: 254 }
         password: { type: string, maxLength: 256 }
+    SignInProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: "The text after \"Continue with\"." }
+    StartProviderSignInRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        invitation_token: { type: string }
+    ProviderDeparture:
+      type: object
+      additionalProperties: false
+      required: [authorization_url]
+      properties:
+        authorization_url: { type: string, format: uri, description: Belongs to this browser. Do not share or store it. }
+    RegisterWithProviderRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    SignInAttempt:
+      type: object
+      additionalProperties: false
+      required: [step, reason, notice, provider, reported, may_register, second_step]
+      properties:
+        step:
+          type: string
+          enum: [none, connect, connected, refused, signed_in, second_step]
+          description: |
+            `signed_in`: the browser has a session, go on into the app. `connect`: show the connect step. `connected`: a
+            signed-in person connected `provider`. `refused`: show `reason`. `second_step`: ask for one of the methods in
+            `second_step`. `none`: there is nothing to continue, or it took longer than 10 minutes.
+        reason:
+          description: |
+            Only with `refused`. `cancelled`: the person cancelled at the provider. `provider_failed`: the answer of the
+            provider was missing or wrong, and the server log says how. `email_unverified`: the provider did not report a
+            verified email address, or Parcel does not accept it and the server log says why. So the sign-in cannot be
+            connected. `connected_elsewhere`: it is connected to another
+            Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
+            session ended while the person was at the provider. `sign_in_not_recent`: the person is signed in already, and the
+            provider let them through without asking who they are, or no longer says when it asked, so nothing changed. They
+            have to sign out at the provider first, or sign in with a password. The two `invitation_` reasons are about the invitation that
+            the sign-in began with.
+          oneOf:
+            - type: string
+              enum:
+                [cancelled, provider_failed, email_unverified, account_disabled, connected_elsewhere, already_connected, signed_out,
+                 sign_in_not_recent, invitation_invalid, invitation_for_another_email]
+            - type: "null"
+        notice:
+          type: [string, "null"]
+          description: What the operator wrote to the owner of a disabled account. Only with `account_disabled`.
+        provider:
+          oneOf:
+            - $ref: "#/components/schemas/SignInProvider"
+            - type: "null"
+        reported:
+          description: Whom the provider reported. Only with `connect`. The name can be empty.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [email, name]
+              properties:
+                email: { type: string }
+                name: { type: string }
+            - type: "null"
+        may_register:
+          type: boolean
+          description: |
+            Whether a new account can be created. It says nothing about accounts that exist, because the person has not
+            proved any yet.
+        second_step:
+          description: Only with `second_step`.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [methods]
+              properties:
+                methods:
+                  type: array
+                  description: What this account can use, the one to ask for first at the front. Without unused recovery codes that method is absent.
+                  items: { $ref: "#/components/schemas/SecondStepMethod" }
+            - type: "null"
+    SecondStepMethod:
+      type: string
+      enum: [authenticator_app, passkey, recovery_code]
+    SignInCodeRequest:
+      type: object
+      additionalProperties: false
+      required: [method, code]
+      properties:
+        method: { type: string, enum: [authenticator_app, recovery_code] }
+        code:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Spaces, hyphens and upper case are accepted.
+    PasskeyChallenge:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+          description: |
+            The JSON form of the WebAuthn options. Pass it to `PublicKeyCredential.parseCreationOptionsFromJSON()` when a passkey
+            is added and to `PublicKeyCredential.parseRequestOptionsFromJSON()` when one signs in.
+    PasskeyCredential:
+      type: object
+      additionalProperties: true
+      description: The answer of the browser, `PublicKeyCredential.toJSON()`.
+    PasskeySignInRequest:
+      type: object
+      additionalProperties: false
+      required: [credential]
+      properties:
+        credential: { $ref: "#/components/schemas/PasskeyCredential" }
+    TwoStepSignIn:
+      type: object
+      additionalProperties: false
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, notice_pending]
+      properties:
+        on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
+        authenticator_app:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [added_at, last_used_at, can_remove]
+              properties:
+                added_at: { type: string, format: date-time }
+                last_used_at: { type: [string, "null"], format: date-time }
+                can_remove: { type: boolean, description: False while it is the last method and an organization requires two-step sign-in. }
+            - type: "null"
+        passkeys: { type: array, items: { $ref: "#/components/schemas/Passkey" } }
+        recovery_codes:
+          description: Null while two-step sign-in is off.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [left, total, created_at]
+              properties:
+                left: { type: integer }
+                total: { type: integer }
+                created_at: { type: string, format: date-time }
+            - type: "null"
+        required_by:
+          type: array
+          description: The organizations of this person that require two-step sign-in.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, slug, name]
+            properties:
+              id: { type: string, format: uuid }
+              slug: { type: string }
+              name: { type: string }
+        used_recovery_code: { type: boolean, description: Whether this session began with a recovery code. }
+        wrong_codes:
+          description: |
+            The last time during 30 days that the account had to wait, because somebody entered five or more wrong codes in a
+            row. That person already had the password, or the sign-in at a provider. Null when it did not happen.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [at, ip, user_agent]
+              properties:
+                at: { type: string, format: date-time }
+                ip: { type: [string, "null"] }
+                user_agent: { type: string }
+            - type: "null"
+        reset_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When an administrator reset two-step sign-in, if that was during the last 30 days. Null while it is on, and back
+            for the rest of these days when it is turned off. Tell the person after the sign-in that follows, because they may
+            not have asked for it.
+        notice_pending:
+          type: boolean
+          description: |
+            Whether `reset_at` or `wrong_codes` is newer than what this account marked with `POST /me/two-step/notices/seen`.
+    Passkey:
+      type: object
+      additionalProperties: false
+      required: [id, name, created_at, last_used_at, usable, can_remove]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        usable:
+          type: boolean
+          description: |
+            False when it was made for another host name than the one in `PARCEL_PUBLIC_URL`, and while passkeys do not work
+            here. It is no way to sign in then and no second step, but two-step sign-in stays on. The person can remove it.
+        can_remove:
+          type: boolean
+          description: |
+            False while it is the last method and an organization requires two-step sign-in, and while it is the only way to sign
+            in.
+    AuthenticatorAppSetup:
+      type: object
+      additionalProperties: false
+      required: [key, uri, qr_code, account, issuer, expires_at]
+      properties:
+        key: { type: string, description: "The secret in base32, for typing it by hand." }
+        uri: { type: string, description: The same as an `otpauth://` address. }
+        qr_code: { type: string, description: "`uri` as a picture to scan, dark on white, as a `data:image/png` URL." }
+        account: { type: string }
+        issuer: { type: string }
+        expires_at: { type: string, format: date-time }
+    ConfirmAuthenticatorAppRequest:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code: { type: string, minLength: 1, maxLength: 64 }
+    RecoveryCodes:
+      type: array
+      description: Ten codes, shown once. Each one works once as a second step.
+      items: { type: string, pattern: "^[0-9a-z]{4}(-[0-9a-z]{4}){3}$" }
+    NewRecoveryCodes:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes]
+      properties:
+        recovery_codes: { $ref: "#/components/schemas/RecoveryCodes" }
+    SignInMethodAdded:
+      type: object
+      additionalProperties: false
+      required: [recovery_codes, ended_sessions]
+      properties:
+        recovery_codes:
+          description: Only when this turned two-step sign-in on. Null when the account keeps the codes it has.
+          oneOf:
+            - $ref: "#/components/schemas/RecoveryCodes"
+            - type: "null"
+        ended_sessions:
+          type: integer
+          description: |
+            Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
+            those that began with a code of the old one or added it.
+    OtherSessionsEnded:
+      type: object
+      additionalProperties: false
+      required: [ended_sessions]
+      properties:
+        ended_sessions: { type: integer, description: How many sessions ended. Those that had expired do not count. }
+    SeeTwoStepNoticesRequest:
+      type: object
+      additionalProperties: false
+      required: [through]
+      properties:
+        through:
+          type: string
+          format: date-time
+          description: |
+            The later one of `reset_at` and `wrong_codes.at` on the page that was shown. Send the text as it was received: a
+            time cut to milliseconds is earlier than the notice, which then stays pending.
+    SignInMethodRemoved:
+      type: object
+      additionalProperties: false
+      required: [ended_sessions]
+      properties:
+        ended_sessions:
+          type: integer
+          description: How many other sessions ended, because they began with this passkey or a code of this app, or added it.
+    AddPasskeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name, credential]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+        credential: { $ref: "#/components/schemas/PasskeyCredential" }
+    RenamePasskeyRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/components/schemas/DisplayName" }
+    PasskeyAdded:
+      type: object
+      additionalProperties: false
+      required: [passkey, recovery_codes, ended_sessions]
+      properties:
+        passkey: { $ref: "#/components/schemas/Passkey" }
+        recovery_codes:
+          description: Only when this turned two-step sign-in on. Null when the account keeps the codes it has.
+          oneOf:
+            - $ref: "#/components/schemas/RecoveryCodes"
+            - type: "null"
+        ended_sessions:
+          type: integer
+          description: Turning two-step sign-in on ends the other sessions, because they began without a second step.
+    TwoStepRequirement:
+      type: object
+      additionalProperties: false
+      required: [required, since, required_by, provider_sign_in_counts, members]
+      properties:
+        required: { type: boolean }
+        since: { type: [string, "null"], format: date-time }
+        required_by:
+          description: Who turned it on. Null while it is off, and when that account is gone.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            - type: "null"
+        provider_sign_in_counts:
+          type: boolean
+          description: |
+            Whether a sign-in at a provider meets the requirement without a method of the person's own. It is false: Parcel cannot
+            see whether the provider asked for a second step, so it asks for its own.
+        members:
+          description: Null for members who cannot change the requirement.
+          oneOf:
+            - $ref: "#/components/schemas/TwoStepMembers"
+            - type: "null"
+    TwoStepMembers:
+      type: object
+      additionalProperties: false
+      required: [total, using, without, own_two_step, review]
+      properties:
+        total: { type: integer }
+        using: { type: integer, description: Members who use two-step sign-in. }
+        without:
+          type: array
+          description: The first 10 of the others, by name. `GET /orgs/{org}/members?without_two_step=true` lists all of them.
+          items: { $ref: "#/components/schemas/Member" }
+        own_two_step: { type: boolean, description: Whether the caller uses it. Otherwise they cannot require it. }
+        review: { type: string, description: Stands for exactly the members who would be shut out. Send it back with the change. }
+    SetTwoStepRequirementRequest:
+      type: object
+      additionalProperties: false
+      required: [required]
+      properties:
+        required: { type: boolean }
+        review: { type: string, maxLength: 64, description: From the answer that the person reviewed. Needed to require it. }
+    Account:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, instance_admin, disabled, two_step, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        instance_admin: { type: boolean }
+        disabled: { type: boolean }
+        two_step: { type: boolean }
+        created_at: { type: string, format: date-time }
+    AccountList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    MyProvider:
+      type: object
+      additionalProperties: false
+      required: [id, name, enabled, connection, can_disconnect]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        enabled:
+          type: boolean
+          description: False while the provider is turned off. It signs nobody in then, and does again when it is turned on.
+        connection:
+          description: Null while the provider is not connected.
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [email, connected_at, last_used_at]
+              properties:
+                email: { type: string, description: The address that the provider reported. It can differ from the account's. }
+                connected_at: { type: string, format: date-time }
+                last_used_at: { type: [string, "null"], format: date-time }
+            - type: "null"
+        can_disconnect:
+          type: boolean
+          description: False when it is not connected, and when it is the only way to sign in to the account.
+    MyProviderList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/MyProvider" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    IdentityProviderKind:
+      type: string
+      enum: [oidc, google]
+      description: "`oidc` is any OpenID Connect provider with a discovery document. `google` has a fixed issuer."
+    IdentityProviderName: { type: string, minLength: 1, maxLength: 100 }
+    IdentityProviderClientId: { type: string, minLength: 1, maxLength: 255 }
+    IdentityProviderClientSecret: { type: string, minLength: 1, maxLength: 1024, description: Stored encrypted and never returned. }
+    IdentityProviderConnection:
+      type: object
+      additionalProperties: false
+      required: [kind, client_id, client_secret]
+      properties:
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        issuer:
+          type: string
+          maxLength: 300
+          description: |
+            Exactly as the provider writes it, with or without the slash at its end. Leave it out for `google`. It needs
+            HTTPS. A provider at a private address needs an entry in `PARCEL_OIDC_PRIVATE_ORIGINS`.
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+    CreateIdentityProviderRequest:
+      type: object
+      additionalProperties: false
+      required: [id, name, kind, client_id, client_secret]
+      properties:
+        id: { type: string, format: uuid, description: The `id` of `new_provider`. }
+        name: { $ref: "#/components/schemas/IdentityProviderName" }
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        issuer: { type: string, maxLength: 300 }
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+    UpdateIdentityProviderRequest:
+      type: object
+      additionalProperties: false
+      description: Fields that are left out stay as they are.
+      properties:
+        name: { $ref: "#/components/schemas/IdentityProviderName" }
+        client_id: { $ref: "#/components/schemas/IdentityProviderClientId" }
+        client_secret: { $ref: "#/components/schemas/IdentityProviderClientSecret" }
+        enabled: { type: boolean }
+    IdentityProvider:
+      type: object
+      additionalProperties: false
+      required:
+        [id, kind, name, issuer, client_id, enabled, redirect_url, requires_auth_time, accounts, accounts_without_another_way,
+         last_sign_in_at, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/IdentityProviderKind" }
+        name: { type: string }
+        issuer: { type: string }
+        client_id: { type: string }
+        enabled: { type: boolean }
+        redirect_url: { type: string, format: uri, description: Enter this address at the provider. }
+        requires_auth_time:
+          type: boolean
+          description: |
+            Whether this provider has sent `auth_time` before. From then on, a sign-in without it does not count as recent.
+            Only removing the provider resets it, which also removes every connection to it.
+        accounts: { type: integer, format: int64, description: Accounts that are connected to this provider. }
+        accounts_without_another_way:
+          type: integer
+          format: int64
+          description: Those of them that cannot sign in when this provider is off.
+        last_sign_in_at: { type: [string, "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    Authentication:
+      type: object
+      additionalProperties: false
+      required: [password, passkeys, providers, new_provider]
+      properties:
+        password:
+          type: object
+          additionalProperties: false
+          required: [accounts]
+          properties:
+            accounts: { type: integer, format: int64, description: Accounts that have a password. }
+        passkeys:
+          type: object
+          additionalProperties: false
+          required: [available, accounts, last_sign_in_at]
+          properties:
+            available: { type: boolean, description: The same as `passkeys` in `GET /auth/config`. }
+            accounts: { type: integer, format: int64, description: Accounts that have a passkey. }
+            last_sign_in_at: { type: [string, "null"], format: date-time }
+        providers: { type: array, items: { $ref: "#/components/schemas/IdentityProvider" } }
+        new_provider:
+          type: object
+          additionalProperties: false
+          required: [id, redirect_url]
+          properties:
+            id: { type: string, format: uuid }
+            redirect_url: { type: string, format: uri }
+    IdentityProviderTest:
+      type: object
+      additionalProperties: false
+      required: [checks]
+      properties:
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, result, reason, detail]
+            properties:
+              name: { type: string, enum: [read_discovery, read_keys, check_client] }
+              result: { type: string, enum: [passed, failed, not_run], description: "`not_run` after a failed check." }
+              reason:
+                description: Only when the check failed.
+                oneOf:
+                  - type: string
+                    enum:
+                      [unreachable, private_address, issuer_mismatch, unusable_endpoints, pkce_unsupported, client_auth_unknown,
+                       no_signing_keys, client_refused, client_not_checked]
+                  - type: "null"
+              detail:
+                type: [string, "null"]
+                description: A sentence that explains `reason`. Never text from the provider.
     UpdateMeRequest:
       type: object
       additionalProperties: false
@@ -2413,20 +3653,27 @@ components:
     ChangePasswordRequest:
       type: object
       additionalProperties: false
-      required: [current_password, new_password]
+      required: [new_password]
       properties:
-        current_password: { type: string, maxLength: 256 }
+        current_password:
+          type: string
+          maxLength: 256
+          description: Required when the account has a password. Leave it out for the first one.
         new_password: { type: string, minLength: 12, maxLength: 256 }
     User:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, created_at]
+      required: [id, email, name, instance_admin, created_at, password_changed_at]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         instance_admin: { type: boolean }
         created_at: { type: string, format: date-time }
+        password_changed_at:
+          type: [string, "null"]
+          format: date-time
+          description: Null when the account has no password.
     Me:
       type: object
       additionalProperties: false
@@ -2439,9 +3686,14 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [organization, role, permissions]
+            required: [organization, role, permissions, two_step_setup_needed]
             properties:
               organization: { $ref: "#/components/schemas/Organization" }
+              two_step_setup_needed:
+                type: boolean
+                description: |
+                  The organization requires two-step sign-in and this person does not use it. Every request about the
+                  organization answers `403` `two_step_required` until they do. Always false for an API key.
               role: { $ref: "#/components/schemas/RoleRef" }
               permissions:
                 type: array
@@ -2482,7 +3734,7 @@ components:
     Organization:
       type: object
       additionalProperties: false
-      required: [id, slug, name, kind, suspended, suspension_notice, created_at]
+      required: [id, slug, name, kind, suspended, suspension_notice, requires_two_step, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -2495,6 +3747,7 @@ components:
           type: boolean
           description: The operator of the instance has blocked access to this organization and its files.
         suspension_notice: { type: [string, "null"], description: What the operator tells the members about a suspension. }
+        requires_two_step: { type: boolean, description: Whether members need two-step sign-in to open this organization. }
         created_at: { type: string, format: date-time }
     OrganizationList:
       type: object
@@ -2533,13 +3786,20 @@ components:
     Member:
       type: object
       additionalProperties: false
-      required: [user_id, email, name, role, joined_at]
+      required: [user_id, email, name, role, joined_at, two_step]
       properties:
         user_id: { type: string, format: uuid }
         email: { type: string }
         name: { type: string }
         role: { $ref: "#/components/schemas/RoleRef" }
         joined_at: { type: string, format: date-time }
+        two_step:
+          description: |
+            Only for callers with `member:manage`, null for others. `shut_out`: the organization requires two-step sign-in and this
+            member does not use it.
+          oneOf:
+            - { type: string, enum: ["on", "off", shut_out] }
+            - type: "null"
     MemberList:
       type: object
       additionalProperties: false
@@ -2595,12 +3855,13 @@ components:
     InvitationPreview:
       type: object
       additionalProperties: false
-      required: [organization_name, email, role_name, account_exists, expires_at]
+      required: [organization_name, email, role_name, account_exists, requires_two_step, expires_at]
       properties:
         organization_name: { type: string }
         email: { type: string }
         role_name: { type: string }
         account_exists: { type: boolean, description: Whether to offer sign-in instead of registration. }
+        requires_two_step: { type: boolean, description: The person has to set up two-step sign-in after they join. }
         expires_at: { type: string, format: date-time }
     CreateApiKeyRequest:
       type: object

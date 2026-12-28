@@ -62,7 +62,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_DATABASE_URL` | required | PostgreSQL 16 or newer |
-| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets and the credentials of attached buckets |
+| `PARCEL_SECRET_KEY` | required | At least 32 characters. Signs links and encrypts S3 secrets, the credentials of attached buckets, the client secrets of sign-in providers and the keys of authenticator apps |
 | `PARCEL_SECRET_KEY_PREVIOUS` | | Old key, see [Change the secret key](#change-the-secret-key) |
 | `PARCEL_PUBLIC_URL` | `http://localhost:8080` | Address of the app and API |
 | `PARCEL_CONTENT_URL` | same as the app | Address of uploaded files |
@@ -72,6 +72,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account |
 | `PARCEL_SETUP_TOKEN` | generated | Needed for the first account |
 | `PARCEL_SESSION_TTL` | `336h` | Longest time a sign-in lasts |
+| `PARCEL_OIDC_PRIVATE_ORIGINS` | | Sign-in providers in your own network, separated by commas. See [Sign-in providers](#sign-in-providers) |
 
 ### Limits and logs
 
@@ -116,6 +117,57 @@ The `PARCEL_S3_…` settings in this table say where Parcel keeps its files. The
 | `PARCEL_HASH_PROVIDER` | `none` | `photodna` and `cloudflare_csam` stop the server and explain why. Parcel has no client for PhotoDNA, and Cloudflare's tool is [set up at Cloudflare](cloudflare-csam.md) |
 
 The Compose file passes on the settings listed in `.env.example`. Add others under `environment`.
+
+## Sign-in providers
+
+People can sign in with an account at Google, Keycloak, Authentik or another OpenID Connect provider. The web app has no page for it yet, so an instance administrator uses the API.
+
+1. Read `GET /api/v1/admin/authentication`. `new_provider` has an `id` and a `redirect_url`.
+2. Create a client at your provider: type "web" or "confidential", with exactly this redirect address. Parcel asks for the scopes `openid`, `email` and `profile`.
+3. Send the `id`, a `name` for the button, the `kind` (`oidc` or `google`), the `issuer`, the `client_id` and the `client_secret` to `POST /api/v1/admin/authentication/providers`. Leave out the issuer for Google. The issuer is the address before `/.well-known/openid-configuration`, for Keycloak `https://id.example.com/realms/main`.
+4. Test it with `POST /api/v1/admin/authentication/providers/{id}/test`.
+5. Turn it on: `PATCH /api/v1/admin/authentication/providers/{id}` with `{"enabled": true}`.
+
+Things to know:
+
+- **The provider must report the email address as verified**, with `email_verified: true` in the ID token. Without it nobody can connect an account.
+- **Accounts are not joined by email address.** The first time, a person proves an existing account with its password, or creates a new one. With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation.
+- **A provider in your own network** is refused at first. List its origin, then restart:
+
+  ```sh
+  PARCEL_OIDC_PRIVATE_ORIGINS=https://id.example.internal
+  ```
+
+  It needs HTTPS with a certificate that the server trusts. Plain HTTP works on a loopback address only.
+- When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`. When Parcel does not accept a verified email address, look for `reported a verified address`: it has the reason, not the address.
+- Sensitive pages need a sign-in from the last hour. Parcel asks the provider with `max_age` and reads `auth_time` from the ID token. Turn that claim on if your provider leaves it out: without it, a provider that remembers people opens these pages with one click. Once Parcel has seen the claim, a sign-in without it no longer opens them, so leave it on. `requires_auth_time` of the provider in `GET /api/v1/admin/authentication` says whether that is so, and the log says it once.
+- **If a provider stopped sending `auth_time`, turn it on again there.** The only other way back is to remove the provider and add it again, and that costs every connection to it: people have to connect it again with their password, and those who had no other way to sign in cannot enter their account any more. `accounts_without_another_way` says how many that are. Turning the provider off and on or changing its secret resets nothing.
+- Keep a password for at least one instance administrator, for the day the provider is down.
+
+[ADR 0009](../adr/0009-sign-on.md) explains the rules.
+
+## Two-step sign-in
+
+Everyone can add an authenticator app or a passkey to their own account. The web app has no page for it yet, so it works through the API only. Nothing has to be configured.
+
+- **Passkeys need `https` and a host name** in `PARCEL_PUBLIC_URL`, or `localhost`. With an IP address or plain HTTP, only authenticator apps are offered.
+- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password or provider, and a code. Those who have only a passkey cannot sign in, and those who have used all recovery codes need a reset, see below. With the old host name the passkeys work again.
+- The clock of the server must be right. A code is accepted for at most 30 seconds before and after its time.
+- After five wrong codes an account has to wait, longer each time. Recovery codes and passkeys still work.
+
+**When someone is locked out**, make sure that the person is who they say. Then find the account and reset it, as an instance administrator:
+
+1. `GET /api/v1/admin/accounts?email=mira@example.com`
+2. `DELETE /api/v1/admin/accounts/{id}/two-step`
+
+The person signs in with the password or provider alone and sets it up again. Both steps are in the audit log, and `reset_at` in `GET /api/v1/me/two-step` tells the person. If you are the only administrator, use the database:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "SELECT reset_two_step(id) FROM users WHERE email = 'mira@example.com'"
+```
+
+This is not in the audit log. Do not use it for an account without a password and without a provider: a passkey is then its only way in.
 
 ## S3 endpoint
 
@@ -181,7 +233,7 @@ Behind a firewall that blocks outgoing connections, allow the services you want 
 2. Restart. Parcel encrypts the stored secrets with the new key and logs `resealed stored credentials`.
 3. Keep the old key as long as existing links should work, at most seven days, then remove it.
 
-If you change the key without step 1, links, S3 access keys and attached buckets stop working. Create new keys, and enter the credentials of attached buckets again.
+If you change the key without step 1, links, S3 access keys, attached buckets, sign-in providers and authenticator apps stop working. Create new keys, and enter the credentials of attached buckets and the client secrets of providers again. People sign in with a recovery code or a passkey and set their app up again.
 
 ## Share files publicly
 
@@ -255,6 +307,8 @@ Try a restore before you rely on it.
 
 The database is changed automatically at startup. An older version refuses to start on a newer database, so going back means restoring the backup.
 
+The version with sign-in providers stops at startup when the table `user_identities` has rows, and changes nothing. Parcel never wrote to it before, so this only happens when someone entered rows by hand. They never signed anybody in: empty the table and start again.
+
 ## Problems
 
 | You see | Reason |
@@ -271,6 +325,10 @@ The database is changed automatically at startup. An older version refuses to st
 | `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
 | `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| `403 two_step_required` | The organization requires two-step sign-in, and this member does not use it |
+| `409 passkeys_unavailable` | `PARCEL_PUBLIC_URL` has an IP address or no `https`. See [Two-step sign-in](#two-step-sign-in) |
+| Every code of an authenticator app is wrong | The clock of the server or the phone is wrong, or `PARCEL_SECRET_KEY` changed. The second gives a `500` and an error in the log |
+| `sign_in_not_recent` after signing in at a provider | The provider let you through without checking who you are. Sign out there first, or sign in with a password. If that does not help, the provider stopped sending `auth_time`: turn it on again there |
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
 | A presigned S3 URL gets `AccessDenied` | The message says why: the instance does not allow signed links, see [Share files publicly](#share-files-publicly), the person who made the key may not share files, or the sharing policy does not allow [this URL](../storage/s3-compatibility.md#presigned-urls) |

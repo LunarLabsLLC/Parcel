@@ -47,3 +47,16 @@ services:
       interval: 1s
       timeout: 5s
       retries: 60
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+    command: ["dex", "serve", "/etc/parcel-test/dex.yaml"]
+    ports:
+      - "127.0.0.1:55556:5556"
+    volumes:
+      - ./dex/dex.test.yaml:/etc/parcel-test/dex.yaml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5556/dex/.well-known/openid-configuration"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

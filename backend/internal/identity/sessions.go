@@ -10,13 +10,13 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 )
-
-const idleTimeout = 7 * 24 * time.Hour
 
 type Session struct {
 	ID         string    `json:"id"`
@@ -36,12 +36,16 @@ type NewSession struct {
 
 var ErrNoSession = errors.New("session is missing or expired")
 
-func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (NewSession, error) {
+func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string, by arrival) (NewSession, error) {
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE token_hash = $1`, token.Hash(by.replaces)); err != nil {
+		return NewSession{}, fmt.Errorf("end replaced session: %w", err)
+	}
 	info := reqctx.From(ctx)
 	created := NewSession{Token: token.New(), ExpiresAt: time.Now().Add(s.sessionTTL)}
 	err := tx.QueryRow(ctx, `
-		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING id::text`,
-		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt).Scan(&created.ID)
+		INSERT INTO sessions (token_hash, user_id, ip, user_agent, expires_at, provider_id, authenticated_at, second_step, second_step_method_ids)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, array_remove(ARRAY[$9::uuid], NULL)) RETURNING id::text`,
+		token.Hash(created.Token), userID, info.IP(), info.UserAgent, created.ExpiresAt, by.providerID, by.authenticatedAt, by.secondStep, by.methodID).Scan(&created.ID)
 	if err != nil {
 		return NewSession{}, fmt.Errorf("start session: %w", err)
 	}
@@ -50,10 +54,10 @@ func (s *Service) startSession(ctx context.Context, tx pgx.Tx, userID string) (N
 
 func (s *Service) liveSession(ctx context.Context, condition string, value any) (p authz.Principal, lastSeen time.Time, err error) {
 	err = s.pool.QueryRow(ctx, `
-		SELECT s.id::text, s.created_at, u.id::text, u.name, u.instance_admin, s.last_seen_at
+		SELECT s.id::text, coalesce(s.authenticated_at, s.created_at), u.id::text, u.name, u.instance_admin, s.last_seen_at
 		FROM sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.expires_at > now() AND s.last_seen_at > $2 AND u.disabled_at IS NULL AND `+condition,
-		value, time.Now().Add(-idleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)
+		value, time.Now().Add(-authz.IdleTimeout)).Scan(&p.SessionID, &p.SignedInAt, &p.UserID, &p.UserName, &p.InstanceAdmin, &lastSeen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return authz.Principal{}, time.Time{}, ErrNoSession
 	}
@@ -85,7 +89,7 @@ func (s *Service) Sessions(ctx context.Context, userID, currentID string) (pagin
 	rows, err := s.pool.Query(ctx, `
 		SELECT id::text, id = $2, ip, user_agent, created_at, last_seen_at, expires_at
 		FROM sessions WHERE user_id = $1 AND expires_at > now() AND last_seen_at > $3
-		ORDER BY created_at DESC, id DESC`, userID, currentID, time.Now().Add(-idleTimeout))
+		ORDER BY created_at DESC, id DESC`, userID, currentID, time.Now().Add(-authz.IdleTimeout))
 	if err != nil {
 		return paging.List[Session]{}, fmt.Errorf("list sessions: %w", err)
 	}
@@ -113,10 +117,35 @@ func (s *Service) EndSession(ctx context.Context, userID, sessionID string) erro
 	return nil
 }
 
+func (s *Service) EndOtherSessions(ctx context.Context, principal authz.Principal) (ended int64, err error) {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		account, err := twostep.LockOwn(ctx, tx, principal)
+		if err != nil {
+			return err
+		}
+		if ended, err = account.EndSessions(ctx, tx, principal, nil); err != nil {
+			return err
+		}
+		if err := account.EndSignIns(ctx, tx); err != nil {
+			return err
+		}
+		return account.Record(ctx, tx, "account.sessions_end", map[string]any{"ended_sessions": ended})
+	})
+	return ended, err
+}
+
 func (s *Service) DeleteExpired(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now() OR last_seen_at < $1`, time.Now().Add(-idleTimeout))
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM sessions WHERE id IN (SELECT id FROM sessions WHERE expires_at < now() OR last_seen_at < $1 FOR UPDATE SKIP LOCKED)`,
+		time.Now().Add(-authz.IdleTimeout))
 	if err != nil {
 		return fmt.Errorf("delete expired sessions: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_attempts WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("delete expired sign-in attempts: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_method_setups WHERE expires_at < now()`); err != nil {
+		return fmt.Errorf("delete expired set-ups: %w", err)
 	}
 	return nil
 }

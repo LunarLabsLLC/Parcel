@@ -14,6 +14,12 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+)
+
+const (
+	recentSignIn = time.Hour
+	IdleTimeout  = 7 * 24 * time.Hour
 )
 
 type Principal struct {
@@ -49,6 +55,29 @@ func (p Principal) ID() string {
 	return p.UserID
 }
 
+func (p Principal) IsSessionOf(userID string) bool {
+	return p.APIKey == nil && p.UserID == userID
+}
+
+func (p Principal) SignedInRecently() bool {
+	return time.Since(p.SignedInAt) <= recentSignIn
+}
+
+func (p Principal) StillSignedIn(ctx context.Context, db database.Querier) error {
+	held, err := db.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, p.SessionID)
+	if err != nil {
+		return fmt.Errorf("check session: %w", err)
+	}
+	if held.RowsAffected() == 0 {
+		return Unauthenticated()
+	}
+	return nil
+}
+
+func Unauthenticated() error {
+	return problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
+}
+
 type principalKey struct{}
 
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
@@ -64,6 +93,7 @@ type Target struct {
 	Org     string
 	Project string
 	Bucket  string
+	Leaving bool
 }
 
 type Grant struct {
@@ -108,7 +138,7 @@ func New(db database.Querier) *Authorizer {
 
 func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, anyOf ...Permission) (Grant, error) {
 	if p.UserID == "" || target.Org == "" || (target.Bucket != "" && target.Project == "") {
-		return Grant{}, problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
+		return Grant{}, Unauthenticated()
 	}
 	grant, err := a.resolve(ctx, p, target)
 	if err != nil {
@@ -132,18 +162,19 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (G
 	projectID, projectSlug := reference(target.Project)
 	bucketID, bucketName := reference(target.Bucket)
 	var grant Grant
-	var suspended bool
+	var suspended, shutOut bool
 	err := a.db.QueryRow(ctx, `
 		SELECT o.id::text, coalesce(p.id::text, ''), coalesce(b.id::text, ''), r.permissions,
-			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id)
+			EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
+			$8 AND o.two_step_required_at IS NOT NULL AND NOT uses_two_step(m.user_id)
 		FROM memberships m
 		JOIN organizations o ON o.id = m.organization_id
 		JOIN roles r ON r.id = m.role_id AND (r.organization_id IS NULL OR r.organization_id = o.id)
 		LEFT JOIN projects p ON p.organization_id = o.id AND (p.id = $4 OR p.slug = $5)
 		LEFT JOIN buckets b ON b.organization_id = o.id AND b.project_id = p.id AND (b.id = $6 OR b.name = $7)
 		WHERE m.user_id = $1 AND (o.id = $2 OR o.slug = $3)`,
-		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName,
-	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.Permissions, &suspended)
+		p.UserID, orgID, orgSlug, projectID, projectSlug, bucketID, bucketName, p.APIKey == nil,
+	).Scan(&grant.OrgID, &grant.ProjectID, &grant.BucketID, &grant.Permissions, &suspended, &shutOut)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Grant{}, notFound(target)
 	}
@@ -152,6 +183,9 @@ func (a *Authorizer) resolve(ctx context.Context, p Principal, target Target) (G
 	}
 	if suspended {
 		return Grant{}, problem.Forbidden("organization_suspended", "The operator of this instance has suspended this organization.")
+	}
+	if shutOut && !target.Leaving {
+		return Grant{}, problem.Forbidden("two_step_required", "This organization requires two-step sign-in. Set up a passkey or an authenticator app to open it.")
 	}
 	if (target.Project != "" && grant.ProjectID == "") || (target.Bucket != "" && grant.BucketID == "") {
 		return Grant{}, notFound(target)
@@ -163,7 +197,7 @@ func reference(ref string) (id pgtype.UUID, slug pgtype.Text) {
 	if ref == "" {
 		return id, slug
 	}
-	if len(ref) == 36 && id.Scan(ref) == nil {
+	if validate.UUID(ref) && id.Scan(ref) == nil {
 		return id, slug
 	}
 	return pgtype.UUID{}, pgtype.Text{String: ref, Valid: true}

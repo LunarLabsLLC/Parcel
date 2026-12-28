@@ -1,11 +1,13 @@
 package httpapi_test
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestFirstAccountNeedsSetupToken(t *testing.T) {
@@ -269,7 +271,7 @@ func TestAdministrationNeedsARecentSignIn(t *testing.T) {
 	admin.want(200, "GET", moderated+"/summary", nil)
 	in.exec(`UPDATE sessions SET created_at = now() - interval '61 minutes'`)
 	for _, r := range adminRoutes(in) {
-		target := strings.NewReplacer("{case_id}", admin.userID, "{organization_id}", admin.userID).Replace(r.Path)
+		target := strings.NewReplacer("{case_id}", admin.userID, "{organization_id}", admin.userID, "{provider_id}", admin.userID, "{account_id}", admin.userID).Replace(r.Path)
 		admin.refused(403, "recent_sign_in_required", r.Method, target, nil)
 		member.refused(403, "instance_admin_required", r.Method, target, nil)
 	}
@@ -288,4 +290,80 @@ func TestAdministrationNeedsARecentSignIn(t *testing.T) {
 	if n := len(admin.want(200, "GET", "/me/sessions", nil).items("data", "id")); n != 1 {
 		t.Errorf("%d sessions after signing in again, want 1", n)
 	}
+}
+
+func TestEndingAllOtherSessions(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe := in.register("mira", nil), in.register("zoe", nil)
+	enters := func(account *client) *client {
+		b := account.browser()
+		b.want(200, "POST", "/auth/login", account.credentials())
+		return b
+	}
+	phone, laptop, idle, other := enters(mira), enters(mira), enters(mira), enters(zoe)
+	in.exec(`UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE id = $1`, idle.sessionID())
+	phone.ages()
+	if r := phone.want(200, "DELETE", "/me/sessions", nil); r.value("ended_sessions") != 2.0 {
+		t.Errorf("ended = %s", r.body)
+	}
+	for _, ended := range []*client{mira, laptop, idle} {
+		ended.refused(401, "unauthenticated", "GET", "/me", nil)
+		ended.refused(401, "unauthenticated", "DELETE", "/me/sessions", nil)
+	}
+	if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID); n != 1 {
+		t.Errorf("%d sessions are left, want 1", n)
+	}
+	phone.want(200, "GET", "/me", nil)
+	zoe.want(200, "GET", "/me", nil)
+	other.want(200, "GET", "/me", nil)
+	if r := phone.want(200, "DELETE", "/me/sessions", nil); r.value("ended_sessions") != 0.0 {
+		t.Errorf("ended again = %s", r.body)
+	}
+	recorded := in.text(`SELECT string_agg(concat_ws(' ', actor_id, resource_id, metadata::text), ', ' ORDER BY created_at) FROM audit_events WHERE action = 'account.sessions_end'`)
+	if want := mira.userID + " " + mira.userID + ` {"ended_sessions": 2}, ` + mira.userID + " " + mira.userID + ` {"ended_sessions": 0}`; recorded != want {
+		t.Errorf("recorded = %s, want %s", recorded, want)
+	}
+
+	laptop = enters(mira)
+	session := phone.sessionID()
+	in.changesDuring(func() response { return phone.send("DELETE", "/me/sessions", nil) }, mira.userID, `DELETE FROM sessions WHERE id = $1`, session).is(401, "unauthenticated")
+	laptop.want(200, "GET", "/me", nil)
+}
+
+func TestEndingAllOtherSessionsStopsHalfASignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe := in.register("mira", nil).setsUpApp(), in.register("zoe", nil).setsUpApp()
+	pending, other := mira.reachesSecondStep(), zoe.reachesSecondStep()
+	mira.want(200, "DELETE", "/me/sessions", nil)
+	pending.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("authenticator_app", mira.fresh()))
+	pending.refused(401, "unauthenticated", "GET", "/me", nil)
+	other.want(200, "POST", "/auth/attempt/code", with("authenticator_app", zoe.fresh()))
+	mira.entersWith("authenticator_app", mira.fresh())
+}
+
+func TestTheCleanupSkipsSessionsInUse(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira, zoe, rita := in.register("mira", nil), in.register("zoe", nil), in.register("rita", nil)
+	in.exec(`UPDATE sessions SET last_seen_at = now() - interval '8 days' WHERE user_id = ANY ($1::uuid[])`, []string{mira.userID, zoe.userID})
+	left := func(want int) {
+		t.Helper()
+		if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = ANY ($1::uuid[])`, []string{mira.userID, zoe.userID, rita.userID}); n != want {
+			t.Errorf("%d sessions are left, want %d", n, want)
+		}
+	}
+	release := in.holds(`sessions WHERE user_id = $1`, mira.userID)
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	in.app.Maintain(ctx)
+	left(2)
+	release()
+	in.app.Maintain(t.Context())
+	left(1)
+	rita.want(200, "GET", "/me", nil)
 }

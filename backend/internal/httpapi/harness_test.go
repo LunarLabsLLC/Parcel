@@ -258,7 +258,7 @@ func (r response) items(path, field string) []string {
 func (c *client) request(method, target string, body io.Reader, headers ...string) *http.Request {
 	c.in.t.Helper()
 	if strings.HasPrefix(target, "/") {
-		target = appOrigin + httpapi.Prefix + target
+		target = c.in.env["PARCEL_PUBLIC_URL"] + httpapi.Prefix + target
 	}
 	req, err := http.NewRequestWithContext(c.in.t.Context(), method, target, body)
 	if err != nil {
@@ -337,14 +337,14 @@ func (c *client) refused(status int, code, method, target string, body any, head
 	return r
 }
 
-func (c *client) limited(method, target string, body any) {
+func (c *client) limited(target string, body any) {
 	c.in.t.Helper()
 	for range 30 {
-		if c.send(method, target, body).StatusCode == http.StatusTooManyRequests {
+		if c.send("POST", target, body).StatusCode == http.StatusTooManyRequests {
 			return
 		}
 	}
-	c.in.t.Errorf("%s %s is not limited", method, target)
+	c.in.t.Errorf("POST %s is not limited", target)
 }
 
 type contract struct {

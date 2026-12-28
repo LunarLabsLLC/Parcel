@@ -47,7 +47,9 @@ func UniqueViolation(err error) (constraint string, ok bool) {
 	return "", false
 }
 
-func ForeignKeyViolation(err error) bool {
-	pgErr, found := errors.AsType[*pgconn.PgError](err)
-	return found && (pgErr.Code == "23503" || pgErr.Code == "23001")
+func ForeignKeyViolation(err error) (constraint string, ok bool) {
+	if pgErr, found := errors.AsType[*pgconn.PgError](err); found && (pgErr.Code == "23503" || pgErr.Code == "23001") {
+		return pgErr.ConstraintName, true
+	}
+	return "", false
 }

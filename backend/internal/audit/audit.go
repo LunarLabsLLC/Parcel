@@ -118,11 +118,11 @@ func scanEvent(row pgx.CollectableRow) (Event, error) {
 	return e, err
 }
 
-func About(ctx context.Context, db database.Querier, resourceType, resourceID, action string, limit int) ([]Event, error) {
+func About(ctx context.Context, db database.Querier, resourceType, resourceID string, limit int, actions ...string) ([]Event, error) {
 	rows, err := db.Query(ctx, `
 		SELECT `+columns+` FROM audit_events
-		WHERE resource_id = $1 AND resource_type = $2 AND ($3 = '' OR action = $3)
-		ORDER BY created_at DESC, id DESC LIMIT $4`, resourceID, resourceType, action, limit)
+		WHERE resource_id = $1 AND resource_type = $2 AND ($3::text[] IS NULL OR action = ANY ($3))
+		ORDER BY created_at DESC, id DESC LIMIT $4`, resourceID, resourceType, actions, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit events about %s: %w", resourceType, err)
 	}

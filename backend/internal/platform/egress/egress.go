@@ -7,7 +7,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -17,6 +19,9 @@ const (
 	answerTimeout  = 30 * time.Second
 	idleTimeout    = time.Minute
 	maxHeaderBytes = 64 << 10
+
+	exchangeTimeout = 15 * time.Second
+	maxAnswerBytes  = 1 << 20
 )
 
 var ErrRefused = errors.New("the address is not on the public internet")
@@ -71,6 +76,47 @@ func NewClient(anyAddress bool) *http.Client {
 			DisableCompression:     true,
 		},
 	}
+}
+
+type Origins []string
+
+func (o Origins) Has(u *url.URL) bool {
+	return slices.Contains(o, u.Scheme+"://"+strings.ToLower(u.Host))
+}
+
+func (o Origins) Permit(u *url.URL) bool {
+	return u.Host != "" && u.User == nil && (u.Scheme == "https" || o.Has(u))
+}
+
+type bounded struct {
+	private                Origins
+	publicOnly, anyAddress http.RoundTripper
+}
+
+func NewBoundedClient(private Origins) *http.Client {
+	client := NewClient(false)
+	client.Timeout = exchangeTimeout
+	client.Transport = bounded{private: private, publicOnly: client.Transport, anyAddress: NewClient(true).Transport}
+	return client
+}
+
+func (b bounded) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !b.private.Permit(r.URL) {
+		if r.Body != nil {
+			_ = r.Body.Close()
+		}
+		return nil, ErrRefused
+	}
+	next := b.publicOnly
+	if b.private.Has(r.URL) {
+		next = b.anyAddress
+	}
+	res, err := next.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	res.Body = http.MaxBytesReader(nil, res.Body, maxAnswerBytes)
+	return res, nil
 }
 
 type idleConn struct{ net.Conn }
