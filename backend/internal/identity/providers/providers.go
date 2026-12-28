@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
@@ -37,6 +39,8 @@ type Provider struct {
 	ClientID    string `json:"client_id"`
 	Enabled     bool   `json:"enabled"`
 	RedirectURL string `json:"redirect_url"`
+
+	RequiresAuthTime bool `json:"requires_auth_time"`
 
 	Accounts      int64      `json:"accounts"`
 	OnlyWayIn     int64      `json:"accounts_without_another_way"`
@@ -76,17 +80,18 @@ type Store struct {
 	vault     *sealing.Vault
 	client    *openid.Client
 	publicURL string
+	log       *slog.Logger
 }
 
-func New(pool *pgxpool.Pool, vault *sealing.Vault, client *openid.Client, publicURL string) *Store {
-	return &Store{pool: pool, vault: vault, client: client, publicURL: publicURL}
+func New(pool *pgxpool.Pool, vault *sealing.Vault, client *openid.Client, publicURL string, log *slog.Logger) *Store {
+	return &Store{pool: pool, vault: vault, client: client, publicURL: publicURL, log: log}
 }
 
 func (s *Store) RedirectURL(id string) string {
 	return s.publicURL + "/api/v1/auth/providers/" + id + "/callback"
 }
 
-const columns = `p.id::text, p.kind, p.name, p.issuer, p.client_id, p.enabled, p.created_at, p.updated_at, p.sealed_client_secret,
+const columns = `p.id::text, p.kind, p.name, p.issuer, p.client_id, p.enabled, p.states_auth_time, p.created_at, p.updated_at, p.sealed_client_secret,
 	(SELECT count(*) FROM user_identities i WHERE i.provider_id = p.id),
 	(SELECT count(*) FROM user_identities i WHERE i.provider_id = p.id AND NOT can_sign_in_without(i.user_id, p.id)),
 	(SELECT max(i.last_used_at) FROM user_identities i WHERE i.provider_id = p.id)`
@@ -98,7 +103,7 @@ func (s *Store) read(ctx context.Context, db database.Querier, where string, arg
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Provider, error) {
 		var p Provider
-		err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.Issuer, &p.ClientID, &p.Enabled, &p.CreatedAt, &p.UpdatedAt, &p.sealedSecrets,
+		err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.Issuer, &p.ClientID, &p.Enabled, &p.RequiresAuthTime, &p.CreatedAt, &p.UpdatedAt, &p.sealedSecrets,
 			&p.Accounts, &p.OnlyWayIn, &p.LastSignInAt)
 		p.RedirectURL = s.RedirectURL(p.ID)
 		return p, err
@@ -165,8 +170,12 @@ func KeepOpen(ctx context.Context, tx pgx.Tx, id string) error {
 
 func (s *Store) CheckedAt(ctx context.Context, id string, stated *time.Time) (*time.Time, error) {
 	if stated != nil {
-		if _, err := s.pool.Exec(ctx, `UPDATE identity_providers SET states_auth_time = true WHERE id = $1 AND NOT states_auth_time`, id); err != nil {
+		first, err := s.pool.Exec(ctx, `UPDATE identity_providers SET states_auth_time = true WHERE id = $1 AND NOT states_auth_time`, id)
+		if err != nil {
 			return nil, fmt.Errorf("remember that the provider states auth_time: %w", err)
+		}
+		if first.RowsAffected() > 0 {
+			s.log.InfoContext(ctx, "a sign-in provider sends auth_time and has to send it from now on", "request_id", reqctx.From(ctx).RequestID, "provider_id", id)
 		}
 		return stated, nil
 	}

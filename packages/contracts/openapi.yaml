@@ -3463,8 +3463,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, kind, name, issuer, client_id, enabled, redirect_url, accounts, accounts_without_another_way, last_sign_in_at, created_at,
-         updated_at]
+        [id, kind, name, issuer, client_id, enabled, redirect_url, requires_auth_time, accounts, accounts_without_another_way,
+         last_sign_in_at, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
         kind: { $ref: "#/components/schemas/IdentityProviderKind" }
@@ -3473,6 +3473,11 @@ components:
         client_id: { type: string }
         enabled: { type: boolean }
         redirect_url: { type: string, format: uri, description: Enter this address at the provider. }
+        requires_auth_time:
+          type: boolean
+          description: |
+            Whether this provider has sent `auth_time` before. From then on, a sign-in without it does not count as recent.
+            Only removing the provider resets it, which also removes every connection to it.
         accounts: { type: integer, format: int64, description: Accounts that are connected to this provider. }
         accounts_without_another_way:
           type: integer

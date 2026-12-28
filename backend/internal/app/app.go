@@ -111,7 +111,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		return nil, err
 	}
 	signOn := openid.New(cfg.OIDCPrivate)
-	identityProviders := providers.New(pool, vault, signOn, cfg.PublicURL.String())
+	identityProviders := providers.New(pool, vault, signOn, cfg.PublicURL.String(), log)
 	keyStore, err := passkeys.New(pool, cfg.PublicURL, log)
 	if err != nil {
 		return nil, err

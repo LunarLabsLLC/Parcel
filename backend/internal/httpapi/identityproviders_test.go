@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 )
@@ -228,4 +229,47 @@ func TestProviderIDsInCapitalLetters(t *testing.T) {
 			t.Errorf("test = %s", r.body)
 		}
 	}
+}
+
+func TestAProviderThatSendsTheTimeMustKeepSendingIt(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	target := identityProviders + "/" + idp.id
+	required := func(want bool, when string) {
+		t.Helper()
+		for name, got := range map[string]any{
+			"provider": admin.want(200, "GET", target, nil).value("requires_auth_time"),
+			"list":     admin.want(200, "GET", "/admin/authentication", nil).value("providers.0.requires_auth_time"),
+		} {
+			if got != want {
+				t.Errorf("%s: requires_auth_time of the %s = %v", when, name, got)
+			}
+		}
+	}
+	told := func() int { return strings.Count(in.logs.String(), "sends auth_time") }
+
+	stranger := in.visitor()
+	stranger.wantStep("refused email_unverified", idp.as("subject-stranger", "stranger@provider.test", false).signIn(stranger))
+	required(false, "before")
+	if told() != 0 {
+		t.Error("the log says that the provider sends the time, but it did not")
+	}
+	idp.SignInAs(openidtest.Claims{"sub": "subject-stranger", "email": "stranger@provider.test", "auth_time": time.Now().Unix()})
+	for range 2 {
+		stranger.wantStep("refused email_unverified", idp.signIn(stranger))
+	}
+	required(true, "after a sign-in with the time")
+	if told() != 1 || !strings.Contains(in.logs.String(), `"level":"INFO","msg":"a sign-in provider sends auth_time and has to send it from now on","request_id"`) ||
+		!strings.Contains(in.logs.String(), `"provider_id":"`+idp.id+`"`) {
+		t.Errorf("the log tells it %d times: %s", told(), in.logs)
+	}
+	admin.refused(400, "malformed_json", "PATCH", target, object{"requires_auth_time": false})
+	idp.turns(false)
+	idp.turns(true)
+	required(true, "after turning it off and on")
+
+	admin.want(204, "DELETE", target, nil)
+	again := admin.addProvider(idp.Provider, "Keycloak")
+	target = identityProviders + "/" + again.id
+	required(false, "after removing it and adding it again")
 }

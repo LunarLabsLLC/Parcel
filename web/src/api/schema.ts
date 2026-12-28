@@ -1783,6 +1783,7 @@ export interface components {
             client_id: string;
             enabled: boolean;
             redirect_url: string;
+            requires_auth_time: boolean;
             accounts: number;
             accounts_without_another_way: number;
             last_sign_in_at: string | null;
