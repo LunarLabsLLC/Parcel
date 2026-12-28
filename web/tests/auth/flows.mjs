@@ -54,9 +54,11 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await role(admin, "option", "Google").click();
   assert.ok(await label(admin, "Issuer").isDisabled());
   assert.equal(await label(admin, "Issuer").inputValue(), "https://accounts.google.com");
+  await text(admin, "Google's address is fixed.").waitFor();
   await check(admin, "create-google");
   await kind.click();
   await role(admin, "option", "OpenID Connect").click();
+  await text(admin, "Use the provider's HTTPS address.").waitFor();
   await label(admin, "Name").fill(name);
   await label(admin, "Issuer").fill(dex.issuer);
   await label(admin, "Client ID").fill(dex.id);
@@ -170,6 +172,10 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await label(visitor, "New password").fill(password);
   await button(dialog(visitor), "Add password").click();
   await heading(visitor, "Sign in again");
+  await text(
+    visitor,
+    "This change needs a sign-in from the last hour. Sign in again, then retry the change.",
+  ).waitFor();
   await check(visitor, "recent-provider");
   await repeatSignIn(visitor, check);
   await button(visitor, "Add password").click();

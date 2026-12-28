@@ -30,6 +30,7 @@ export async function onlyProviderOff(page, check, security) {
   await button(page, "Add password").click();
   await page.getByLabel("New password", { exact: true }).fill(randomUUID());
   await button(page.getByRole("dialog"), "Add password").click();
+  await text(page, "This change needs a sign-in from the last hour.").waitFor();
   await text(
     page,
     "No connected provider is available. Contact the operator of " + new URL(page.url()).host + ".",

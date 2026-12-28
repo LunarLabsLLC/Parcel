@@ -110,7 +110,13 @@ export function ProviderForm({
           defaultValue={saved?.issuer ?? (kind === "google" ? "https://accounts.google.com" : "")}
           isDisabled={!!saved || kind === "google"}
           isReadOnly={busy}
-          hint={saved ? "The issuer cannot change after saving." : "Use the provider’s HTTPS address."}
+          hint={
+            saved
+              ? "The issuer cannot change after saving."
+              : kind === "google"
+                ? "Google's address is fixed."
+                : "Use the provider's HTTPS address."
+          }
         />
         <Field
           label="Client ID"

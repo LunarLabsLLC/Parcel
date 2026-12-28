@@ -148,7 +148,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
                               </>
                             )}
                           </td>
-                          <td>
+                          <td className={s.lastUsed}>
                             {c &&
                               (c.last_used_at ? (
                                 <>
@@ -185,7 +185,10 @@ export default function Security({ user }: { user: Schema["User"] }) {
       </div>
       {recent ? (
         <Panel compact title="Sign in again" close={() => open()}>
-          <p>This change needs a sign-in from the last hour. Sign in again, then retry the change.</p>
+          <p>
+            This change needs a sign-in from the last hour.
+            {(changed || enabled.length > 0) && " Sign in again, then retry the change."}
+          </p>
           {changed ? (
             <LoginForm
               email={user.email}

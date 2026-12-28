@@ -95,6 +95,7 @@
     grid-column: 2;
   }
   .methods .number,
+  .methods .lastUsed,
   .methods td:has(time) {
     text-align: start;
     color: var(--pc-text-secondary);
