@@ -163,6 +163,25 @@ func KeepOpen(ctx context.Context, tx pgx.Tx, id string) error {
 	return nil
 }
 
+func (s *Store) CheckedAt(ctx context.Context, id string, stated *time.Time) (*time.Time, error) {
+	if stated != nil {
+		if _, err := s.pool.Exec(ctx, `UPDATE identity_providers SET states_auth_time = true WHERE id = $1 AND NOT states_auth_time`, id); err != nil {
+			return nil, fmt.Errorf("remember that the provider states auth_time: %w", err)
+		}
+		return stated, nil
+	}
+	var leftOut bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM identity_providers WHERE id = $1 AND states_auth_time)`, id).Scan(&leftOut)
+	if err != nil {
+		return nil, fmt.Errorf("check whether the provider states auth_time: %w", err)
+	}
+	if !leftOut {
+		return nil, nil
+	}
+	longAgo := time.Unix(0, 0)
+	return &longAgo, nil
+}
+
 func (s *Store) open(p Provider) (openid.Provider, error) {
 	secret, err := s.vault.Open(p.ID, p.sealedSecrets)
 	if err != nil {

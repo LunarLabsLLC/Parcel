@@ -28,6 +28,8 @@ const (
 	clockSkew      = 5 * time.Minute
 )
 
+	essentialClaims = `{"id_token":{"auth_time":{"essential":true}}}`
+
 var ErrCancelled = errors.New("the person cancelled at the provider")
 
 var (
@@ -85,7 +87,7 @@ func (c *Client) AuthorizationURL(ctx context.Context, p Provider, proof Proof, 
 		return "", printable(err)
 	}
 	return d.client(p).AuthCodeURL(proof.State, oidc.Nonce(proof.Nonce), oauth2.S256ChallengeOption(proof.Verifier),
-		oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(maxAge.Seconds())))), nil
+		oauth2.SetAuthURLParam("max_age", strconv.Itoa(int(maxAge.Seconds()))), oauth2.SetAuthURLParam("claims", essentialClaims)), nil
 }
 
 func (c *Client) Finish(ctx context.Context, p Provider, proof Proof, answer url.Values) (Identity, error) {

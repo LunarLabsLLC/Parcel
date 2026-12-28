@@ -168,6 +168,9 @@ func (s *Service) ReturnFromProvider(ctx context.Context, providerID, secret str
 	if r.sessionID != nil {
 		return r.connect(ctx)
 	}
+	if r.identity.AuthenticatedAt, err = s.providers.CheckedAt(ctx, providerID, r.identity.AuthenticatedAt); err != nil {
+		return Return{}, err
+	}
 	return r.signIn(ctx)
 }
 

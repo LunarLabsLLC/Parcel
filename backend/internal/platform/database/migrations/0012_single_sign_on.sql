@@ -6,6 +6,7 @@ CREATE TABLE identity_providers (
     client_id text NOT NULL,
     sealed_client_secret bytea NOT NULL,
     enabled boolean NOT NULL DEFAULT false,
+    states_auth_time boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT identity_providers_kind CHECK (kind IN ('oidc', 'google')),

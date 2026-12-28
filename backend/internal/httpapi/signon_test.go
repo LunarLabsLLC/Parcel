@@ -450,25 +450,31 @@ func TestARecentSignInAtAProvider(t *testing.T) {
 	}
 	ago := func(d time.Duration) int64 { return time.Now().Add(-d).Unix() }
 	asks := func(c *client) string {
-		address := c.want(200, "POST", "/auth/providers/"+idp.id+"/start", object{}).str("authorization_url")
-		_, rest, _ := strings.Cut(address, "max_age=")
-		maxAge, _, _ := strings.Cut(rest, "&")
-		return maxAge
+		address, err := url.Parse(c.want(200, "POST", "/auth/providers/"+idp.id+"/start", object{}).str("authorization_url"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return address.Query().Get("max_age") + " " + address.Query().Get("claims")
 	}
 	const administration = "/admin/authentication"
 
 	at(ago(2 * time.Hour))
 	browser := in.visitor()
-	if got := asks(browser); got != "31536000" {
-		t.Errorf("a first sign-in asks for max_age %q", got)
+	if got := asks(browser); got != "31536000"+essential {
+		t.Errorf("a first sign-in asks for %s", got)
 	}
 	browser.wantStep("signed_in", idp.signIn(browser))
 	browser.refused(403, "recent_sign_in_required", "GET", administration, nil)
 	browser.refused(403, "recent_sign_in_required", "POST", "/me/password", object{"new_password": secret})
 	browser.want(200, "GET", "/me", nil)
 
-	if got := asks(browser); got != "60" {
-		t.Errorf("a repeated sign-in asks for max_age %q", got)
+	const essential = ` {"id_token":{"auth_time":{"essential":true}}}`
+
+	unaware := in.visitor()
+	unaware.wantStep("signed_in", idp.signIn(unaware))
+	unaware.want(200, "GET", administration, nil)
+	if got := asks(browser); got != "60"+essential {
+		t.Errorf("a repeated sign-in asks for %s", got)
 	}
 	browser.wantStep("refused sign_in_not_recent", idp.signIn(browser))
 	browser.refused(403, "recent_sign_in_required", "GET", administration, nil)
@@ -502,3 +508,8 @@ func TestARecentSignInAtAProvider(t *testing.T) {
 	silent.wantStep("signed_in", idp.signIn(silent))
 	silent.want(200, "GET", administration, nil)
 }
+	silent.refused(403, "recent_sign_in_required", "GET", administration, nil)
+	silent.wantStep("refused sign_in_not_recent", idp.signIn(silent))
+	silent.refused(403, "recent_sign_in_required", "GET", administration, nil)
+	at(ago(time.Minute))
+	silent.wantStep("signed_in", idp.signIn(silent))
