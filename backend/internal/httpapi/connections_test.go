@@ -312,3 +312,26 @@ func TestLookAlikeAddresses(t *testing.T) {
 		t.Errorf("%d accounts, want 3", n)
 	}
 }
+
+func TestProvidersThatAreOffStayInTheList(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive, other := in.register("olive", nil), in.register("other", nil)
+	idp.as("subject-thief", "thief@provider.test", true).joins(olive)
+	olive.want(204, "POST", "/me/password", object{"current_password": secret, "new_password": secret + "!"})
+	idp.turns(false)
+	list := olive.want(200, "GET", "/me/providers", nil)
+	if list.str("data.0.connection.email") != "thief@provider.test" || list.value("data.0.enabled") != false || list.value("data.0.can_disconnect") != true {
+		t.Errorf("connections after a new password = %s", list.body)
+	}
+	if n := len(other.want(200, "GET", "/me/providers", nil).value("data").([]any)); n != 0 {
+		t.Errorf("%d providers are listed for an account that is not connected", n)
+	}
+	olive.want(204, "DELETE", "/me/providers/"+idp.id, nil)
+	idp.turns(true)
+	if olive.want(200, "GET", "/me/providers", nil).value("data.0.enabled") != true {
+		t.Error("a provider that is on is not marked as on")
+	}
+	thief := in.visitor()
+	thief.wantStep("connect", idp.signIn(thief))
+}

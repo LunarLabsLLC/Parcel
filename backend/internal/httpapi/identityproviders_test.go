@@ -107,7 +107,7 @@ func TestTurningAProviderOff(t *testing.T) {
 	connecting.refused(409, "sign_in_stopped", "POST", "/auth/attempt/register", object{"name": "New"})
 	connecting.refused(409, "sign_in_stopped", "POST", "/auth/attempt/connect", object{"email": olive.email, "password": secret})
 	in.visitor().refused(404, "not_found", "POST", "/auth/providers/"+idp.id+"/start", object{})
-	if n := len(olive.want(200, "GET", "/me/providers", nil).value("data").([]any)); n != 0 {
+	if n := len(admin.want(200, "GET", "/me/providers", nil).value("data").([]any)); n != 0 {
 		t.Errorf("%d providers are listed while it is off", n)
 	}
 	admin.want(200, "PATCH", target, object{"enabled": true})

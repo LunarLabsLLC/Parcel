@@ -52,6 +52,7 @@ func (l link) describe() map[string]any {
 type ProviderConnection struct {
 	ID            string      `json:"id"`
 	Name          string      `json:"name"`
+	Enabled       bool        `json:"enabled"`
 	Connection    *Connection `json:"connection"`
 	CanDisconnect bool        `json:"can_disconnect"`
 }
@@ -64,9 +65,9 @@ type Connection struct {
 
 func (s *Service) Connections(ctx context.Context, userID string) ([]ProviderConnection, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id::text, p.name, i.email, i.created_at, i.last_used_at, i.user_id IS NOT NULL AND can_sign_in_without($1, p.id)
+		SELECT p.id::text, p.name, p.enabled, i.email, i.created_at, i.last_used_at, i.user_id IS NOT NULL AND can_sign_in_without($1, p.id)
 		FROM identity_providers p LEFT JOIN user_identities i ON i.provider_id = p.id AND i.user_id = $1
-		WHERE p.enabled ORDER BY p.created_at, p.id`, userID)
+		WHERE p.enabled OR i.user_id IS NOT NULL ORDER BY p.created_at, p.id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list connected providers: %w", err)
 	}
@@ -74,7 +75,7 @@ func (s *Service) Connections(ctx context.Context, userID string) ([]ProviderCon
 		var c ProviderConnection
 		var email *string
 		var since, used *time.Time
-		err := row.Scan(&c.ID, &c.Name, &email, &since, &used, &c.CanDisconnect)
+		err := row.Scan(&c.ID, &c.Name, &c.Enabled, &email, &since, &used, &c.CanDisconnect)
 		if email != nil && since != nil {
 			c.Connection = &Connection{Email: *email, ConnectedAt: *since, LastUsedAt: used}
 		}

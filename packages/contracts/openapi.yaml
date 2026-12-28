@@ -149,7 +149,7 @@ paths:
       summary: Create an account and a personal workspace
       description: |
         Allowed when registration is open, when no account exists yet and `setup_token` is correct, or when
-        `invitation_token` is valid for this email address.
+        `invitation_token` is valid for this email address. The new session replaces the one that the request carries.
       security: []
       requestBody:
         required: true
@@ -306,7 +306,7 @@ paths:
       description: |
         Only in the step `connect`, and only while `may_register` is true. The account gets the email address that the provider
         reported and has no password. `409` `email_taken` means that an account with this address exists: it can be connected
-        with its password.
+        with its password. The new session replaces the one that the request carries.
       security: []
       requestBody:
         required: true
@@ -396,7 +396,7 @@ paths:
       summary: Set or change the password and end every other session
       description: |
         An account without a password sets its first one without `current_password`, and needs a sign-in during the last
-        hour for it: `403` `recent_sign_in_required`.
+        hour for it: `403` `recent_sign_in_required`. Providers stay connected, see `GET /me/providers`.
       security:
         - session: []
       requestBody:
@@ -413,7 +413,8 @@ paths:
       tags: [me]
       summary: List the sign-in providers and which of them are connected
       description: |
-        Every provider that is turned on. The list is empty when the instance has none.
+        Every provider that is turned on, and those that are connected although they are off. Show the connected ones where a
+        person changes the password too: a new password disconnects none of them.
       security:
         - session: []
       responses:
@@ -2802,10 +2803,13 @@ components:
     MyProvider:
       type: object
       additionalProperties: false
-      required: [id, name, connection, can_disconnect]
+      required: [id, name, enabled, connection, can_disconnect]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
+        enabled:
+          type: boolean
+          description: False while the provider is turned off. It signs nobody in then, and does again when it is turned on.
         connection:
           description: Null while the provider is not connected.
           oneOf:
