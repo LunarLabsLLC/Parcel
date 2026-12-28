@@ -32,27 +32,35 @@ type Passkey struct {
 	Name       string     `json:"name"`
 	CreatedAt  time.Time  `json:"created_at"`
 	LastUsedAt *time.Time `json:"last_used_at"`
+	Usable     bool       `json:"usable"`
 	CanRemove  bool       `json:"can_remove"`
 }
 
 type Store struct {
 	pool  *pgxpool.Pool
+	host  string
 	party *webauthn.WebAuthn
 	log   *slog.Logger
 }
 
-func New(pool *pgxpool.Pool, publicURL *url.URL, log *slog.Logger) (*Store, error) {
-	s := &Store{pool: pool, log: log}
+func Host(publicURL *url.URL) string {
 	host := publicURL.Hostname()
 	secure := publicURL.Scheme == "https" || host == "localhost" || strings.HasSuffix(host, ".localhost")
-	usable := secure && protocol.ValidateRPID(host) == nil
-	if !usable {
+	if !secure || protocol.ValidateRPID(host) != nil {
+		return ""
+	}
+	return host
+}
+
+func New(pool *pgxpool.Pool, publicURL *url.URL, log *slog.Logger) (*Store, error) {
+	s := &Store{pool: pool, log: log, host: Host(publicURL)}
+	if s.host == "" {
 		return s, nil
 	}
 	limit := webauthn.TimeoutConfig{Enforce: true, Timeout: challengeLifetime, TimeoutUVD: challengeLifetime}
 	var err error
 	s.party, err = webauthn.New(&webauthn.Config{
-		RPID: host, RPDisplayName: "Parcel", RPOrigins: []string{publicURL.Scheme + "://" + publicURL.Host},
+		RPID: s.host, RPDisplayName: "Parcel", RPOrigins: []string{publicURL.Scheme + "://" + publicURL.Host},
 		AttestationPreference: protocol.PreferNoAttestation,
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			ResidentKey: protocol.ResidentKeyRequirementRequired, RequireResidentKey: protocol.ResidentKeyRequired(), UserVerification: protocol.VerificationRequired,
@@ -60,12 +68,14 @@ func New(pool *pgxpool.Pool, publicURL *url.URL, log *slog.Logger) (*Store, erro
 		Timeouts: webauthn.TimeoutsConfig{Login: limit, Registration: limit},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("set up passkeys for %s: %w", host, err)
+		return nil, fmt.Errorf("set up passkeys for %s: %w", s.host, err)
 	}
 	return s, nil
 }
 
 func (s *Store) Available() bool { return s.party != nil }
+
+func (s *Store) Host() string { return s.host }
 
 func (s *Store) mustWork() error {
 	if s.Available() {
@@ -85,13 +95,13 @@ func (h *holder) WebAuthnName() string                       { return h.email }
 func (h *holder) WebAuthnDisplayName() string                { return h.name }
 func (h *holder) WebAuthnCredentials() []webauthn.Credential { return h.credentials }
 
-func holderOf(ctx context.Context, db database.Querier, userID string) (*holder, error) {
+func (s *Store) holderOf(ctx context.Context, db database.Querier, userID string) (*holder, error) {
 	var h holder
 	if err := db.QueryRow(ctx, `SELECT id, email, name FROM users WHERE id = $1`, userID).Scan(&h.id, &h.email, &h.name); err != nil {
 		return nil, fmt.Errorf("read the owner of a passkey: %w", err)
 	}
 	rows, err := db.Query(ctx, `
-		SELECT credential_id, public_key, flags, sign_count, transports FROM passkeys WHERE user_id = $1 ORDER BY created_at, id`, h.id)
+		SELECT credential_id, public_key, flags, sign_count, transports FROM passkeys WHERE user_id = $1 AND host = $2 ORDER BY created_at, id`, h.id, s.host)
 	if err != nil {
 		return nil, fmt.Errorf("read passkeys: %w", err)
 	}
@@ -109,7 +119,7 @@ func holderOf(ctx context.Context, db database.Querier, userID string) (*holder,
 }
 
 func (s *Store) List(ctx context.Context, userID string) ([]Passkey, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, name, created_at, last_used_at, false FROM passkeys WHERE user_id = $1 ORDER BY created_at, id`, userID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text, name, created_at, last_used_at, host = $2, false FROM passkeys WHERE user_id = $1 ORDER BY created_at, id`, userID, s.host)
 	if err != nil {
 		return nil, fmt.Errorf("list passkeys: %w", err)
 	}
@@ -135,7 +145,7 @@ func (s *Store) StartAdding(ctx context.Context, principal authz.Principal) (any
 	if err := s.mustWork(); err != nil {
 		return nil, err
 	}
-	owner, err := holderOf(ctx, s.pool, principal.UserID)
+	owner, err := s.holderOf(ctx, s.pool, principal.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +194,7 @@ func (s *Store) Add(ctx context.Context, principal authz.Principal, name string,
 	if err != nil {
 		return Added{}, fmt.Errorf("read passkey challenge: %w", err)
 	}
-	owner, err := holderOf(ctx, s.pool, principal.UserID)
+	owner, err := s.holderOf(ctx, s.pool, principal.UserID)
 	if err != nil {
 		return Added{}, err
 	}
@@ -200,8 +210,8 @@ func (s *Store) Add(ctx context.Context, principal authz.Principal, name string,
 			return err
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO passkeys (user_id, credential_id, public_key, flags, sign_count, transports, name) VALUES ($1, $2, $3, $4, $5, $6, $7)
-			RETURNING id::text`, account.ID, created.ID, created.PublicKey, uint8(created.Flags.ProtocolValue()), created.Authenticator.SignCount,
+			INSERT INTO passkeys (user_id, host, credential_id, public_key, flags, sign_count, transports, name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			RETURNING id::text`, account.ID, s.host, created.ID, created.PublicKey, uint8(created.Flags.ProtocolValue()), created.Authenticator.SignCount,
 			append([]protocol.AuthenticatorTransport{}, created.Transport...), name).Scan(&added.ID)
 		if err != nil {
 			return fmt.Errorf("save passkey: %w", err)
@@ -253,7 +263,7 @@ func (s *Store) Remove(ctx context.Context, principal authz.Principal, passkeyID
 		if err != nil {
 			return fmt.Errorf("remove passkey: %w", err)
 		}
-		if err := account.KeepsAWayIn(ctx, tx, "This is your only way to sign in. Add a password or another passkey first."); err != nil {
+		if err := account.KeepsAWayIn(ctx, tx, s.host, "This is your only way to sign in. Add a password or another passkey first."); err != nil {
 			return err
 		}
 		if err := account.MethodRemoved(ctx, tx); err != nil {
@@ -271,7 +281,7 @@ func (s *Store) Challenge(ctx context.Context, userID *string) (options any, cer
 	if userID == nil {
 		assertion, ceremony, err = s.party.BeginDiscoverableLogin()
 	} else {
-		owner, readErr := holderOf(ctx, s.pool, *userID)
+		owner, readErr := s.holderOf(ctx, s.pool, *userID)
 		if readErr != nil {
 			return nil, nil, readErr
 		}
@@ -314,7 +324,7 @@ func (s *Store) Verify(ctx context.Context, ceremony webauthn.SessionData, answe
 		if err != nil {
 			return fmt.Errorf("find passkey: %w", err)
 		}
-		owner, err := holderOf(ctx, tx, userID)
+		owner, err := s.holderOf(ctx, tx, userID)
 		if err != nil {
 			return err
 		}

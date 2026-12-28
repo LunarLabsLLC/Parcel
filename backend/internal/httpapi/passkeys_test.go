@@ -37,7 +37,7 @@ func (c *client) creationOptions() any { return c.challenge("/me/passkeys") }
 
 func (c *client) addsPasskey() *passkeyOwner {
 	c.in.t.Helper()
-	p := &passkeyOwner{client: c, device: passkeytest.New(c.in.t, localOrigin)}
+	p := &passkeyOwner{client: c, device: passkeytest.New(c.in.t, c.in.env["PARCEL_PUBLIC_URL"])}
 	r := c.want(201, "POST", "/me/passkeys", c.creates(p.device))
 	p.id = r.str("passkey.id")
 	if r.value("recovery_codes") != nil {
@@ -342,4 +342,56 @@ func TestTheOnlyWayInCannotBeRemoved(t *testing.T) {
 	if n := in.count(`SELECT count(*) FROM recovery_codes`); n != 0 {
 		t.Errorf("%d recovery codes are left", n)
 	}
+}
+
+func TestPasskeysOfAnOldHostNameAreNoWayIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL=https://parcel.test")
+	mira := idp.registers("mira")
+	old := mira.addsPasskey()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, mira.userID)
+	enters := func(code int, methods ...string) *client {
+		b := mira.browser()
+		b.wantStep("second_step", idp.signIn(b))
+		if got := b.attempt().items("second_step.methods", ""); !slices.Equal(got, methods) {
+			t.Errorf("methods = %v, want %v", got, methods)
+		}
+		b.want(200, "POST", "/auth/attempt/code", with("recovery_code", old.codes[code]))
+		return b
+	}
+	stays := func(b *client) {
+		t.Helper()
+		if r := b.want(200, "GET", "/me/providers", nil); r.value("data.0.can_disconnect") != false {
+			t.Errorf("providers = %s", r.body)
+		}
+		b.refused(409, "last_sign_in_method", "DELETE", "/me/providers/"+idp.id, nil)
+		if r := b.want(200, "GET", identityProviders+"/"+idp.id, nil); r.value("accounts_without_another_way") != 1.0 {
+			t.Errorf("provider = %s", r.body)
+		}
+		b.refused(409, "last_sign_in_method", "PATCH", identityProviders+"/"+idp.id, object{"enabled": false})
+	}
+
+	in.boot("PARCEL_PUBLIC_URL=" + appOrigin)
+	stays(enters(0, "recovery_code"))
+
+	in.boot("PARCEL_PUBLIC_URL=" + localOrigin)
+	b := enters(1, "recovery_code")
+	stays(b)
+	if r := b.want(200, "GET", twoStep, nil); r.value("on") != true || r.value("passkeys.0.usable") != false || r.value("passkeys.0.can_remove") != true {
+		t.Errorf("methods = %s", r.body)
+	}
+	pending := mira.browser()
+	pending.wantStep("second_step", idp.signIn(pending))
+	pending.refused(409, "passkeys_unavailable", "POST", "/auth/attempt/passkey/challenge", nil)
+
+	fresh := b.addsPasskey().id
+	enters(2, "passkey", "recovery_code")
+	b.want(204, "DELETE", "/me/providers/"+idp.id, nil)
+	r := b.want(200, "GET", twoStep, nil)
+	if !slices.Equal(r.items("passkeys", "id"), []string{old.id, fresh}) || r.value("passkeys.0.can_remove") != true ||
+		r.value("passkeys.1.usable") != true || r.value("passkeys.1.can_remove") != false {
+		t.Errorf("methods = %s", r.body)
+	}
+	b.refused(409, "last_sign_in_method", "DELETE", "/me/passkeys/"+fresh, nil)
+	b.want(204, "DELETE", "/me/passkeys/"+old.id, nil)
 }

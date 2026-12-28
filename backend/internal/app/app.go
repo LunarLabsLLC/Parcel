@@ -111,12 +111,12 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		return nil, err
 	}
 	signOn := openid.New(cfg.OIDCPrivate)
-	identityProviders := providers.New(pool, vault, signOn, cfg.PublicURL.String(), log)
+	identityProviders := providers.New(pool, vault, signOn, cfg.PublicURL.String(), passkeys.Host(cfg.PublicURL), log)
 	keyStore, err := passkeys.New(pool, cfg.PublicURL, log)
 	if err != nil {
 		return nil, err
 	}
-	twoStep := twostep.New(pool, vault, cfg.PublicURL)
+	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL))
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,

@@ -3244,12 +3244,17 @@ components:
     Passkey:
       type: object
       additionalProperties: false
-      required: [id, name, created_at, last_used_at, can_remove]
+      required: [id, name, created_at, last_used_at, usable, can_remove]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
+        usable:
+          type: boolean
+          description: |
+            False when it was made for another host name than the one in `PARCEL_PUBLIC_URL`, and while passkeys do not work
+            here. It is no way to sign in then and no second step, but two-step sign-in stays on. The person can remove it.
         can_remove:
           type: boolean
           description: |

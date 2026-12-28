@@ -120,6 +120,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 
 - The device must check the person, with a fingerprint, a face or a PIN. Parcel does not ask which device it is.
 - A passkey belongs to the host name in `PARCEL_PUBLIC_URL`. It needs `https` or `localhost`, and a name that is not an IP address. Elsewhere passkeys are not offered.
+- Parcel stores that host name with each passkey. One of another host name is no way to sign in and no second step, but it still counts as two-step sign-in. So a new host name neither turns the second step off nor lets a person remove their last way in that works.
 - A challenge works once, for five minutes, and in one browser.
 - Some devices count how often a passkey was used. If the count does not go up, someone may have copied the passkey: it is refused, and the log says so.
 

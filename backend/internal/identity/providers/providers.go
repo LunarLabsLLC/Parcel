@@ -76,15 +76,16 @@ type Change struct {
 }
 
 type Store struct {
-	pool      *pgxpool.Pool
-	vault     *sealing.Vault
-	client    *openid.Client
-	publicURL string
-	log       *slog.Logger
+	pool        *pgxpool.Pool
+	vault       *sealing.Vault
+	client      *openid.Client
+	publicURL   string
+	passkeyHost string
+	log         *slog.Logger
 }
 
-func New(pool *pgxpool.Pool, vault *sealing.Vault, client *openid.Client, publicURL string, log *slog.Logger) *Store {
-	return &Store{pool: pool, vault: vault, client: client, publicURL: publicURL, log: log}
+func New(pool *pgxpool.Pool, vault *sealing.Vault, client *openid.Client, publicURL, passkeyHost string, log *slog.Logger) *Store {
+	return &Store{pool: pool, vault: vault, client: client, publicURL: publicURL, passkeyHost: passkeyHost, log: log}
 }
 
 func (s *Store) RedirectURL(id string) string {
@@ -93,11 +94,11 @@ func (s *Store) RedirectURL(id string) string {
 
 const columns = `p.id::text, p.kind, p.name, p.issuer, p.client_id, p.enabled, p.states_auth_time, p.created_at, p.updated_at, p.sealed_client_secret,
 	(SELECT count(*) FROM user_identities i WHERE i.provider_id = p.id),
-	(SELECT count(*) FROM user_identities i WHERE i.provider_id = p.id AND NOT can_sign_in_without(i.user_id, p.id)),
+	(SELECT count(*) FROM user_identities i WHERE i.provider_id = p.id AND NOT can_sign_in_without(i.user_id, p.id, $1)),
 	(SELECT max(i.last_used_at) FROM user_identities i WHERE i.provider_id = p.id)`
 
 func (s *Store) read(ctx context.Context, db database.Querier, where string, args ...any) ([]Provider, error) {
-	rows, err := db.Query(ctx, `SELECT `+columns+` FROM identity_providers p `+where, args...)
+	rows, err := db.Query(ctx, `SELECT `+columns+` FROM identity_providers p `+where, append([]any{s.passkeyHost}, args...)...)
 	if err != nil {
 		return nil, fmt.Errorf("read identity providers: %w", err)
 	}
@@ -137,7 +138,7 @@ func (s *Store) List(ctx context.Context) ([]Provider, error) {
 }
 
 func (s *Store) Get(ctx context.Context, id string) (Provider, error) {
-	return s.one(ctx, s.pool, `WHERE p.id = $1`, id)
+	return s.one(ctx, s.pool, `WHERE p.id = $2`, id)
 }
 
 func (s *Store) Buttons(ctx context.Context) ([]Button, error) {
@@ -149,7 +150,7 @@ func (s *Store) Buttons(ctx context.Context) ([]Button, error) {
 }
 
 func (s *Store) Open(ctx context.Context, id string) (Provider, openid.Provider, error) {
-	p, err := s.one(ctx, s.pool, `WHERE p.id = $1 AND p.enabled`, id)
+	p, err := s.one(ctx, s.pool, `WHERE p.id = $2 AND p.enabled`, id)
 	if err != nil {
 		return p, openid.Provider{}, err
 	}
@@ -248,7 +249,7 @@ func (s *Store) Create(ctx context.Context, in NewProvider) (Provider, error) {
 		if err != nil {
 			return fmt.Errorf("add identity provider: %w", err)
 		}
-		if created, err = s.one(ctx, tx, `WHERE p.id = $1`, in.ID); err != nil {
+		if created, err = s.one(ctx, tx, `WHERE p.id = $2`, in.ID); err != nil {
 			return err
 		}
 		return record(ctx, tx, "identity_provider.create", created, map[string]any{"kind": in.Kind, "issuer": in.Issuer, "client_id": in.ClientID})
@@ -278,12 +279,12 @@ func (s *Store) Update(ctx context.Context, id string, change Change) (Provider,
 	}
 	var after Provider
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		before, err := s.one(ctx, tx, `WHERE p.id = $1 FOR UPDATE`, id)
+		before, err := s.one(ctx, tx, `WHERE p.id = $2 FOR UPDATE`, id)
 		if err != nil {
 			return err
 		}
 		if before.Enabled && change.Enabled != nil && !*change.Enabled {
-			if err := closeProvider(ctx, tx, id); err != nil {
+			if err := s.closeProvider(ctx, tx, id); err != nil {
 				return err
 			}
 		}
@@ -297,7 +298,7 @@ func (s *Store) Update(ctx context.Context, id string, change Change) (Provider,
 			WHERE id = $1`, id, change.Name, change.ClientID, sealed, change.Enabled); err != nil {
 			return fmt.Errorf("change identity provider: %w", err)
 		}
-		if after, err = s.one(ctx, tx, `WHERE p.id = $1`, id); err != nil {
+		if after, err = s.one(ctx, tx, `WHERE p.id = $2`, id); err != nil {
 			return err
 		}
 		return record(ctx, tx, "identity_provider.update", after, map[string]any{
@@ -313,11 +314,11 @@ func described(p Provider) map[string]any {
 
 func (s *Store) Delete(ctx context.Context, id string) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		p, err := s.one(ctx, tx, `WHERE p.id = $1 FOR UPDATE`, id)
+		p, err := s.one(ctx, tx, `WHERE p.id = $2 FOR UPDATE`, id)
 		if err != nil {
 			return err
 		}
-		if err := closeProvider(ctx, tx, id); err != nil {
+		if err := s.closeProvider(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM identity_providers WHERE id = $1`, id); err != nil {
@@ -327,7 +328,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	})
 }
 
-func closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
+func (s *Store) closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
 	principal, ok := authz.PrincipalFrom(ctx)
 	if !ok {
 		return errors.New("nobody is signed in")
@@ -336,7 +337,7 @@ func closeProvider(ctx context.Context, tx pgx.Tx, id string) error {
 		return fmt.Errorf("lock account: %w", err)
 	}
 	var alternative bool
-	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, $2)`, principal.UserID, id).Scan(&alternative); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, $2, $3)`, principal.UserID, id, s.passkeyHost).Scan(&alternative); err != nil {
 		return fmt.Errorf("check for another way to sign in: %w", err)
 	}
 	if !alternative {

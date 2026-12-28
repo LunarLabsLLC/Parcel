@@ -36,12 +36,18 @@ func (s *Service) TwoStepSignIn(ctx context.Context, principal authz.Principal) 
 	if err != nil {
 		return TwoStepSignIn{}, err
 	}
-	mayTurnOff, several := len(status.RequiredBy) == 0, len(held) > 1
+	mayTurnOff, several, usable := len(status.RequiredBy) == 0, len(held) > 1, 0
+	for _, p := range held {
+		if p.Usable {
+			usable++
+		}
+	}
 	if status.App != nil {
 		status.App.CanRemove = mayTurnOff || len(held) > 0
 	}
-	for i := range held {
-		held[i].CanRemove = several || status.OtherWayIn && (status.App != nil || mayTurnOff)
+	for i, p := range held {
+		another := usable > 1 || usable == 1 && !p.Usable
+		held[i].CanRemove = (another || status.OtherWayIn) && (several || status.App != nil || mayTurnOff)
 	}
 	return TwoStepSignIn{On: status.App != nil || len(held) > 0, Status: status, Passkeys: held}, nil
 }

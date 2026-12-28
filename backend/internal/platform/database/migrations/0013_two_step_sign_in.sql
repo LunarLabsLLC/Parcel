@@ -11,6 +11,7 @@ CREATE TABLE authenticator_apps (
 CREATE TABLE passkeys (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    host text NOT NULL,
     credential_id bytea NOT NULL,
     public_key bytea NOT NULL,
     flags smallint NOT NULL,
@@ -71,9 +72,10 @@ CREATE FUNCTION uses_two_step(account uuid) RETURNS boolean LANGUAGE sql STABLE 
         OR EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = account)
 $$;
 
-CREATE OR REPLACE FUNCTION can_sign_in_without(account uuid, provider uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+DROP FUNCTION can_sign_in_without(uuid, uuid);
+CREATE FUNCTION can_sign_in_without(account uuid, provider uuid, passkey_host text) RETURNS boolean LANGUAGE sql STABLE AS $$
     SELECT EXISTS (SELECT 1 FROM users u WHERE u.id = account AND u.password_hash IS NOT NULL)
-        OR EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = account)
+        OR EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = account AND k.host = passkey_host)
         OR EXISTS (
             SELECT 1 FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id
             WHERE i.user_id = account AND p.enabled AND p.id IS DISTINCT FROM provider

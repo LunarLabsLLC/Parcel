@@ -65,9 +65,9 @@ type Connection struct {
 
 func (s *Service) Connections(ctx context.Context, userID string) ([]ProviderConnection, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT p.id::text, p.name, p.enabled, i.email, i.created_at, i.last_used_at, i.user_id IS NOT NULL AND can_sign_in_without($1, p.id)
+		SELECT p.id::text, p.name, p.enabled, i.email, i.created_at, i.last_used_at, i.user_id IS NOT NULL AND can_sign_in_without($1, p.id, $2)
 		FROM identity_providers p LEFT JOIN user_identities i ON i.provider_id = p.id AND i.user_id = $1
-		WHERE p.enabled OR i.user_id IS NOT NULL ORDER BY p.created_at, p.id`, userID)
+		WHERE p.enabled OR i.user_id IS NOT NULL ORDER BY p.created_at, p.id`, userID, s.passkeys.Host())
 	if err != nil {
 		return nil, fmt.Errorf("list connected providers: %w", err)
 	}
@@ -105,9 +105,9 @@ func (s *Service) Disconnect(ctx context.Context, principal authz.Principal, pro
 		var removed link
 		var alternative bool
 		err = tx.QueryRow(ctx, `
-			SELECT p.id::text, p.name, i.email, can_sign_in_without(i.user_id, p.id)
+			SELECT p.id::text, p.name, i.email, can_sign_in_without(i.user_id, p.id, $3)
 			FROM user_identities i JOIN identity_providers p ON p.id = i.provider_id
-			WHERE i.user_id = $1 AND i.provider_id = $2`, user.ID, providerID).Scan(
+			WHERE i.user_id = $1 AND i.provider_id = $2`, user.ID, providerID, s.passkeys.Host()).Scan(
 			&removed.providerID, &removed.providerName, &removed.email, &alternative)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return providers.NotFound()

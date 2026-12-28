@@ -151,7 +151,7 @@ Things to know:
 Everyone can add an authenticator app or a passkey to their own account. The web app has no page for it yet, so it works through the API only. Nothing has to be configured.
 
 - **Passkeys need `https` and a host name** in `PARCEL_PUBLIC_URL`, or `localhost`. With an IP address or plain HTTP, only authenticator apps are offered.
-- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password and a code, and those who have only a passkey cannot sign in.
+- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password or provider, and a code. Those who have only a passkey cannot sign in, and those who have used all recovery codes need a reset, see below. With the old host name the passkeys work again.
 - The clock of the server must be right. A code is accepted for at most 30 seconds before and after its time.
 - After five wrong codes an account has to wait, longer each time. Recovery codes and passkeys still work.
 

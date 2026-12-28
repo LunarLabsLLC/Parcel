@@ -1669,6 +1669,7 @@ export interface components {
             name: string;
             created_at: string;
             last_used_at: string | null;
+            usable: boolean;
             can_remove: boolean;
         };
         AuthenticatorAppSetup: {

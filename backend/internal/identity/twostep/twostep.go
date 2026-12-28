@@ -26,13 +26,14 @@ const (
 )
 
 type Store struct {
-	pool   *pgxpool.Pool
-	vault  *sealing.Vault
-	issuer string
+	pool        *pgxpool.Pool
+	vault       *sealing.Vault
+	issuer      string
+	passkeyHost string
 }
 
-func New(pool *pgxpool.Pool, vault *sealing.Vault, publicURL *url.URL) *Store {
-	return &Store{pool: pool, vault: vault, issuer: publicURL.Hostname()}
+func New(pool *pgxpool.Pool, vault *sealing.Vault, publicURL *url.URL, passkeyHost string) *Store {
+	return &Store{pool: pool, vault: vault, issuer: publicURL.Hostname(), passkeyHost: passkeyHost}
 }
 
 type Account struct {
@@ -183,13 +184,16 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 
 func (s *Store) Methods(ctx context.Context, userID string) ([]string, error) {
 	methods := []string{}
-	for _, m := range []struct{ name, query string }{
-		{AuthenticatorApp, `SELECT EXISTS (SELECT 1 FROM authenticator_apps WHERE user_id = $1)`},
-		{Passkey, `SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1)`},
-		{RecoveryCode, `SELECT EXISTS (SELECT 1 FROM recovery_codes WHERE user_id = $1 AND used_at IS NULL)`},
+	for _, m := range []struct {
+		name, query string
+		args        []any
+	}{
+		{AuthenticatorApp, `SELECT EXISTS (SELECT 1 FROM authenticator_apps WHERE user_id = $1)`, []any{userID}},
+		{Passkey, `SELECT EXISTS (SELECT 1 FROM passkeys WHERE user_id = $1 AND host = $2)`, []any{userID, s.passkeyHost}},
+		{RecoveryCode, `SELECT EXISTS (SELECT 1 FROM recovery_codes WHERE user_id = $1 AND used_at IS NULL)`, []any{userID}},
 	} {
 		var has bool
-		if err := s.pool.QueryRow(ctx, m.query, userID).Scan(&has); err != nil {
+		if err := s.pool.QueryRow(ctx, m.query, m.args...).Scan(&has); err != nil {
 			return nil, fmt.Errorf("list second steps: %w", err)
 		}
 		if has {
@@ -219,16 +223,16 @@ func (s *Store) Reset(ctx context.Context, accountID string) error {
 		if _, err := tx.Exec(ctx, `SELECT reset_two_step($1)`, account.ID); err != nil {
 			return fmt.Errorf("reset two-step sign-in: %w", err)
 		}
-		if err := account.KeepsAWayIn(ctx, tx, "A passkey is the only way to sign in to this account, so resetting it would lock the person out."); err != nil {
+		if err := account.KeepsAWayIn(ctx, tx, s.passkeyHost, "A passkey is the only way to sign in to this account, so resetting it would lock the person out."); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, "account.two_step_reset", map[string]any{"methods": methods})
 	})
 }
 
-func (a Account) KeepsAWayIn(ctx context.Context, tx pgx.Tx, refusal string) error {
+func (a Account) KeepsAWayIn(ctx context.Context, tx pgx.Tx, passkeyHost, refusal string) error {
 	var remains bool
-	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, NULL)`, a.ID).Scan(&remains); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT can_sign_in_without($1, NULL, $2)`, a.ID, passkeyHost).Scan(&remains); err != nil {
 		return fmt.Errorf("check for another way to sign in: %w", err)
 	}
 	if !remains {
