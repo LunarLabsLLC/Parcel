@@ -287,8 +287,11 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 		if err := r.keepOpen(ctx, tx); err != nil {
 			return err
 		}
-		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, principal.UserID))
+		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1 FOR SHARE`, principal.UserID))
 		if err != nil {
+			return err
+		}
+		if err := principal.StillSignedIn(ctx, tx); err != nil {
 			return err
 		}
 		return connect(ctx, tx, user, link{providerID: r.providerID, providerName: r.providerName, subject: r.identity.Subject, email: email})
@@ -296,6 +299,8 @@ func (r returning) connect(ctx context.Context) (Return, error) {
 	switch {
 	case errors.Is(err, providers.NotFound()):
 		return r.refuse(ctx, reasonProviderFailed, nil)
+	case errors.Is(err, authz.Unauthenticated()):
+		return r.refuse(ctx, reasonSignedOut, nil)
 	case errors.Is(err, connectedElsewhere()):
 		return r.refuse(ctx, reasonConnectedElsewhere, nil)
 	case errors.Is(err, alreadyConnected()):

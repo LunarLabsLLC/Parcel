@@ -408,3 +408,32 @@ func TestASignInChecksTheAccountAgain(t *testing.T) {
 		phone.refused(401, "unauthenticated", "GET", "/me", nil)
 	}
 }
+
+func TestAnEndedSessionConnectsNoProvider(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	olive := in.register("olive", nil)
+	browser := func() *client {
+		b := in.visitor()
+		b.want(200, "POST", "/auth/login", object{"email": olive.email, "password": secret})
+		return b
+	}
+	ends := `DELETE FROM sessions WHERE user_id = $1`
+	thief := browser()
+	callback := idp.as("subject-thief", "thief@provider.test", true).
+		Authorize(t, thief.want(200, "POST", "/me/providers/"+idp.id+"/connect", nil).str("authorization_url"))
+	arrived := in.changesDuring(func() response { return thief.send("GET", callback.String(), nil) }, olive.userID, ends, olive.userID)
+	if in.connected(olive.userID) != 0 {
+		t.Fatal("a session that ended connected a provider")
+	}
+	if arrived.StatusCode != 303 || thief.attempt().str("step") != "none" {
+		t.Errorf("arriving = %d %s", arrived.StatusCode, arrived.body)
+	}
+
+	idp.as("subject-olive", "olive@provider.test", true).joins(olive)
+	thief = browser()
+	left := in.changesDuring(func() response { return thief.send("DELETE", "/me/providers/"+idp.id, nil) }, olive.userID, ends, olive.userID)
+	if left.StatusCode != 401 || in.connected(olive.userID) != 1 {
+		t.Errorf("a session that ended disconnected a provider: %d %s", left.StatusCode, left.body)
+	}
+}

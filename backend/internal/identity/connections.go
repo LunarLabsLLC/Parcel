@@ -99,6 +99,9 @@ func (s *Service) Disconnect(ctx context.Context, principal authz.Principal, pro
 		if err != nil {
 			return err
 		}
+		if err := principal.StillSignedIn(ctx, tx); err != nil {
+			return err
+		}
 		var removed link
 		var alternative bool
 		err = tx.QueryRow(ctx, `

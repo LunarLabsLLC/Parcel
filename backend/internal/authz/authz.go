@@ -56,6 +56,21 @@ func (p Principal) SignedInRecently() bool {
 	return time.Since(p.SignedInAt) <= recentSignIn
 }
 
+func (p Principal) StillSignedIn(ctx context.Context, db database.Querier) error {
+	var live bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)`, p.SessionID).Scan(&live); err != nil {
+		return fmt.Errorf("check session: %w", err)
+	}
+	if !live {
+		return Unauthenticated()
+	}
+	return nil
+}
+
+func Unauthenticated() error {
+	return problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
+}
+
 type principalKey struct{}
 
 func WithPrincipal(ctx context.Context, p Principal) context.Context {
@@ -115,7 +130,7 @@ func New(db database.Querier) *Authorizer {
 
 func (a *Authorizer) Authorize(ctx context.Context, p Principal, target Target, anyOf ...Permission) (Grant, error) {
 	if p.UserID == "" || target.Org == "" || (target.Bucket != "" && target.Project == "") {
-		return Grant{}, problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
+		return Grant{}, Unauthenticated()
 	}
 	grant, err := a.resolve(ctx, p, target)
 	if err != nil {

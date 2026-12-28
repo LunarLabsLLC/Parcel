@@ -58,14 +58,13 @@ func (s *Server) clearCookie(w http.ResponseWriter, base string) {
 }
 
 func (s *Server) sessionPrincipal(r *http.Request) (authz.Principal, error) {
-	unauthenticated := problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
 	value := s.cookieValue(r, sessionCookie)
 	if value == "" {
-		return authz.Principal{}, unauthenticated
+		return authz.Principal{}, authz.Unauthenticated()
 	}
 	principal, err := s.Accounts.Authenticate(r.Context(), value)
 	if errors.Is(err, identity.ErrNoSession) {
-		return authz.Principal{}, unauthenticated
+		return authz.Principal{}, authz.Unauthenticated()
 	}
 	return principal, err
 }
