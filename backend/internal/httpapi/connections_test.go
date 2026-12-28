@@ -321,9 +321,11 @@ func TestTheLogSaysWhyAVerifiedAddressWasRefused(t *testing.T) {
 	says := func(reason string) string {
 		return `"provider_id":"` + idp.id + `","reason":"` + reason + `"`
 	}
-	idp.as("subject-1", "plain@provider.test", false)
 	browser := in.visitor()
-	browser.wantStep("refused email_unverified", idp.signIn(browser))
+	for _, email := range []string{"plain@provider.test", "hidden-mi\u2800ke@provider.test"} {
+		idp.as("subject-1", email, false)
+		browser.wantStep("refused email_unverified", idp.signIn(browser))
+	}
 	if strings.Contains(in.logs.String(), told) {
 		t.Error("an address that is not verified is in the log as verified")
 	}
