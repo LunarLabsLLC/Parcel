@@ -8,7 +8,9 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
 type passkeyChallenge struct {
@@ -158,6 +160,25 @@ func (s *Server) renamePasskey(rq *transport.Request) error {
 
 func (s *Server) removePasskey(rq *transport.Request) error {
 	if err := s.Passkeys.Remove(rq.Context(), rq.Principal, rq.PathValue("passkey_id")); err != nil {
+		return err
+	}
+	return rq.NoContent()
+}
+
+func (s *Server) findAccounts(rq *transport.Request) error {
+	found, err := s.Accounts.WithEmail(rq.Context(), rq.URL.Query().Get("email"))
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, paging.Whole(found))
+}
+
+func (s *Server) resetTwoStep(rq *transport.Request) error {
+	id := rq.PathValue("account_id")
+	if !validate.UUID(id) {
+		return problem.NotFound("account")
+	}
+	if err := s.TwoStep.Reset(rq.Context(), id); err != nil {
 		return err
 	}
 	return rq.NoContent()

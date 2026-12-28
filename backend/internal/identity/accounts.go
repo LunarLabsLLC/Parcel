@@ -228,6 +228,30 @@ func oneUser(rows pgx.Rows, err error) (User, error) {
 	return user, nil
 }
 
+type Account struct {
+	ID            string    `json:"id"`
+	Email         string    `json:"email"`
+	Name          string    `json:"name"`
+	InstanceAdmin bool      `json:"instance_admin"`
+	Disabled      bool      `json:"disabled"`
+	TwoStep       bool      `json:"two_step"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (s *Service) WithEmail(ctx context.Context, email string) ([]Account, error) {
+	var fields validate.Fields
+	email = fields.Email("email", email)
+	if err := fields.Err(); err != nil {
+		return nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at FROM users WHERE email = $1`, email)
+	if err != nil {
+		return nil, fmt.Errorf("find account: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Account])
+}
+
 type SignIn struct {
 	User       User
 	Session    NewSession

@@ -7,11 +7,13 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
 )
 
 type authentication struct {
 	Password    accountCount         `json:"password"`
+	Passkeys    passkeys.Usage       `json:"passkeys"`
 	Providers   []providers.Provider `json:"providers"`
 	NewProvider providerDraft        `json:"new_provider"`
 }
@@ -34,9 +36,13 @@ func (s *Server) getAuthentication(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	usage, err := s.Passkeys.Usage(rq.Context())
+	if err != nil {
+		return err
+	}
 	id := uuid.NewString()
 	return rq.JSON(http.StatusOK, authentication{
-		Password: accountCount{Accounts: withPassword}, Providers: found, NewProvider: providerDraft{ID: id, RedirectURL: s.Providers.RedirectURL(id)},
+		Password: accountCount{Accounts: withPassword}, Passkeys: usage, Providers: found, NewProvider: providerDraft{ID: id, RedirectURL: s.Providers.RedirectURL(id)},
 	})
 }
 

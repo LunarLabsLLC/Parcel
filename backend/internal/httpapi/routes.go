@@ -326,6 +326,9 @@ func (s *Server) register() {
 	s.handle("DELETE "+identityProviders+"/{provider_id}", instanceAdmin, s.deleteIdentityProvider)
 	s.handle("POST "+identityProviders+"/{provider_id}/test", instanceAdmin, s.testSavedIdentityProvider)
 
+	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
+	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
+
 	const moderation = "/admin/moderation"
 	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)
 	s.handle("GET "+moderation+"/cases", instanceAdmin, s.listModerationCases)

@@ -202,3 +202,45 @@ func TestMembersShowOnlyWhetherItIsOn(t *testing.T) {
 		t.Errorf("review = %s", r.body)
 	}
 }
+
+func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
+	t.Parallel()
+	in, admin := startWithPasskeys(t)
+	p := in.register("mira", nil).addsPasskey()
+	app := p.setsUpApp()
+	pending := p.reachesSecondStep()
+	found := admin.want(200, "GET", "/admin/accounts?email=Mira@example.test", nil)
+	if found.str("data.0.id") != p.userID || found.value("data.0.two_step") != true || found.value("data.0.disabled") != false || len(found.items("data", "id")) != 1 {
+		t.Errorf("found = %s", found.body)
+	}
+	if n := len(admin.want(200, "GET", "/admin/accounts?email=nobody@example.test", nil).items("data", "id")); n != 0 {
+		t.Errorf("found %d accounts", n)
+	}
+	admin.refused(422, "validation_failed", "GET", "/admin/accounts?email=mira", nil)
+	reset := func(id string) string { return "/admin/accounts/" + id + "/two-step" }
+	admin.refused(404, "not_found", "DELETE", reset(admin.want(200, "GET", "/admin/authentication", nil).str("new_provider.id")), nil)
+	p.refused(403, "instance_admin_required", "DELETE", reset(p.userID), nil)
+	admin.want(204, "DELETE", reset(p.userID), nil)
+
+	p.refused(401, "unauthenticated", "GET", "/me", nil)
+	pending.refused(409, "sign_in_stopped", "POST", "/auth/attempt/code", with("recovery_code", p.codes[0]))
+	b := in.visitor()
+	p.signs(b, b.challenge("/auth/passkey")).is(401, "passkey_refused")
+	p.want(200, "POST", "/auth/login", app.credentials())
+	if r := p.want(200, "GET", twoStep, nil); r.value("on") != false || r.value("recovery_codes") != nil {
+		t.Errorf("after = %s", r.body)
+	}
+	recorded := in.text(`SELECT actor_id::text || ' ' || resource_id::text || ' ' || metadata::text FROM audit_events WHERE action = 'account.two_step_reset'`)
+	if recorded != admin.userID+" "+p.userID+` {"methods": ["authenticator_app", "passkey"]}` {
+		t.Errorf("recorded = %s", recorded)
+	}
+	admin.refused(409, "two_step_off", "DELETE", reset(p.userID), nil)
+
+	only := in.register("zoe", nil).addsPasskey()
+	in.exec(`UPDATE users SET password_hash = NULL, password_changed_at = NULL WHERE id = $1`, only.userID)
+	admin.refused(409, "last_sign_in_method", "DELETE", reset(only.userID), nil)
+	only.want(200, "GET", "/me", nil)
+	if r := admin.want(200, "GET", "/admin/authentication", nil); r.value("passkeys.accounts") != 1.0 || r.value("passkeys.available") != true || r.value("passkeys.last_sign_in_at") != nil {
+		t.Errorf("authentication = %s", r.body)
+	}
+}

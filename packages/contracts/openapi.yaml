@@ -2322,6 +2322,41 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AbuseReportReceipt" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts:
+    get:
+      operationId: findAccounts
+      tags: [authentication]
+      summary: Find an account by its email address
+      description: The list holds the account with exactly this address, or nothing.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - { name: email, in: query, required: true, schema: { type: string, maxLength: 254 } }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/two-step:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    delete:
+      operationId: resetTwoStepSignIn
+      tags: [authentication]
+      summary: Reset the two-step sign-in of a person who is locked out
+      description: |
+        Removes the authenticator app, every passkey and the recovery codes, and ends every session of the account. The person
+        then signs in with the password or provider alone, and sets it up again. `409` `two_step_off` means that there is
+        nothing to reset, and `409` `last_sign_in_method` that a passkey is the only way to sign in to this account.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Reset. }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/authentication:
     get:
       operationId: getAuthentication
@@ -2787,6 +2822,11 @@ components:
       schema: { type: string, format: uuid }
     PasskeyId:
       name: passkey_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    AccountId:
+      name: account_id
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -3328,6 +3368,25 @@ components:
       properties:
         required: { type: boolean }
         review: { type: string, maxLength: 64, description: From the answer that the person reviewed. Needed to require it. }
+    Account:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, instance_admin, disabled, two_step, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        name: { type: string }
+        instance_admin: { type: boolean }
+        disabled: { type: boolean }
+        two_step: { type: boolean }
+        created_at: { type: string, format: date-time }
+    AccountList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
     MyProvider:
       type: object
       additionalProperties: false
@@ -3425,7 +3484,7 @@ components:
     Authentication:
       type: object
       additionalProperties: false
-      required: [password, providers, new_provider]
+      required: [password, passkeys, providers, new_provider]
       properties:
         password:
           type: object
@@ -3433,6 +3492,14 @@ components:
           required: [accounts]
           properties:
             accounts: { type: integer, format: int64, description: Accounts that have a password. }
+        passkeys:
+          type: object
+          additionalProperties: false
+          required: [available, accounts, last_sign_in_at]
+          properties:
+            available: { type: boolean, description: The same as `passkeys` in `GET /auth/config`. }
+            accounts: { type: integer, format: int64, description: Accounts that have a passkey. }
+            last_sign_in_at: { type: [string, "null"], format: date-time }
         providers: { type: array, items: { $ref: "#/components/schemas/IdentityProvider" } }
         new_provider:
           type: object
