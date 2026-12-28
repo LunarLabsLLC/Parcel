@@ -48,7 +48,7 @@ A team is a named group of members. It has no rights of its own until it gets ac
 - Only people are in teams. A service account gets its project access directly.
 - Someone who leaves the organization leaves its teams and loses their project access. The database does this with foreign keys.
 - A team cannot have a role in the whole organization. A member has one organization role, so "why can this person do that?" keeps a short answer.
-- One request answers that question for a member: their organization role, and every entry of project access with its source, which is "direct" or a team. It leaves out projects that the caller cannot reach.
+- One request answers that question for a member: their organization role, and every entry of project access with the team that gives it, or no team when it was given directly. It leaves out projects that the caller cannot reach.
 
 **A team can have leads.** Being a lead is a mark on the membership in this team, not a permission and not a role. A team can have several leads or none.
 
@@ -57,6 +57,7 @@ A team is a named group of members. It has no rights of its own until it gets ac
 | Read the team, its members and its projects | Read other teams because of it |
 | Change its name and description | Create or delete a team |
 | Add members of the organization, and remove members | Make anyone a lead, or remove another lead |
+| Step down | – |
 
 - A lead passes on only what the team has, and has all of it as a member of the team. Rule 3 below still checks it.
 - Being a lead gives nothing in a project. To give the team access to a project, the lead needs `project:grant` there and every permission of the role, like anybody else.
@@ -84,7 +85,7 @@ A service account is an actor that is not a person. It belongs to one organizati
 **Before a key ends,** at 14 and at 3 days, two things happen:
 
 - The audit log gets `api_key.expires_soon` or `s3_key.expires_soon`, with the account and the number of days.
-- The key appears in the notices of everyone who manages this account: they have `service_account:manage` and everything that the account can do. Each person marks them as seen for themselves.
+- The key appears in the notices of everyone with `service_account:manage`. This includes people who are weaker than the account and cannot rotate its key. They see the account and its keys in the lists anyway, and can tell someone in time. Each person marks notices as seen for themselves.
 
 A key that was made for less than 14 or 3 days skips that notice. Rotating or revoking the key ends its notice, and a disabled account causes none. The key lists have `expires_soon`, which is true for a working key in its last 14 days.
 
@@ -157,7 +158,7 @@ Everything is below `/orgs/{org}`.
 | `/roles/{role_id}` | `PATCH`, `DELETE` | `role:manage` |
 | `/teams`, `/teams/{team_id}` | `GET`; `POST`, `PATCH`, `DELETE` | `member:read`; `team:manage` |
 | `/teams/{team_id}/members`, `…/{user_id}` | `GET`; `PUT`, `DELETE` | `member:read`; `team:manage` |
-| `/teams/{team_id}/members/{user_id}` | `PATCH` with `lead` | `team:manage` |
+| `/teams/{team_id}/members/{user_id}` | `PATCH` with `lead` | `team:manage`; a lead only to step down |
 | `/teams/{team_id}/projects` | `GET` | `team:manage` |
 | `/members/{user_id}/access` | `GET` | `member:read` |
 | `/projects/{project}/access`, `…/{access_id}` | `GET`; `POST`, `PATCH`, `DELETE` | `member:read` or `project:grant`; `project:grant` |
@@ -171,7 +172,7 @@ Everything is below `/orgs/{org}`.
 | `/service-account-settings` | `GET`; `PUT` | `member:read`; `org.security.manage`, signed in during the last hour |
 | `/key-notices`, `/key-notices/seen` | `GET`; `POST` | `service_account:manage`, signed in |
 
-The lead of a team can use `GET /teams`, which then shows only the teams that they lead, and `GET` and `PATCH` of the team, its members and its projects without the permission in the table.
+The lead of a team can use these without the permission in the table: `GET /teams`, which then shows only the teams that they lead; `GET` and `PATCH` of the team; `GET` of its members and projects; and `PUT` and `DELETE` of a member. The contract marks them with `x-parcel-team-lead`.
 
 A project in an answer has `permissions`: what the caller can do in it. `GET /me` keeps the permissions of the organization role only, so the web app has to read those of the project inside a project.
 
@@ -281,7 +282,8 @@ An invitation cannot name a team yet.
 The [threat model](../security/threat-model.md#2-unauthorized-object-access) lists the tests. They run against the API, on Postgres 16 and 18.
 
 - **Every route.** The tests in `isolation_test.go` read the route table of the server, so they call each new route as an outsider, with each role and with each single scope, also with keys of a service account.
-- **At the same moment.** `access_races_test.go` holds the lock of the organization, starts the requests, changes something and lets them go. It covers a demotion during each of 19 changes, a role that grows before it is given, the limits, two owners who go at once, and a role, a member or an account that disappears.
-- **Do the tests notice a missing check?** Each of 100 changes removed or weakened one check in the code, the database or the routes. The first pass showed five gaps in the tests, among them that nothing covered two owners leaving at once. With the tests added for them, each of the 100 changes makes at least one test fail.
-- **Migration.** `TestNobodysAccessChangesWithTheRolesMigration` upgrades a database with members, roles, invitations and keys, and compares them.
-- **Speed.** Measured on one sandbox with 2,000 members, 1,000 projects, 100 teams of 500 and 18,000 entries of project access, for someone in about 40 teams: the part for project access adds 0.3 to 0.7 ms to the query of the authorizer. The list of projects takes 22 to 24 ms. This is no load test.
+- **Every S3 operation.** `TestScopesOfS3KeysOfServiceAccounts` sends each operation with each of the 15 combinations of the four scopes, signed in the header and presigned. `TestPrefixOfAnS3Key` tries to leave a prefix through keys, lists, copy sources, parts of uploads and `DeleteObjects`.
+- **At the same moment.** `access_races_test.go` holds the lock of the organization, starts the requests, changes something and lets them go. It covers a demotion during each of 23 changes, a role that grows before it is given, the limits, two owners who go at once, and a role, a member or an account that disappears or is disabled. `TestLeadingATeamIsNoWayToMoreAccess` does the same with someone who stops being a lead.
+- **Do the tests notice a missing check?** For the first version, each of 100 changes removed or weakened one check in the code, the database or the routes. The first pass showed five gaps in the tests, among them that nothing covered two owners leaving at once. For the decisions of the owner, 88 more changes did the same with the new checks. They showed three gaps: who has a role in another organization, counted in two ways, and access in another organization. With the tests added for the gaps, each change makes at least one test fail.
+- **Migration.** `TestNobodysAccessChangesWithTheRolesMigration` upgrades a database with members, roles, invitations and keys, and compares them. `TestS3KeysOfFormerMembersAreRevoked` covers migration `0015`.
+- **Speed.** Measured on one sandbox with 2,000 members, 1,000 projects, 100 teams of 500 and 18,000 entries of project access, for someone in about 40 teams: the part for project access adds 0.3 to 0.7 ms to the query of the authorizer. The list of projects takes 22 to 24 ms. This is no load test, and it was measured before Project Member, leads and S3 access keys for service accounts.

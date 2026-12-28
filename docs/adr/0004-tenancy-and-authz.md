@@ -15,7 +15,7 @@ One Parcel instance serves several organizations that must not see each other. A
 organization ── membership ── user
      │               └── role ── permissions
      ├── team ── members
-     ├── service account ── role, API keys
+     ├── service account ── role, API keys, S3 access keys
      ├── project ── bucket ── object
      │        ├── access of teams, members and service accounts
      │        └── repositories, zones, releases (later)
@@ -34,6 +34,7 @@ A route cannot exist without an access rule. Registration requires one of: publi
 `authz.Authorizer.Authorize` then runs one query that joins membership, role, project access, project and bucket, and returns a grant with verified IDs. Handlers use those IDs, never the text from the URL.
 
 - Not a member, or the resource is in another organization: `404`. The response does not reveal that it exists.
+- A member whose role and project access give nothing in a project: `404` for the project and everything in it, and no trace of it in lists.
 - Member without the permission: `403` that names the permission.
 - Member of a suspended organization: `403 organization_suspended`.
 
@@ -43,6 +44,7 @@ A permission is `area:action`, for example `object:write`. The permissions for s
 
 | Role | Adds |
 | --- | --- |
+| Project Member | Open the organization. Everything else comes from [access to single projects](#teams-and-access-to-projects) |
 | Viewer | Read the organization, members, projects, buckets and objects |
 | Developer | Write and delete objects; create and change projects and buckets; create [share links](0008-sharing.md), and see, change and revoke their own; create API keys |
 | Admin | Delete projects and buckets; manage members, roles, teams, service accounts, access to projects and every API key; see, change and revoke every share link; change the sharing settings; read the audit log; rename the organization |
@@ -102,10 +104,11 @@ The [S3 endpoint](../storage/s3-compatibility.md#parcel-as-a-server) has its own
 | Accepted by | The REST API | The S3 endpoint |
 | Stored | SHA-256 hash | Encrypted with AES-256-GCM, with a key derived from `PARCEL_SECRET_KEY`. The key's ID is part of the encryption, so a secret copied to another row is unreadable |
 | Scopes | Everything a key may have | `bucket:read`, `object:read`, `object:write`, `object:delete` |
-| Limit | One project | One project or one bucket |
-| Rotation | Yes, with a grace period | No. Clients hold two keys at once more easily than one key has two secrets |
+| Limit | One project or one bucket | One project or one bucket |
+| Rotation | Yes, with a grace period | For people no: they make a second key and revoke the first. For service accounts yes, with a grace period |
+| Of a service account | Ends after at most 366 days | Ends after at most 366 days. Exactly one bucket, if asked one prefix in it, and `object:list` as a scope of its own |
 
-The formula is the same, and the same authorizer decides. Revoking a key deletes its secret.
+The formula is the same, and the same authorizer decides. Revoking a key deletes its secret. When a member leaves the organization, their API keys and S3 access keys are revoked, and stay revoked if they come back.
 
 - Someone with the database alone cannot sign requests. Someone with the database and `PARCEL_SECRET_KEY` can.
 - A [presigned URL](../storage/s3-compatibility.md#presigned-urls) carries the rights of its key and ends with it. Parcel checks the key, the rights of its creator and the sharing policy each time it is used.
@@ -140,7 +143,7 @@ Every change writes an audit event in the same transaction, so there is no chang
 ## Consequences
 
 - Each request costs one or two extra queries. They use primary keys and unique indexes. Caching permissions would delay revocation, so it is not done.
-- An organization role reaches every project: a developer can change files in all of them. To limit someone to some projects, give them a custom role without `project:read` and [access to these projects](0010-roles-teams-service-accounts.md#how-access-adds-up).
+- An organization role reaches every project: a developer can change files in all of them. To limit someone to some projects, give them the role Project Member and [access to these projects](0010-roles-teams-service-accounts.md#how-access-adds-up).
 - Instance administrators have no access to tenant content. The flag grants one thing: the moderation API under `/admin/moderation`, with a sign-in from the last hour and never with a key. There they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)).
 
 ## Evidence

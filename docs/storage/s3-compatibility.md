@@ -155,6 +155,18 @@ POST /api/v1/orgs/acme/s3-keys
 - The rights are cut down to the current rights of the person who created the key, on every request.
 - There is no rotation. Create a second key, move the clients, then revoke the first.
 
+For builds and other automation, use a key of a [service account](../adr/0010-roles-teams-service-accounts.md#service-accounts). It does not depend on a person:
+
+```http
+POST /api/v1/orgs/acme/service-accounts/{service_account_id}/s3-keys
+{ "name": "nightly", "scopes": ["object:list", "object:write"], "bucket_id": "…", "prefix": "backups/" }
+```
+
+- The key is for this bucket and, with `prefix`, only for keys that begin with it. The prefix ends with `/`. Clients must then list with a prefix that begins with it.
+- Scopes are `object:list`, `object:read`, `object:write` and `object:delete`. `CopyObject` needs reading and writing, `ListMultipartUploads` needs listing and writing.
+- It cannot use `ListBuckets`. Give the client the name of the bucket.
+- It ends after 90 days, or at `expires_at`. `POST …/s3-keys/{s3_key_id}/rotate` gives a new access key ID and secret. The old pair works for 24 more hours, or for `grace_period_seconds`, at most seven days.
+
 ### Operations
 
 | Group | Implemented |
@@ -212,7 +224,7 @@ A presigned URL is not a share link. Whoever has it acts with the access key tha
 | List of existing ones | None. Parcel does not know which URLs a key signed | Yes |
 
 - Parcel checks the sharing policy each time the URL is used. A URL that was signed for longer than the policy allows answers `AccessDenied`, also when it was signed before the policy changed.
-- A URL that reads or lists works only while the role of the person who made the key has `shares.create`. Viewers do not have it. Their keys still work for requests signed in the header.
+- A URL that reads or lists works only while the role of the person who made the key, or of its service account, has `shares.create`. Viewers do not have it. Their keys still work for requests signed in the header.
 - **Presigned URLs do not get around passwords.** One that reads, lists or copies a file answers `AccessDenied` where the sharing policy does not allow links without a password. One that reads or copies a file also does while that file has an active share link with a password. For a copy, the bucket and the file of the source count. Uploads and requests signed in the header are not affected.
 - When the policy allows only links that can be revoked one by one, every presigned URL answers `AccessDenied` with that reason. `POST …/presign` in the REST API answers `403 presigned_links_off`.
 - Signed URLs from the REST API follow the same policy. They do not say when they were made, so Parcel compares the time they have left: after the longest lifetime becomes shorter, a URL with more time left than that answers `403 share_policy_violation`, and works again once less is left.
