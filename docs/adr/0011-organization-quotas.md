@@ -358,12 +358,13 @@ Migrations `0017` to `0032` add the tables, columns, views and functions. **Afte
 - **Many deleted files make each check slower.** It adds up every file of the organization that waits for the cleanup. With 200,000 of them, an upload took 0.2 to 0.3 seconds instead of 0.02, and the list of 41 buckets about 2 seconds. They are gone after five to six minutes. A sum for each bucket would solve it, but it changes every path that deletes, keeps or finishes a file, so it is a change of its own: [issue 64](https://github.com/LunarLabsLLC/Parcel/issues/64).
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
 - An upload that holds room also writes one row every 5 seconds, for its progress.
-- **The sum of the quotas bounds what is in the storage, with seven things on top:**
+- **The sum of the quotas bounds what is in the storage, with eight things on top:**
   - Multipart uploads that are being completed. The filesystem driver joins the parts into a new file before it deletes them, and only one of both counts.
   - Evidence of decided moderation cases, for 365 days.
   - The spool directory of the S3 driver, for files that are on their way to the storage.
   - Deleted files that S3 storage keeps for its readers, as Versity S3 Gateway does, for up to a minute.
   - The trash of MinIO. It moves files and parts that were deleted or replaced to `.minio.sys/tmp/.trash`, and empties that every 5 minutes. Someone who sends one part again and again fills it as fast as their line allows: 1 GB in 12 seconds, with a quota of 64 MiB. [A setting](../storage/s3-compatibility.md#rules-for-the-bucket) of MinIO empties it every few seconds.
+  - What is left of parts that a client left out. The driver overwrites each with one byte, which takes about 9 KB and two files on the disk of MinIO until the finished file is deleted. Each needs 5 MiB of free room first, so with a quota of 64 MiB that is about 110 KB for one file.
   - Blocks that Garage has not deleted yet. Garage deletes them about 10 minutes after files and parts were deleted, replaced or left out. With a quota of 64 MiB, 8 uploads with a left-out part of 50 MiB over REST and 8 over S3 put 839 MB there for these minutes.
   - What a crash leaves behind. A file that was stored in the moment before is deleted within 24 hours. On a disk, a part that was stored and not saved is there twice if it is sent again, until its upload ends. Each crash leaves at most the uploads that were running. MinIO still had the parts among them after half an hour, and restarting it removed them. The same happens if the storage needs longer than 10 minutes after the sender of a part has left.
 - Organizations without a limit are not bounded at all.
