@@ -40,6 +40,7 @@ Notes for single services are in [ADR 0002](../adr/0002-storage-abstraction.md#c
 - Give Parcel its own bucket or its own prefix (`PARCEL_S3_PREFIX`), and let nothing else write there.
 - Turn off versioning, or deleted files keep using space.
 - Do not add lifecycle rules that delete objects. PostgreSQL would still list them.
+- With MinIO, set `MINIO_API_DELETE_CLEANUP_INTERVAL=5s` on its server and leave free space on its disk. MinIO moves deleted and replaced files and parts to a trash, and quotas do not count it. By default it empties the trash every 5 minutes, and sending one part again and again put 1 GB there in 12 seconds. With the setting, the same took up to 500 MB and was gone 3 seconds later. MinIO follows it from its sixth minute on.
 - Abort rules for unfinished multipart uploads are safe from eight days up. Parcel ends its own after seven.
 
 ### Check another server

@@ -104,7 +104,7 @@ Rules for attached buckets:
 | RustFS 1.0.6 | Tested | |
 | Garage 2.5.0 | Tested | Region must match `s3_region` in `garage.toml`. No bucket versioning or ACLs, which Parcel does not use |
 | Versity S3 Gateway 1.11.0 | Tested | Used in Parcel's own CI. A deleted file stays while a request reads it, so for a minute at most, and does not count then |
-| MinIO RELEASE.2026-12-21 (Chainguard build) | Tested | The upstream `minio/minio` repository is archived and marked "no longer maintained". Prefer another server for a new installation |
+| MinIO RELEASE.2026-12-21 (Chainguard build) | Tested | The upstream `minio/minio` repository is archived and marked "no longer maintained". Prefer another server for a new installation. Its trash [needs a setting](../storage/s3-compatibility.md#rules-for-the-bucket) |
 | SeaweedFS | By documentation | |
 | Ceph RGW | By documentation | |
 | Amazon S3 | By documentation | Use a bucket without versioning, or deleted files stay as old versions. Set `PARCEL_S3_PATH_STYLE=false` |
