@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -156,7 +157,32 @@ func (d *Driver) DeletePart(context.Context, string, string, storage.Part) error
 	return storage.ErrPartStays
 }
 
+func (d *Driver) shrinkLeftOut(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	pages := s3.NewListPartsPaginator(d.client, &s3.ListPartsInput{Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return translate(err)
+		}
+		for _, found := range page.Parts {
+			_, listed := slices.BinarySearchFunc(parts, int(aws.ToInt32(found.PartNumber)), func(part storage.Part, number int) int { return part.Number - number })
+			if listed || aws.ToInt64(found.Size) <= 1 {
+				continue
+			}
+			if _, err := d.client.UploadPart(ctx, &s3.UploadPartInput{
+				Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID, PartNumber: found.PartNumber, Body: strings.NewReader("0"), ContentLength: aws.Int64(1),
+			}); err != nil {
+				return translate(err)
+			}
+		}
+	}
+	return nil
+}
+
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	if err := d.shrinkLeftOut(ctx, key, uploadID, parts); err != nil {
+		return err
+	}
 	completed := make([]types.CompletedPart, 0, len(parts))
 	for _, part := range parts {
 		completed = append(completed, types.CompletedPart{ETag: aws.String(part.ETag), PartNumber: aws.Int32(int32(part.Number))})

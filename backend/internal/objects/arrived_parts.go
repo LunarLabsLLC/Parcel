@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -37,12 +38,14 @@ func (r *reservation) admit(ctx context.Context, upload MultipartUpload, size in
 			return err
 		}
 		var busy bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM upload_reservations WHERE storing_upload_id = $1 AND part_number = $2 AND expires_at > now())`,
-			upload.ID, r.part).Scan(&busy); err != nil {
+		if err := tx.QueryRow(ctx, `
+			SELECT coalesce(completing_until > now(), false)
+				OR EXISTS (SELECT 1 FROM upload_reservations WHERE storing_upload_id = $1 AND part_number = $2 AND expires_at > now())
+			FROM multipart_uploads WHERE id = $1`, upload.ID, r.part).Scan(&busy); err != nil {
 			return fmt.Errorf("find requests that store the same part: %w", err)
 		}
 		if busy {
-			return problem.Conflict("part_in_progress", "Another request is storing this part. Try again when it has ended.")
+			return problem.Conflict("part_in_progress", "Another request is storing this part, or completing the upload. Try again when it has ended.")
 		}
 		var endedBy string
 		err := tx.QueryRow(ctx, `
@@ -56,6 +59,36 @@ func (r *reservation) admit(ctx context.Context, upload MultipartUpload, size in
 		}
 		return ended(endedBy)
 	})
+}
+
+func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string) (acceptAgain func(), err error) {
+	var before *time.Time
+	var until time.Time
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := lockUpload(ctx, tx, loc, uploadID); err != nil {
+			return err
+		}
+		var storing bool
+		if err := tx.QueryRow(ctx, `
+			SELECT completing_until, now() + $2::interval, EXISTS (SELECT 1 FROM upload_reservations WHERE storing_upload_id = $1 AND expires_at > now())
+			FROM multipart_uploads WHERE id = $1`, uploadID, completingLease).Scan(&before, &until, &storing); err != nil {
+			return fmt.Errorf("find parts that are being stored: %w", err)
+		}
+		if storing {
+			return problem.Conflict("part_in_progress", "A part of this upload is still being stored. Try again when it has ended.")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE multipart_uploads SET completing_until = $2 WHERE id = $1`, uploadID, until); err != nil {
+			return fmt.Errorf("begin to complete an upload: %w", err)
+		}
+		return nil
+	})
+	return func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		defer cancel()
+		if _, err := s.pool.Exec(ctx, `UPDATE multipart_uploads SET completing_until = $2 WHERE id = $1 AND completing_until = $3`, uploadID, before, until); err != nil {
+			s.log.WarnContext(ctx, "an upload takes no parts until its lease ends", "upload_id", uploadID, "error", err)
+		}
+	}, err
 }
 
 func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID string, number int, size int64) error {

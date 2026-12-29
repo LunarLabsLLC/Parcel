@@ -386,6 +386,15 @@ func (in *instance) leaveParts(content string) {
 	}
 }
 
+func (tn tenant) complete(upload string, parts ...object) (r response) {
+	tn.in.t.Helper()
+	tn.in.eventually("no part is being stored", func() bool {
+		r = tn.send("POST", upload+"/complete", object{"parts": parts})
+		return r.StatusCode != 409
+	})
+	return r
+}
+
 func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -408,12 +417,12 @@ func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 			group.Go(func() {
 				_, _ = io.WriteString(part.body, "x")
 				part.body.Close()
-				if r := <-part.answer; r.StatusCode != 200 && r.StatusCode != 404 {
+				if r := <-part.answer; r.StatusCode != 200 && r.StatusCode != 404 && r.StatusCode != 409 {
 					t.Errorf("round %d: a late part = %d %s", round, r.StatusCode, r.body)
 				}
 			})
 		}
-		if r := owner.send("POST", upload+"/complete", object{"parts": []object{kept}}); r.StatusCode != 200 {
+		if r := owner.complete(upload, kept); r.StatusCode != 200 {
 			t.Errorf("round %d: complete = %d %s", round, r.StatusCode, r.body)
 		}
 		group.Wait()

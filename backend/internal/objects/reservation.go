@@ -20,6 +20,7 @@ import (
 const (
 	reservationLease = 15 * time.Minute
 	reservationStep  = 16 << 20
+	completingLease  = 15 * time.Minute
 
 	uploadsPerLink = 3
 

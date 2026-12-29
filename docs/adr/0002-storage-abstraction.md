@@ -52,10 +52,12 @@ Temporary files are in `tmp/`, and the driver locks each one while it writes. Fi
 
 ### S3 driver
 
-The driver uses eight object operations and one bucket operation, listed in [S3 compatibility](../storage/s3-compatibility.md). It writes each upload to a local spool file first, because the size and the checksum must be known before the object is sent, and because a failed request can then be repeated.
+The driver uses nine object operations and one bucket operation, listed in [S3 compatibility](../storage/s3-compatibility.md). It writes each upload to a local spool file first, because the size and the checksum must be known before the object is sent, and because a failed request can then be repeated.
 
 - Ceiling: the spool directory needs room for the largest upload times the number of uploads at once. A single upload is limited to 5 GiB by default (`PARCEL_MAX_UPLOAD_BYTES`); larger files use multipart, which spools one part at a time.
 - Way out if that hurts: stream uploads above a threshold as a backend multipart upload.
+
+**Before the driver completes an upload, it reads the list of its parts and overwrites each one that is left out with a single byte.** MinIO keeps parts that are left out inside the finished object until that is deleted, and its API does not show them. With a quota of 64 MiB, 8 uploads left 419 MB there and counted 8 bytes. Other storage deletes them, but the driver does not rely on it. An empty part would leave nothing at all, but Garage refuses those. Large uploads that leave out many parts take longer to complete, one request for each.
 
 **A download is many requests for up to 8 MiB each, and none stays open for longer than a minute.** Versity S3 Gateway keeps a deleted file until its last reader has left. With one request for the whole file, slow readers kept files there that nothing counted. A range of 8 MiB usually fits into the buffers of the connection. Where it does not, the minute ends the request, and the driver asks for the rest when the reader goes on.
 

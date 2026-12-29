@@ -149,7 +149,7 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
 | --- | --- | --- |
 | Creating a multipart upload | One file | When it is completed, aborted or ends |
 | Part of a multipart upload, also with `UploadPartCopy` | Its announced length | When its request ends before the whole part has arrived. A part that has arrived counts until its upload ends or a new one takes its place |
-| Completing a multipart upload | Nothing. The parts become the file, and parts that the client left out are given back | – |
+| Completing a multipart upload | Nothing. The parts become the file, and parts that the client left out are [overwritten](0002-storage-abstraction.md#s3-driver) and given back | – |
 | Upload in one request, copy, upload through a signed or presigned URL, upload as a share link | Its announced length, and one file unless it replaces one | When it fails. When it is published, the reservation becomes the file |
 | The same without an announced length | One file, and room ahead of the bytes that arrived: as much again, and at most 16 MiB. Where that does not fit, only the bytes themselves | The same |
 
@@ -161,6 +161,7 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
   - The first version checked a part after it was stored and deleted it if it was refused. S3 has no request that deletes one part, so with the S3 driver refused parts stayed there, counted for nothing, and replaced the saved part with the same number. With a quota of 64 MiB, one upload left 157 MB in the storage and counted 1 byte.
   - If something fails after the check, the part may be in the storage without being saved: the answer of the storage was lost, the database did not answer, or the server stopped. Then its bytes count in `unsaved_parts` until the upload ends. S3 keeps one part for each number, so a part that is sent again counts once, with the larger of both sizes. The filesystem driver can delete a part, so there this happens only after a crash.
   - **Only one request at a time can store a number.** Another one gets `409` `part_in_progress`, in S3 `503` `SlowDown`, and can try again. Otherwise the storage might keep one of the two parts and Parcel save the other. If the server stops while it stores a part, its number is taken for up to 15 minutes.
+  - **While an upload is being completed, it takes no parts, and it is not completed while a part is being stored.** Both answer `409` `part_in_progress`. A part that reaches MinIO while it completes the upload can end up inside the finished object, where nothing shows or counts it. `completing_until` in `multipart_uploads` says that an upload is being completed. It is cleared when the storage refuses the list of parts. If the storage did not answer, it may still be completing, so the upload takes no parts for 15 minutes. It can be completed again at once.
 - **Replacing a file needs room for the whole new file**, because the old one stays on the disk until the cleanup. It needs no place in the quota of files. Only one upload at a time can count on the place of the old file. A second one that replaces the same file meanwhile needs a place of its own.
 - A multipart upload counts as one file even if it will replace one, because until it is completed there are two.
 - The reservation makes sure that there is room. Publishing checks all limits again for whatever was not reserved.
@@ -316,7 +317,7 @@ provider → account → organization → service account → bucket → file, u
 
 ### Migration
 
-Migrations `0017` to `0029` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
+Migrations `0017` to `0031` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
 
 - With `PARCEL_REGISTRATION=open` and no defaults, registration is closed after the update until the operator sets them.
 - Once the operator sets a default, it applies to the organizations that exist too. Nothing is deleted, but those above it cannot store more. The self-hosting guide says how to find them.

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +31,9 @@ func onS3(t *testing.T) (in *instance, storedParts func() float64) {
 		"PARCEL_STORAGE_DRIVER=s3", "PARCEL_S3_ENDPOINT="+backend.Endpoint, "PARCEL_S3_REGION="+backend.Region, "PARCEL_S3_BUCKET="+backend.Bucket,
 		"PARCEL_S3_PREFIX="+prefix, "PARCEL_S3_ACCESS_KEY_ID="+backend.AccessKey, "PARCEL_S3_SECRET_ACCESS_KEY="+backend.SecretKey,
 		"PARCEL_S3_PATH_STYLE=true", "PARCEL_SPOOL_DIR="+backend.SpoolDir)
+	if disk := os.Getenv("PARCEL_TEST_S3_DISK"); disk != "" {
+		in.files = filepath.Join(disk, backend.Bucket, prefix)
+	}
 	type upload struct{ Key, ID string }
 	seen := map[upload]bool{}
 	return in, func() (total float64) {
@@ -156,8 +161,18 @@ func TestAnUploadCountsWhenTheAnswerOfTheStorageIsLost(t *testing.T) {
 
 type eventfulParts struct {
 	storage.Driver
-	stored  func() error
-	aborted atomic.Int64
+	stored     func() error
+	completing func(complete func() error) error
+	aborted    atomic.Int64
+}
+
+func (d *eventfulParts) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	complete := func() error { return d.Driver.CompleteMultipart(ctx, key, uploadID, parts) }
+	if completing := d.completing; completing != nil {
+		d.completing = nil
+		return completing(complete)
+	}
+	return complete()
 }
 
 func (d *eventfulParts) AbortMultipart(ctx context.Context, key, uploadID string) error {
@@ -174,6 +189,103 @@ func (d *eventfulParts) PutPart(ctx context.Context, key, uploadID string, numbe
 		}
 	}
 	return part, written, err
+}
+
+func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	in.firstAccount()
+	owner := in.tenant("olive")
+	place, upload := owner.uploads(), owner.begin("a.bin")
+	first := strings.Repeat("a", partSize)
+	s3 := "/" + place.name + "/a.bin?uploadId=" + path.Base(upload)
+	busyS3 := func(r response) {
+		t.Helper()
+		if r.StatusCode != 503 || r.s3Code() != "SlowDown" {
+			t.Errorf("through S3 = %d %s", r.StatusCode, r.body)
+		}
+	}
+	refused := func() {
+		t.Helper()
+		owner.refused(409, "part_in_progress", "PUT", upload+"/parts/2", "late")
+		busyS3(place.s3.sign(signing{}, "PUT", s3+"&partNumber=2", "late"))
+	}
+
+	saved := owner.part(upload, 1, []byte(first))
+	list := object{"parts": []object{saved}}
+	parts.stored = func() error {
+		owner.refused(409, "part_in_progress", "POST", upload+"/complete", list)
+		busyS3(place.s3.sign(signing{}, "POST", s3, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+md5Tag(first)+"</ETag></Part></CompleteMultipartUpload>"))
+		return nil
+	}
+	owner.part(upload, 2, []byte("tail"))
+
+	parts.completing = func(func() error) error {
+		refused()
+		parts.completing = func(func() error) error { return storage.ErrInvalidUpload }
+		owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
+		refused()
+		return errors.New("the answer of the storage was lost")
+	}
+	owner.refused(500, "internal_error", "POST", upload+"/complete", list)
+	refused()
+	in.exec(`UPDATE multipart_uploads SET completing_until = now()`)
+	owner.part(upload, 2, []byte("other"))
+
+	parts.completing = func(func() error) error { return storage.ErrInvalidUpload }
+	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
+	owner.part(upload, 2, []byte("tail"))
+
+	parts.completing = func(complete func() error) error {
+		refused()
+		return complete()
+	}
+	owner.want(200, "POST", upload+"/complete", list)
+	owner.refused(404, "not_found", "PUT", upload+"/parts/2", "late")
+	in.sweep()
+	if on := in.storedBytes(); on != partSize || owner.reserved() != 0 {
+		t.Errorf("%d bytes on the disk, %v reserved", on, owner.reserved())
+	}
+	in.addsUp()
+}
+
+func TestAFinishedFileHidesNoParts(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("PARCEL_TEST_S3_DISK") == "" {
+		t.Skip("PARCEL_TEST_S3_DISK is not set")
+	}
+	in, _ := onS3(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	const files = 12
+	for i := range files {
+		upload := owner.begin(fmt.Sprint(i))
+		kept := owner.part(upload, 1, []byte("x"))
+		owner.part(upload, 2, make([]byte, partSize))
+		late := owner.startPart(upload, 3, partSize)
+		var group sync.WaitGroup
+		group.Go(func() {
+			if r := late.finish(partSize - 1); r.StatusCode != 200 && r.StatusCode != 404 && r.StatusCode != 409 {
+				t.Errorf("a late part = %d %s", r.StatusCode, r.body)
+			}
+		})
+		if r := owner.complete(upload, kept); r.StatusCode != 200 {
+			t.Errorf("complete = %d %s", r.StatusCode, r.body)
+		}
+		group.Wait()
+	}
+	in.sweep()
+	owner.uses(files, 0)
+	if on := in.storedBytes(); on > 1<<20 {
+		t.Errorf("%d bytes on the disk of the storage for %d files with one byte", on, files)
+	}
+	in.adds()
 }
 
 func TestPartsOnS3StorageCountUntilTheirUploadEnds(t *testing.T) {

@@ -426,9 +426,15 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if current.Moderation == policy.Quarantined {
 		return Object{}, policy.Blocked()
 	}
+	acceptAgain, err := s.refuseParts(ctx, loc, upload.ID)
+	if err != nil {
+		return Object{}, err
+	}
 	err = s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored)
 	if errors.Is(err, storage.ErrInvalidUpload) {
-		err = s.checkAssembled(ctx, upload.storageKey, parts, size)
+		if err = s.checkAssembled(ctx, upload.storageKey, parts, size); err != nil {
+			acceptAgain()
+		}
 	}
 	if err != nil {
 		return Object{}, uploadFailure(err)

@@ -3292,7 +3292,8 @@ paths:
         A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
         `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
 
-        `409` `part_in_progress` means that another request is storing the same part. Try again when it has ended.
+        `409` `part_in_progress` means that another request is storing the same part or completing the upload. Try again when
+        it has ended. If completing failed because the storage did not answer, the upload takes no parts for 15 minutes.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"
@@ -3320,7 +3321,9 @@ paths:
       summary: Assemble the parts into an object
       description: |
         An existing object with the same key is replaced atomically unless `If-None-Match: *` is sent. After a `412`, the
-        upload and its parts are still there.
+        upload and its parts are still there. Parts that are not in the list are deleted.
+
+        `409` `part_in_progress` means that a part of this upload is still being stored. Try again when it has ended.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/CreateOnly"
