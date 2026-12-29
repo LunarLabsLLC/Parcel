@@ -97,6 +97,7 @@ try {
   if (process.env.REAL) {
     const { live } = await import("./live.mjs");
     await live(p, {
+      views: captures ? [...desktop, ...captures.sizes.slice(1), captures.variants[0]] : [],
       base,
       bucketPath,
       projectPath,

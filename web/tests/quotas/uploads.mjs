@@ -327,36 +327,6 @@ export async function runningStates(
   await alert.waitFor();
   assert.ok((await alert.boundingBox()).width >= (await grid.boundingBox()).width - 64);
   await snap("running-row-failure", true);
-  const long = "release-archives/linux-2026-12-29/production-" + "a".repeat(45) + "-linux-x64.tar.gz";
-  show = [{ ...rows[0], id: randomUUID(), key: long }];
-  const viewport = p.viewportSize();
-  await p.setViewportSize({ width: 320, height: 780 });
-  await button(p, "Refresh").click();
-  const expand = button(p, "Expand " + long);
-  await expand.waitFor();
-  const names = grid.locator(".filename");
-  assert.equal((await names.allTextContents()).join(""), long);
-  const height = await names.evaluateAll((nodes) => nodes.reduce((sum, el) => sum + el.clientHeight, 0));
-  const line = await names.first().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
-  assert.ok(height <= 2 * line);
-  assert.ok(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth));
-  await snap("running-long", true);
-  await expand.click();
-  assert.ok(await names.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth)));
-  assert.ok((await names.last().boundingBox()).height > height);
-  await snap("running-long-open", true, undefined, [
-    [390, 844],
-    [320, 780],
-  ]);
-  await p.setViewportSize(viewport);
-  await menu(long, "End upload");
-  await role(
-    p,
-    "heading",
-    'End the upload of "' + long.slice(0, 23) + "…" + long.slice(-24) + '"?',
-  ).waitFor();
-  await snap("running-long-dialog", true);
-  await submit("Cancel");
   show = [rows[0], { ...rows[1], used_key: { ...rows[1].used_key, prefix: null, owner: null } }];
   await go(path);
   await first.waitFor();

@@ -20,7 +20,48 @@ function keepAlive(requests) {
     for (const { req } of requests) req.write(Buffer.alloc(8192));
   }, 10000);
 }
-async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait, menu, submit }) {
+async function longKey(p, { base, bucketPath, usage, go, snap, wait, menu, submit, views }, presign) {
+  const key = "release-archives/linux-2026-12-29/production-" + "a".repeat(45) + "-linux-x64.tar.gz";
+  const upload = await stream(p, bucketPath, key, { signed: await presign(key), total: 1024 * MiB });
+  const beat = keepAlive([upload]);
+  try {
+    const { data } = await available(p, base, 1);
+    await go(usage + "/uploads", 'Signed URL of the key "ci-deploy"');
+    const grid = role(p, "grid", "Running uploads");
+    const names = grid.locator(".filename");
+    assert.equal((await names.allTextContents()).join(""), key);
+    await snap("running-long", true, undefined, views);
+    const viewport = p.viewportSize();
+    await p.setViewportSize({ width: 320, height: 780 });
+    const expand = button(p, "Expand " + key);
+    await expand.waitFor();
+    const height = await names.evaluateAll((nodes) => nodes.reduce((sum, el) => sum + el.clientHeight, 0));
+    const line = await names.first().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+    assert.ok(height <= 2 * line);
+    assert.ok(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await expand.click();
+    assert.ok(await names.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth)));
+    assert.ok((await names.last().boundingBox()).height > height);
+    await snap("running-long-open", true, undefined, views.slice(2));
+    await p.setViewportSize(viewport);
+    await menu(key, "End upload");
+    await role(
+      p,
+      "heading",
+      'End the upload of "' + key.slice(0, 23) + "…" + key.slice(-24) + '"?',
+    ).waitFor();
+    assert.deepEqual(await dialog(p).locator("code").allTextContents(), [data[0].used_key.prefix]);
+    await snap("running-long-dialog", true, undefined, views);
+    await submit("End upload");
+    await wait("Upload ended.");
+    await available(p, base, 0);
+  } finally {
+    clearInterval(beat);
+    upload.req.destroy();
+  }
+}
+async function senders(p, options) {
+  const { base, bucketPath, usage, admin, page, go, snap, wait, menu, submit } = options;
   const path = usage + "/uploads";
   const list = base + "/running-uploads";
   const scopes = ["object:write", "object:read"];
@@ -35,11 +76,15 @@ async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait
   const service = await api(p, base + "/service-accounts/" + robot.id + "/keys", { name: "backup", scopes });
   const sign = (key) => ({ key, method: "PUT", expires_in_seconds: 900 });
   const signed = await api(p, bucketPath + "/presign", sign("photos/park.jpg"));
-  const keyed = await p.request.post("/api/v1" + bucketPath + "/presign", {
-    data: sign("builds/release.zip"),
-    headers: { Authorization: "Bearer " + person.token },
-  });
-  assert.equal(keyed.ok(), true, "Signed upload");
+  const keyed = async (key) => {
+    const response = await p.request.post("/api/v1" + bucketPath + "/presign", {
+      data: sign(key),
+      headers: { Authorization: "Bearer " + person.token },
+    });
+    assert.ok(response.ok(), "Signed upload");
+    return (await response.json()).url;
+  };
+  await longKey(p, options, keyed);
   const reader = await page();
   const roleFor = async (name, permissions) =>
     (
@@ -86,7 +131,7 @@ async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait
   let beat;
   try {
     for (const [key, options] of [
-      ["builds/release.zip", { signed: (await keyed.json()).url }],
+      ["builds/release.zip", { signed: await keyed("builds/release.zip") }],
       ["video/intro.mp4", { token: person.token }],
       ["archive/export.tar", { token: service.token }],
       ["photos/park.jpg", { signed: signed.url }],
