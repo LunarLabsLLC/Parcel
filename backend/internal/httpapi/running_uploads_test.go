@@ -303,7 +303,9 @@ func TestAnUploadEndsWithTheAccessOfItsSender(t *testing.T) {
 		case "S3 part":
 			owner.want(204, "DELETE", owner.within("/s3-keys/"+parts.s3.keyID), nil)
 		}
-		if r, _ := tc.upload.drip(later(30 * time.Second)); !r.stopped(tc.code) {
+		r, _ := tc.upload.drip(later(30 * time.Second))
+		disabledBetweenBothChecks := name == "service account" && r.stopped("not_found")
+		if !r.stopped(tc.code) && !disabledBetweenBothChecks {
 			t.Errorf("%s = %d %s, want %s", name, r.StatusCode, r.body, tc.code)
 		}
 	}
