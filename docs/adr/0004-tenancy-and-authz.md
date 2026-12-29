@@ -144,7 +144,7 @@ Every change writes an audit event in the same transaction, so there is no chang
 
 - Each request costs one or two extra queries. They use primary keys and unique indexes. Caching permissions would delay revocation, so it is not done.
 - An organization role reaches every project: a developer can change files in all of them. To limit someone to some projects, give them the role Project Member and [access to these projects](0010-roles-teams-service-accounts.md#how-access-adds-up).
-- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quota, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)).
+- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quotas, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)).
 
 ## Evidence
 

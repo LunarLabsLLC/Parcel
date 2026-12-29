@@ -27,7 +27,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Registration, sign-in, sessions | ✅ | ✅ | – | – | No email is sent, no password reset by email |
+| Registration, sign-in, sessions | ✅ | ✅ | – | – | Open registration stays closed until default quotas are set. No email is sent, no password reset by email |
 | Organizations, projects, invitations | ✅ | ✅ | – | – | Invitation links are passed on by hand |
 | Built-in roles, tenant isolation | ✅ | ✅ | – | – | |
 | API keys: scopes, project limit, expiry, rotation | ✅ | ✅ | – | – | |
@@ -50,8 +50,10 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Buckets, visibility, quotas | ✅ | ✅ | – | – | |
-| Quotas for organizations, room reserved for every upload, use of an organization | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. Set by an instance administrator, for new organizations with `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES`. One person can create several organizations, each with its own quota. See [ADR 0011](adr/0011-organization-quotas.md) |
+| Buckets, visibility, quotas for size and files | ✅ | ✅ | – | – | |
+| Quotas for organizations and projects, for size and number of files, with room reserved for every upload | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. The operator sets defaults for organizations and for personal workspaces, and a quota for one of them. Owners and admins set lower ones inside. See [ADR 0011](adr/0011-organization-quotas.md) |
+| Notices at 75%, 90% and 100% of a quota, configurable | ◐ | ✅ | – | – | In the API and the audit log. The web app does not show them yet. No email |
+| Limit of organizations that a person can create | ◐ | ✅ | – | – | Five, configurable, with another number for one person through the API. The web app does not show it yet. Someone with several accounts has it several times |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
 | Multipart upload | ✅ | ✅ | ◐ | – | Reviewed: the quota, parts left behind and completing twice. An attack with 900 uploads and late parts left no parts behind. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
 | Signed URLs, separate content origin | ✅ | ✅ | ◐ | – | The rules for signed URLs were reviewed, the content origin only for share pages. That a URL ends with the API key that made it came later, and [review 2 of roles](design/reviews/opus-roles-review-2.md) covers it |
@@ -141,6 +143,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 21 rules of the fixes after the final delta review of sign-on, and of ending all other sessions | A test failed each time |
 | The same for 7 rules of the fixes after the review of the last batch | A test failed each time |
 | The same for 58 rules of organization quotas, reservations, the recount and their migration | A test failed each time |
+| The same for 72 rules of quotas for files, projects and owners, the defaults, the notices, the guard of registration and the limit of organizations for each person | A test failed for 70. The other two are a second safeguard: with both checks removed, a test fails |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |

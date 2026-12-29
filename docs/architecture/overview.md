@@ -61,7 +61,7 @@ Package repositories, release channels and CDN zones will belong to a project as
 1. Permission, key and size are checked. Where a quota applies, the upload [reserves its room](../adr/0011-organization-quotas.md#room-for-uploads-that-are-under-way).
 2. A row in `storage_cleanup` says "delete this file in 24 hours", in case the server stops halfway.
 3. The bytes go to storage under a random name while SHA-256 is calculated.
-4. One transaction locks the bucket, checks the quotas of the bucket and the organization, publishes the object, removes the cleanup row, queues the replaced file for deletion and writes the audit event.
+4. One transaction locks the bucket, checks the quotas of the bucket, the project and the organization, publishes the object, removes the cleanup row, queues the replaced file for deletion and writes the audit event.
 5. If a scanner is configured and the bucket is public, the same transaction queues a scan. Making a bucket public, creating a signed link or a share link queues one too.
 
 Readers see the old file or the new one, never a mix. Files above the single-request limit use multipart uploads, where each part follows steps 2 and 3.

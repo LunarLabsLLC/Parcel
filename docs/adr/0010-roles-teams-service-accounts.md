@@ -160,7 +160,7 @@ Rules 1 to 5 and 7 are checked again under the lock of the organization, with th
 **Service accounts** have further limits:
 
 - No key of a person can manage roles, teams, project access or members. A key of a service account can, if both its role and its scopes say so: `member:manage`, `role:manage`, `team:manage` and `project:grant`.
-- No key can ever have `service_account:manage`, `api_key:create`, `api_key:revoke`, `shares.settings.manage`, `org:delete` or `org.security.manage`. A leaked key cannot make itself permanent.
+- No key can ever have `service_account:manage`, `api_key:create`, `api_key:revoke`, `shares.settings.manage`, `org:delete`, `org.security.manage` or `quota:manage` ([ADR 0011](0011-organization-quotas.md#who-sets-a-limit)). A leaked key cannot make itself permanent.
 - **A service account cannot change its own access:** not its account or keys, no role that it has itself, and no project access of any service account.
 - Rule 1 compares with the scopes of the key. Built-in roles from Developer up have `api_key:create`, so a service account can never give one to anybody or take one away.
 - Only people send invitations, because an invitation works only as long as the person who sent it could still send it.

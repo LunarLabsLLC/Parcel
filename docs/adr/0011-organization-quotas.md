@@ -74,7 +74,8 @@ limit of the organization  =  the lower one of: what the instance allows, what i
 - **An organization without a limit of its own follows the default, also when it changes.** The administrator can set another limit for one organization or one personal workspace. `null` goes back to the default.
 - There is no "no limit" for one organization while a default exists. A number larger than the disk does the same and is visible as what it is.
 - The first version copied the default when an organization was created. Following it is what an operator expects from a default, and it closes the gap for organizations that are older than the variable.
-- The values are written to the database when the server starts, so that the checks inside a transaction can read them. If they are different from the last start, the log of the instance gets `instance.quota_update`.
+- The values are written to the database when the server starts, so that the checks inside a transaction can read them. If they are different from the last start, that is [an event](#a-changed-default-in-the-activity-of-organizations).
+- `GET /admin/organizations` has the defaults in `defaults`. For each organization, `quota_bytes` and `quota_objects` are what was set for it, `null` for the default, and `limit_bytes` and `limit_objects` are what applies.
 
 ### Open registration needs limits
 
@@ -95,6 +96,7 @@ A person can create a limited number of organizations: `PARCEL_ORGANIZATIONS_PER
 
 - **What counts: organizations that the person created and in which they are still an Owner.** The personal workspace does not count, nobody creates it by hand. An organization that someone joined does not count.
 - At the limit, `POST /orgs` answers `409` `organization_limit_reached`.
+- `GET /me` has both numbers in `organization_limit`, `created` and `limit`, so that the app can explain the limit before someone tries. `GET /admin/accounts` has them too, next to `organization_limit_override` and `organization_limit_default`.
 - The account is locked first and then counted, so requests at the same moment cannot pass the limit together.
 - Who created an organization was only in the audit log until now. The migration takes it from there. Where the log does not have it, the organization counts for nobody.
 - A lower limit takes nothing away. The person only cannot create more.
@@ -157,22 +159,25 @@ The web app, the REST API and the S3 endpoint store files through the same code,
 - The message names what is full and has no numbers, because someone with an upload key, or only a signed URL, gets it too. In S3 it is the same message.
 - Amazon S3 has no error for a full bucket. `QuotaExceeded` is what Parcel sends already, and what Ceph sends for a full bucket. S3 clients do not try again after a `403`. After a `5xx` they would send a large file several times for nothing.
 - If several limits are too small, the refusal names the one with the least room, and storage before files. If two have the same room, it names the one closest to the file.
-- `organization_quota_exceeded` does not say whether the limit is from the owners or from the instance. The use of the organization shows both to those who may read it.
+- **The message also says who can give more:** "ask an owner of the organization", or "ask the operator of this instance" when the limit of the instance is the one that is full. If the owners allow exactly as much as the instance, it names the operator, because owners cannot raise it. The code is `organization_quota_exceeded` in both cases.
 
 ### Showing the use
 
 | Path | Methods | Who |
 | --- | --- | --- |
 | `/orgs/{org}/usage` | `GET` | `bucket:read` in the organization role. Also with an API key that is not limited to a project |
+| `/orgs/{org}/projects/{project}/usage` | `GET` | `bucket:read` in the project. Also with an API key |
 | `/orgs/{org}/quota` | `PATCH` | `quota:manage`, with a session |
 | `/orgs/{org}/projects/{project}/quota` | `PATCH` | `quota:manage`, with a session |
 | `/admin/organizations` | `GET`, with a search and a filter by state | Instance administrator |
 | `/admin/organizations/{organization_id}/quota` | `PUT` | Instance administrator |
 | `/admin/organizations/{organization_id}/recount` | `POST` | Instance administrator |
 
-- `GET /orgs/{org}/usage` has everything for the overview of an organization: what the instance allows, what the owners set, what applies, stored and reserved bytes and files, the state, the thresholds, and a list of the projects with their share and their limits, the largest first. The buckets of a project with their own numbers are in the list of buckets already.
-- Someone with the role Project Member gets `403`. The sums would tell them about projects that do not exist for them. The buckets that they can open have their own numbers.
-- `Organization` has `quota_state` and `quota_notice_percent`, for every member. The app can then say in each project why uploads are refused. A refused upload says the same.
+- `GET /orgs/{org}/usage` has everything for the overview of an organization. `total` has what the owners set (`quota_*`), what the instance allows (`instance_quota_*`), what applies (`limit_*`), and the stored and reserved bytes and files. `data` lists the projects with their quotas and their share, the largest first. The buckets of a project with their own numbers are in the list of buckets already.
+- Organizations, projects and buckets have the same three fields about their quotas: `quota_state`, `bytes_notice_percent` and `objects_notice_percent`. See [notices](#notices-near-the-limit). For a project and a bucket they are about its own quota only.
+- Someone with the role Project Member gets `403`. The sums would tell them about projects that do not exist for them. The buckets that they can open have their own numbers, and `/orgs/{org}/projects/{project}/usage` has those of a project that they can open. It says nothing about the limits of the organization.
+- `Organization` has the three fields for every member, also in `GET /me`. The app can then say in each project why uploads are refused. A refused upload says the same.
+- `PATCH` changes only the quotas that it names, so two people who change storage and files at the same time do not undo each other.
 - A change by the administrator names the quota that they saw, as `expected_quota_bytes` and `expected_quota_objects`. If it is another one by now, nothing is saved and the answer is `409` `quota_changed` with the organization as it is.
 
 **If numbers are wrong.** The numbers of a bucket change only under its lock, so they should never drift. After an accident, such as a change by hand in the database, `POST …/recount` counts the files, parts, uploads and reservations of each bucket again. It locks one bucket at a time, and uploads to that one wait. It answers how many buckets it counted and how many were wrong.
@@ -188,8 +193,10 @@ The web app, the REST API and the S3 endpoint store files through the same code,
 | `near_limit` | From the first threshold |
 | `reached` | From 100% |
 
-- **In the app:** each answer about use has the state and the highest threshold that is reached, for storage and for files, and the usage has the list of thresholds. Both are worked out when someone reads them, so they are never old. Every member gets the state of the organization with `GET /me`.
-- **In the audit log:** when an upload brings a bucket, a project or an organization to a threshold, the log gets `bucket.quota_notice`, `project.quota_notice` or `organization.quota_notice`, once for each threshold and for storage and files apart. It comes again only after an upload has found the use below that threshold, or after the limit or the thresholds were changed.
+- **In the app:** each answer about use has `quota_state` for both quotas together, and the highest threshold that is reached for each one, `null` if none is. `GET /orgs/{org}/usage` and `GET /admin/organizations` have the list of thresholds in `notice_percents`. All of it is worked out when someone reads it, so it is never old.
+- **In the audit log:** when an upload brings a bucket, a project or an organization to a threshold, the log gets `bucket.quota_notice`, `project.quota_notice` or `organization.quota_notice`, once for each threshold and for storage and files apart. It starts over when that quota has another value, or when an upload finds the use below the threshold again.
+- For an organization, the lower one of the two limits counts. Two limits never give two notices.
+- An upload that passes several thresholds at once gives one notice, for the highest.
 - An organization is rarely at exactly 100% of its storage, because an upload that does not fit is refused. At 99% a large file may be refused while a small one still fits.
 - Parcel sends no email, so there is none here.
 
@@ -201,13 +208,22 @@ Every change of a limit is an event with the values before and after.
 | --- | --- |
 | `organization.quota_update`: the instance administrator changed the limit of one organization | The instance, with the name of the administrator, and the organization, as "Instance operator" like decisions of moderation |
 | `organization.own_quota_update`, `project.quota_update`, `bucket.quota_update` | The organization, with the name of the member |
-| `instance.quota_update`: the server started with other defaults or thresholds | The instance, as "Parcel" |
+| `instance.quota_update`: the server started with other defaults or thresholds. `kind` says which: `team`, `personal` or `notices` | The instance, as "Parcel". The first two also [in the Activity of the organizations](#a-changed-default-in-the-activity-of-organizations) that they reach |
 | `account.organization_limit_update` | The instance, with the name of the administrator |
 | `organization.quota_notice`, `project.quota_notice`, `bucket.quota_notice` | The organization, as "Parcel", without the address of the uploader |
 | `bucket.recount` with the numbers before and after, for each bucket that was wrong | The organization, as "Instance operator" |
 | `organization.recount` with the number of buckets counted and corrected | The instance, with the name of the administrator |
 
-A refused upload changes nothing and writes no event, as before. Anyone with an upload key could fill the log.
+A refused upload changes nothing and writes no event, as before. Anyone with an upload key could fill the log. A change to the value that is set already writes none either.
+
+#### A changed default in the Activity of organizations
+
+A new default changes the limit of every organization that follows it. Their members should see that, but an event for each one could be thousands of rows for one restart.
+
+- **There is one event for the instance, and the Activity of an organization shows it too**, if it reached this organization. Everyone sees the same event with the same `id`.
+- It reached an organization if the default is for its kind, the organization existed, and it had no limit of its own for a value that changed. The view `default_quota_events` works this out from the events of the organization itself, so the Activity stays right when a limit is set later.
+- With 600,000 events and 200 changes of the default, the page took 0.9 ms. Asking one view for all events took 156 ms, so the query takes a page of each and merges them.
+- A change of the thresholds changes no limit and stays in the log of the instance.
 
 ### Order of locks
 
@@ -219,17 +235,18 @@ provider → account → organization → service account → bucket → file, u
 
 - Setting the limit of an organization locks only its quota. Setting the limit of a project locks only the project. Neither touches a bucket.
 - An upload reads the limit of its project without a lock. If the limit is lowered at that moment, the upload counts as one from before.
-- Which notices were given is in a table of its own, `quota_notices`, that refers to the quota of the organization and not to the project. Marking them on the project would lock it after the bucket, and deleting a project locks them the other way around.
+- Which notices were given is in a table of its own, `quota_notices`, that refers to the quota of the organization and not to the project. Marking them on the project would lock it after the bucket, and deleting a project locks them the other way around. A trigger removes the notices of deleted buckets and projects.
 - Nobody locks a second bucket while holding the quota.
 - Counting again locks one bucket for each transaction and no quota.
 - Creating an organization locks the account and nothing before it.
 
 ### Migration
 
-Migrations `0017` to `0021` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Two things change:
+Migrations `0017` to `0022` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
 
 - With `PARCEL_REGISTRATION=open` and no defaults, registration is closed after the update until the operator sets them.
 - Once the operator sets a default, it applies to the organizations that exist too. Nothing is deleted, but those above it cannot store more. The self-hosting guide says how to find them.
+- Developers, custom roles with `bucket:update` and API keys can no longer change the quota of a bucket. A custom role can get `quota:manage` for that.
 
 ## Alternatives
 
@@ -246,6 +263,8 @@ Migrations `0017` to `0021` add the tables, columns, views and functions. **Afte
 | `quota:manage` in project access | Whoever manages one project could lift the limit that the organization gave it |
 | A soft limit that may be passed for some days | It needs someone who acts on it, and a disk has no soft limit |
 | Deleting files when the limit is lower than the use | Nobody wants to lose files because of a number |
+| One event for each organization when a default changes | Thousands of rows for one restart, each with the same content |
+| Showing the administrator what an organization limits for itself | It is a decision inside the organization, and the administrator cannot act on it |
 | Copying the default to each new organization | The first version did. A later change reached only new organizations, and those from before the variable never had a limit |
 | The defaults in a page for administrators | A second place for values that sit next to `PARCEL_REGISTRATION`, which they belong to. The page shows them. Can be added later without a change for organizations |
 | Stopping the server when registration is open without limits | The administrator could not sign in to see what is wrong, and an update would take the instance down |
@@ -253,7 +272,7 @@ Migrations `0017` to `0021` add the tables, columns, views and functions. **Afte
 
 ## Consequences
 
-- In an organization with a limit, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many buckets make it slower. The sum alone took 0.3 ms for 1,000 buckets and 2 ms for 10,000 on an idle Postgres 16. The way out would be the counter from the alternatives.
+- In an organization with a limit, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many buckets make it slower. With a quota on every level, the check took 1.6 ms for 1,000 buckets and 3.6 ms for 10,000, on an idle Postgres 16 and 18. The way out would be the counter from the alternatives.
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
 - The disk needs more room than the sum of the quotas: for replaced and deleted files until the cleanup, for the old file while it is replaced, for files that moderation keeps, and for the spool directory of the S3 driver.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
@@ -276,13 +295,18 @@ The owner also asked for notices at configurable thresholds with 75%, 90% and 10
 
 ## Evidence
 
-The tests run against the API, on Postgres 16 and 18, in `quotas_test.go` and `quota_administration_test.go` of `backend/internal/httpapi`. No security review has run.
+The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test.go`, `organization_limit_test.go` and `registration_guard_test.go` of `backend/internal/httpapi`. No security review has run.
 
-- **Parallel uploads across buckets.** `TestAnOrganizationQuotaHoldsAcrossBuckets` sends 40 uploads at once to six buckets in several projects: in one request with and without a length, as share links, as S3 copies and in parts. Exactly as many are stored as fit, and another organization notices nothing.
-- **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` keeps uploads open and sends more, for a bucket quota and for the quota of an organization. Without the reservation, which is how Parcel worked before, it fails for both.
+- **Every way to store a file, for every limit.** `TestEachQuotaStopsWhatNeedsMore` and `TestEmptyFilesDoNotGetAroundTheQuota` use ten ways: with and without a length, with an API key, over a share link and a signed URL, in parts, and four kinds of S3 requests. They cover size and files, for a bucket, a project, the organization by its owners and by the operator, one after the other and at the same moment. Reading and deleting keep working.
+- **Parallel uploads across buckets.** `TestAnOrganizationQuotaHoldsAcrossBuckets` sends 40 uploads at once to six buckets in several projects. Exactly as many are stored as fit, and another organization notices nothing.
+- **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` and `TestUploadsUnderWayCountAsFiles` keep uploads open and send more. Without the reservation, which is how Parcel worked before, the first one fails.
 - **Replacing and a lower limit.** `TestReplacingAFileCountsTheDifference` covers two replacements of one file at once, and what still works after the quota was set below the use.
 - **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.
-- **Locks.** `TestLocksOfQuotasDoNotBlockEachOther` mixes uploads, aborts, deleted service accounts, quota changes, recounts and the maintenance tasks. PostgreSQL ends none of them, and all numbers are right after it.
-- **Tenants and roles.** `isolation_test.go` calls the route for the use of an organization as an outsider, with each role and with each single scope. `TestOnlyTheOperatorSetsTheQuotaOfAnOrganization` and `TestTheOperatorSeesSizesAndNoContents` cover the routes of the administrator.
-- **Do the tests notice a missing check?** Each of 58 changes removed or weakened one check, lock, reservation or audit event in the code or the migration. The first pass showed four gaps in the tests: changes of the quota at the same moment, a recount during a change, the growing reservation of a stream, and notices on the way down. They are closed, and a test now fails for each of the 58.
-- **Migration.** `TestOrganizationsKeepTheirRoomWithTheQuotasMigration` upgrades a database with buckets in use. No organization gets a quota, and no number changes.
+- **Nobody raises their own limit.** `TestNobodyInAnOrganizationGetsAboveTheInstanceLimit` tries it on every level, also after the operator lowered the limit. `TestOnlyQuotaManagersSetQuotas` covers strangers, a developer, a custom role with everything else, project access as an admin, API keys and service accounts. `isolation_test.go` calls every route as an outsider, with each role, with each single scope and with the IDs of another organization.
+- **The operator.** `TestOnlyTheOperatorSetsTheQuotaOfAnOrganization`, `TestTheOperatorSeesSizesAndNoContents` and `TestOnlyTheOperatorChangesTheOrganizationLimitOfAPerson` cover the routes of the administrator.
+- **Defaults.** `TestOrganizationsFollowTheDefaultsOfTheInstance` changes them for organizations and personal workspaces. `TestAChangedDefaultIsInTheActivityOfThoseItReaches` covers who sees the event. `TestRegistrationStaysClosedWithoutLimits` covers each missing value, and that the administration stays open.
+- **Organizations for each person.** `TestAPersonCreatesAsManyOrganizationsAsTheLimit` and `TestSimultaneousOrganizationsDoNotPassTheLimit`.
+- **Notices.** `TestEachQuotaGivesNoticeOnceAtEachThreshold`, `TestSimultaneousUploadsGiveOneNotice` and `TestTheOperatorChoosesTheThresholds`.
+- **Locks.** `TestLocksOfQuotasDoNotBlockEachOther` mixes uploads, aborts, deleted service accounts, changes on every level, recounts and the maintenance tasks. PostgreSQL ends none of them, and all numbers are right after it.
+- **Do the tests notice a missing check?** For the first version, 58 changes each removed or weakened one check, lock, reservation or audit event in the code or a migration. For limits of files, owners, people and defaults, the guard of registration and the notices, there were 72 more. The first pass showed three gaps in the tests: parallel uploads when only a project has a limit, another size for personal workspaces, and who may read the use of a project. They are closed, and a test now fails for 70 of the 72. The other two remove the first of two checks of `quota:manage`; without both, a test fails.
+- **Migrations.** `TestOrganizationsKeepTheirRoomWithTheQuotasMigration` upgrades a database with buckets in use. No organization gets a quota, and no number changes. `TestTheAuditLogTellsWhoCreatedAnOrganization` and `TestUnfinishedUploadsCountAfterTheUpgrade` cover what the later ones derive.

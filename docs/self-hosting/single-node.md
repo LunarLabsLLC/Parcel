@@ -69,7 +69,7 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | `PARCEL_S3_API_URL` | | Turns on the [S3 endpoint](#s3-endpoint) at this address |
 | `PARCEL_ALLOWED_HOSTS` | | More host names to answer, separated by commas |
 | `PARCEL_TRUSTED_PROXIES` | | Addresses or ranges of your proxy |
-| `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account |
+| `PARCEL_REGISTRATION` | `invite_only` | `open` lets anyone create an account. It needs [default quotas](#limit-storage) |
 | `PARCEL_SETUP_TOKEN` | generated | Needed for the first account |
 | `PARCEL_SESSION_TTL` | `336h` | Longest time a sign-in lasts |
 | `PARCEL_OIDC_PRIVATE_ORIGINS` | | Sign-in providers in your own network, separated by commas. See [Sign-in providers](#sign-in-providers) |
@@ -79,7 +79,10 @@ Every secret can also come from a file: add `_FILE` to the name and set the path
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PARCEL_MAX_UPLOAD_BYTES` | `5368709120` | Largest single request. Larger files use multipart |
-| `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES` | no limit | Storage quota that new organizations and personal workspaces get. See [Limit storage](#limit-storage) |
+| `PARCEL_ORGANIZATION_QUOTA_BYTES`, `PARCEL_ORGANIZATION_QUOTA_OBJECTS` | no limit | How many bytes and files an organization can store when you set nothing else for it. See [Limit storage](#limit-storage) |
+| `PARCEL_PERSONAL_QUOTA_BYTES`, `PARCEL_PERSONAL_QUOTA_OBJECTS` | as for organizations | The same for personal workspaces |
+| `PARCEL_QUOTA_NOTICE_PERCENTAGES` | `75,90,100` | From which use on Parcel shows that a quota is near. 100 is always included |
+| `PARCEL_ORGANIZATIONS_PER_ACCOUNT` | `5` | How many organizations one person can create, from 0 to 10000 |
 | `PARCEL_RATE_LIMIT_PER_SECOND` | `100` | For each client address |
 | `PARCEL_DATABASE_MAX_CONNS` | `20` | |
 | `PARCEL_HTTP_ADDR` | `:8080` | |
@@ -230,34 +233,44 @@ Behind a firewall that blocks outgoing connections, allow the services you want 
 
 ## Limit storage
 
-An organization can have a quota over all its buckets. Only an instance administrator sets it. Members can give each bucket its own quota as well, and an upload has to fit in both. Without a quota, one organization can fill the disk.
+Without a limit, one organization can fill the disk. You can limit the bytes and the number of files of every organization. An upload has to fit in both.
 
-**New organizations.** Set the bytes and restart, for example 50 GiB:
+**All organizations.** Set both values and restart, for example 50 GiB and a million files, and less for personal workspaces:
 
 ```text
-PARCEL_NEW_ORGANIZATION_QUOTA_BYTES=53687091200
+PARCEL_ORGANIZATION_QUOTA_BYTES=53687091200
+PARCEL_ORGANIZATION_QUOTA_OBJECTS=1000000
+PARCEL_PERSONAL_QUOTA_BYTES=5368709120
+PARCEL_PERSONAL_QUOTA_OBJECTS=100000
 ```
 
-Every organization and every personal workspace that is created from then on gets this quota. Those that exist keep what they have, also when you change the variable later.
+This holds for organizations that exist too, and follows every later change. Nothing is deleted, but an organization above the limit cannot store more. So look first who would be above it: `GET /api/v1/admin/organizations` shows the use of each one. After the restart, `?state=reached` lists those that are full.
 
-**Organizations that exist.** There is no page for this in the web app yet. Use the API as an instance administrator who signed in during the last hour. API keys do not work here.
+**One organization.** There is no page for this in the web app yet. Use the API as an instance administrator who signed in during the last hour. API keys do not work here.
 
-1. `GET /api/v1/admin/organizations?search=acme` shows what the organization stores, its `id` and its `quota_bytes`. `null` means no limit. With `?state=near_limit` or `?state=reached` you find those that need attention.
-2. Send the new quota together with the one you saw:
+1. `GET /api/v1/admin/organizations?search=acme` shows what the organization stores, its `id`, its `quota_bytes` and its `quota_objects`. `null` means that it follows the default. `limit_bytes` and `limit_objects` are what applies.
+2. Send the new quotas together with the ones you saw:
 
    ```text
    PUT /api/v1/admin/organizations/{id}/quota
-   {"quota_bytes": 107374182400, "expected_quota_bytes": null}
+   {"quota_bytes": 107374182400, "quota_objects": null,
+    "expected_quota_bytes": null, "expected_quota_objects": null}
    ```
 
-   `"quota_bytes": null` removes the limit. If someone else changed the quota in the meantime, the answer is `409 quota_changed` and nothing is saved.
+   `null` goes back to the default. If someone else changed a quota in the meantime, the answer is `409 quota_changed` and nothing is saved.
+
+**Inside an organization.** Owners and admins can set lower quotas for their organization, a project or a bucket. They cannot go above what you allow.
+
+**Open registration.** `PARCEL_REGISTRATION=open` works only when `PARCEL_ORGANIZATION_QUOTA_BYTES` and `PARCEL_ORGANIZATION_QUOTA_OBJECTS` are set. Otherwise anyone on the internet could fill the disk. Without them the server starts and works as with `invite_only`. The log says at every start which variables are missing, and `GET /api/v1/admin/authentication` shows them in `registration.missing`.
+
+**Organizations for each person.** Everyone can create five organizations, and each one gets its own quota. Change this for all with `PARCEL_ORGANIZATIONS_PER_ACCOUNT`. For one person, find the `id` with `GET /api/v1/admin/accounts?email=…` and send `{"organization_limit": 20}` to `PUT /api/v1/admin/accounts/{id}/organization-limit`. `null` goes back to the default. Someone who is above the limit keeps their organizations.
 
 Good to know:
 
-- **A quota below the current use deletes nothing.** New uploads are refused until enough is deleted. Uploads that are under way may finish.
+- **A quota below the current use deletes nothing.** New uploads are refused until enough is deleted. Uploads that are under way may finish. Downloads and deletions always work.
 - **Leave room on the disk.** Replaced and deleted files stay for about five minutes, a replaced file and its new version exist at the same time, and files that moderation keeps count for nobody. The sum of all quotas should be clearly smaller than the disk.
-- **A person can create several organizations,** and each one gets its own quota. Keep `PARCEL_REGISTRATION=invite_only` unless you trust everyone who can reach the instance.
-- Members see the use of their organization at `GET /api/v1/orgs/{org}/usage`. Its audit log says when 80% and 100% are reached. Parcel sends no email.
+- **What one person can store** is the quota of a personal workspace plus five times the quota of an organization, with the defaults of this guide. With open registration, someone can also create several accounts.
+- Members see the use at `GET /api/v1/orgs/{org}/usage`. The audit log of the organization says when a quota reaches 75%, 90% and 100%, and when you change what it can store. Parcel sends no email.
 - If the numbers are wrong after an accident, such as a change by hand in the database, `POST /api/v1/admin/organizations/{id}/recount` counts everything again.
 
 ## Change the secret key
@@ -342,6 +355,12 @@ The database is changed automatically at startup. An older version refuses to st
 
 The version with sign-in providers stops at startup when the table `user_identities` has rows, and changes nothing. Parcel never wrote to it before, so this only happens when someone entered rows by hand. They never signed anybody in: empty the table and start again.
 
+**After the version with quotas for organizations.**
+
+- With `PARCEL_REGISTRATION=open`, registration is closed after the upgrade until you set [default quotas](#limit-storage). Everyone who has an account can still sign in.
+- Only owners and admins can change the quota of a bucket now. Developers, custom roles with `bucket:update` and API keys no longer can. A custom role can get `quota:manage`.
+- Everyone can create five organizations. Those who have more keep them.
+
 **Signed URLs after the version with service accounts.** From this version on, a signed URL that an API key makes stops when the key is revoked, ends or loses access. URLs that keys made before the upgrade do not know their key. They keep working until they expire, for up to 7 days after the upgrade, **also after you revoke the key**. If a key leaked, or you revoke one in that week, set **Signed URLs** to **Not allowed** in the sharing settings of the organization or the project (`require_revocable_links` in the API). That stops every signed and presigned URL there at once, also the ones you want to keep. Share links keep working. You can allow signed URLs again 7 days after the upgrade.
 
 ## Problems
@@ -353,7 +372,9 @@ The version with sign-in providers stops at startup when the table `user_identit
 | Everyone shares one rate limit | `PARCEL_TRUSTED_PROXIES` is missing |
 | `403 preview_session_required` | A preview URL was opened by someone else, in another browser, or after sign-out. If all previews fail, the browser refused the cookie, or the address in the browser is not `PARCEL_PUBLIC_URL` |
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
-| Uploads answer `507 organization_quota_exceeded`, or `403 QuotaExceeded` over S3 | The organization has used up its quota. Delete files or [raise it](#limit-storage) |
+| Uploads answer `507` with a code that ends in `quota_exceeded`, or `403 QuotaExceeded` over S3 | The bucket, the project or the organization has used up its quota. The message says which one, and who can raise it. Delete files or [change the limit](#limit-storage) |
+| Registration is closed although `PARCEL_REGISTRATION=open` is set | The default quotas are missing. See [Limit storage](#limit-storage) |
+| `409 organization_limit_reached` | This person created as many organizations as they may. See [Limit storage](#limit-storage) |
 | A public file answers `503 awaiting_scan` for a long time | The scanner is not reachable. Look at `/api/v1/admin/moderation/scanners` |
 | `403 public_exposure_blocked` | The instance does not share files publicly. See [Share files publicly](#share-files-publicly) |
 | `409 public_exposure_locked` | `PARCEL_PUBLIC_EXPOSURE` does not allow a looser value. Change it and restart |
