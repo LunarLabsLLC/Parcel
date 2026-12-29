@@ -629,6 +629,7 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 	growing := place.hold(place.file("ended"), -1, block)
 	owner.uses(0, 2*block)
 	stored(t.Context())
+	stored = func(context.Context) {}
 	owner.uses(0, 0)
 	if r := growing.finish(large); !r.stopped("upload_timeout") {
 		t.Errorf("an ended upload that needs more room = %d %s", r.StatusCode, r.body)
@@ -654,6 +655,18 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 		if r := place.send(way, fmt.Sprint("slow-", i), strings.Repeat("x", large)); r.StatusCode >= 300 {
 			t.Errorf("%s into slow storage = %d %s", way, r.StatusCode, r.body)
 		}
+	}
+	in.hurry(500*time.Millisecond, 1)
+	stored = func(context.Context) {
+		in.eventually("the request is too old", func() bool {
+			return in.count(`SELECT count(*) FROM upload_reservations WHERE started_at < now() - interval '500 milliseconds'`) == 1
+		})
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		time.Sleep(600 * time.Millisecond)
+		in.sweep()
+	}
+	if r := place.send("browser", "endless", strings.Repeat("x", large)); !r.stopped("upload_timeout") {
+		t.Errorf("an upload into storage that takes too long = %d %s", r.StatusCode, r.body)
 	}
 	in.adds()
 }

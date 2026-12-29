@@ -207,6 +207,26 @@ func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
 	}
 }
 
+func TestADownloadKeepsItsHourAfterALateCleanup(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	content := strings.Repeat("0123456789abcdef", 12<<16)
+	upload := owner.begin("a")
+	owner.want(200, "POST", upload+"/complete", object{"parts": []object{owner.part(upload, 1, []byte(content))}})
+	in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '2 hours'`)
+	if waiting := in.count(`SELECT count(*) FROM storage_cleanup`); waiting != 1 {
+		t.Fatalf("%d cleanups wait after the upload", waiting)
+	}
+	download := owner.download(owner.file("a"))
+	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.sweep()
+	if got, err := io.ReadAll(download); err != nil || string(got) != content {
+		t.Errorf("%d bytes arrived: %v", len(got), err)
+	}
+}
+
 func TestDeletedFilesOfADeletedBucketStillCount(t *testing.T) {
 	t.Parallel()
 	in := start(t)
