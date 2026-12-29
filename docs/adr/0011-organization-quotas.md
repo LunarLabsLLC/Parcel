@@ -356,7 +356,13 @@ Migrations `0017` to `0029` add the tables, columns, views and functions. **Afte
 - **Many deleted files make each check slower.** It adds up every file of the organization that waits for the cleanup. With 200,000 of them, an upload took 0.2 to 0.3 seconds instead of 0.02, and the list of 41 buckets about 2 seconds. They are gone after five to six minutes. A sum for each bucket would solve it, but it changes every path that deletes, keeps or finishes a file, so it is a change of its own: [issue 64](https://github.com/LunarLabsLLC/Parcel/issues/64).
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
 - An upload that holds room also writes one row every 5 seconds, for its progress.
-- **The sum of the quotas bounds the files on the disk, with three things on top:** multipart uploads that are being completed, because the filesystem driver joins the parts into a new file before it deletes them; evidence of decided moderation cases, for 365 days; and the spool directory of the S3 driver, for files that are on their way to the storage. Organizations without a limit are not bounded at all.
+- **The sum of the quotas bounds what is in the storage, with five things on top:**
+  - Multipart uploads that are being completed. The filesystem driver joins the parts into a new file before it deletes them, and only one of both counts.
+  - Evidence of decided moderation cases, for 365 days.
+  - The spool directory of the S3 driver, for files that are on their way to the storage.
+  - Deleted files that S3 storage keeps for its readers, as Versity S3 Gateway does, for up to a minute.
+  - What a crash leaves behind. A file that was stored in the moment before is deleted within 24 hours. On a disk, a part that was stored and not saved is there twice if it is sent again, until its upload ends. Each crash leaves at most the uploads that were running.
+- Organizations without a limit are not bounded at all.
 - Someone at their limit waits five to six minutes after deleting files, longer if someone is downloading them, and up to an hour if they are large.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
 - Replacing a large file needs room for both files, also when the new one is not larger.
