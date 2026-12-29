@@ -355,6 +355,8 @@ func TestPartsOnS3StorageCountUntilTheirUploadEnds(t *testing.T) {
 	parts.stored = noAnswer
 	owner.refused(500, "internal_error", "PUT", lost+"/parts/1", "x")
 	owner.refused(422, "validation_failed", "PUT", lost+"/parts/2", "x")
+	owner.part(lost, 1, []byte(first))
+	owner.part(lost, 2, []byte("x"))
 	parts.stored = func() error {
 		expire()
 		owner.part(lost, 3, []byte(first))

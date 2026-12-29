@@ -96,7 +96,8 @@ func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID st
 	if err := db.QueryRow(ctx, `
 		SELECT $3::bigint < $4 AND EXISTS (SELECT 1 FROM (
 			SELECT number, size FROM multipart_parts WHERE upload_id = $1
-			UNION ALL SELECT number, bytes FROM unsaved_parts WHERE upload_id = $1
+			UNION ALL SELECT number, bytes FROM unsaved_parts u WHERE upload_id = $1
+				AND NOT EXISTS (SELECT 1 FROM multipart_parts p WHERE p.upload_id = u.upload_id AND p.number = u.number)
 			UNION ALL SELECT part_number, bytes FROM upload_reservations WHERE storing_upload_id = $1 AND expires_at > now()
 		) parts WHERE number <> $2 AND size < $4)`,
 		uploadID, number, size, minPartBytes).Scan(&second); err != nil {
