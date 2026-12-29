@@ -228,6 +228,8 @@ func TestUsageOfOneProject(t *testing.T) {
 	owner.give("member", local.userID, owner.role("viewer"))
 	_, inProject := owner.key(authz.Set{authz.BucketRead}, owner.project)
 	_, elsewhere := owner.key(authz.Set{authz.BucketRead}, other.project)
+	_, namesOnly := owner.key(authz.Set{authz.ProjectRead}, owner.project)
+	in.keyClient(namesOnly).refused(403, "permission_denied", "GET", target, nil)
 	for _, who := range []*client{owner.client, local, in.keyClient(inProject)} {
 		r := who.want(200, "GET", target, nil)
 		if r.str("id") != owner.project || r.value("quota_bytes") != 100.0 || r.value("used_bytes") != 90.0 || r.value("object_count") != 1.0 || r.value("bucket_count") != 2.0 ||

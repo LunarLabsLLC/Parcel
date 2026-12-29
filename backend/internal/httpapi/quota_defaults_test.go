@@ -63,8 +63,8 @@ func TestOrganizationsFollowTheDefaultsOfTheInstance(t *testing.T) {
 	if r.value("quota_bytes") != 5000.0 || r.value("quota_objects") != nil || r.value("limit_bytes") != 5000.0 || r.value("limit_objects") != 3.0 {
 		t.Errorf("organization = %s", r.body)
 	}
-	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=500", "PARCEL_ORGANIZATION_QUOTA_OBJECTS=9")
-	if special.limit() != [2]any{5000.0, 9.0} || olive.limit() != [2]any{500.0, 9.0} || home.limit() != [2]any{500.0, 1.0} {
+	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=500", "PARCEL_ORGANIZATION_QUOTA_OBJECTS=9", "PARCEL_PERSONAL_QUOTA_BYTES=700")
+	if special.limit() != [2]any{5000.0, 9.0} || olive.limit() != [2]any{500.0, 9.0} || home.limit() != [2]any{700.0, 1.0} {
 		t.Errorf("limits: %v, %v and %v", special.limit(), olive.limit(), home.limit())
 	}
 	olive.refused(507, "organization_quota_exceeded", "PUT", olive.file("b"), "x")
@@ -75,7 +75,7 @@ func TestOrganizationsFollowTheDefaultsOfTheInstance(t *testing.T) {
 	if r := admin.limits(special.org, limits{bytes: 5000}, limits{}); r.value("limit_bytes") != 500.0 {
 		t.Errorf("organization = %s", r.body)
 	}
-	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=", "PARCEL_ORGANIZATION_QUOTA_OBJECTS=", "PARCEL_PERSONAL_QUOTA_OBJECTS=")
+	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=", "PARCEL_ORGANIZATION_QUOTA_OBJECTS=", "PARCEL_PERSONAL_QUOTA_BYTES=", "PARCEL_PERSONAL_QUOTA_OBJECTS=")
 	if olive.limit() != none || home.limit() != none {
 		t.Errorf("limits after they were removed: %v and %v", olive.limit(), home.limit())
 	}

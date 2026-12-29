@@ -114,7 +114,10 @@ func TestEmptyFilesDoNotGetAroundTheQuota(t *testing.T) {
 	}{
 		"bucket": {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_objects": 24}) }, "object_quota_exceeded",
 			"The bucket has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", func(owner tenant) []tenant { return []tenant{owner} }},
-		"project": {func(_ *client, owner tenant) { owner.limitProject(object{"quota_objects": 24}) }, "project_object_quota_exceeded",
+		"project, and nothing else": {func(admin *client, owner tenant) {
+			admin.in.boot(withoutDefaults...)
+			owner.limitProject(object{"quota_objects": 24})
+		}, "project_object_quota_exceeded",
 			"The project has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", inOneProject},
 		"organization, by its owners": {func(_ *client, owner tenant) { owner.limitOwn(object{"quota_objects": 24}) }, "organization_object_quota_exceeded",
 			"The organization has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", inAll},
