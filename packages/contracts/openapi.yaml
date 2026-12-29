@@ -3209,7 +3209,7 @@ paths:
       summary: Upload or replace one part
       description: |
         Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
-        least 5 MiB.
+        least 5 MiB. Only part 1 can be empty, and then the upload has no other part.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"

@@ -523,3 +523,57 @@ func TestMultipartCompletesOnlyANewObject(t *testing.T) {
 		t.Errorf("object = %q", got.body)
 	}
 }
+
+func TestOnlyALonePartCanBeEmpty(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	key := owner.uploads().s3
+	upload := owner.begin("rest")
+	put := func(key s3Client, path string, number int, content string, headers ...string) response {
+		return key.sign(signing{}, "PUT", strings.Replace(path, "partNumber=1", fmt.Sprintf("partNumber=%d", number), 1), content, headers...)
+	}
+	overS3, copied := key.multipart("s3"), key.multipart("copy")
+	for name, send := range map[string]func(number int, content string) response{
+		"browser": func(number int, content string) response {
+			return owner.send("PUT", fmt.Sprintf("%s/parts/%d", upload, number), content)
+		},
+		"S3": func(number int, content string) response { return put(key, overS3, number, content) },
+		"S3 copy": func(number int, content string) response {
+			owner.send("PUT", owner.file("source"), content)
+			return put(key, copied, number, "", "X-Amz-Copy-Source: /files/source")
+		},
+	} {
+		start := in.count(`SELECT count(*) FROM multipart_parts`)
+		refused := func(number int, content string) {
+			t.Helper()
+			if r := send(number, content); (r.StatusCode != 422 && r.StatusCode != 400) || !strings.Contains(string(r.body), "must be 1 for an empty part") {
+				t.Errorf("%s: part %d with %d bytes = %d %s", name, number, len(content), r.StatusCode, r.body)
+			}
+		}
+		stored := func(want int, contents ...string) {
+			t.Helper()
+			for i, content := range contents {
+				if r := send(i+1, content); r.StatusCode != 200 {
+					t.Errorf("%s: part %d with %d bytes = %d %s", name, i+1, len(content), r.StatusCode, r.body)
+				}
+			}
+			if n := in.count(`SELECT count(*) FROM multipart_parts`) - start; n != want {
+				t.Errorf("%s: %d parts, want %d", name, n, want)
+			}
+		}
+		refused(2, "")
+		refused(10_000, "")
+		stored(0)
+		stored(1, "")
+		stored(1, "")
+		refused(2, "x")
+		stored(1)
+		stored(2, "x", "x")
+		refused(1, "")
+		refused(2, "")
+		stored(2)
+	}
+	in.adds()
+}

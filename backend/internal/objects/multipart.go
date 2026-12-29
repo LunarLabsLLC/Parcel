@@ -263,6 +263,9 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 	if err != nil {
 		return UploadedPart{}, err
 	}
+	if in.Length == 0 && number > 1 {
+		return UploadedPart{}, emptyPartNotAlone()
+	}
 	room := &reservation{service: s, loc: loc, most: in.Length}
 	if err := room.cover(ctx, in.Length); err != nil {
 		return UploadedPart{}, err
@@ -301,6 +304,14 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read part: %w", err)
 		}
+		var emptyAmongOthers bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM multipart_parts WHERE upload_id = $1 AND number <> $2 AND (size = 0 OR $3 = 0))`,
+			uploadID, number, part.Size).Scan(&emptyAmongOthers); err != nil {
+			return fmt.Errorf("find empty parts: %w", err)
+		}
+		if emptyAmongOthers {
+			return emptyPartNotAlone()
+		}
 		usage, err := room.take(ctx, tx)
 		if err != nil {
 			return err
@@ -321,6 +332,10 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		s.deletePart(ctx, upload, previous)
 	}
 	return part, err
+}
+
+func emptyPartNotAlone() error {
+	return problem.InvalidField("part_number", "must be 1 for an empty part, and an upload with an empty part has no other part")
 }
 
 func lockUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (MultipartUpload, error) {
