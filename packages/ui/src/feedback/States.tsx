@@ -148,7 +148,7 @@ export function Meter({
   return tooltip ? (
     <TooltipTrigger delay={600}>
       <Focusable>{meter}</Focusable>
-      <Tooltip placement="bottom" className={button.tip}>
+      <Tooltip placement="bottom start" className={button.tip}>
         {label}
       </Tooltip>
     </TooltipTrigger>

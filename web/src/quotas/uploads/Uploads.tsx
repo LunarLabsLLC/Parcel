@@ -25,6 +25,11 @@ const held = (rows: Upload[]) => bytes(rows.reduce((n, u) => n + u.held_bytes, 0
 const clock = (value: number | string) =>
   new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const title = (u: Upload) => (u.key ? visibleName(u.key) : "Upload");
+const notShown = (
+  <span className="muted" style={{ whiteSpace: "nowrap" }}>
+    Not shown
+  </span>
+);
 function UploadKey({ value }: { value: string }) {
   const split = value.lastIndexOf("/") + 1;
   if (!split || split === value.length) return <Name code value={value} />;
@@ -37,7 +42,7 @@ function UploadKey({ value }: { value: string }) {
 }
 function sender({ sent_by, used_key }: Upload) {
   if (!used_key) {
-    if (!sent_by) return <span className="muted">Not shown</span>;
+    if (!sent_by) return notShown;
     return sent_by.type === "signed_url" ? "Signed URL" : visibleName(sent_by.name);
   }
   const name = '"' + visibleName(used_key.name) + '"';
@@ -257,9 +262,13 @@ export default function Uploads({ member }: { member: Membership }) {
                             {u.key ? <UploadKey value={u.key} /> : <span>{title(u)}</span>}
                             {u.part_number && <Tag>Part {u.part_number}</Tag>}
                             <small>
-                              {u.project || u.bucket
-                                ? (u.project?.name ?? "Not shown") + " / " + (u.bucket?.name ?? "Not shown")
-                                : "Not shown"}
+                              {u.project || u.bucket ? (
+                                <>
+                                  {u.project?.name ?? notShown} / {u.bucket?.name ?? notShown}
+                                </>
+                              ) : (
+                                notShown
+                              )}
                             </small>
                             {detail === u.id && (
                               <div className={s.detail}>
