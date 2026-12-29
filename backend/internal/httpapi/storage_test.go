@@ -277,8 +277,11 @@ func TestTheStorageFinishesWhatASenderLeaves(t *testing.T) {
 	}
 
 	aborted.Store(0)
-	leaves("POST", "uploads", owner.at("/multipart-uploads"), `{"key":"c"}`)()
+	finish = leaves("POST", "uploads", owner.at("/multipart-uploads"), `{"key":"c"}`)
+	release := in.holds(`buckets WHERE id = $1`, owner.bucket)
+	finish()
 	in.eventually("the storage has no upload that Parcel does not know", func() bool { return aborted.Load() == 1 })
+	release()
 
 	leaves("POST", "uploadId=", upload+"/complete", string(must[[]byte](t)(json.Marshal(list))))()
 	owner.want(200, "POST", upload+"/complete", list)
