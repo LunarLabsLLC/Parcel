@@ -239,8 +239,13 @@ func (tn tenant) startPart(upload string, number, length int) sending {
 
 func (c *client) hold(target string, length, first int) sending {
 	c.in.t.Helper()
+	return c.holdAs("PUT", target, length, first)
+}
+
+func (c *client) holdAs(method, target string, length, first int, headers ...string) sending {
+	c.in.t.Helper()
 	reader, writer := io.Pipe()
-	req := c.request("PUT", target, reader)
+	req := c.request(method, target, reader, headers...)
 	req.ContentLength = int64(length)
 	s := sending{body: writer, answer: make(chan response, 1)}
 	go func() {

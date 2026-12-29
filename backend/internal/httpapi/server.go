@@ -50,6 +50,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/webapp"
 )
 
+const unreadBody = 5 * time.Second
+
 type Services struct {
 	Pool          *pgxpool.Pool
 	Authorizer    *authz.Authorizer
@@ -223,6 +225,9 @@ func (s *Server) observe(next http.HandlerFunc) http.Handler {
 				}
 			}
 			s.finish(r, recorder, info, start)
+			if r.ContentLength != 0 {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(unreadBody))
+			}
 			if cause != nil && recorder.Bytes > 0 {
 				panic(http.ErrAbortHandler)
 			}

@@ -13,9 +13,13 @@ import (
 
 func TestASenderWhoGoesSilentGetsATimeout(t *testing.T) {
 	t.Parallel()
-	body := &idleReader{source: iotest.ErrReader(os.ErrDeadlineExceeded), controller: http.NewResponseController(httptest.NewRecorder())}
+	w := httptest.NewRecorder()
+	body := &idleReader{source: iotest.ErrReader(os.ErrDeadlineExceeded), w: w, controller: http.NewResponseController(w)}
 	_, err := body.Read(make([]byte, 1))
 	if refusal, ok := errors.AsType[*problem.Error](err); !ok || refusal.Status != http.StatusRequestTimeout || refusal.Code != "upload_timeout" {
 		t.Errorf("error = %v", err)
+	}
+	if w.Header().Get("Connection") != "close" {
+		t.Error("the answer waits for the rest of the body")
 	}
 }
