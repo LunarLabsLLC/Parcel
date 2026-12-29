@@ -487,6 +487,40 @@ func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {
 	owner.want(204, "DELETE", owner.within(""), nil)
 }
 
+func TestFilesOfDecidedCasesCountWhileSomeoneReadsThem(t *testing.T) {
+	t.Parallel()
+	const size = 12 << 20
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	owner.publish()
+	content := strings.Repeat("0123456789abcdef", size/16)
+	owner.put("a", content)
+	in.report(owner.publicURL("a"), "illegal")
+	in.report(owner.publicURL("a"), "copyright")
+	download := owner.download(owner.file("a"))
+	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.sweep()
+	owner.deleting(size)
+	admin.act(in.text(`SELECT id::text FROM moderation_cases`), object{"action": "dismiss"})
+	in.sweep()
+	in.sweep()
+	owner.deleting(size)
+	if on := in.storedBytes(); on != size {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	in.adds()
+	if got, err := io.ReadAll(download); err != nil || string(got) != content {
+		t.Errorf("%d bytes arrived: %v", len(got), err)
+	}
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	in.eventually("the file is gone", func() bool {
+		in.sweep()
+		return in.storedBytes() == 0
+	})
+	owner.deleting(0)
+}
+
 func TestAQuotaSetDuringAReplacementCountsBothFiles(t *testing.T) {
 	t.Parallel()
 	const size = 40_000

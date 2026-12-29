@@ -50,7 +50,7 @@ A replaced or deleted file stays on the disk for five minutes, because someone m
 - **A file whose upload fails counts the same way.** Its row is there before the first byte arrives, and gets the size as soon as the storage has the file. While the upload still holds its room, only the room counts. After that the row does, also if the server stopped or could not give the room back. The first version wrote the size only when the upload was settled. If that failed, the file stayed for a day and counted for nobody.
 - The place in the quota of files is free at once. A file that waits is one row, and the bytes limit it.
 - A bucket that is deleted leaves its waiting files to the project and the organization.
-- A file that moderation keeps counts while its case is open. The members see only the sum, and it stays higher for longer than six minutes. That tells them that something is being reviewed, not what.
+- A file that moderation keeps counts while its case is open. The members see only the sum, and it stays higher for longer than six minutes. That tells them that something is being reviewed, not what. Evidence of a decided case counts for nobody. When it is deleted, it counts again until it is gone, which matters only if someone is still reading it.
 - An organization with a limit cannot be deleted while files are arriving, waiting for the cleanup or being reviewed. The answer is `409` `organization_not_empty`.
 
 ### Who sets a limit

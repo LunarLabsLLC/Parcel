@@ -154,8 +154,9 @@ func (s *Service) ExpireEvidence(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, storageKey := range expired {
-			if err := enqueueCleanup(ctx, tx, Location{}, leftover{storageKey: storageKey, notBefore: time.Now()}); err != nil {
+		for _, file := range expired {
+			loc := Location{OrgID: file.OrgID, ProjectID: file.ProjectID, BucketID: file.BucketID}
+			if err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: file.StorageKey, bytes: file.Size, notBefore: time.Now()}); err != nil {
 				return err
 			}
 		}
