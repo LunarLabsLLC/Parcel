@@ -120,7 +120,10 @@ func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
 type impatient struct{ http.ResponseWriter }
 
 func (w impatient) SetReadDeadline(until time.Time) error {
-	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(until.Add(400*time.Millisecond - time.Minute))
+	if time.Until(until) > 30*time.Second {
+		until = until.Add(400*time.Millisecond - time.Minute)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(until)
 }
 
 func (w impatient) Unwrap() http.ResponseWriter { return w.ResponseWriter }
