@@ -5020,8 +5020,10 @@ components:
       enum: [no_limit, ok, near_limit, reached]
       description: |
         The fuller one of the quotas for bytes and files decides. `near_limit` begins at the first percentage of
-        `PARCEL_QUOTA_NOTICE_PERCENTAGES`, 75 without a setting, and `reached` at 100%. What is stored and what is reserved
-        counts. An upload that is larger than the room that is left is refused before `reached`.
+        `PARCEL_QUOTA_NOTICE_PERCENTAGES`, 75 without a setting, and `reached` at 100%. For bytes, it adds up `used_bytes`,
+        `reserved_bytes` and `deleting_bytes`, so the state can stay `reached` for some minutes after files were deleted. For
+        files, it adds up what is stored and reserved. An upload that is larger than the room that is left is refused before
+        `reached`.
     QuotaNoticePercent:
       type: [integer, "null"]
       minimum: 1
