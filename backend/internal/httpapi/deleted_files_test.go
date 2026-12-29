@@ -158,3 +158,76 @@ func TestAnUploadThatIsNotPublishedCountsUntilItIsGone(t *testing.T) {
 		t.Errorf("%d uploads still wait", waiting)
 	}
 }
+
+func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {
+	t.Parallel()
+	const size = 20_000
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	owner.publish()
+	place := owner.uploads()
+	admin.quota(owner.org, nil, 5*size)
+	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 5 * size})
+	owner.limitProject(object{"quota_bytes": 5 * size})
+	content := func(key string) string { return key + strings.Repeat("x", size-len(key)) }
+	drop := map[string]func(key string){
+		"deleted-over-rest":  func(key string) { owner.want(204, "DELETE", owner.at("/objects?key="+key), nil) },
+		"deleted-over-s3":    func(key string) { place.s3.okS3("DELETE", "/files/"+key, "") },
+		"replaced-over-rest": func(key string) { owner.want(200, "PUT", owner.file(key), "") },
+		"replaced-over-s3":   func(key string) { place.s3.okS3("PUT", "/files/"+key, "") },
+	}
+	for key, away := range drop {
+		owner.put(key, content(key))
+		in.report(owner.publicURL(key), "illegal")
+		away(key)
+	}
+	in.sweep()
+	owner.uses(0, 0)
+	full := func(held float64) {
+		t.Helper()
+		in.sweep()
+		in.sweep()
+		owner.deleting(held)
+		for _, at := range []string{owner.at(""), owner.within("/projects/" + owner.project + "/usage")} {
+			if r := owner.want(200, "GET", at, nil); r.value("deleting_bytes") != held {
+				t.Errorf("%s = %s", at, r.body)
+			}
+		}
+		for _, way := range []string{"browser", "S3"} {
+			place.isRefused(way, "more", strings.Repeat("x", 5*size+1-int(held)), "quota_exceeded", "does not fit in the storage quota")
+		}
+		in.adds()
+	}
+	full(4 * size)
+
+	decide := func(key string, actions ...string) {
+		t.Helper()
+		id := in.text(`SELECT id::text FROM moderation_cases WHERE object_key = $1`, key)
+		for _, action := range actions {
+			admin.act(id, object{"action": action})
+		}
+	}
+	decide("deleted-over-rest", "place_hold")
+	full(4 * size)
+	decide("deleted-over-rest", "remove")
+	full(3 * size)
+	decide("deleted-over-s3", "dismiss")
+	full(2 * size)
+	in.exec(`UPDATE moderation_cases SET retain_until = now() WHERE object_key = 'replaced-over-rest'`)
+	full(size)
+	if on := in.storedBytes(); on != 2*size {
+		t.Errorf("%d bytes on disk, want one file under review and one on hold", on)
+	}
+
+	for _, key := range []string{"replaced-over-rest", "replaced-over-s3"} {
+		owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
+	}
+	owner.want(204, "DELETE", owner.at(""), nil)
+	owner.want(204, "DELETE", owner.within("/projects/"+owner.project), nil)
+	owner.deleting(size)
+	owner.refused(409, "organization_not_empty", "DELETE", owner.within(""), nil)
+	decide("replaced-over-s3", "remove")
+	owner.deleting(0)
+	owner.want(204, "DELETE", owner.within(""), nil)
+}

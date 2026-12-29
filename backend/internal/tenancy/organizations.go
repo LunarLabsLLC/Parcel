@@ -309,7 +309,7 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 			return fmt.Errorf("find what is left of the organization: %w", err)
 		}
 		if left && org.State != quotas.NoLimit {
-			return problem.Conflict("organization_not_empty", "Parcel is still receiving or deleting files of this organization. Try again in a few minutes.")
+			return problem.Conflict("organization_not_empty", "Parcel is still receiving or deleting files of this organization. Try again in a few minutes. If this stays, ask the operator of this instance.")
 		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})

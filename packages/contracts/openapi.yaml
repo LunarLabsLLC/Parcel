@@ -4917,7 +4917,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: The lower one of the two. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -4939,7 +4939,7 @@ components:
         quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
         used_bytes: { type: integer, format: int64 }
         reserved_bytes: { type: integer, format: int64 }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64 }
         reserved_objects: { type: integer, format: int64 }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -4984,7 +4984,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: What the instance allows. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -5976,7 +5976,7 @@ components:
           type: integer
           format: int64
           description: Parts of unfinished multipart uploads, and room for uploads that are under way. Counts toward the quota.
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects:
           type: integer
