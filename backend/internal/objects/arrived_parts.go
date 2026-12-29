@@ -70,7 +70,7 @@ func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string
 		}
 		var storing bool
 		if err := tx.QueryRow(ctx, `
-			SELECT now() + $2::interval, EXISTS (SELECT 1 FROM upload_reservations WHERE storing_upload_id = $1 AND expires_at > now())`,
+			SELECT clock_timestamp() + $2::interval, EXISTS (SELECT 1 FROM upload_reservations WHERE storing_upload_id = $1 AND expires_at > now())`,
 			uploadID, completingLease).Scan(&until, &storing); err != nil {
 			return fmt.Errorf("find parts that are being stored: %w", err)
 		}

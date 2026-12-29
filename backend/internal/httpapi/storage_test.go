@@ -481,7 +481,23 @@ func TestASlowCompletionKeepsPartsAway(t *testing.T) {
 	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
 	time.Sleep(3 * in.app.API.Objects.Pace.Renewal)
 	owner.part(upload, 2, []byte("tail"))
-	owner.want(200, "POST", upload+"/complete", list)
+
+	var waited string
+	parts.completing = func(complete func() error) error {
+		if in.count(`SELECT count(*) FROM multipart_uploads WHERE completing_until[1] > $1::timestamptz + interval '15 minutes'`, waited) != 1 {
+			t.Error("the lease of a completion began before it had the lock, so another one can have the same")
+		}
+		return complete()
+	}
+	release := in.holds(`buckets WHERE id = $1`, owner.bucket)
+	completed := make(chan response, 1)
+	go func() { completed <- owner.send("POST", upload+"/complete", list) }()
+	in.wantWaiting(1)
+	waited = in.text(`SELECT clock_timestamp()::text`)
+	release()
+	if r := <-completed; r.StatusCode != 200 {
+		t.Errorf("complete = %d %s", r.StatusCode, r.body)
+	}
 	in.addsUp()
 }
 
