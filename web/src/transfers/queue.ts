@@ -12,8 +12,9 @@ function refusal(j: Destination, problem: Schema["Problem"]) {
     : code.startsWith("organization_")
       ? j.organization
       : j.bucket;
+  if (code === "storage_full") return "The storage of this instance is full.";
   if (name) {
-    if (code === "project_quota_exceeded" || code === "organization_quota_exceeded")
+    if (["quota_exceeded", "project_quota_exceeded", "organization_quota_exceeded"].includes(code))
       return "This upload does not fit in the storage quota of " + name + ".";
     if (
       [

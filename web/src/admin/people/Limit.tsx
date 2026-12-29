@@ -77,7 +77,13 @@ export default function Limit({
         ) : (
           <Failure error={job.error} />
         )}
-        <Submit close={close} action="Change limit" disabled={!online || invalid} pending={job.isPending} />
+        <Submit
+          close={close}
+          action="Change limit"
+          disabled={!online || invalid}
+          tip={online ? undefined : "Connection lost."}
+          pending={job.isPending}
+        />
       </Form>
     </ScopedPanel>
   );

@@ -8,7 +8,6 @@ import { ProviderEmail } from "../../auth/providers/Providers";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
 import Limit from "./Limit";
-import { amount } from "../../organization/data";
 
 export default function People({ own }: { own: string }) {
   const online = useOnline();
@@ -61,7 +60,16 @@ export default function People({ own }: { own: string }) {
     <div className="content form">
       {result === "saved" && account && (
         <Notice tone="success">
-          {account.email} can now create {amount(account.organization_limit, "organization")}.
+          {account.organization_limit_override === null ? (
+            <>
+              {account.email} follows the default of this instance again, which is{" "}
+              {account.organization_limit}.
+            </>
+          ) : (
+            <>
+              The organization limit of {account.email} is now {account.organization_limit}.
+            </>
+          )}
         </Notice>
       )}
       {(result === "gone" || issue?.status === 404) && (
@@ -138,7 +146,9 @@ export default function People({ own }: { own: string }) {
             <dt>Organizations</dt>
             <dd>
               Created {account.organizations_created} of {account.organization_limit}
-              {account.organization_limit_override != null && <small> · Set for this account</small>}
+              {account.organization_limit_override != null && (
+                <small className={s.override}> · Set for this account</small>
+              )}
             </dd>
             <dt>Created</dt>
             <dd>
@@ -165,6 +175,7 @@ export default function People({ own }: { own: string }) {
             )}
             <Button
               isDisabled={!online}
+              tip={online ? undefined : "Connection lost."}
               onPress={() => {
                 reset.reset();
                 report(undefined);

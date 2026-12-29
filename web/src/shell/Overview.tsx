@@ -158,7 +158,7 @@ export function Overview({ w }: { w: Workspace }) {
                       .filter((b) => b.reserved_bytes > 0)
                       .map((b) => (
                         <div className="row wrap" key={b.id}>
-                          <Status tone="caution">{bytes(b.reserved_bytes)} reserved</Status>
+                          <Status tone="caution">{bytes(b.reserved_bytes)} held by uploads</Status>
                           <Link to={w.root + "/storage/" + b.name}>{b.name}</Link>
                           {w.can("object:write") && (
                             <Link

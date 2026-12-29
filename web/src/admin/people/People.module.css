@@ -13,6 +13,9 @@
 .search button {
   margin-block-start: var(--pc-space-6);
 }
+.override {
+  display: inline-block;
+}
 .facts dt {
   color: var(--pc-text-secondary);
 }

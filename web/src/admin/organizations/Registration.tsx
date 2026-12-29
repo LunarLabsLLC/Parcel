@@ -47,12 +47,19 @@ export function Registration({
             </p>
             <p>
               Missing:{" "}
-              {data.missing.map((key, i) => (
-                <span key={key}>
-                  {i > 0 && ", "}
-                  <code>{key}</code>
-                </span>
-              ))}
+              {data.missing.map((key, i) => {
+                const split = key.lastIndexOf("_") + 1;
+                return (
+                  <span key={key}>
+                    {i > 0 && ", "}
+                    <code>
+                      {key.slice(0, split)}
+                      <wbr />
+                      {key.slice(split)}
+                    </code>
+                  </span>
+                );
+              })}
               .
             </p>
             <p>

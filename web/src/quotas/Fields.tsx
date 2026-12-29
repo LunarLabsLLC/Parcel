@@ -34,26 +34,21 @@ export function QuotaInput({
   kind,
   error,
   optional = true,
-  readOnly = false,
 }: {
   draft: Draft;
   kind: Kind;
   error?: string;
   optional?: boolean;
-  readOnly?: boolean;
 }) {
   const storage = kind === "bytes";
   const invalid = Number.isNaN(draft.body[`quota_${kind}`]);
-  const message = storage
-    ? "Enter a positive size in whole bytes."
-    : "Enter a positive whole number of objects.";
+  const message = storage ? "Enter a size above 0." : "Enter a whole number above 0.";
   return (
     <div className="row" style={{ alignItems: "flex-start" }}>
       <div className="grow">
         <Field
           label={(storage ? "Storage" : "Object") + " quota" + (optional ? " (optional)" : "")}
           name={"quota_" + kind}
-          isReadOnly={readOnly}
           isRequired={!optional}
           inputMode={storage ? "decimal" : "numeric"}
           value={storage ? draft.size : draft.objects}
@@ -65,7 +60,6 @@ export function QuotaInput({
       {storage && (
         <Choose
           label="Unit"
-          disabled={readOnly}
           value={draft.unit}
           onChange={draft.change}
           options={byteUnits.map((id) => ({ id, label: id }))}
@@ -125,32 +119,46 @@ export function Fields({
           {value("objects", facts(use, "objects").count)}.
         </p>
       )}
-      {kinds.map((kind) => {
-        const field = `quota_${kind}` as const;
-        const max = top?.[`instance_${field}`];
-        const n = body[field];
-        const server = fields?.some((e) => e.field === field)
-          ? "A quota cannot be larger than what the operator of this instance allows this organization."
-          : undefined;
-        const issue = draft.exceeds(kind)
-          ? "At most " +
-            format(kind, max!) +
-            ". Only the operator of " +
-            location.host +
-            " can allow " +
-            org +
-            " more."
-          : server;
-        const parent =
-          project?.[field] && (!top?.[`limit_${kind}`] || project[field] <= top[`limit_${kind}`]!)
-            ? project
-            : top;
-        const cap = parent && ("name" in parent ? parent[field] : parent[`limit_${kind}`]);
-        return (
-          <div key={kind} className="stack tight" onInput={fields ? reset : undefined}>
-            <QuotaInput draft={draft} kind={kind} readOnly={readOnly} error={issue} />
-            {!readOnly &&
-              (issue ? (
+      {readOnly ? (
+        <>
+          {use &&
+            kinds.map((kind) => {
+              const quota = use[`quota_${kind}`];
+              return (
+                <div className="stack tight" key={kind}>
+                  <small>{kind === "bytes" ? "Storage" : "Object"} quota</small>
+                  <span>{quota === null ? "None" : format(kind, quota)}</span>
+                </div>
+              );
+            })}
+          <small>Owners and admins of {org} change quotas.</small>
+        </>
+      ) : (
+        kinds.map((kind) => {
+          const field = `quota_${kind}` as const;
+          const max = top?.[`instance_${field}`];
+          const n = body[field];
+          const server = fields?.some((e) => e.field === field)
+            ? "A quota cannot be larger than what the operator of this instance allows this organization."
+            : undefined;
+          const issue = draft.exceeds(kind)
+            ? "At most " +
+              format(kind, max!) +
+              ". Only the operator of " +
+              location.host +
+              " can allow " +
+              org +
+              " more."
+            : server;
+          const parent =
+            project?.[field] && (!top?.[`limit_${kind}`] || project[field] <= top[`limit_${kind}`]!)
+              ? project
+              : top;
+          const cap = parent?.[field];
+          return (
+            <div key={kind} className="stack tight" onInput={fields ? reset : undefined}>
+              <QuotaInput draft={draft} kind={kind} error={issue} />
+              {issue ? (
                 operator ? (
                   <OperatorLink />
                 ) : (
@@ -179,22 +187,19 @@ export function Fields({
                         ". Empty means none."}
                   </small>
                 )
-              ))}
-            {!readOnly && !issue && use !== top && !!parent && !!cap && !!n && n > cap && (
-              <small>
-                {"name" in parent ? parent.name : org} has {kind === "bytes" ? "a storage" : "an object"}{" "}
-                quota of {value(kind, cap)}, so this {project ? "bucket" : "project"} can never hold more than
-                that.
-              </small>
-            )}
-          </div>
-        );
-      })}
-      {readOnly ? (
-        <small>Owners and admins of {org} change quotas.</small>
-      ) : (
-        use && <Warning name={name} use={use} limits={body} />
+              )}
+              {!issue && use !== top && parent && !!cap && (!max || cap < max) && !!n && n > cap && (
+                <small>
+                  {"name" in parent ? parent.name : org} has {kind === "bytes" ? "a storage" : "an object"}{" "}
+                  quota of {value(kind, cap)}, so this {project ? "bucket" : "project"} can never hold more
+                  than that.
+                </small>
+              )}
+            </div>
+          );
+        })
       )}
+      {!readOnly && use && <Warning name={name} use={use} limits={body} />}
     </>
   );
 }

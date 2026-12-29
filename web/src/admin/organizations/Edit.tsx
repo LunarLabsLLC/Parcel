@@ -129,7 +129,13 @@ export default function Edit({
         ) : (
           <Failure error={job.error} />
         )}
-        <Submit action="Change quotas" close={close} pending={job.isPending} disabled={!online || invalid} />
+        <Submit
+          action="Change quotas"
+          close={close}
+          pending={job.isPending}
+          disabled={!online || invalid}
+          tip={online ? undefined : "Connection lost."}
+        />
       </Form>
     </ScopedPanel>
   );

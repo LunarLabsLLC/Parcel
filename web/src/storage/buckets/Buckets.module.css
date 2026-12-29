@@ -25,6 +25,10 @@
 }
 @media (max-width: 47.9375rem) {
   .name a {
-    padding-block: var(--pc-space-1);
+    grid-column: 1 / -1;
+    padding-block-start: var(--pc-space-2);
+  }
+  .name {
+    padding-block-end: var(--pc-space-1);
   }
 }

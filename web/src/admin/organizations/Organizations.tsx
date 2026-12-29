@@ -189,10 +189,10 @@ export default function Organizations() {
                           </div>
                         ),
                       },
-                      { label: "Owners", width: "18%", hide: "phone", render: owners },
-                      { label: "Projects", width: "10%", hide: "tablet", render: (o) => o.project_count },
-                      { label: "Storage", width: "29%", render: (r) => cell(r, "bytes") },
-                      { label: "Objects", width: "22%", hide: "phone", render: (r) => cell(r, "objects") },
+                      { label: "Owners", width: "15%", hide: "phone", render: owners },
+                      { label: "Projects", width: "9%", hide: "tablet", render: (o) => o.project_count },
+                      { label: "Storage", width: "clamp(8rem, 22%, 22rem)", render: (r) => cell(r, "bytes") },
+                      { label: "Objects", width: "21%", hide: "phone", render: (r) => cell(r, "objects") },
                     ]}
                     actions={(row) => [
                       {
@@ -227,7 +227,7 @@ export default function Organizations() {
                   </div>
                 </div>
               )}
-              <ListStatus query={query} count={rows.length} />
+              {!!rows.length && <ListStatus query={query} count={rows.length} />}
               {dialog &&
                 (dialog.mode === "edit" ? (
                   <Suspense fallback={<Loading />}>
@@ -250,6 +250,7 @@ export default function Organizations() {
                       <Button
                         variant="primary"
                         isDisabled={!online}
+                        tip={online ? undefined : "Connection lost."}
                         onPress={() => {
                           recount.mutate(dialog.row);
                           close();

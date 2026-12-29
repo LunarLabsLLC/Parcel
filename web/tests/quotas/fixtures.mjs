@@ -36,6 +36,7 @@ function events(sample) {
   const item = (action, name, metadata, who = "Parcel") => ({
     ...sample,
     id: randomUUID(),
+    ...(who !== "Mira Okafor" && { ip: null, project_id: null, user_agent: "" }),
     action,
     metadata,
     actor: who === "Mira Okafor" ? sample.actor : { type: "system", name: who },
@@ -93,7 +94,10 @@ export async function fixture(p) {
       )
     )
       return route.fallback();
-    const response = await route.fetch();
+    const url = new URL(req.url());
+    const more = view.paged && url.searchParams.get("cursor") === "next";
+    if (more) url.searchParams.delete("cursor");
+    const response = await route.fetch({ url: url.href });
     if (!response.ok()) return route.fulfill({ response });
     const data = await response.json();
     const { full, kind = "bytes", old, held, reader } = view;
@@ -104,31 +108,46 @@ export async function fixture(p) {
         if (kind !== "bytes") row.objects_notice_percent = 100;
       }
     };
-    const project = use(288.8, old ? 600 : 300, 112348, 120000);
+    const project = use(Math.min(288.8, view.used ?? 288.8), old ? 600 : 300, 112348, 120000);
     const bucket = use(96, old ? 550 : 125, 42100, 50000);
     update(project, "project");
     update(bucket, "bucket");
+    if (full === "bucket" || full === "all") {
+      bucket.quota_bytes = bucket.used_bytes + bucket.reserved_bytes;
+      if (kind === "both") bucket.quota_objects = bucket.object_count;
+    }
     if (path === "/me") {
+      if (view.owner || reader) data.user.instance_admin = false;
       const m = data.organizations.find((m) => m.organization.slug === "acme");
       if (m) {
         update(m.organization, "organization");
+        if (view.suspended) {
+          m.organization.suspended = true;
+          m.organization.suspension_notice = "Contact the operator to review your storage agreement.";
+        }
+        if (view.setup) m.two_step_setup_needed = m.organization.requires_two_step = true;
         if (reader) m.permissions = m.permissions.filter((k) => k !== "quota:manage");
       }
     } else if (path === "/admin/organizations" && (view.held || view.used)) {
       const org = data.data.find((row) => row.slug === "acme");
       if (org) {
-        Object.assign(org, total(view), { quota_bytes: size(450), limit_bytes: size(450) });
+        Object.assign(org, total({ ...view, own: 450, capacity: held ? null : 2000000 }), {
+          quota_bytes: size(450),
+          project_count: 5,
+        });
         data.data.push(
           ...[
             ["Eastwind", use(500, 500)],
             ["Lighthouse", use(12, null, 1140, null, 0)],
+            ["Northstar Publishing", use(35, 250, 2200, 50000, 0)],
             ["Workshop", use(25, 500, 807, 2000000, 0)],
           ].map(([name, u]) => ({
             ...org,
             ...u,
             id: randomUUID(),
             name,
-            slug: name.toLowerCase(),
+            slug: name.toLowerCase().replaceAll(" ", "-"),
+            suspended: name === "Workshop",
             limit_bytes: u.quota_bytes,
             limit_objects: u.quota_objects,
           })),
@@ -145,9 +164,30 @@ export async function fixture(p) {
     else if (path.endsWith("/audit-events") && view.activity) data.data = events(data.data[0]);
     else if (path.endsWith("/usage")) {
       if (data.total) {
+        if (view.empty || !data.data.length) {
+          data.data = [];
+          return route.fulfill({ response, json: data });
+        }
         data.total = total(view);
-        if (view.empty) data.data = [];
-        else if (data.data[0]) Object.assign(data.data[0], project);
+        const first = data.data[0];
+        Object.assign(first, project, { bucket_count: view.attached ? 5 : 1 });
+        if (view.paged) {
+          const rows = [
+            ["Android builds", use(70, 70, 64000, 80000, 0)],
+            ["Image processing", use(41, 50, 57108, 60000, 0)],
+            ["Customer onboarding documentation and translations", use(9, 64, 2942, null, 0)],
+            ["Product design", use(40, null, 18850, null, 0)],
+          ].map(([name, usage]) => ({
+            ...first,
+            ...usage,
+            id: randomUUID(),
+            bucket_count: 2,
+            name,
+            slug: name.toLowerCase().replaceAll(" ", "-"),
+          }));
+          data.data = more ? rows.slice(2) : [first, ...rows.slice(0, 2)];
+          data.next_cursor = more ? null : "next";
+        }
       } else Object.assign(data, project);
     } else if (path.endsWith("/buckets")) {
       if (view.failed)
@@ -156,15 +196,41 @@ export async function fixture(p) {
           json: { status: 503, title: "Buckets unavailable", code: "unavailable" },
         });
       if (data.data[0]) {
-        Object.assign(data.data[0], bucket);
-        if (view.attached)
-          data.data.push({
-            ...data.data[0],
-            name: "archive",
+        const first = data.data[0];
+        Object.assign(first, bucket);
+        if (view.attached || view.list) {
+          const additional = (name, used, objects, visibility = "private") => ({
+            ...first,
+            ...use(used, null, objects, null, 0),
+            name,
+            visibility,
             id: randomUUID(),
-            attachment: {},
-            used_bytes: size(18),
           });
+          data.data.push(
+            additional("site-images", 112, 50200, "public"),
+            additional("preview-builds", 73, 12841),
+            additional("public-documentation-downloads", 7.8, 7207, "public"),
+            {
+              ...additional("archive", 18, 314),
+              attachment: {
+                endpoint: "https://s3.example.org",
+                region: "us-east-1",
+                bucket: "archive",
+                prefix: "",
+                path_style: false,
+                access_key_hint: "",
+                trusted: true,
+                shareable: false,
+                sync_state: "ready",
+                last_error: null,
+                synced_at: first.created_at,
+                last_attempt_at: first.created_at,
+                found_objects: 314,
+                skipped_objects: 0,
+              },
+            },
+          );
+        }
       }
     } else if (path.endsWith("/release-artifacts")) Object.assign(data, bucket);
     return route.fulfill({ response, json: data });

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { fixture } from "./fixtures.mjs";
+import { pageStates } from "./states.mjs";
 import assert from "node:assert/strict";
 import { chromium, firefox, webkit } from "playwright-core";
-import { register, api, dialog, field, owner } from "../auth/steps/fixture.mjs";
+import { register, api, dialog, field, owner, code } from "../auth/steps/fixture.mjs";
 import { auditPage } from "../browser/audit.mjs";
 import { button, role, text } from "../sharing/fixture.mjs";
 
@@ -20,10 +21,10 @@ const page = async () => {
   const p = await browser.newPage({
     baseURL,
     reducedMotion: "reduce",
-    viewport: { width: 1440, height: 960 },
+    viewport: { width: 1440, height: 900 },
   });
   p.setDefaultTimeout(8000);
-  p.on("pageerror", (err) => problems.push(err.name));
+  p.on("pageerror", (err) => problems.push([new URL(p.url()).pathname, err.name, err.message.slice(0, 160)]));
   return p;
 };
 let p = await page();
@@ -32,15 +33,26 @@ const go = async (path, value) => {
   await p.goto(path);
   if (value) await wait(value);
 };
-const snap = async (label, inspect = false, prepare) => {
+const desktop = [[1440, 900]];
+const snap = async (label, inspect = false, prepare, views) => {
   console.log(label);
   if (inspect && engine === chromium) await auditPage(p, label, problems);
   if (captures && (!process.env.CAPTURE || new RegExp(process.env.CAPTURE).test(label)))
-    await captures.capture(p, label, prepare, undefined, [
-      ...captures.sizes,
-      captures.variants[0],
-      captures.variants[2],
-    ]);
+    await captures.capture(
+      p,
+      label,
+      prepare,
+      undefined,
+      views ?? [
+        ...desktop,
+        ...captures.sizes.slice(1),
+        ...captures.variants.filter(
+          (v) =>
+            v[2] !== "1440-compact" ||
+            ["usage-projects", "organizations-states", "buckets-mixed"].includes(label),
+        ),
+      ],
+    );
 };
 const menu = async (name, action) => {
   await button(p, "Actions for " + name).click();
@@ -86,6 +98,15 @@ try {
     await snap("usage-below", true);
     await change();
     await snap("organization-empty", true);
+    await submit();
+    await change();
+    await quota("bytes").fill("0");
+    await quota("objects").fill("1.5");
+    await wait("Enter a size above 0.");
+    await wait("Enter a whole number above 0.");
+    assert.ok(await button(dialog(p), "Change quotas").isDisabled());
+    await snap("organization-invalid", true);
+    await quota("objects").clear();
     await quota("bytes").fill("501");
     await wait("At most 500 GiB");
     await snap("organization-above");
@@ -114,6 +135,7 @@ try {
     await go(storage + "?create=1", "Bucket name");
     await quota("bytes").fill("400");
     await quota("objects").fill("600");
+    await wait("Web assets has a storage quota of 300 GiB");
     await snap("bucket-create", true);
     await go(storage, bucketName);
     await menu(bucketName, "Edit bucket");
@@ -147,11 +169,21 @@ try {
     await snap("people-below", true);
     await submit("Change limit");
     await wait("Set for this account");
+    await wait("The organization limit of " + owner + " is now 0.");
     await snap("people-override");
     await go("/orgs", "To create another");
     assert.ok(await button(p, "Create organization").isDisabled());
     await snap("creation-disabled", true);
-    await api(p, "/admin/accounts/" + user.id + "/organization-limit", { organization_limit: null }, "PUT");
+    await go("/admin/people", "Find an account");
+    await field(p, "Email address").fill(owner);
+    await button(p, "Find account").click();
+    await button(p, "Change organization limit").click();
+    await dialog(p)
+      .getByText(/The default of this instance/)
+      .click();
+    await submit("Change limit");
+    await wait("follows the default of this instance again");
+    await snap("people-restored");
   }
   if (!process.env.LIVE && !process.env.EXTRA) {
     const configure = await fixture(p);
@@ -162,16 +194,16 @@ try {
     };
     await show({ allowed: null, capacity: null }, "usage-none");
     await show({ own: 400, allowed: null, used: 212 }, "usage-own-only");
-    await show({ used: 181, own: 400 }, "usage-own");
-    await show({ own: 500 }, "usage-tie");
+    await show({ used: 181, own: 400, owner: true }, "usage-own");
+    await show({ own: 500, owner: true }, "usage-tie");
     await show({}, "usage-first-mark");
     await show({ used: 462 }, "usage-last-mark");
     await show({ used: 462, reader: true }, "usage-last-reader");
     assert.equal(await button(p, "Change quotas").count(), 0);
     await show({ used: 500 }, "usage-storage");
     await show({ objects: 2000000 }, "usage-objects");
-    await show({ own: 400, allowed: 300, used: 265 }, "usage-lowered");
-    await show({ own: 400, old: true, allowed: 450, used: 412.6 }, "usage-over");
+    await show({ own: 400, allowed: 300, used: 265, owner: true }, "usage-lowered");
+    await show({ own: 400, old: true, allowed: 450, used: 412.6, owner: true }, "usage-over");
     await wait("103%");
     for (const name of [null, projectName, bucketName]) {
       const tag = name === null ? "organization" : name === projectName ? "project" : "bucket";
@@ -180,6 +212,12 @@ try {
       if (name === bucketName) await button(p, "Expand " + projectName).click();
       await change(name);
       await wait("Set when the operator allowed more");
+      assert.equal(
+        await dialog(p)
+          .getByText(/Acme has a storage quota of/)
+          .count(),
+        0,
+      );
       await snap(tag + "-old");
       await quota("bytes").fill("30");
       await wait("New uploads are refused at once");
@@ -214,19 +252,36 @@ try {
     await wait("Not counted");
     await snap("usage-buckets", true, async (page) =>
       page
-        .getByText("Not counted")
+        .getByText(bucketName, { exact: true })
+        .filter({ visible: true })
         .first()
         .evaluate((node) => node.scrollIntoView({ block: "center" })),
+    );
+    await snap("usage-attached", false, (page) =>
+      page
+        .getByText("Not counted", { exact: true })
+        .filter({ visible: true })
+        .first()
+        .scrollIntoViewIfNeeded(),
+    );
+    configure({ paged: true, used: 448.8, objects: 255248 });
+    await go(usage, "Android builds");
+    const heading = p.getByRole("heading", { name: /^Projects/ });
+    assert.equal((await heading.innerText()).trim(), "Projects");
+    await snap("usage-paged", true, (page) => button(page, "Load more").scrollIntoViewIfNeeded());
+    await button(p, "Load more").click();
+    await wait("Product design");
+    assert.match(await heading.innerText(), /Projects\s*5/);
+    await snap("usage-projects", true, (page) =>
+      page.getByText("Product design", { exact: true }).scrollIntoViewIfNeeded(),
     );
     await show({ empty: true }, "usage-empty");
     configure({ failed: true });
     await go(usage, "Quotas of Acme");
     await button(p, "Expand " + projectName).click();
-    await p
-      .getByRole("button", { name: /Try again|Retry/ })
-      .first()
-      .waitFor();
-    await snap("usage-buckets-error");
+    const retry = p.getByRole("button", { name: /Try again|Retry/ }).first();
+    await retry.waitFor();
+    await snap("usage-buckets-error", false, () => retry.scrollIntoViewIfNeeded());
     configure({});
     const personal = (await api(p, "/me")).organizations.find((m) => m.organization.kind === "personal");
     await go("/" + personal.organization.slug + "/-/usage", "Quotas of");
@@ -241,7 +296,13 @@ try {
     configure({ used: 468 });
     await go(root, "Needs attention");
     await wait("93% of storage quota");
-    await snap("overview-notices");
+    await snap("overview-notices", false, (page) =>
+      page
+        .getByRole("grid", { name: "Buckets" })
+        .getByText("Private", { exact: true })
+        .filter({ visible: true })
+        .waitFor(),
+    );
     await p.unrouteAll({ behavior: "wait" });
   }
   if (!process.env.LIVE && !process.env.STATES) {
@@ -289,7 +350,14 @@ try {
 
       configure({ used: 441 });
       await go(admin, "Eastwind");
-      await snap("organizations-states", true);
+      await wait("Suspended");
+      await snap("organizations-states", true, (page) =>
+        page.getByText("Suspended", { exact: true }).scrollIntoViewIfNeeded(),
+      );
+      await text(p, "Acme").first().click();
+      await wait("Owners · ");
+      await snap("organizations-details", true);
+      await p.keyboard.press("Escape");
       await change("Acme");
       await quota("bytes").fill("200");
       await wait("New uploads are refused at once");
@@ -340,6 +408,19 @@ try {
       holder: { type: "member", id: account.user.id },
       role_id: id("developer"),
     });
+    await go("/admin/people", "Find an account");
+    await field(p, "Email address").fill("jon@example.org");
+    await button(p, "Find account").click();
+    await wait("This account does not use");
+    await snap("people-other", true);
+    const app = await api(member, "/me/two-step/authenticator-app", {});
+    await api(member, "/me/two-step/authenticator-app/confirm", { code: code(app.key) });
+    await button(p, "Find account").click();
+    await p
+      .getByRole("button", { name: /Reset two/ })
+      .and(p.locator(":enabled"))
+      .waitFor();
+    await snap("people-other-enabled");
     const restricted = await fixture(member);
     p = member;
     let totals = 0;
@@ -355,11 +436,31 @@ try {
     await go(storage, bucketName);
     await menu(bucketName, "Edit bucket");
     await wait("Owners and admins of Acme change quotas.");
-    assert.ok(await quota("bytes").evaluate((input) => input.readOnly));
+    assert.equal(await dialog(p).locator('input[name^="quota_"]').count(), 0);
+    await text(dialog(p), "125 GiB").waitFor();
+    await text(dialog(p), "50,000").waitFor();
     await snap("edit-readonly", true);
+    const editRequest = p.waitForRequest(
+      (req) => req.method() === "PATCH" && req.url().includes("/buckets/"),
+    );
+    await submit("Save changes");
+    assert.deepEqual((await editRequest).postDataJSON(), { visibility: "private" });
+    restricted({ list: true });
+    await go(storage, "preview-builds");
+    await menu("preview-builds", "Edit bucket");
+    await text(dialog(p), "None").nth(1).waitFor();
+    await snap("edit-readonly-empty");
     await go(storage + "?create=1", "Bucket name");
     assert.equal(await quota("bytes").count(), 0);
+    await wait("Owners and admins of Acme change quotas.");
     await snap("create-no-quotas", true);
+    for (const key of ["release-notes.txt", "changelog.txt", "checksums.txt"]) {
+      const response = await viewer.request.put("/api/v1" + bucketPath + "/objects/content?key=" + key, {
+        headers: { Origin: baseURL, "Content-Type": "text/plain", "Idempotency-Key": randomUUID() },
+        data: Buffer.from("Release notes"),
+      });
+      assert.ok(response.ok(), String(response.status()));
+    }
     for (const [who, session, apply] of [
       ["member", member, restricted],
       ["owner", viewer, configure],
@@ -375,13 +476,27 @@ try {
         const reason =
           "The " + (kind === "objects" ? "object" : "storage") + " quota of " + title + " is reached.";
         const suffix = [who, level, kind].join("-");
-        apply({ full: level, kind });
+        apply({ full: level, kind, list: true });
         if (level === "organization" && kind === "bytes") {
           await go(storage, reason);
           await snap("list-" + suffix);
         }
         await go(storage + "/" + bucketName, reason);
+        await wait("release-notes.txt");
         assert.ok(await p.locator("[data-upload]").first().isDisabled());
+        if (level === "bucket" && who === "owner") {
+          await p
+            .getByText("release-notes.txt", { exact: true })
+            .first()
+            .evaluate((area) => {
+              const dataTransfer = new DataTransfer();
+              dataTransfer.items.add(new File(["Release notes"], "another.txt", { type: "text/plain" }));
+              for (const event of ["dragover", "drop"])
+                area.dispatchEvent(new DragEvent(event, { bubbles: true, cancelable: true, dataTransfer }));
+            });
+          assert.equal(await p.locator("[data-drag]").count(), 0);
+          assert.equal(await p.getByText("another.txt").count(), 0);
+        }
         if (who === "member") await wait("Ask an owner or an admin of Acme.");
         await snap("browser-" + suffix, level === "bucket" && who === "owner");
         await go(root + "/sharing?create=snippet", reason);
@@ -396,6 +511,30 @@ try {
     }
     assert.equal(totals, 0);
     await member.close();
+    configure({ list: true });
+    await go(storage, "site-images");
+    await snap("buckets-mixed", true, async (page) => {
+      const bars = page.getByRole("grid", { name: "Buckets" }).getByRole("progressbar");
+      assert.ok(await bars.count());
+      assert.ok(
+        await bars.evaluateAll((meters) =>
+          meters.every(
+            (meter) =>
+              Math.abs(
+                meter.firstElementChild.getBoundingClientRect().left - meter.getBoundingClientRect().left,
+              ) < 1,
+          ),
+        ),
+      );
+      const row = page.getByText("public-documentation-downloads", { exact: true }).first();
+      assert.ok(
+        await row.evaluate((el) => {
+          const cell = el.closest("td").getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return box.width >= 80 && box.right <= cell.right + 1;
+        }),
+      );
+    });
     configure({});
     await go(storage + "/" + bucketName, "Upload");
     const codes = [
@@ -407,8 +546,16 @@ try {
       "organization_object_quota_exceeded",
       "storage_full",
     ];
-    const refuse = (route, code) =>
-      route.fulfill({
+    const refuse = (route, code) => {
+      const level = code.startsWith("project_")
+        ? "project"
+        : code.startsWith("organization_")
+          ? "organization"
+          : "bucket";
+      const message = code.includes("object_quota")
+        ? "The " + level + " has as many files as its quota allows."
+        : "This upload does not fit in the storage quota of the " + level + ".";
+      return route.fulfill({
         status: 507,
         contentType: "application/problem+json",
         json: {
@@ -417,10 +564,11 @@ try {
           code,
           detail:
             code === "storage_full"
-              ? "The storage of the instance is full."
-              : "This upload does not fit in the bucket quota.",
+              ? "The storage backend is full."
+              : message + " Delete files, or ask an owner of the organization for more.",
         },
       });
+    };
     const files = ["design", "website", "fonts", "report", "releases", "badges", "nightly"];
     await p.route("**/objects/content?*", (route) =>
       refuse(
@@ -438,8 +586,17 @@ try {
     );
     await button(p, "Retry").nth(6).waitFor();
     for (const name of [bucketName, projectName, "Acme"]) await wait(name + " has reached its object quota.");
-    for (const name of [projectName, "Acme"]) await wait("does not fit in the storage quota of " + name);
-    await snap("transfers-refused", true);
+    for (const name of [bucketName, projectName, "Acme"])
+      await wait("does not fit in the storage quota of " + name);
+    await wait("The storage of this instance is full.");
+    assert.equal(await p.getByText(/Delete files, or ask|storage backend/).count(), 0);
+    for (const index of [0, 2, 4, 6]) {
+      await snap(index ? "transfers-refused-" + (index + 1) : "transfers-refused", index === 0, (page) =>
+        button(page, "Retry")
+          .nth(index)
+          .evaluate((el) => el.parentElement.parentElement.scrollIntoView({ block: "start" })),
+      );
+    }
     await p.unroute("**/objects/content?*");
     await button(p, "Retry").first().click();
     await wait("Done");
@@ -455,6 +612,19 @@ try {
     await button(p, "Cancel").last().click();
     await wait("Cancelled");
     assert.equal((await api(p, bucketPath)).reserved_bytes, 0);
+  }
+  if (process.env.PAGES || !(process.env.LIVE || process.env.STATES || process.env.EXTRA)) {
+    await p.unrouteAll({ behavior: "wait" });
+    await pageStates(p, {
+      base,
+      usage,
+      admin,
+      change,
+      menu,
+      submit,
+      go,
+      check: (_, label) => snap(label, false, undefined, desktop),
+    });
   }
   assert.deepEqual(problems, []);
 } catch (e) {

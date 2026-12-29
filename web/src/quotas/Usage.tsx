@@ -26,21 +26,20 @@ function Quotas({ total, name, operator }: { total: Total; name: string; operato
         </div>
         {[false, true].map((instance) => (
           <div key={String(instance)}>
-            <span>
+            <div>
               {instance ? (
                 <>
                   Allowed by the operator of {location.host}
                   {operator && (
-                    <>
-                      {" "}
-                      · <OperatorLink />
-                    </>
+                    <div>
+                      <OperatorLink />
+                    </div>
                   )}
                 </>
               ) : (
                 "Set by " + name
               )}
-            </span>
+            </div>
             {kinds.map((k) => {
               const own = total[`quota_${k}`],
                 allowed = total[`instance_quota_${k}`],
@@ -145,7 +144,11 @@ export default function Usage(scope: Scope) {
                             bucket a quota of its own so it cannot fill {name}.{who}
                           </p>
                           {max === allowed ? (
-                            <AskOperator />
+                            me.user.instance_admin ? (
+                              <OperatorLink />
+                            ) : (
+                              <AskOperator />
+                            )
                           ) : (
                             <div className="row wrap">
                               Raise the quota of {name}
@@ -159,9 +162,7 @@ export default function Usage(scope: Scope) {
                   })}
                 </section>
                 {rows.length ? (
-                  <h3>
-                    Projects <small>{rows.length}</small>
-                  </h3>
+                  <h3>Projects {!query.hasNextPage && <small>{rows.length}</small>}</h3>
                 ) : (
                   <p>{name} has no projects yet.</p>
                 )}

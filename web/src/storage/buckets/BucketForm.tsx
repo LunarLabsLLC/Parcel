@@ -144,7 +144,7 @@ export default function BucketForm({
             </Check>
           </Notice>
         )}
-        {(manage || (b && !b.attachment)) && (
+        {!b?.attachment && (
           <Fields
             use={b}
             name={name}

@@ -70,13 +70,11 @@ export function BucketTable({
                 <span className="wide">
                   <Tile icon="folder-2" tone="blue" />
                 </span>
-                <span className="phone truncate" title={b.name}>
-                  {b.name}
-                </span>
-                <span className="wide grow">
-                  <Name value={b.name} />
-                </span>
+                <Name value={b.name} wrap />
               </Link>
+              <span className="phone">
+                <Visibility bucket={b} cell />
+              </span>
               <Button
                 className="phone"
                 size="sm"
@@ -96,6 +94,7 @@ export function BucketTable({
         },
         {
           label: "Visibility",
+          hide: "phone",
           width: "7rem",
           sort: (b) => b.visibility,
           render: (b) => <Visibility bucket={b} cell />,

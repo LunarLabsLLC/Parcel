@@ -463,7 +463,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
                 )}
               </>
             )}
-            <h1 className="truncate" title={title}>
+            <h1 className={organization && area === "usage" ? undefined : "truncate"} title={title}>
               {title}
             </h1>
             <span id="head-status" className="row" />

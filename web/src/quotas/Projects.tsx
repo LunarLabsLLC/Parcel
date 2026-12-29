@@ -50,12 +50,7 @@ export function Projects({
     return list;
   });
   function figure({ bucket, project, detail }: Row, kind: Kind) {
-    if (detail !== undefined)
-      return kind === "bytes" ? (
-        <Result query={children[detail]} inline permission="bucket:read">
-          {() => <small>No buckets.</small>}
-        </Result>
-      ) : null;
+    if (detail !== undefined) return null;
     if (bucket?.attachment)
       return kind === "bytes" ? (
         <div className="stack tight">
@@ -83,40 +78,53 @@ export function Projects({
         columns={[
           {
             label: "Project",
-            render: (r) =>
-              r.detail !== undefined ? null : (
-                <div className={"stack tight " + (r.bucket ? s.nested : "")}>
+            render: (r) => {
+              const { project, bucket, detail } = r;
+              if (detail !== undefined)
+                return (
+                  <div className={s.nested}>
+                    <Result query={children[detail]} inline permission="bucket:read">
+                      {() => <small>No buckets.</small>}
+                    </Result>
+                  </div>
+                );
+              const shown = expanded.includes(project.id);
+              return (
+                <div className={"stack tight " + (bucket ? s.nested : "")}>
                   <div className="row">
-                    {!r.bucket && (
+                    {!bucket && (
                       <Button
                         size="sm"
                         variant="quiet"
-                        tip={(expanded.includes(r.project.id) ? "Collapse " : "Expand ") + r.project.name}
-                        aria-expanded={expanded.includes(r.project.id)}
-                        icon={expanded.includes(r.project.id) ? "arrow-down4" : "arrow-right3"}
+                        tip={(shown ? "Collapse " : "Expand ") + project.name}
+                        aria-expanded={shown}
+                        icon={shown ? "arrow-down4" : "arrow-right4"}
                         onPress={() => open(r)}
                       />
                     )}
-                    <Name wrap value={r.bucket?.name ?? r.project.name} />
-                  </div>
-                  {r.bucket?.attachment ? (
-                    <span>
-                      <Tag>Attached</Tag>
-                    </span>
-                  ) : (
-                    <div className={s.details}>
-                      Objects{figure(r, "objects")}
-                      <small>Held by uploads {bytes((r.bucket ?? r.project).reserved_bytes)}</small>
+                    <div className="row wrap">
+                      <Name wrap value={bucket?.name ?? project.name} />
+                      {bucket?.attachment && <Tag>Attached</Tag>}
                     </div>
-                  )}
+                  </div>
+                  <div className={bucket ? s.details : s.indented}>
+                    <div className={s.mobile}>Storage{figure(r, "bytes")}</div>
+                    {shown && !bucket?.attachment && (
+                      <>
+                        <div className={s.mobile}>Objects{figure(r, "objects")}</div>
+                        <small>Held by uploads {bytes((bucket ?? project).reserved_bytes)}</small>
+                      </>
+                    )}
+                  </div>
                 </div>
-              ),
+              );
+            },
           },
-          { label: "Storage", width: "32%", render: (r) => figure(r, "bytes") },
+          { label: "Storage", width: "28%", hide: "phone", render: (r) => figure(r, "bytes") },
           { label: "Objects", width: "25%", hide: "phone", render: (r) => figure(r, "objects") },
           {
             label: "Held by uploads",
-            hide: "phone",
+            hide: "tablet",
             width: "16%",
             render: (r) =>
               r.detail === undefined && !r.bucket?.attachment

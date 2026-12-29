@@ -49,7 +49,9 @@ export default function Change({
         className="stack"
         onSubmit={(e) => {
           e.preventDefault();
-          if (online && !draft.invalid && Object.keys(body).length) job.mutate();
+          if (!online || draft.invalid) return;
+          if (Object.keys(body).length) job.mutate();
+          else close();
         }}
       >
         <Fields
@@ -69,7 +71,8 @@ export default function Change({
           action="Change quotas"
           close={close}
           pending={job.isPending}
-          disabled={!online || draft.invalid || !Object.keys(body).length}
+          disabled={!online || draft.invalid}
+          tip={online ? undefined : "Connection lost."}
         />
       </Form>
     </Panel>
