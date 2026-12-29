@@ -112,6 +112,48 @@ func TestADeletedFileOnS3StorageEndsItsDownloads(t *testing.T) {
 	in.adds()
 }
 
+type silentStorage struct {
+	storage.Driver
+	silent atomic.Bool
+}
+
+func (d *silentStorage) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
+	written, err := d.Driver.Put(ctx, key, r)
+	if err == nil && d.silent.Load() {
+		err = errors.New("the answer of the storage was lost")
+	}
+	return written, err
+}
+
+func TestAnUploadCountsWhenTheAnswerOfTheStorageIsLost(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	quiet := &silentStorage{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		quiet.Driver = d
+		return quiet
+	}
+	in.boot()
+	place := owner.uploads()
+	quiet.silent.Store(true)
+	for i, way := range []string{"browser", "S3"} {
+		if r := place.send(way, "a", strings.Repeat("x", 30_000)); r.StatusCode != 500 {
+			t.Errorf("%s = %d %s", way, r.StatusCode, r.body)
+		}
+		owner.deleting(float64(30_000 * (i + 1)))
+	}
+	if on := in.storedBytes(); on != 60_000 {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	quiet.silent.Store(false)
+	in.sweep()
+	owner.deleting(0)
+	owner.refused(422, "checksum_mismatch", "PUT", owner.file("a"), "bad", "X-Checksum-Sha256: "+sum("good"))
+	owner.deleting(0)
+}
+
 type eventfulParts struct {
 	storage.Driver
 	stored  func() error

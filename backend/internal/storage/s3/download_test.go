@@ -115,6 +115,18 @@ func TestASlowDownloadHoldsNoRequestOpen(t *testing.T) {
 	}
 }
 
+func TestAFailedPutTellsWhatItSent(t *testing.T) {
+	storage := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer storage.Close()
+	d := connect(t, s3.Config{Endpoint: storage.URL, Region: "eu", Bucket: "bucket", AccessKey: "key", SecretKey: "secret", UsePathStyle: true, SpoolDir: t.TempDir()})
+	if written, err := d.Put(t.Context(), "a", bytes.NewReader(make([]byte, 1000))); err == nil || written.Size != 1000 {
+		t.Errorf("put = %d bytes, %v", written.Size, err)
+	}
+}
+
 func TestStorageWithoutConditionsDoesNotMixObjects(t *testing.T) {
 	const size = 9 << 20
 	for name, answer := range map[string]http.HandlerFunc{
