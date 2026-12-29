@@ -405,6 +405,9 @@ func formFile(rq *transport.Request, most int64) (*multipart.Part, error) {
 	if errors.Is(err, io.EOF) {
 		return nil, problem.InvalidField("file", "is required")
 	}
+	if refusal, known := errors.AsType[*problem.Error](err); known {
+		return nil, refusal
+	}
 	return nil, problem.New(http.StatusBadRequest, "malformed_form", "The form cannot be read.")
 }
 

@@ -68,11 +68,12 @@ func (rq *Request) AllowLongResponse() {
 }
 
 func (rq *Request) Stream() io.Reader {
-	return &idleReader{source: rq.Body, controller: http.NewResponseController(rq.W)}
+	return &idleReader{source: rq.Body, w: rq.W, controller: http.NewResponseController(rq.W)}
 }
 
 type idleReader struct {
 	source     io.Reader
+	w          http.ResponseWriter
 	controller *http.ResponseController
 }
 
@@ -83,6 +84,7 @@ func (r *idleReader) Read(p []byte) (int, error) {
 	}
 	n, err := r.source.Read(p)
 	if errors.Is(err, os.ErrDeadlineExceeded) {
+		r.w.Header().Set("Connection", "close")
 		err = problem.New(http.StatusRequestTimeout, "upload_timeout", "Nothing arrived for a minute. Check the connection and send it again.")
 	}
 	return n, err

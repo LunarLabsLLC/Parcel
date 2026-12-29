@@ -743,7 +743,7 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	if l.read > l.limit.bytes {
 		return 0, l.limit.exceeded
 	}
-	if l.follow != nil {
+	if l.follow != nil && (err == nil || errors.Is(err, io.EOF)) {
 		if err := l.follow(l.read); err != nil {
 			return 0, err
 		}

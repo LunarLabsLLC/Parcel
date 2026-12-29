@@ -1,12 +1,18 @@
 package httpapi_test
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
@@ -22,12 +28,16 @@ func (in *instance) hurry(lease time.Duration, progress int64) {
 }
 
 func (s sending) drip(enough func() bool) (r response, ended bool) {
+	return s.feed(block, 20*time.Millisecond, enough)
+}
+
+func (s sending) feed(size int, every time.Duration, enough func() bool) (r response, ended bool) {
 	for !enough() {
 		select {
 		case r := <-s.answer:
 			return r, true
-		case <-time.After(20 * time.Millisecond):
-			_, _ = io.WriteString(s.body, strings.Repeat("x", block))
+		case <-time.After(every):
+			_, _ = io.WriteString(s.body, strings.Repeat("x", size))
 		}
 	}
 	return r, false
@@ -61,11 +71,11 @@ func (u uploads) arriving(key string, length int) map[string]func() sending {
 	}
 }
 
-func inTime(way, code string) string {
+func inTime(way string) string {
 	if strings.HasPrefix(way, "S3") {
 		return "400 S3 RequestTimeout"
 	}
-	return code
+	return "upload_timeout"
 }
 
 func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
@@ -83,7 +93,7 @@ func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
 	var all []running
 	add := func(name, code string, s sending) { all = append(all, running{s, name, code}) }
 	for way, begin := range places[0].uploads().arriving("slow", large) {
-		add(way, inTime(way, "upload_timeout"), begin())
+		add(way, inTime(way), begin())
 	}
 	add("browser without a length", "upload_timeout", places[1].hold(places[1].file("slow"), -1, block))
 	add("fast at the start", "upload_timeout", places[1].hold(places[1].file("fast"), large, 120*block))
@@ -106,6 +116,124 @@ func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
 	in.adds()
 }
 
+type impatient struct{ http.ResponseWriter }
+
+func (w impatient) SetReadDeadline(until time.Time) error {
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(until.Add(400*time.Millisecond - time.Minute))
+}
+
+func (w impatient) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func TestOnlyAClientThatLeavesIsLoggedAsGone(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	place := owner.uploads()
+	in.hurry(time.Hour, 1)
+	patient := in.server.Config.Handler
+	in.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { patient.ServeHTTP(impatient{w}, r) })
+	silent := map[string]sending{
+		"browser without a length": place.hold(place.file("silent"), -1, block),
+		"share":                    place.holdAs("POST", place.at("/shares?filename=silent"), large, block),
+		"form":                     place.holdAs("POST", place.at("/shares"), -1, 1, "Content-Type: multipart/form-data; boundary=b"),
+		"S3 list of parts":         place.s3.holdAs("POST", place.s3.prepare(presigned, "POST", "/"+place.name+"/"+place.startS3("list"), "").URL.String(), block, 1),
+	}
+	for way, begin := range place.arriving("silent", large) {
+		silent[way] = begin()
+	}
+	for way, upload := range silent {
+		status := 408
+		if strings.HasPrefix(way, "S3") {
+			status = 400
+		}
+		select {
+		case r := <-upload.answer:
+			if r.StatusCode != status || !r.stopped(inTime(way)) || !strings.Contains(string(r.body), "Nothing arrived for a minute") {
+				t.Errorf("%s = %d %s", way, r.StatusCode, r.body)
+			}
+		case <-time.After(30 * time.Second):
+			t.Errorf("%s has no answer", way)
+		}
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		_, _ = io.WriteString(writer, strings.Repeat("x", block))
+		time.Sleep(5 * time.Second)
+		writer.Close()
+	}()
+	overTLS := func(o *s3.Options) { o.BaseEndpoint = new(strings.Replace(s3Origin, "http:", "https:", 1)) }
+	_, err := place.s3.sdk(overTLS).PutObject(t.Context(), &s3.PutObjectInput{Bucket: &place.name, Key: new("sdk"), Body: reader, ContentLength: new(int64(large))})
+	wantS3(t, err, 400, "RequestTimeout")
+	owner.uses(0, 0)
+	in.adds()
+	in.server.Config.Handler = patient
+	gone := func() bool { return strings.Contains(in.logs.String(), `"status":499`) }
+	if gone() {
+		t.Error("a silent sender is logged as gone")
+	}
+
+	leaver, dialed := in.keyClient(place.key.apiKey), make(chan net.Conn, 1)
+	line := leaver.http.Transport.(*http.Transport)
+	dial := line.DialContext
+	line.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		dialed <- conn
+		return conn, err
+	}
+	line.DialTLSContext = line.DialContext
+	leaver.hold(place.file("left"), large, block)
+	in.eventually("the upload arrives", func() bool { return in.temporary() == 1 })
+	conn := (<-dialed).(*net.TCPConn)
+	if err := conn.SetLinger(0); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	in.eventually("a client that left is logged as gone", gone)
+	owner.uses(0, 0)
+}
+
+func TestASlowSenderDoesNotWaitForTheAnswer(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	places := owner.siblings(2)
+	var senders sync.WaitGroup
+	answered := func(name, code, message string, upload sending) {
+		senders.Go(func() {
+			if r, ended := upload.feed(1, 100*time.Millisecond, later(25*time.Second)); !ended || !r.stopped(code) || !strings.Contains(string(r.body), message) {
+				t.Errorf("%s = %t %s", name, ended, r.body)
+			}
+		})
+	}
+	in.hurry(time.Hour, 0)
+	ended := places[0].uploads()
+	for way, begin := range ended.arriving("ended", 60*block) {
+		code := "upload_ended"
+		if strings.HasPrefix(way, "S3") {
+			code = "403 S3 AccessDenied"
+		}
+		answered(way, code, "manages the quotas", begin())
+	}
+	owner.uses(0, 6*60*block)
+	owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
+	senders.Wait()
+	owner.uses(0, 0)
+
+	in.hurry(time.Hour, 100*block)
+	slow := places[1].uploads()
+	for way, begin := range slow.arriving("slow", 60*block) {
+		answered(way, inTime(way), "too slow", begin())
+	}
+	answered("browser without a length", "upload_timeout", "too slow", slow.hold(slow.file("slow"), -1, block))
+	senders.Wait()
+	owner.uses(0, 0)
+	in.adds()
+}
+
 func TestAnUploadEndsWithItsLease(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -116,7 +244,7 @@ func TestAnUploadEndsWithItsLease(t *testing.T) {
 	for way, begin := range owner.uploads().arriving("long", large) {
 		began := time.Now()
 		r, _ := begin().drip(later(30 * time.Second))
-		if !r.stopped(inTime(way, "upload_timeout")) || !strings.Contains(string(r.body), "Use a multipart upload") || time.Since(began) < 500*time.Millisecond {
+		if !r.stopped(inTime(way)) || !strings.Contains(string(r.body), "Use a multipart upload") || time.Since(began) < 500*time.Millisecond {
 			t.Errorf("%s after %s = %d %s", way, time.Since(began), r.StatusCode, r.body)
 		}
 	}
