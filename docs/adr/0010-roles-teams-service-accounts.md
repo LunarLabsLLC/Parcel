@@ -1,6 +1,6 @@
 # ADR 0010: Custom roles, teams and service accounts
 
-- Status: accepted. Implemented on the server. The pages of the web app are not built yet.
+- Status: accepted. Implemented on the server and in the web app.
 - Date: 2026-12-28
 
 ## Context
