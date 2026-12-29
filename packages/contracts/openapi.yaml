@@ -3293,7 +3293,9 @@ paths:
         `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
 
         `409` `part_in_progress` means that another request is storing the same part or completing the upload. Try again when
-        it has ended. If completing failed because the storage did not answer, the upload takes no parts for 15 minutes.
+        it has ended. If completing failed because the storage did not answer, the upload takes no parts for 15 minutes. If
+        the server stopped while it stored a part, that number is taken for up to 15 minutes, and completing answers the
+        same. Other numbers and a new upload of the file work at once.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"
