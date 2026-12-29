@@ -51,12 +51,12 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Buckets, visibility, quotas for size and files | ✅ | ✅ | – | – | |
-| Quotas for organizations and projects, for size and number of files, with room reserved for every upload | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. The operator sets defaults for organizations and for personal workspaces, and a quota for one of them. Owners and admins set lower ones inside. Deleted files count until they are gone. [Security review 1](design/reviews/opus-quotas-review-1.md) and [review 2](design/reviews/opus-quotas-review-2.md) said no. The findings are fixed and wait for the next check, except that very many deleted files slow an upload down ([issue 64](https://github.com/LunarLabsLLC/Parcel/issues/64)). See [ADR 0011](adr/0011-organization-quotas.md) |
+| Quotas for organizations and projects, for size and number of files, with room reserved for every upload | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. The operator sets defaults for organizations and for personal workspaces, and a quota for one of them. Owners and admins set lower ones inside. Deleted files count until they are gone. Security reviews [1](design/reviews/opus-quotas-review-1.md), [2](design/reviews/opus-quotas-review-2.md) and [3](design/reviews/opus-quotas-review-3.md) said no. The findings are fixed and wait for the next check, except that very many deleted files slow an upload down ([issue 64](https://github.com/LunarLabsLLC/Parcel/issues/64)). See [ADR 0011](adr/0011-organization-quotas.md) |
 | Uploads that stall end by themselves, and owners and the operator can end them | ◐ | ✅ | – | – | Server and API. The web app has no page for it yet |
 | Notices at 75%, 90% and 100% of a quota, configurable | ◐ | ✅ | – | – | In the API and the audit log. The web app does not show them yet. No email |
 | Limit of organizations that a person can create | ◐ | ✅ | – | – | Five, configurable, with another number for one person through the API. The web app does not show it yet. Someone with several accounts has it several times |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
-| Multipart upload | ✅ | ✅ | ◐ | – | Reviewed: the quota, parts left behind and completing twice. An attack with 900 uploads and late parts left no parts behind. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
+| Multipart upload | ✅ | ✅ | ◐ | – | Reviewed: the quota, parts left behind and completing twice. An attack with 900 uploads and late parts left no parts behind. Not reviewed yet: with S3 storage, a part that was not saved counts until its upload ends. Open: when the database connection breaks while a part is accepted, Parcel cannot tell whether it was, and the client may have to send the part again |
 | Signed URLs, separate content origin | ✅ | ✅ | ◐ | – | The rules for signed URLs were reviewed, the content origin only for share pages. That a URL ends with the API key that made it came later, and [review 2 of roles](design/reviews/opus-roles-review-2.md) covers it |
 | Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server, API and web app. The web app sends the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) before it loads a file. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
@@ -122,12 +122,12 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 ## Evidence
 
-| Check on 2026-12-27 and 2026-12-28 | Result |
+| Check from 2026-12-27 to 2026-12-29 | Result |
 | --- | --- |
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
 | The same tests on Postgres 16.16, also with the race detector | Pass |
-| Storage suite on MinIO, RustFS and Garage | Pass. Before the sharing settings were added; the storage code did not change |
-| Six S3 clients against the S3 endpoint over HTTP and HTTPS, and the AWS SDK for Go in process | Pass |
+| Storage suite on Versity S3 Gateway, MinIO, RustFS and Garage, and the tests of quotas with S3 storage | Pass |
+| Six S3 clients against the S3 endpoint over HTTP and HTTPS, with files on a disk, in Versity S3 Gateway and in MinIO, and the AWS SDK for Go in process | Pass |
 | 105 checks in the S3 endpoint, attached buckets, multipart uploads and link rules removed one at a time | A test failed for each. Before the sharing settings were added |
 | golangci-lint, `go vet`, formatting, `go mod tidy -diff` | Clean |
 | Trivy on the repository and configuration | No high or critical findings |
@@ -147,6 +147,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 72 rules of quotas for files, projects and owners, the defaults, the notices, the guard of registration and the limit of organizations for each person | A test failed for 70. The other two are a second safeguard: with both checks removed, a test fails |
 | The same for 62 rules of the fixes after the security review 1 of quotas: arriving bytes, deleted and kept files, uploads that only hold room, ending them, names in lists, temporary files and outdated changes | A test failed for 61. The other one changes nothing: it counts uploads of the same link also for requests without a link, and those have none |
 | The same for 28 rules of the fixes after the security review 2 of quotas: downloads of deleted files, small parts, uploads that lost their room, sizes of files that were not published, and senders and keys in the list of running uploads | A test failed for 26. The other two change nothing: access to a project never includes members or keys |
+| The same for 62 rules of the fixes after the security review 3 of quotas: parts on S3 storage, the time that readers have, downloads in ranges, evidence of decided cases and lost answers | A test failed each time |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |
