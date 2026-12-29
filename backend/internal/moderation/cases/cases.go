@@ -468,7 +468,15 @@ func Follow(ctx context.Context, tx pgx.Tx, replaced []Replacement) error {
 	return Lose(ctx, tx, before)
 }
 
-func Expire(ctx context.Context, tx pgx.Tx) ([]string, error) {
+type ExpiredFile struct {
+	StorageKey string
+	OrgID      string
+	ProjectID  string
+	BucketID   string
+	Size       int64
+}
+
+func Expire(ctx context.Context, tx pgx.Tx) ([]ExpiredFile, error) {
 	if _, err := tx.Exec(ctx, `
 		UPDATE abuse_reports r SET reporter_name = NULL, reporter_email = NULL, copyright_signature = NULL
 		FROM moderation_cases c
@@ -484,16 +492,16 @@ func Expire(ctx context.Context, tx pgx.Tx) ([]string, error) {
 			WHERE other.storage_key = c.storage_key AND other.detached_at IS NOT NULL AND other.content_deleted_at IS NULL
 				AND (other.legal_hold OR other.retain_until > now())
 		)
-		RETURNING c.storage_key`)
+		RETURNING c.storage_key, c.organization_id::text, c.project_id::text, c.bucket_id::text, c.size`)
 	if err != nil {
 		return nil, fmt.Errorf("expire kept files: %w", err)
 	}
-	expired, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	expired, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ExpiredFile])
 	if err != nil {
 		return nil, fmt.Errorf("expire kept files: %w", err)
 	}
-	slices.Sort(expired)
-	return slices.Compact(expired), nil
+	slices.SortFunc(expired, func(a, b ExpiredFile) int { return cmp.Compare(a.StorageKey, b.StorageKey) })
+	return slices.CompactFunc(expired, func(a, b ExpiredFile) bool { return a.StorageKey == b.StorageKey }), nil
 }
 
 type Summary struct {

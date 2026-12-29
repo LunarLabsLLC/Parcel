@@ -486,7 +486,6 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	defer room.keep(ctx)()
 	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
-		written = storage.Written{}
 		return Object{}, false, uploadFailure(err)
 	}
 	if err := s.countUnpublished(ctx, storageKey, written.Size); err != nil {
@@ -761,8 +760,6 @@ func uploadFailure(err error) error {
 		return problem.New(http.StatusUnprocessableEntity, "checksum_mismatch", "The uploaded bytes do not match X-Checksum-Sha256.")
 	case errors.Is(err, storage.ErrNoSpace):
 		return problem.New(http.StatusInsufficientStorage, "storage_full", "The storage backend is full.")
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return problem.New(http.StatusBadRequest, "upload_interrupted", "The upload ended before all bytes arrived.")
 	default:
 		return err
 	}

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -32,6 +34,8 @@ type Config struct {
 }
 
 type Driver struct {
+	RangeTime time.Duration
+
 	client *s3.Client
 	cfg    Config
 }
@@ -56,7 +60,7 @@ func New(ctx context.Context, cfg Config) (*Driver, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 	})
-	return &Driver{client: client, cfg: cfg}, nil
+	return &Driver{RangeTime: rangeTime, client: client, cfg: cfg}, nil
 }
 
 func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
@@ -78,11 +82,15 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 	if err := storage.ValidateKey(key); err != nil {
 		return nil, err
 	}
+	if length > 0 {
+		o := &download{driver: d, ctx: ctx, key: d.key(key), offset: offset, end: offset + length}
+		if err := o.next(); err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
 	in := &s3.GetObjectInput{Bucket: &d.cfg.Bucket, Key: d.key(key)}
-	switch {
-	case length > 0:
-		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
-	case offset > 0:
+	if offset > 0 {
 		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
 	}
 	out, err := d.client.GetObject(ctx, in)
@@ -146,10 +154,35 @@ func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, 
 }
 
 func (d *Driver) DeletePart(context.Context, string, string, storage.Part) error {
+	return storage.ErrPartStays
+}
+
+func (d *Driver) shrinkLeftOut(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	pages := s3.NewListPartsPaginator(d.client, &s3.ListPartsInput{Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return translate(err)
+		}
+		for _, found := range page.Parts {
+			_, listed := slices.BinarySearchFunc(parts, int(aws.ToInt32(found.PartNumber)), func(part storage.Part, number int) int { return part.Number - number })
+			if listed || aws.ToInt64(found.Size) <= 1 {
+				continue
+			}
+			if _, err := d.client.UploadPart(ctx, &s3.UploadPartInput{
+				Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID, PartNumber: found.PartNumber, Body: strings.NewReader("0"), ContentLength: aws.Int64(1),
+			}); err != nil {
+				return translate(err)
+			}
+		}
+	}
 	return nil
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	if err := d.shrinkLeftOut(ctx, key, uploadID, parts); err != nil {
+		return err
+	}
 	completed := make([]types.CompletedPart, 0, len(parts))
 	for _, part := range parts {
 		completed = append(completed, types.CompletedPart{ETag: aws.String(part.ETag), PartNumber: aws.Int32(int32(part.Number))})
@@ -215,8 +248,10 @@ func translate(err error) error {
 	switch code := api.ErrorCode(); {
 	case slices.Contains([]string{"NoSuchKey", "NotFound"}, code):
 		return storage.ErrNotFound
-	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder"}, code):
+	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder", "EntityTooSmall"}, code):
 		return fmt.Errorf("%w: %s", storage.ErrInvalidUpload, code)
+	case code == "PreconditionFailed":
+		return ErrChanged
 	default:
 		return err
 	}

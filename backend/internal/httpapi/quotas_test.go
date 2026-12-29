@@ -103,18 +103,23 @@ func (tn tenant) uses(used, reserved float64) {
 	})
 }
 
-func (in *instance) adds() {
+func (in *instance) addsUp() {
 	in.t.Helper()
 	if wrong := in.text(`
 		SELECT coalesce(string_agg(format('%s: %s used, %s reserved, %s objects, %s uploads', b.name, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects), '; '), '') FROM buckets b
 		WHERE b.used_bytes <> (SELECT coalesce(sum(size), 0) FROM objects WHERE bucket_id = b.id)
 			OR b.object_count <> (SELECT count(*) FROM objects WHERE bucket_id = b.id)
-			OR b.reserved_bytes <> (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
+			OR b.reserved_bytes <> (SELECT coalesce(sum(bytes), 0) FROM counted_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
 				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id)
 			OR b.reserved_objects <> (SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
 		in.t.Errorf("wrong numbers: %s", wrong)
 	}
+}
+
+func (in *instance) adds() {
+	in.t.Helper()
+	in.addsUp()
 	if waiting := in.count(`SELECT count(*) FROM storage_cleanup WHERE num_nulls(organization_id, project_id, bucket_id) > 0`); waiting != 0 {
 		in.t.Errorf("%d files wait for the cleanup and belong to nobody", waiting)
 	}

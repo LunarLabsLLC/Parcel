@@ -20,6 +20,7 @@ import (
 const (
 	reservationLease = 15 * time.Minute
 	reservationStep  = 16 << 20
+	completingLease  = 15 * time.Minute
 
 	uploadsPerLink = 3
 
@@ -52,6 +53,8 @@ type reservation struct {
 	started  time.Time
 	renewed  time.Time
 	reported time.Time
+
+	unsavedIn string
 }
 
 func (s *Service) reserve(loc Location, key string, part *int, most int64, sender Sender) *reservation {
@@ -224,6 +227,13 @@ func (r *reservation) release(ctx context.Context, failed ...leftover) {
 		if err != nil {
 			return err
 		}
+		if r.unsavedIn != "" {
+			unsaved, err := countUnsaved(ctx, tx, r.unsavedIn, *r.part, -freed.Reserved)
+			if err != nil {
+				return err
+			}
+			freed.Reserved += unsaved
+		}
 		for _, l := range failed {
 			if err := enqueueCleanup(ctx, tx, r.loc, l); err != nil {
 				return err
@@ -253,11 +263,33 @@ func (s *Service) ExpireReservations(ctx context.Context) error {
 			if err := buckets.Lock(ctx, tx, bucketID); err != nil {
 				return err
 			}
-			var freed buckets.Usage
-			if err := tx.QueryRow(ctx, `
-				WITH gone AS (DELETE FROM upload_reservations WHERE bucket_id = $1 AND expires_at <= now() RETURNING bytes, objects)
-				SELECT -coalesce(sum(bytes), 0)::bigint, -coalesce(sum(objects), 0)::bigint FROM gone`, bucketID).Scan(&freed.Reserved, &freed.ReservedObjects); err != nil {
+			rows, err := tx.Query(ctx, `
+				DELETE FROM upload_reservations WHERE bucket_id = $1 AND expires_at <= now()
+				RETURNING bytes, objects, coalesce(storing_upload_id::text, ''), coalesce(part_number, 0)`, bucketID)
+			if err != nil {
 				return fmt.Errorf("drop expired reservations: %w", err)
+			}
+			type expired struct {
+				Bytes, Objects int64
+				StoringIn      string
+				Part           int
+			}
+			gone, err := pgx.CollectRows(rows, pgx.RowToStructByPos[expired])
+			if err != nil {
+				return fmt.Errorf("drop expired reservations: %w", err)
+			}
+			var freed buckets.Usage
+			for _, e := range gone {
+				freed.Reserved -= e.Bytes
+				freed.ReservedObjects -= e.Objects
+				if e.StoringIn == "" {
+					continue
+				}
+				unsaved, err := countUnsaved(ctx, tx, e.StoringIn, e.Part, e.Bytes)
+				if err != nil {
+					return err
+				}
+				freed.Reserved += unsaved
 			}
 			return buckets.AdjustUsage(ctx, tx, bucketID, freed)
 		})

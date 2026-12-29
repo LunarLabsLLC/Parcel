@@ -134,7 +134,7 @@ func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
 	t.Parallel()
 	const size = 12 << 20
 	content := strings.Repeat("0123456789abcdef", size/16)
-	for name, takesTooLong := range map[string]bool{"until the download has finished": false, "for an hour at most": true} {
+	for name, takesTooLong := range map[string]bool{"until the download has finished": false, "for as long as a slow line needs": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			in := start(t)
@@ -182,15 +182,15 @@ func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
 				t.Errorf("%d files are tried again soon", soon)
 			}
 			if takesTooLong {
-				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '50 minutes'`)
+				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '8 minutes'`)
 				counts(size, 507)
-				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '55 minutes'`)
+				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '9 minutes'`)
 				counts(0, 201)
 			}
 			for way, download := range running {
 				got, err := io.ReadAll(download)
 				if takesTooLong && (!errors.Is(err, io.ErrUnexpectedEOF) || len(got) >= size) {
-					t.Errorf("%s: %d bytes arrived after an hour: %v", way, len(got), err)
+					t.Errorf("%s: %d bytes arrived after nine minutes: %v", way, len(got), err)
 				}
 				if !takesTooLong && (err != nil || string(got) != content) {
 					t.Errorf("%s: %d bytes arrived: %v", way, len(got), err)
@@ -207,7 +207,77 @@ func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
 	}
 }
 
-func TestADownloadKeepsItsHourAfterALateCleanup(t *testing.T) {
+func TestTheLogTellsACutDownloadFromADamagedFile(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	breaks := func(message string, end func()) {
+		t.Helper()
+		owner.put("a", strings.Repeat("0123456789abcdef", 12<<16))
+		download := owner.download(owner.file("a"))
+		end()
+		if got, err := io.ReadAll(download); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("%d bytes arrived: %v", len(got), err)
+		}
+		in.eventually(message, func() bool { return strings.Contains(in.logs.String(), message) })
+	}
+	breaks(`"level":"INFO","msg":"download of a deleted file ended"`, func() {
+		owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+		in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '1 hour', not_before = now()`)
+		in.sweep()
+	})
+	in.adds()
+	breaks(`"level":"ERROR","msg":"download stopped early"`, func() {
+		at := filepath.Join(in.files, "objects", in.text(`SELECT storage_key FROM objects`))
+		if err := os.Truncate(at, 100); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestLargeDeletedFilesWaitAnHourAtMost(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.put("a", strings.Repeat("0123456789abcdef", 12<<16))
+	owner.download(owner.file("a"))
+	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	for _, age := range []struct {
+		bytes   int64
+		minutes int
+		waits   int
+	}{{180 << 20, 52, 1}, {1 << 40, 54, 1}, {1 << 40, 55, 0}} {
+		in.exec(`UPDATE storage_cleanup SET bytes = $1, created_at = now() - make_interval(mins => $2), not_before = now()`, age.bytes, age.minutes)
+		in.sweep()
+		if waiting := in.count(`SELECT count(*) FROM storage_cleanup`); waiting != age.waits {
+			t.Errorf("%d files of %d MiB wait after %d minutes, want %d", waiting, age.bytes>>20, age.minutes, age.waits)
+		}
+	}
+}
+
+func TestAVisitorCannotStopAnOwnerFromPublishing(t *testing.T) {
+	t.Parallel()
+	const size, versions = 8 << 20, 16
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.limitBucket(object{"quota_bytes": 8 * size})
+	content := strings.Repeat("0123456789abcdef", size/16)
+	for version := range versions {
+		if r := owner.send("PUT", owner.file("nightly"), content); r.StatusCode >= 300 {
+			t.Fatalf("version %d = %d %s", version+1, r.StatusCode, r.body)
+		}
+		in.visitor().download(owner.presign(object{"method": "GET", "key": "nightly"}).str("url"))
+		for range 3 {
+			in.exec(`UPDATE storage_cleanup SET created_at = created_at - interval '2 minutes', not_before = not_before - interval '2 minutes'`)
+			in.sweep()
+		}
+	}
+}
+
+func TestADownloadKeepsItsTimeAfterALateCleanup(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	in.firstAccount()
@@ -415,6 +485,40 @@ func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {
 	decide("replaced-over-s3", "remove")
 	owner.deleting(0)
 	owner.want(204, "DELETE", owner.within(""), nil)
+}
+
+func TestFilesOfDecidedCasesCountWhileSomeoneReadsThem(t *testing.T) {
+	t.Parallel()
+	const size = 12 << 20
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	owner.publish()
+	content := strings.Repeat("0123456789abcdef", size/16)
+	owner.put("a", content)
+	in.report(owner.publicURL("a"), "illegal")
+	in.report(owner.publicURL("a"), "copyright")
+	download := owner.download(owner.file("a"))
+	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.sweep()
+	owner.deleting(size)
+	admin.act(in.text(`SELECT id::text FROM moderation_cases`), object{"action": "dismiss"})
+	in.sweep()
+	in.sweep()
+	owner.deleting(size)
+	if on := in.storedBytes(); on != size {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	in.adds()
+	if got, err := io.ReadAll(download); err != nil || string(got) != content {
+		t.Errorf("%d bytes arrived: %v", len(got), err)
+	}
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	in.eventually("the file is gone", func() bool {
+		in.sweep()
+		return in.storedBytes() == 0
+	})
+	owner.deleting(0)
 }
 
 func TestAQuotaSetDuringAReplacementCountsBothFiles(t *testing.T) {

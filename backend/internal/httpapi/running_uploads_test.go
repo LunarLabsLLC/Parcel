@@ -303,7 +303,9 @@ func TestAnUploadEndsWithTheAccessOfItsSender(t *testing.T) {
 		case "S3 part":
 			owner.want(204, "DELETE", owner.within("/s3-keys/"+parts.s3.keyID), nil)
 		}
-		if r, _ := tc.upload.drip(later(30 * time.Second)); !r.stopped(tc.code) {
+		r, _ := tc.upload.drip(later(30 * time.Second))
+		disabledBetweenBothChecks := name == "service account" && r.stopped("not_found")
+		if !r.stopped(tc.code) && !disabledBetweenBothChecks {
 			t.Errorf("%s = %d %s, want %s", name, r.StatusCode, r.body, tc.code)
 		}
 	}
@@ -613,7 +615,7 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 		in.sweep()
 	}
 	stored := func(context.Context) {
-		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
+		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": []string{in.text(`SELECT id::text FROM upload_reservations`)}})
 		expire()
 	}
 	in.wrap = func(d storage.Driver) storage.Driver {

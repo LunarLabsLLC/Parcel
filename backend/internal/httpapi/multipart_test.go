@@ -106,7 +106,7 @@ func TestMultipartRefusesBadParts(t *testing.T) {
 	for _, number := range []string{"0", "10001", "x"} {
 		owner.refused(422, "validation_failed", "PUT", upload+"/parts/"+number, "x")
 	}
-	owner.refused(422, "checksum_mismatch", "PUT", upload+"/parts/3", "x", "X-Checksum-Sha256: "+sum("y"))
+	owner.refused(422, "checksum_mismatch", "PUT", upload+"/parts/3", content, "X-Checksum-Sha256: "+sum("y"))
 	owner.refused(411, "length_required", "PUT", upload+"/parts/3", struct{ *strings.Reader }{strings.NewReader("x")})
 	owner.refused(404, "not_found", "PUT", owner.at("/multipart-uploads/00000000-0000-0000-0000-000000000000/parts/1"), "x")
 	owner.want(200, "POST", upload+"/complete", object{"parts": []object{last}})
@@ -277,27 +277,27 @@ func TestPartsAreReservedBeforeTheyAreStored(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.limitBucket(object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": partSize + 60})
 	upload := owner.begin("big.bin")
-	slow := owner.startPart(upload, 1, 60)
-	owner.settles(60, 1)
-	owner.refused(507, "quota_exceeded", "PUT", upload+"/parts/2", strings.Repeat("y", 60))
-	if _, err := io.WriteString(slow.body, strings.Repeat("x", 59)); err != nil {
+	slow := owner.startPart(upload, 1, partSize)
+	owner.settles(partSize, 1)
+	owner.refused(507, "quota_exceeded", "PUT", upload+"/parts/2", strings.Repeat("y", 61))
+	if _, err := io.WriteString(slow.body, strings.Repeat("x", partSize-1)); err != nil {
 		t.Fatal(err)
 	}
 	slow.body.Close()
 	first := <-slow.answer
-	if first.StatusCode != 200 || owner.reserved() != 60 || in.storedBytes() != 60 {
+	if first.StatusCode != 200 || owner.reserved() != partSize || in.storedBytes() != partSize {
 		t.Fatalf("first part = %d %s, %v reserved, %d stored", first.StatusCode, first.body, owner.reserved(), in.storedBytes())
 	}
 
-	owner.refused(507, "quota_exceeded", "PUT", upload+"/parts/1", strings.Repeat("z", 60))
+	owner.refused(507, "quota_exceeded", "PUT", upload+"/parts/1", strings.Repeat("z", partSize))
 	owner.refused(422, "checksum_mismatch", "PUT", upload+"/parts/2", strings.Repeat("y", 30), "X-Checksum-Sha256: "+sum("other"))
 	broken := owner.startPart(upload, 3, 30)
-	owner.settles(90, 61)
+	owner.settles(partSize+30, partSize+1)
 	_ = broken.body.CloseWithError(io.ErrUnexpectedEOF)
 	<-broken.answer
-	owner.settles(60, 60)
+	owner.settles(partSize, partSize)
 	last := owner.part(upload, 1, []byte(strings.Repeat("s", 40)))
 	if owner.reserved() != 40 || in.storedBytes() != 40 {
 		t.Errorf("after a smaller replacement: %v reserved, %d stored", owner.reserved(), in.storedBytes())
@@ -386,6 +386,15 @@ func (in *instance) leaveParts(content string) {
 	}
 }
 
+func (tn tenant) complete(upload string, parts ...object) (r response) {
+	tn.in.t.Helper()
+	tn.in.eventually("no part is being stored", func() bool {
+		r = tn.send("POST", upload+"/complete", object{"parts": parts})
+		return r.StatusCode != 409
+	})
+	return r
+}
+
 func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -408,12 +417,12 @@ func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 			group.Go(func() {
 				_, _ = io.WriteString(part.body, "x")
 				part.body.Close()
-				if r := <-part.answer; r.StatusCode != 200 && r.StatusCode != 404 {
+				if r := <-part.answer; r.StatusCode != 200 && r.StatusCode != 404 && r.StatusCode != 409 {
 					t.Errorf("round %d: a late part = %d %s", round, r.StatusCode, r.body)
 				}
 			})
 		}
-		if r := owner.send("POST", upload+"/complete", object{"parts": []object{kept}}); r.StatusCode != 200 {
+		if r := owner.complete(upload, kept); r.StatusCode != 200 {
 			t.Errorf("round %d: complete = %d %s", round, r.StatusCode, r.body)
 		}
 		group.Wait()
@@ -529,6 +538,58 @@ func TestMultipartCompletesOnlyANewObject(t *testing.T) {
 	if got := owner.want(200, "GET", owner.at("/objects/content?key=big.bin"), nil); string(got.body) != "content" {
 		t.Errorf("object = %q", got.body)
 	}
+}
+
+func TestASecondSmallPartIsRefusedBeforeItArrives(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	place := in.tenant("olive").uploads()
+	browser, s3 := place.begin("a"), place.startS3("b")
+	place.part(browser, 1, []byte("x"))
+	place.s3.okS3("PUT", "/"+place.name+"/"+s3+"&partNumber=1", "x")
+	for status, second := range map[int]sending{
+		422: place.hold(browser+"/parts/2", 1000, 1),
+		400: place.s3.hold(place.signedS3(s3+"&partNumber=2"), 1000, 1),
+	} {
+		if r, ended := second.feed(1, 100*time.Millisecond, later(15*time.Second)); !ended || r.StatusCode != status || !strings.Contains(string(r.body), "second part below 5 MiB") {
+			t.Errorf("an unfinished part = %t %s, want %d", ended, r.body, status)
+		}
+	}
+	in.adds()
+}
+
+func TestOnlyOneOfTwoSmallPartsIsStored(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	upload := owner.begin("a")
+	parts := []sending{owner.hold(upload+"/parts/1", 1000, 1), owner.hold(upload+"/parts/2", 1000, 1)}
+	owner.settles(2000, 2)
+	tx, err := in.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT FROM upload_reservations FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	statuses := make(chan int, len(parts))
+	for _, part := range parts {
+		go func() { statuses <- part.finish(999).StatusCode }()
+	}
+	in.eventually("both parts have arrived", func() bool {
+		return in.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == len(parts)
+	})
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := <-statuses, <-statuses; min(a, b) != 200 || max(a, b) != 422 {
+		t.Errorf("two small parts = %d and %d", a, b)
+	}
+	owner.settles(1000, 1000)
+	in.adds()
 }
 
 func TestAnUploadHasOnePartBelowFiveMebibytes(t *testing.T) {

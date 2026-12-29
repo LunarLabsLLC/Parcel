@@ -97,7 +97,7 @@ func TestAFileIsDeletedOnceNobodyReadsIt(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if rest, err := io.ReadAll(cut); err != nil || len(rest) != 0 {
+	if rest, err := io.ReadAll(cut); !errors.Is(err, storage.ErrGone) || len(rest) != 0 {
 		t.Errorf("%q is still on the disk: %v", rest, err)
 	}
 	if rest, err := io.ReadAll(linked); err != nil || string(rest) != "ontent" {

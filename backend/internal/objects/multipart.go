@@ -269,12 +269,18 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		return UploadedPart{}, err
 	}
 	var stored storage.Part
+	var admitted bool
 	defer func() {
 		if err != nil {
-			s.dropPart(ctx, loc, upload, stored)
+			if admitted && s.staysStored(ctx, loc, upload, stored) {
+				room.unsavedIn = upload.ID
+			}
 			room.release(ctx)
 		}
 	}()
+	if err := refuseSecondSmallPart(ctx, s.pool, uploadID, number, in.Length); err != nil {
+		return UploadedPart{}, err
+	}
 	digest := md5.New()
 	sums := io.Writer(digest)
 	if in.Checksum != nil {
@@ -282,7 +288,12 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 	}
 	limited := &limitedReader{source: in.Body, limit: limit, follow: func(read int64) error { return room.follow(ctx, read) }}
 	defer room.keep(ctx)()
-	stored, written, err := s.driver.PutPart(ctx, upload.storageKey, upload.storageUploadID, number, storage.VerifySHA256(io.TeeReader(limited, sums), in.SHA256))
+	body := arrivingPart{storage.VerifySHA256(io.TeeReader(limited, sums), in.SHA256), func() error {
+		err := room.admit(ctx, upload, limited.read)
+		admitted = err == nil
+		return err
+	}}
+	stored, written, err := s.driver.PutPart(ctx, upload.storageKey, upload.storageUploadID, number, body)
 	if errors.Is(err, storage.ErrInvalidUpload) {
 		return UploadedPart{}, problem.NotFound("upload")
 	}
@@ -298,34 +309,29 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		if _, err := lockUpload(ctx, tx, loc, uploadID); err != nil {
 			return err
 		}
-		var previousSize int64
-		err := tx.QueryRow(ctx, `SELECT size, storage_etag FROM multipart_parts WHERE upload_id = $1 AND number = $2`, uploadID, number).Scan(&previousSize, &previous.ETag)
+		var before, after int64
+		err := tx.QueryRow(ctx, `
+			SELECT c.bytes, coalesce(p.storage_etag, '') FROM counted_parts c LEFT JOIN multipart_parts p USING (upload_id, number)
+			WHERE c.upload_id = $1 AND c.number = $2`, uploadID, number).Scan(&before, &previous.ETag)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read part: %w", err)
-		}
-		var secondSmall bool
-		if err := tx.QueryRow(ctx, `SELECT $3::bigint < $4 AND EXISTS (SELECT 1 FROM multipart_parts WHERE upload_id = $1 AND number <> $2 AND size < $4)`,
-			uploadID, number, part.Size, minPartBytes).Scan(&secondSmall); err != nil {
-			return fmt.Errorf("find small parts: %w", err)
-		}
-		if secondSmall {
-			return problem.InvalidField("part_number", "must not be a second part below 5 MiB, because only the last part of an upload can be that small")
 		}
 		usage, err := room.take(ctx, tx)
 		if err != nil {
 			return err
 		}
-		usage.Reserved += part.Size - previousSize
-		if err := buckets.AdjustUsage(ctx, tx, loc.BucketID, usage); err != nil {
-			return err
-		}
-		return tx.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO multipart_parts (upload_id, number, size, checksum_sha256, storage_etag, checksum_md5, client_checksum)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (upload_id, number) DO UPDATE SET
 				size = EXCLUDED.size, checksum_sha256 = EXCLUDED.checksum_sha256, storage_etag = EXCLUDED.storage_etag,
 				checksum_md5 = EXCLUDED.checksum_md5, client_checksum = EXCLUDED.client_checksum, uploaded_at = now()
-			RETURNING uploaded_at`, uploadID, number, part.Size, written.SHA256[:], stored.ETag, part.MD5, part.ClientChecksum).Scan(&part.UploadedAt)
+			RETURNING uploaded_at, greatest(size, (SELECT bytes FROM unsaved_parts u WHERE u.upload_id = $1 AND u.number = $2))`,
+			uploadID, number, part.Size, written.SHA256[:], stored.ETag, part.MD5, part.ClientChecksum).Scan(&part.UploadedAt, &after); err != nil {
+			return fmt.Errorf("save part: %w", err)
+		}
+		usage.Reserved += after - before
+		return buckets.AdjustUsage(ctx, tx, loc.BucketID, usage)
 	})
 	if err == nil && previous.ETag != "" && previous.ETag != stored.ETag {
 		s.deletePart(ctx, upload, previous)
@@ -340,25 +346,10 @@ func lockUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (
 	return findUpload(ctx, tx, loc, uploadID, "FOR UPDATE")
 }
 
-func (s *Service) dropPart(ctx context.Context, loc Location, upload MultipartUpload, stored storage.Part) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-	defer cancel()
-	_, err := findUpload(ctx, s.pool, loc, upload.ID, "")
-	switch {
-	case errors.Is(err, problem.NotFound("upload")):
-		err = s.driver.AbortMultipart(ctx, upload.storageKey, upload.storageUploadID)
-	case stored.ETag != "":
-		s.deletePart(ctx, upload, stored)
-	}
-	if err != nil {
-		s.log.WarnContext(ctx, "a part of an ended upload could not be deleted", "upload_id", upload.ID, "error", err)
-	}
-}
-
 func (s *Service) deletePart(ctx context.Context, upload MultipartUpload, part storage.Part) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if err := s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part); err != nil {
+	if err := s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part); err != nil && !errors.Is(err, storage.ErrPartStays) {
 		s.log.WarnContext(ctx, "a replaced part stays stored until its upload ends", "upload_id", upload.ID, "error", err)
 	}
 }
@@ -435,9 +426,15 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if current.Moderation == policy.Quarantined {
 		return Object{}, policy.Blocked()
 	}
+	acceptAgain, err := s.refuseParts(ctx, loc, upload.ID)
+	if err != nil {
+		return Object{}, err
+	}
 	err = s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored)
 	if errors.Is(err, storage.ErrInvalidUpload) {
-		err = s.checkAssembled(ctx, upload.storageKey, parts, size)
+		if err = s.checkAssembled(ctx, upload.storageKey, parts, size); err != nil {
+			acceptAgain()
+		}
 	}
 	if err != nil {
 		return Object{}, uploadFailure(err)
@@ -530,7 +527,7 @@ func selectParts(available []UploadedPart, refs []PartRef) ([]UploadedPart, erro
 
 func dropUpload(ctx context.Context, tx pgx.Tx, upload MultipartUpload) (buckets.Usage, error) {
 	freed := buckets.Usage{ReservedObjects: -1}
-	if err := tx.QueryRow(ctx, `SELECT -coalesce(sum(size), 0)::bigint FROM multipart_parts WHERE upload_id = $1`, upload.ID).Scan(&freed.Reserved); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT -coalesce(sum(bytes), 0)::bigint FROM counted_parts WHERE upload_id = $1`, upload.ID).Scan(&freed.Reserved); err != nil {
 		return freed, fmt.Errorf("sum parts: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, upload.ID); err != nil {

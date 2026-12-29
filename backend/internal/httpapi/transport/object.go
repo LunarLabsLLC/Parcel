@@ -40,7 +40,11 @@ func SendObject(w http.ResponseWriter, r *http.Request, object objects.Object, b
 	w.Header().Set("Content-Type", object.ContentType)
 	w.Header().Set("ETag", object.ETag)
 	http.ServeContent(IdleWriter{ResponseWriter: w}, r, "", object.UpdatedAt, body)
-	if err := body.Failure(); err != nil && r.Context().Err() == nil {
+	switch err := body.Failure(); {
+	case err == nil || r.Context().Err() != nil:
+	case errors.Is(err, storage.ErrGone):
+		log.InfoContext(r.Context(), "download of a deleted file ended", "object_id", object.ID)
+	default:
 		log.ErrorContext(r.Context(), "download stopped early", "object_id", object.ID, "error", err)
 	}
 }

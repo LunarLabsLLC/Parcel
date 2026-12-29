@@ -42,8 +42,10 @@ func Run(t *testing.T, d storage.Driver) {
 		if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("size after delete: %v, want ErrNotFound", err)
 		}
-		if _, err := d.Open(ctx, key, 0, storage.ToEnd); !errors.Is(err, storage.ErrNotFound) {
-			t.Fatalf("open after delete: %v, want ErrNotFound", err)
+		for _, length := range []int64{storage.ToEnd, 1} {
+			if _, err := d.Open(ctx, key, 0, length); !errors.Is(err, storage.ErrNotFound) {
+				t.Fatalf("open %d bytes after delete: %v, want ErrNotFound", length, err)
+			}
 		}
 	})
 
@@ -117,8 +119,11 @@ func Run(t *testing.T, d storage.Driver) {
 			}
 			parts[upload.number-1] = part
 		}
-		must(t, d.DeletePart(ctx, key, id, replaced))
-		must(t, d.DeletePart(ctx, key, id, replaced))
+		for range 2 {
+			if err := d.DeletePart(ctx, key, id, replaced); err != nil && !errors.Is(err, storage.ErrPartStays) {
+				t.Fatal(err)
+			}
+		}
 		if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("object is visible before completion: %v", err)
 		}

@@ -50,6 +50,8 @@ func (d *Driver) observe(ctx context.Context, operation string, fn func(context.
 		outcome = "not_found"
 	case errors.Is(err, storage.ErrInUse):
 		outcome = "in_use"
+	case errors.Is(err, storage.ErrPartStays):
+		outcome = "part_stays"
 	case errors.Is(err, context.Canceled):
 		outcome = "canceled"
 	case err != nil:

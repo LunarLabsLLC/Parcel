@@ -68,7 +68,17 @@ func (rq *Request) AllowLongResponse() {
 }
 
 func (rq *Request) Stream() io.Reader {
-	return &idleReader{source: rq.Body, w: rq.W, controller: http.NewResponseController(rq.W)}
+	return &idleReader{source: Sent{rq.Body}, w: rq.W, controller: http.NewResponseController(rq.W)}
+}
+
+type Sent struct{ io.Reader }
+
+func (s Sent) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		err = problem.New(http.StatusBadRequest, "upload_interrupted", "The upload ended before all bytes arrived.")
+	}
+	return n, err
 }
 
 type idleReader struct {

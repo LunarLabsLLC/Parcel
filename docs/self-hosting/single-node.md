@@ -402,4 +402,5 @@ The version with sign-in providers stops at startup when the table `user_identit
 | `403 bucket_key` | The API key is limited to one bucket. It cannot read the account or other places |
 | `409 share_password_needs_https` | `PARCEL_CONTENT_URL` has no HTTPS. Share links with a password need it, except on `localhost` |
 | `410` on a share link | It has expired, was used up or was revoked. The answer says which |
+| `download stopped early` in the log | A stored file is shorter than it was, or the storage failed while someone read it. `object_id` names the file. Compare it with your backup |
 | `/readyz` answers `503` | The database or storage is not reachable; the log says which |
