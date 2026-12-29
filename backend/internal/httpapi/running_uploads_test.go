@@ -16,6 +16,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
 const (
@@ -550,6 +551,84 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 	if r := keeper.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": ids}); len(r.items("ended", "")) != 2 || strings.Contains(string(r.body), "salaries") {
 		t.Errorf("ended = %s", r.body)
 	}
+}
+
+type slowStorage struct {
+	storage.Driver
+	stored func()
+}
+
+func (d slowStorage) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
+	written, err := d.Driver.Put(ctx, key, r)
+	if err == nil {
+		d.stored()
+	}
+	return written, err
+}
+
+func (d slowStorage) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
+	part, written, err := d.Driver.PutPart(ctx, key, uploadID, number, r)
+	if err == nil {
+		d.stored()
+	}
+	return part, written, err
+}
+
+func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	expire := func() {
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		in.sweep()
+	}
+	stored := func() {
+		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
+		expire()
+	}
+	in.wrap = func(d storage.Driver) storage.Driver { return slowStorage{d, func() { stored() }} }
+	in.boot()
+	place := owner.uploads()
+	for _, way := range ways {
+		if way == "S3 copy" {
+			continue
+		}
+		if r := place.send(way, "ended", strings.Repeat("x", large)); !r.stopped(inTime(way)) || !strings.Contains(string(r.body), "lost the room") {
+			t.Errorf("%s: an upload that was ended while it was stored = %d %s", way, r.StatusCode, r.body)
+		}
+	}
+	growing := place.hold(place.file("ended"), -1, block)
+	owner.uses(0, 2*block)
+	stored()
+	owner.uses(0, 0)
+	if r := growing.finish(large); !r.stopped("upload_timeout") {
+		t.Errorf("an ended upload that needs more room = %d %s", r.StatusCode, r.body)
+	}
+	in.sweep()
+	if on := in.storedBytes(); on != 0 {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	owner.has(0, 0)
+
+	in.hurry(time.Hour, 1)
+	stored = func() {
+		in.exec(`UPDATE upload_reservations SET expires_at = now() + interval '1 second'`)
+		in.eventually("the room is kept", func() bool {
+			return in.count(`SELECT count(*) FROM upload_reservations WHERE expires_at > now() + interval '10 minutes'`) == 1
+		})
+		in.sweep()
+	}
+	for i, way := range ways {
+		if way == "S3 copy" {
+			continue
+		}
+		if r := place.send(way, fmt.Sprint("slow-", i), strings.Repeat("x", large)); r.StatusCode >= 300 {
+			t.Errorf("%s into slow storage = %d %s", way, r.StatusCode, r.body)
+		}
+	}
+	in.adds()
 }
 
 func TestTheOperatorEndsRunningUploadsWithoutNames(t *testing.T) {

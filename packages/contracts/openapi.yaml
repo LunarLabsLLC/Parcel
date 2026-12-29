@@ -2913,9 +2913,9 @@ paths:
 
         While a quota applies, the upload holds room for its whole size and has to go on: it ends with `408`
         `upload_timeout` if less than 1 MiB arrives in 5 minutes and that is not the rest of it, if nothing arrives
-        for a minute, or after 24 hours. It also ends when the key or session that sent it stops working. `403`
-        `upload_ended` means that somebody who manages the quotas of the organization ended it, and `403`
-        `upload_ended_by_operator` that the operator did.
+        for a minute, after 24 hours, or if it lost its room before it was saved. It also ends when the key or session
+        that sent it stops working. `403` `upload_ended` means that somebody who manages the quotas of the organization
+        ended it, and `403` `upload_ended_by_operator` that the operator did.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"

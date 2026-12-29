@@ -483,6 +483,7 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		return Object{}, false, err
 	}
 	digest := md5.New()
+	defer room.keep(ctx)()
 	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
 		written = storage.Written{}

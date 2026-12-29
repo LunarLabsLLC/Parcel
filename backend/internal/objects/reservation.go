@@ -22,6 +22,8 @@ const (
 	reservationStep  = 16 << 20
 
 	uploadsPerLink = 3
+
+	endedByLease = "lease"
 )
 
 type Pace struct {
@@ -44,6 +46,7 @@ type reservation struct {
 	sender   Sender
 	most     int64
 	id       string
+	held     bool
 	covered  int64
 	arrived  int64
 	started  time.Time
@@ -71,6 +74,28 @@ func (r *reservation) follow(ctx context.Context, read int64) error {
 		return nil
 	}
 	return r.cover(ctx, read)
+}
+
+func (r *reservation) keep(ctx context.Context) (stop context.CancelFunc) {
+	if !r.held {
+		return func() {}
+	}
+	ctx, stop = context.WithDeadline(ctx, r.started.Add(r.service.Pace.Lease))
+	id, renewal := r.id, time.NewTicker(r.service.Pace.Renewal)
+	go func() {
+		defer renewal.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-renewal.C:
+			}
+			if _, err := r.service.pool.Exec(ctx, `UPDATE upload_reservations SET expires_at = now() + $2::interval WHERE id = $1`, id, reservationLease); err != nil && ctx.Err() == nil {
+				r.service.log.WarnContext(ctx, "the space of an upload could not be kept while it is stored", "error", err)
+			}
+		}
+	}()
+	return stop
 }
 
 func (r *reservation) report(ctx context.Context, read int64) error {
@@ -126,6 +151,9 @@ func (r *reservation) cover(ctx context.Context, size int64) error {
 		}
 		var before, after buckets.Usage
 		err := tx.QueryRow(ctx, `SELECT bytes, objects FROM upload_reservations WHERE id = nullif($1, '')::uuid`, r.id).Scan(&before.Reserved, &before.ReservedObjects)
+		if errors.Is(err, pgx.ErrNoRows) && r.held {
+			return ended(endedByLease)
+		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read reservation: %w", err)
 		}
@@ -147,7 +175,7 @@ func (r *reservation) cover(ctx context.Context, size int64) error {
 			buckets.Usage{Reserved: after.Reserved - before.Reserved, ReservedObjects: after.ReservedObjects - before.ReservedObjects})
 	})
 	if err == nil {
-		r.covered = size
+		r.held, r.covered = true, size
 	}
 	return err
 }
@@ -163,6 +191,9 @@ func (r *reservation) take(ctx context.Context, tx pgx.Tx) (buckets.Usage, error
 func (r *reservation) drop(ctx context.Context, tx pgx.Tx) (freed buckets.Usage, endedBy string, err error) {
 	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE id = nullif($1, '')::uuid RETURNING -bytes, -objects, coalesce(ended_by, '')`, r.id).
 		Scan(&freed.Reserved, &freed.ReservedObjects, &endedBy)
+	if errors.Is(err, pgx.ErrNoRows) && r.held {
+		return freed, endedByLease, nil
+	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return freed, "", fmt.Errorf("take reservation: %w", err)
 	}
@@ -173,6 +204,8 @@ func ended(by string) error {
 	switch by {
 	case "":
 		return nil
+	case endedByLease:
+		return problem.New(http.StatusRequestTimeout, "upload_timeout", "This upload took too long and lost the room that it held. Send it again.")
 	case quotas.EndedByInstance:
 		return problem.Forbidden("upload_ended_by_operator", "The operator of this instance ended this upload. Ask them before you send the file again.")
 	default:

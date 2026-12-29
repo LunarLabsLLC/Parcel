@@ -311,14 +311,16 @@ func TestFailedUploadsGiveTheirRoomBack(t *testing.T) {
 	in.sweep()
 	owner.uses(0, 0)
 	owner.want(201, "PUT", owner.file("c"), content)
-	if r := held.finish(90_000 - 4096); r.StatusCode != 507 || r.str("code") != "organization_quota_exceeded" {
+	if r := held.finish(90_000 - 4096); r.StatusCode != 408 || r.str("code") != "upload_timeout" {
 		t.Errorf("an upload that lost its room = %d %s", r.StatusCode, r.body)
 	}
 	owner.deleting(90_000)
 	in.sweep()
-	if r := late.finish(9_000 - 4096); r.StatusCode != 201 {
+	if r := late.finish(9_000 - 4096); r.StatusCode != 408 || r.str("code") != "upload_timeout" {
 		t.Errorf("an upload that lost its room and still fits = %d %s", r.StatusCode, r.body)
 	}
+	in.sweep()
+	owner.want(201, "PUT", owner.file("b"), content[:9_000])
 	owner.uses(99_000, 0)
 
 	other := owner.buckets(1)[0]

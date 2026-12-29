@@ -281,6 +281,7 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		sums = io.MultiWriter(digest, in.Checksum)
 	}
 	limited := &limitedReader{source: in.Body, limit: limit, follow: func(read int64) error { return room.follow(ctx, read) }}
+	defer room.keep(ctx)()
 	stored, written, err := s.driver.PutPart(ctx, upload.storageKey, upload.storageUploadID, number, storage.VerifySHA256(io.TeeReader(limited, sums), in.SHA256))
 	if errors.Is(err, storage.ErrInvalidUpload) {
 		return UploadedPart{}, problem.NotFound("upload")
