@@ -30,7 +30,7 @@ Tested means that the driver suite and the full path through the HTTP API passed
 | Server | Version | Result |
 | --- | --- | --- |
 | RustFS | 1.0.6 | Passed |
-| Garage | 2.5.0 | Passed |
+| Garage | 2.5.0 | Passed. Deleted data [stays for about 10 minutes](#rules-for-the-bucket) |
 | Versity S3 Gateway | 1.11.0 | Passed, part of the regular test run |
 | MinIO (Chainguard build) | RELEASE.2026-12-21 | Passed. The upstream project is archived |
 | Amazon S3, Cloudflare R2, Ceph RGW, SeaweedFS | | Not tested. Their documentation lists every operation above |
@@ -43,6 +43,7 @@ Notes for single services are in [ADR 0002](../adr/0002-storage-abstraction.md#c
 - Turn off versioning, or deleted files keep using space.
 - Do not add lifecycle rules that delete objects. PostgreSQL would still list them.
 - With MinIO, set `MINIO_API_DELETE_CLEANUP_INTERVAL=5s` on its server and leave free space on its disk. MinIO moves deleted and replaced files and parts to a trash, and quotas do not count it. By default it empties the trash every 5 minutes, and sending one part again and again put 1 GB there in 12 seconds. With the setting, the same took up to 500 MB and was gone 3 seconds later. MinIO follows it from its sixth minute on.
+- With Garage, leave free space on its disk. It deletes the blocks of deleted and replaced files and parts about 10 minutes later, and quotas do not count them. 16 uploads that each left out a part of 50 MiB put 839 MB there for these minutes.
 - Abort rules for unfinished multipart uploads are safe from eight days up. Parcel ends its own after seven.
 
 ### Check another server
