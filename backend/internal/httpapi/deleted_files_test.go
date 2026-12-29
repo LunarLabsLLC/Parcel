@@ -231,3 +231,26 @@ func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {
 	owner.deleting(0)
 	owner.want(204, "DELETE", owner.within(""), nil)
 }
+
+func TestAQuotaSetDuringAReplacementCountsBothFiles(t *testing.T) {
+	t.Parallel()
+	const size = 40_000
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	in.boot(withoutDefaults...)
+	place := owner.uploads()
+	place.put("a", strings.Repeat("a", size))
+	browser, inS3 := place.hold(place.file("a"), size, 4096), place.s3.hold(place.signedS3("a"), size, 4096)
+	in.eventually("both uploads arrive", func() bool { return in.temporary() == 2 })
+	owner.uses(size, 0)
+	admin.quota(owner.org, nil, 2*size-1)
+	if r := browser.finish(size - 4096); r.StatusCode != 507 || r.str("code") != "organization_quota_exceeded" {
+		t.Errorf("a replacement = %d %s", r.StatusCode, r.body)
+	}
+	if r := inS3.finish(size - 4096); r.StatusCode != 403 || r.s3Code() != "QuotaExceeded" {
+		t.Errorf("a replacement over S3 = %d %s", r.StatusCode, r.body)
+	}
+	owner.uses(size, 0)
+	in.adds()
+}

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/filesystem"
@@ -23,6 +24,15 @@ func (u uploads) startS3(key string) string {
 		u.in.t.Fatal(err)
 	}
 	return key + "?uploadId=" + started.UploadId
+}
+
+func (in *instance) temporary() int {
+	in.t.Helper()
+	found, err := filepath.Glob(filepath.Join(in.files, "tmp", "*"))
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	return len(found)
 }
 
 func TestArrivingBytesBelongToTheirRequest(t *testing.T) {
@@ -94,6 +104,9 @@ func TestArrivingBytesBelongToTheirRequest(t *testing.T) {
 			owner.in.eventually("the upload has its room", func() bool { return place.reserved() >= arriving })
 			meanwhile()
 			owner.uses(tc.used, arriving)
+			if tc.status == 201 {
+				owner.has(0, 1)
+			}
 			full := strings.Repeat("x", 100_000-arriving-int(tc.used)+1)
 			owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("more"), full)
 			owner.s3(authz.S3Scopes, nil, nil).refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/more", full)
@@ -158,15 +171,7 @@ func TestTemporaryFilesOfACrashGoWithoutHarmToUploads(t *testing.T) {
 		place.s3.hold(place.signedS3(place.startS3("s3-parts")+"&partNumber=1"), size, 4096),
 	}
 	owner.uses(0, float64(4*size))
-	temporary := func() int {
-		t.Helper()
-		found, err := filepath.Glob(filepath.Join(in.files, "tmp", "*"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return len(found)
-	}
-	in.eventually("every upload has its file", func() bool { return temporary() == len(arriving) })
+	in.eventually("every upload has its file", func() bool { return in.temporary() == len(arriving) })
 	if err := os.WriteFile(filepath.Join(in.files, "tmp", "crashed"), []byte(strings.Repeat("x", 100_000)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -175,9 +180,20 @@ func TestTemporaryFilesOfACrashGoWithoutHarmToUploads(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Close()
+	if n := in.temporary(); n != len(arriving) {
+		t.Errorf("%d temporary files after a start, want those of %d uploads", n, len(arriving))
+	}
+	abandoned := filepath.Join(in.files, "tmp", "abandoned")
+	if err := os.WriteFile(abandoned, []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	yesterday := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(abandoned, yesterday, yesterday); err != nil {
+		t.Fatal(err)
+	}
 	in.sweep()
-	if n := temporary(); n != len(arriving) {
-		t.Errorf("%d temporary files, want those of %d uploads", n, len(arriving))
+	if n := in.temporary(); n != len(arriving) {
+		t.Errorf("%d temporary files after the maintenance, want those of %d uploads", n, len(arriving))
 	}
 	for i, upload := range arriving {
 		if r := upload.finish(size - 4096); r.StatusCode >= 300 {

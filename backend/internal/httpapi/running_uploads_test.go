@@ -33,7 +33,10 @@ func (s sending) drip(enough func() bool) (r response, ended bool) {
 	return r, false
 }
 
-func never() bool { return false }
+func later(wait time.Duration) func() bool {
+	until := time.Now().Add(wait)
+	return func() bool { return time.Now().After(until) }
+}
 
 func (r response) stopped(code string) bool {
 	if status, s3Code, found := strings.Cut(code, " S3 "); found {
@@ -83,8 +86,9 @@ func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
 		add(way, inTime(way, "upload_timeout"), begin())
 	}
 	add("browser without a length", "upload_timeout", places[1].hold(places[1].file("slow"), -1, block))
+	add("fast at the start", "upload_timeout", places[1].hold(places[1].file("fast"), large, 120*block))
 	for _, upload := range all {
-		r, _ := upload.drip(never)
+		r, _ := upload.drip(later(30 * time.Second))
 		if !r.stopped(upload.code) || !strings.Contains(string(r.body), "too slow. At least 409600 bytes") {
 			t.Errorf("%s = %d %s", upload.name, r.StatusCode, r.body)
 		}
@@ -111,7 +115,7 @@ func TestAnUploadEndsWithItsLease(t *testing.T) {
 	in.hurry(600*time.Millisecond, 1)
 	for way, begin := range owner.uploads().arriving("long", large) {
 		began := time.Now()
-		r, _ := begin().drip(never)
+		r, _ := begin().drip(later(30 * time.Second))
 		if !r.stopped(inTime(way, "upload_timeout")) || !strings.Contains(string(r.body), "Use a multipart upload") || time.Since(began) < 500*time.Millisecond {
 			t.Errorf("%s after %s = %d %s", way, time.Since(began), r.StatusCode, r.body)
 		}
@@ -147,8 +151,7 @@ func TestAnUploadEndsWithTheAccessOfItsSender(t *testing.T) {
 		"S3":              {place.s3.hold(place.signedS3("s3"), large, block), "403 S3 InvalidAccessKeyId"},
 		"S3 part":         {parts.s3.hold(parts.signedS3(parts.startS3("s3-part")+"&partNumber=1"), large, block), "403 S3 InvalidAccessKeyId"},
 	} {
-		until := time.Now().Add(700 * time.Millisecond)
-		if r, stopped := tc.upload.drip(func() bool { return time.Now().After(until) }); stopped {
+		if r, stopped := tc.upload.drip(later(700 * time.Millisecond)); stopped {
 			t.Errorf("%s ended early: %d %s", name, r.StatusCode, r.body)
 			continue
 		}
@@ -168,7 +171,7 @@ func TestAnUploadEndsWithTheAccessOfItsSender(t *testing.T) {
 		case "S3 part":
 			owner.want(204, "DELETE", owner.within("/s3-keys/"+parts.s3.keyID), nil)
 		}
-		if r, _ := tc.upload.drip(never); !r.stopped(tc.code) {
+		if r, _ := tc.upload.drip(later(30 * time.Second)); !r.stopped(tc.code) {
 			t.Errorf("%s = %d %s, want %s", name, r.StatusCode, r.body, tc.code)
 		}
 	}
@@ -337,8 +340,8 @@ func TestOwnersSeeAndEndRunningUploads(t *testing.T) {
 		t.Errorf("ended twice = %s", again.body)
 	}
 	for _, upload := range uploads[:2] {
-		if r, _ := upload.drip(never); !r.stopped(upload.code) || !strings.Contains(string(r.body), "manages the quotas") {
-			t.Errorf("%s = %d %s", upload.key, r.StatusCode, r.body)
+		if r, stopped := upload.drip(later(5 * time.Second)); !stopped || !r.stopped(upload.code) || !strings.Contains(string(r.body), "manages the quotas") {
+			t.Errorf("%s = %t %s", upload.key, stopped, r.body)
 		}
 	}
 	owner.uses(1, 9*large)
@@ -463,8 +466,8 @@ func TestTheOperatorEndsRunningUploadsWithoutNames(t *testing.T) {
 	numbers(admin.want(200, "POST", at+"/end", nil), held)
 	numbers(admin.want(200, "GET", at, nil), nothing)
 	for code, upload := range map[string]sending{"upload_ended_by_operator": browser, "403 S3 AccessDenied": inS3} {
-		if r, _ := upload.drip(never); !r.stopped(code) || !strings.Contains(string(r.body), "The operator of this instance ended this upload") {
-			t.Errorf("an ended upload = %d %s", r.StatusCode, r.body)
+		if r, stopped := upload.drip(later(3 * time.Second)); !stopped || !r.stopped(code) || !strings.Contains(string(r.body), "The operator of this instance ended this upload") {
+			t.Errorf("an ended upload = %t %s", stopped, r.body)
 		}
 	}
 	owner.uses(0, 0)
