@@ -3,6 +3,7 @@ package quotas
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 
@@ -29,24 +30,30 @@ func FromConfig(q config.Quota) (l Limits) {
 func (s *Service) Start(ctx context.Context) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		var before Defaults
-		if err := tx.QueryRow(ctx, `SELECT team_bytes, team_objects, personal_bytes, personal_objects FROM quota_settings FOR UPDATE`).
-			Scan(&before.Organization.Bytes, &before.Organization.Objects, &before.Personal.Bytes, &before.Personal.Objects); err != nil {
+		var notices []int32
+		if err := tx.QueryRow(ctx, `SELECT team_bytes, team_objects, personal_bytes, personal_objects, notice_percents FROM quota_settings FOR UPDATE`).
+			Scan(&before.Organization.Bytes, &before.Organization.Objects, &before.Personal.Bytes, &before.Personal.Objects, &notices); err != nil {
 			return fmt.Errorf("read default quotas: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE quota_settings SET team_bytes = $1, team_objects = $2, personal_bytes = $3, personal_objects = $4`,
-			s.defaults.Organization.Bytes, s.defaults.Organization.Objects, s.defaults.Personal.Bytes, s.defaults.Personal.Objects); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE quota_settings SET team_bytes = $1, team_objects = $2, personal_bytes = $3, personal_objects = $4, notice_percents = $5`,
+			s.defaults.Organization.Bytes, s.defaults.Organization.Objects, s.defaults.Personal.Bytes, s.defaults.Personal.Objects, s.notices); err != nil {
 			return fmt.Errorf("save default quotas: %w", err)
 		}
-		for _, of := range []struct {
+		for _, setting := range []struct {
 			kind     string
-			from, to Limits
-		}{{"team", before.Organization, s.defaults.Organization}, {"personal", before.Personal, s.defaults.Personal}} {
-			if of.from.Equal(of.to) {
+			changed  bool
+			from, to any
+		}{
+			{"team", !before.Organization.Equal(s.defaults.Organization), before.Organization, s.defaults.Organization},
+			{"personal", !before.Personal.Equal(s.defaults.Personal), before.Personal, s.defaults.Personal},
+			{"notices", !slices.Equal(notices, s.notices), notices, s.notices},
+		} {
+			if !setting.changed {
 				continue
 			}
 			if err := audit.Record(ctx, tx, audit.Entry{
 				Action: "instance.quota_update", Resource: audit.Resource{Type: "instance", Name: "Default quotas"},
-				Metadata: map[string]any{"kind": of.kind, "from": of.from, "to": of.to},
+				Metadata: map[string]any{"kind": setting.kind, "from": setting.from, "to": setting.to},
 			}); err != nil {
 				return err
 			}

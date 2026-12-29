@@ -121,7 +121,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	quotaService := quotas.New(pool, quotas.Defaults{Organization: quotas.FromConfig(cfg.OrganizationQuota), Personal: quotas.FromConfig(cfg.PersonalQuota)})
+	quotaService := quotas.New(pool, quotas.Defaults{Organization: quotas.FromConfig(cfg.OrganizationQuota), Personal: quotas.FromConfig(cfg.PersonalQuota)}, cfg.QuotaNotices)
 	if err := quotaService.Start(ctx); err != nil {
 		return nil, err
 	}

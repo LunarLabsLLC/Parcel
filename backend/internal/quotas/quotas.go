@@ -2,18 +2,14 @@ package quotas
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
 )
 
@@ -26,15 +22,20 @@ const (
 	Reached   State = "reached"
 )
 
-var states = []State{NoLimit, OK, NearLimit, Reached}
+type Standing struct {
+	State         State `json:"quota_state"`
+	BytesNotice   *int  `json:"bytes_notice_percent"`
+	ObjectsNotice *int  `json:"objects_notice_percent"`
+}
 
 type Service struct {
 	pool     *pgxpool.Pool
 	defaults Defaults
+	notices  []int32
 }
 
-func New(pool *pgxpool.Pool, defaults Defaults) *Service {
-	return &Service{pool: pool, defaults: defaults}
+func New(pool *pgxpool.Pool, defaults Defaults, notices []int32) *Service {
+	return &Service{pool: pool, defaults: defaults, notices: notices}
 }
 
 type Limits struct {
@@ -78,11 +79,26 @@ func (c Change) Apply(current Limits) Limits {
 	return current
 }
 
+const (
+	bytes   = "bytes"
+	objects = "objects"
+)
+
 type level struct {
-	Name string
-	Limits
-	CountedBytes   int64
-	CountedObjects int64
+	Name      string
+	SubjectID string
+	Kind      string
+	Quota     int64
+	Counted   int64
+	Reached   int
+	Noticed   int
+}
+
+func (l level) place() string {
+	if l.Name == "instance" {
+		return "organization"
+	}
+	return l.Name
 }
 
 type Room struct {
@@ -90,37 +106,36 @@ type Room struct {
 	Exceeded error
 }
 
-func exceeded(level string, files bool) error {
+func (l level) exceeded() error {
 	code, refusal := "quota_exceeded", "This upload does not fit in the storage quota of the %s."
-	if files {
+	if l.Kind == objects {
 		code, refusal = "object_quota_exceeded", "The %s has as many files as its quota allows."
 	}
 	helper := "an owner of the organization"
-	if level == "instance" {
-		level, helper = "organization", "the operator of this instance"
+	if l.Name == "instance" {
+		helper = "the operator of this instance"
 	}
-	if level != "bucket" {
-		code = level + "_" + code
+	if l.Name != "bucket" {
+		code = l.place() + "_" + code
 	}
-	return problem.New(http.StatusInsufficientStorage, code, fmt.Sprintf(refusal+" Delete files, or ask %s for more.", level, helper))
+	return problem.New(http.StatusInsufficientStorage, code, fmt.Sprintf(refusal+" Delete files, or ask %s for more.", l.place(), helper))
 }
 
-func tightest(levels []level, files bool) *Room {
+func tightest(levels []level, kind string) *Room {
 	var least *Room
 	for _, l := range levels {
-		limit, counted := l.Bytes, l.CountedBytes
-		if files {
-			limit, counted = l.Objects, l.CountedObjects
-		}
-		if limit != nil && (least == nil || *limit-counted < least.Left) {
-			least = &Room{Left: *limit - counted, Exceeded: exceeded(l.Name, files)}
+		if l.Kind == kind && (least == nil || l.Quota-l.Counted < least.Left) {
+			least = &Room{Left: l.Quota - l.Counted, Exceeded: l.exceeded()}
 		}
 	}
 	return least
 }
 
 func levels(ctx context.Context, db database.Querier, bucketID string) ([]level, error) {
-	rows, err := db.Query(ctx, `SELECT level, limit_bytes, limit_objects, bytes, objects FROM quota_levels($1)`, bucketID)
+	rows, err := db.Query(ctx, `
+		SELECT l.level, l.subject_id::text, l.kind, l.quota, l.counted, coalesce(quota_notice(l.quota, l.counted), 0),
+			CASE WHEN n.quota IS NULL THEN -1 WHEN n.quota = l.quota THEN n.percent ELSE 0 END
+		FROM quota_levels($1) l LEFT JOIN quota_notices n ON n.subject_id = l.subject_id AND n.kind = l.kind`, bucketID)
 	if err != nil {
 		return nil, fmt.Errorf("read quotas: %w", err)
 	}
@@ -133,53 +148,29 @@ func levels(ctx context.Context, db database.Querier, bucketID string) ([]level,
 
 func Storage(ctx context.Context, db database.Querier, bucketID string) (room *Room, limited bool, err error) {
 	found, err := levels(ctx, db, bucketID)
-	return tightest(found, false), len(found) > 0, err
+	return tightest(found, bytes), len(found) > 0, err
 }
 
 func Check(ctx context.Context, tx pgx.Tx, bucketID string) error {
-	var orgID string
-	var noticed State
-	err := tx.QueryRow(ctx, `
-		SELECT q.organization_id::text, q.noticed_state FROM organization_quotas q
+	if _, err := tx.Exec(ctx, `
+		SELECT 1 FROM organization_quotas q
 		JOIN buckets b ON b.organization_id = q.organization_id JOIN projects p ON p.id = b.project_id JOIN organization_limits l ON l.organization_id = q.organization_id
-		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects, p.quota_bytes, p.quota_objects) > 0 FOR UPDATE OF q`, bucketID).Scan(&orgID, &noticed)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects, p.quota_bytes, p.quota_objects) > 0 FOR UPDATE OF q`, bucketID); err != nil {
 		return fmt.Errorf("lock quota: %w", err)
 	}
 	found, err := levels(ctx, tx, bucketID)
 	if err != nil {
 		return err
 	}
-	for _, files := range []bool{false, true} {
-		if room := tightest(found, files); room != nil && room.Left < 0 {
+	for _, kind := range []string{bytes, objects} {
+		if room := tightest(found, kind); room != nil && room.Left < 0 {
 			return room.Exceeded
 		}
 	}
-	if orgID == "" {
-		return nil
+	for _, l := range found {
+		if err := l.notice(ctx, tx, bucketID, found); err != nil {
+			return err
+		}
 	}
-	return notice(ctx, tx, orgID, noticed, found[len(found)-1])
-}
-
-func notice(ctx context.Context, tx pgx.Tx, orgID string, noticed State, l level) error {
-	var name string
-	var state State
-	err := tx.QueryRow(ctx, `
-		UPDATE organization_quotas q SET noticed_state = quota_state(l.limit_bytes, $3, l.limit_objects, $4) FROM organizations o JOIN organization_limits l ON l.organization_id = o.id
-		WHERE q.organization_id = $1 AND o.id = q.organization_id AND num_nonnulls(l.limit_bytes, l.limit_objects) > 0 AND quota_state(l.limit_bytes, $3, l.limit_objects, $4) <> $2
-		RETURNING o.name, q.noticed_state, l.limit_bytes, l.limit_objects`, orgID, noticed, l.CountedBytes, l.CountedObjects).Scan(&name, &state, &l.Bytes, &l.Objects)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("note quota state: %w", err)
-	}
-	if slices.Index(states, state) < slices.Index(states, noticed) {
-		return nil
-	}
-	return audit.Record(reqctx.With(ctx, reqctx.Info{}), tx, audit.Entry{
-		Action: "organization.quota_" + string(state), OrgID: orgID, Actor: &audit.Actor{Type: "system", Name: "Parcel"},
-		Resource: audit.Resource{Type: "organization", ID: &orgID, Name: name},
-		Metadata: map[string]any{"quota_bytes": l.Bytes, "counted_bytes": l.CountedBytes, "quota_objects": l.Objects, "counted_objects": l.CountedObjects},
-	})
+	return nil
 }

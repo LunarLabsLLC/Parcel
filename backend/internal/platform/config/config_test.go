@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -130,6 +131,20 @@ func TestSecretFromFile(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{"PARCEL_SECRET_KEY_FILE": path})); err == nil {
 		t.Error("setting both the value and the file must fail")
+	}
+}
+
+func TestQuotaNoticesAlwaysIncludeTheQuotaItself(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string][]int32{"": {75, 90, 100}, "80": {80, 100}, " 95, 50,95 ,100": {50, 95, 100}, "100": {100}, ",": {75, 90, 100}} {
+		if c, err := Load(env(map[string]string{"PARCEL_QUOTA_NOTICE_PERCENTAGES": value})); err != nil || !slices.Equal(c.QuotaNotices, want) {
+			t.Errorf("%q = %v: %v", value, c.QuotaNotices, err)
+		}
+	}
+	for _, value := range []string{"0", "101", "-5", "7.5", "75%", "75;90", "all"} {
+		if _, err := Load(env(map[string]string{"PARCEL_QUOTA_NOTICE_PERCENTAGES": value})); err == nil || !strings.Contains(err.Error(), "PARCEL_QUOTA_NOTICE_PERCENTAGES must be") {
+			t.Errorf("%q is accepted: %v", value, err)
+		}
 	}
 }
 

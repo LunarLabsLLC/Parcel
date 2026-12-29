@@ -18,6 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
@@ -35,7 +36,7 @@ type Organization struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	RequiresTwoStep bool `json:"requires_two_step"`
-	QuotaReached    bool `json:"quota_reached"`
+	quotas.Standing
 }
 
 type RoleRef struct {
@@ -85,13 +86,11 @@ func (s *Service) CreationLimit(ctx context.Context, userID string) (CreationLim
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
-	EXISTS (SELECT 1 FROM organization_limits l WHERE l.organization_id = o.id AND quota_state(l.limit_bytes,
-		(SELECT sum(c.used_bytes + c.reserved_bytes)::bigint FROM counted_buckets c WHERE c.organization_id = o.id), l.limit_objects,
-		(SELECT sum(c.object_count + c.reserved_objects)::bigint FROM counted_buckets c WHERE c.organization_id = o.id)) = 'reached')`
+	` + quotas.StandingOfOrganization
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
 	var o Organization
-	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep, &o.QuotaReached)
+	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep, &o.Standing)
 }
 
 func (s *Service) ListOrganizations(ctx context.Context, p authz.Principal, page paging.Page) (paging.List[Organization], error) {
@@ -140,7 +139,7 @@ func (s *Service) AccessOf(ctx context.Context, p authz.Principal) ([]Organizati
 	access, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationAccess, error) {
 		var a OrganizationAccess
 		err := row.Scan(&a.Organization.ID, &a.Organization.Slug, &a.Organization.Name, &a.Organization.Kind,
-			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep, &a.Organization.QuotaReached,
+			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep, &a.Organization.Standing,
 			&a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions, &a.TwoStepSetupNeeded)
 		if p.APIKey != nil {
 			a.Permissions = a.Permissions.Intersect(p.APIKey.Scopes).Intersect(authz.Scopes)
@@ -215,24 +214,19 @@ func slugTaken() error {
 }
 
 func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
-	rows, err := tx.Query(ctx, `
-		INSERT INTO organizations AS o (slug, name, kind, created_by, personal_user_id)
+	var id string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO organizations (slug, name, kind, created_by, personal_user_id)
 		VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'personal' THEN $4::uuid END)
-		RETURNING `+orgColumns, slug, name, kind, ownerID)
-	if err != nil {
+		RETURNING id::text`, slug, name, kind, ownerID).Scan(&id); err != nil {
 		return Organization{}, fmt.Errorf("create organization: %w", err)
 	}
-	org, err := pgx.CollectExactlyOneRow(rows, scanOrg)
-	if err != nil {
-		return Organization{}, fmt.Errorf("create organization: %w", err)
-	}
-	_, err = tx.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO memberships (organization_id, user_id, role_id)
-		SELECT $1, $2, id FROM roles WHERE organization_id IS NULL AND key = $3`, org.ID, ownerID, authz.RoleOwner)
-	if err != nil {
+		SELECT $1, $2, id FROM roles WHERE organization_id IS NULL AND key = $3`, id, ownerID, authz.RoleOwner); err != nil {
 		return Organization{}, fmt.Errorf("add owner: %w", err)
 	}
-	return org, nil
+	return getOrg(ctx, tx, id)
 }
 
 func reserved(slug string) bool {

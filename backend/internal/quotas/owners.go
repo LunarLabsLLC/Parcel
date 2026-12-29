@@ -44,7 +44,7 @@ func Decide(ctx context.Context, db database.Querier, grant authz.Grant, before,
 func (s *Service) SetOwn(ctx context.Context, grant authz.Grant, change Change) (after Total, err error) {
 	err = s.decide(ctx, grant, change, audit.Entry{Action: "organization.own_quota_update", Resource: audit.Resource{Type: "organization", ID: &grant.OrgID}}, []any{grant.OrgID},
 		`SELECT o.name, q.own_quota_bytes, q.own_quota_objects FROM organization_quotas q JOIN organizations o ON o.id = q.organization_id WHERE o.id = $1 FOR UPDATE OF q`,
-		`UPDATE organization_quotas SET own_quota_bytes = $2, own_quota_objects = $3, noticed_state = 'ok' WHERE organization_id = $1`,
+		`UPDATE organization_quotas SET own_quota_bytes = $2, own_quota_objects = $3 WHERE organization_id = $1`,
 		func(tx pgx.Tx) (err error) {
 			after, err = total(ctx, tx, grant.OrgID)
 			return err

@@ -33,6 +33,7 @@ type Bucket struct {
 	Visibility Visibility `json:"visibility"`
 	quotas.Limits
 	quotas.Counted
+	quotas.Standing
 	PublicBaseURL *string   `json:"public_base_url"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
@@ -57,7 +58,8 @@ type Attachment struct {
 	SkippedObjects int64      `json:"skipped_objects"`
 }
 
-const columns = `id::text, project_id::text, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects, created_at, updated_at, (
+const columns = `id::text, project_id::text, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
+	(SELECT to_jsonb(s) FROM quota_standing(quota_bytes, used_bytes + reserved_bytes, quota_objects, object_count + reserved_objects) s), created_at, updated_at, (
 	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
 		'access_key_hint', a.access_key_hint, 'trusted', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
 		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
@@ -84,7 +86,7 @@ func PublicBaseURL(contentURL, bucketID string) string {
 
 func scan(row pgx.CollectableRow) (Bucket, error) {
 	var b Bucket
-	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.Bytes, &b.Objects, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.ReservedObjects, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.Bytes, &b.Objects, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.ReservedObjects, &b.Standing, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
 	return b, err
 }
 

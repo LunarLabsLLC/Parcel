@@ -36,7 +36,7 @@ type Total struct {
 	Allowed
 	Limit
 	Counted
-	State State `json:"state"`
+	Standing
 }
 
 type Project struct {
@@ -46,30 +46,37 @@ type Project struct {
 	BucketCount int64  `json:"bucket_count"`
 	Limits
 	Counted
-	State State `json:"state"`
+	Standing
 }
 
 type Usage struct {
 	paging.List[Project]
-	Total Total `json:"total"`
+	Total          Total   `json:"total"`
+	NoticePercents []int32 `json:"notice_percents"`
 }
 
 const (
 	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved,
 		coalesce(sum(c.object_count), 0)::bigint AS files, coalesce(sum(c.reserved_objects), 0)::bigint AS uploads`
-	counted = `u.used, u.reserved, u.files, u.uploads`
+	counted  = `u.used, u.reserved, u.files, u.uploads`
+	standing = `s.quota_state, s.bytes_notice_percent, s.objects_notice_percent`
+
+	StandingOfOrganization = `(
+		SELECT to_jsonb(s) FROM organization_limits l CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
+		CROSS JOIN LATERAL quota_standing(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads) s WHERE l.organization_id = o.id)`
 
 	projects = `
-		SELECT p.id::text, p.slug, p.name, u.buckets, p.quota_bytes, p.quota_objects, ` + counted + `, quota_state(p.quota_bytes, u.used + u.reserved, p.quota_objects, u.files + u.uploads)
+		SELECT p.id::text, p.slug, p.name, u.buckets, p.quota_bytes, p.quota_objects, ` + counted + `, ` + standing + `
 		FROM projects p CROSS JOIN LATERAL (SELECT count(*) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.project_id = p.id) u
+		CROSS JOIN LATERAL quota_standing(p.quota_bytes, u.used + u.reserved, p.quota_objects, u.files + u.uploads) s
 		WHERE p.organization_id = $1 `
 )
 
 func total(ctx context.Context, db database.Querier, orgID string) (Total, error) {
 	rows, err := db.Query(ctx, `
-		SELECT l.own_bytes, l.own_objects, l.instance_bytes, l.instance_objects, l.limit_bytes, l.limit_objects, `+counted+`,
-			quota_state(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads)
+		SELECT l.own_bytes, l.own_objects, l.instance_bytes, l.instance_objects, l.limit_bytes, l.limit_objects, `+counted+`, `+standing+`
 		FROM organization_limits l CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
+		CROSS JOIN LATERAL quota_standing(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads) s
 		WHERE l.organization_id = $1`, orgID)
 	if err != nil {
 		return Total{}, fmt.Errorf("add up organization: %w", err)
@@ -111,7 +118,7 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 		}
 		after = pgtype.Int8{Int64: c.Bytes, Valid: true}
 	}
-	var out Usage
+	out := Usage{NoticePercents: s.notices}
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		var err error

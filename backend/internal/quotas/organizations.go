@@ -34,13 +34,14 @@ type Organization struct {
 	Limits
 	Limit
 	Counted
-	State     State     `json:"state"`
+	Standing
 	CreatedAt time.Time `json:"created_at"`
 }
 
 type Organizations struct {
 	paging.List[Organization]
 	Defaults                Defaults `json:"defaults"`
+	NoticePercents          []int32  `json:"notice_percents"`
 	OrganizationsPerAccount int      `json:"organizations_per_account"`
 }
 
@@ -49,8 +50,6 @@ type Filter struct {
 	State  State
 }
 
-const allowedState = `quota_state(l.instance_bytes, u.used + u.reserved, l.instance_objects, u.files + u.uploads)`
-
 const organizations = `
 	SELECT o.id::text, o.slug, o.name, o.kind,
 		(SELECT coalesce(jsonb_agg(jsonb_build_object('user_id', w.id, 'name', w.name) ORDER BY m.created_at, w.id), '[]')
@@ -58,12 +57,13 @@ const organizations = `
 			WHERE m.organization_id = o.id AND r.organization_id IS NULL AND r.key = '` + authz.RoleOwner + `'),
 		EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 		(SELECT count(*) FROM projects p WHERE p.organization_id = o.id),
-		q.quota_bytes, q.quota_objects, l.instance_bytes, l.instance_objects, ` + counted + `, ` + allowedState + `, o.created_at
+		q.quota_bytes, q.quota_objects, l.instance_bytes, l.instance_objects, ` + counted + `, ` + standing + `, o.created_at
 	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id JOIN organization_limits l ON l.organization_id = o.id
-	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u `
+	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u
+	CROSS JOIN LATERAL quota_standing(l.instance_bytes, u.used + u.reserved, l.instance_objects, u.files + u.uploads) s `
 
 func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page) (Organizations, error) {
-	if f.State != "" && !slices.Contains(states, f.State) {
+	if f.State != "" && !slices.Contains([]State{NoLimit, OK, NearLimit, Reached}, f.State) {
 		return Organizations{}, problem.InvalidField("state", "must be no_limit, ok, near_limit or reached")
 	}
 	if utf8.RuneCountInString(f.Search) > 100 {
@@ -75,7 +75,7 @@ func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page)
 	}
 	rows, err := s.pool.Query(ctx, organizations+`
 		WHERE (position(lower($1) IN lower(o.name)) > 0 OR position(lower($1) IN o.slug) > 0)
-			AND ($2 = '' OR `+allowedState+` = $2)
+			AND ($2 = '' OR s.quota_state = $2)
 			AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4::uuid))
 		ORDER BY o.created_at DESC, o.id DESC LIMIT $5`, f.Search, f.State, at, id, page.Limit+1)
 	if err != nil {
@@ -85,7 +85,7 @@ func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page)
 	if err != nil {
 		return Organizations{}, fmt.Errorf("read organizations: %w", err)
 	}
-	return Organizations{Defaults: s.defaults, List: paging.Cut(found, page.Limit, func(o Organization) paging.TimeCursor {
+	return Organizations{Defaults: s.defaults, NoticePercents: s.notices, List: paging.Cut(found, page.Limit, func(o Organization) paging.TimeCursor {
 		return paging.TimeCursor{At: o.CreatedAt, ID: o.ID}
 	})}, nil
 }
@@ -132,7 +132,7 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits)
 			conflict.Current.Organization = before
 			return conflict
 		}
-		if _, err := tx.Exec(ctx, `UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3, noticed_state = 'ok' WHERE organization_id = $1`,
+		if _, err := tx.Exec(ctx, `UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3 WHERE organization_id = $1`,
 			orgID, quota.Bytes, quota.Objects); err != nil {
 			return fmt.Errorf("set quota: %w", err)
 		}

@@ -196,29 +196,29 @@ func TestTheUseShowsWhoseLimitApplies(t *testing.T) {
 		if got := (limits{r.value("total.instance_quota_bytes"), r.value("total.instance_quota_objects")}); got != allowed {
 			t.Errorf("allowed = %v, want %v", got, allowed)
 		}
-		if got := (limits{r.value("total.limit_bytes"), r.value("total.limit_objects")}); got != applies || r.str("total.state") != state {
-			t.Errorf("limit = %v and %s, want %v and %s", got, r.str("total.state"), applies, state)
+		if got := (limits{r.value("total.limit_bytes"), r.value("total.limit_objects")}); got != applies || r.str("total.quota_state") != state {
+			t.Errorf("limit = %v and %s, want %v and %s", got, r.str("total.quota_state"), applies, state)
 		}
 	}
 	shows(limits{}, limits{1000.0, 10.0}, limits{1000.0, 10.0}, "ok")
-	if r := owner.limitOwn(object{"quota_bytes": 700}); r.value("quota_bytes") != 700.0 || r.value("limit_bytes") != 700.0 || r.value("used_bytes") != 700.0 || r.str("state") != "reached" {
+	if r := owner.limitOwn(object{"quota_bytes": 700}); r.value("quota_bytes") != 700.0 || r.value("limit_bytes") != 700.0 || r.value("used_bytes") != 700.0 || r.str("quota_state") != "reached" {
 		t.Errorf("answer = %s", r.body)
 	}
 	shows(limits{700.0, nil}, limits{1000.0, 10.0}, limits{700.0, 10.0}, "reached")
 	r := admin.want(200, "GET", instanceOrganizations+"?search=olive-org", nil)
-	if r.value("data.0.limit_bytes") != 1000.0 || r.value("data.0.quota_bytes") != 1000.0 || r.str("data.0.state") != "ok" || strings.Contains(string(r.body), "own_") {
+	if r.value("data.0.limit_bytes") != 1000.0 || r.value("data.0.quota_bytes") != 1000.0 || r.str("data.0.quota_state") != "ok" || strings.Contains(string(r.body), "own_") {
 		t.Errorf("the administrator sees %s", r.body)
 	}
 	owner.limitOwn(object{"quota_objects": 1})
 	admin.limits(owner.org, limits{1000, 10}, limits{600, 10})
 	shows(limits{700.0, 1.0}, limits{600.0, 10.0}, limits{600.0, 1.0}, "reached")
 
-	if r := owner.limitProject(object{"quota_bytes": 600, "quota_objects": 2}); r.value("quota_bytes") != 600.0 || r.value("used_bytes") != 700.0 || r.str("state") != "reached" || r.str("slug") != "app" {
+	if r := owner.limitProject(object{"quota_bytes": 600, "quota_objects": 2}); r.value("quota_bytes") != 600.0 || r.value("used_bytes") != 700.0 || r.str("quota_state") != "reached" || r.str("slug") != "app" {
 		t.Errorf("answer = %s", r.body)
 	}
 	quiet := owner.want(201, "POST", owner.within("/projects"), object{"name": "Quiet", "slug": "quiet"}).str("id")
 	r = owner.want(200, "GET", owner.within("/usage"), nil)
-	if r.str("data.0.id") != owner.project || r.value("data.0.quota_objects") != 2.0 || r.str("data.0.state") != "reached" || r.str("data.1.id") != quiet || r.value("data.1.quota_bytes") != nil || r.str("data.1.state") != "no_limit" {
+	if r.str("data.0.id") != owner.project || r.value("data.0.quota_objects") != 2.0 || r.str("data.0.quota_state") != "reached" || r.str("data.1.id") != quiet || r.value("data.1.quota_bytes") != nil || r.str("data.1.quota_state") != "no_limit" {
 		t.Errorf("projects = %s", r.body)
 	}
 	owner.want(200, "GET", owner.file("a"), nil)

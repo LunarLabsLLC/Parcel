@@ -4842,7 +4842,9 @@ components:
     Organization:
       type: object
       additionalProperties: false
-      required: [id, slug, name, kind, suspended, suspension_notice, requires_two_step, quota_reached, created_at]
+      required:
+        [id, slug, name, kind, suspended, suspension_notice, requires_two_step, quota_state, bytes_notice_percent,
+         objects_notice_percent, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4856,22 +4858,36 @@ components:
           description: The operator of the instance has blocked access to this organization and its files.
         suspension_notice: { type: [string, "null"], description: What the operator tells the members about a suspension. }
         requires_two_step: { type: boolean, description: Whether members need two-step sign-in to open this organization. }
-        quota_reached:
-          type: boolean
-          description: Whether the organization has used up a quota, so that uploads to all its buckets are refused.
+        quota_state: { $ref: "#/components/schemas/QuotaState" }
+        bytes_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
+        objects_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
         created_at: { type: string, format: date-time }
     QuotaState:
       type: string
       enum: [no_limit, ok, near_limit, reached]
       description: |
-        The fuller one of the quotas for bytes and files decides. `near_limit` begins at 80% and `reached` at 100%. What is
-        stored and what is reserved counts. An upload that is larger than the room that is left is refused before `reached`.
+        The fuller one of the quotas for bytes and files decides. `near_limit` begins at the first percentage of
+        `PARCEL_QUOTA_NOTICE_PERCENTAGES`, 75 without a setting, and `reached` at 100%. What is stored and what is reserved
+        counts. An upload that is larger than the room that is left is refused before `reached`.
+    QuotaNoticePercent:
+      type: [integer, "null"]
+      minimum: 1
+      maximum: 100
+      description: |
+        The highest percentage of `notice_percents` that the use has reached, for this quota alone. Null when it has reached none
+        or when there is no limit.
+    NoticePercents:
+      type: array
+      items: { type: integer, minimum: 1, maximum: 100 }
+      description: |
+        Where the server gives notice, from the configuration. In ascending order, and the last one is 100. The audit log gets
+        `bucket.quota_notice`, `project.quota_notice` or `organization.quota_notice` when an upload reaches one of them.
     StorageUse:
       type: object
       additionalProperties: false
       required:
         [quota_bytes, quota_objects, instance_quota_bytes, instance_quota_objects, limit_bytes, limit_objects, used_bytes,
-         reserved_bytes, object_count, reserved_objects, state]
+         reserved_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent]
       properties:
         quota_bytes: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
         quota_objects: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
@@ -4883,12 +4899,16 @@ components:
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
-        state: { $ref: "#/components/schemas/QuotaState" }
+        quota_state: { $ref: "#/components/schemas/QuotaState" }
+        bytes_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
+        objects_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
     ProjectUse:
       type: object
       additionalProperties: false
+      description: The state and the notices are about the quota of the project alone.
       required:
-        [id, slug, name, bucket_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects, state]
+        [id, slug, name, bucket_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
+         quota_state, bytes_notice_percent, objects_notice_percent]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4900,24 +4920,25 @@ components:
         reserved_bytes: { type: integer, format: int64 }
         object_count: { type: integer, format: int64 }
         reserved_objects: { type: integer, format: int64 }
-        state:
-          $ref: "#/components/schemas/QuotaState"
-          description: Against the quota of the project alone.
+        quota_state: { $ref: "#/components/schemas/QuotaState" }
+        bytes_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
+        objects_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
     OrganizationUsage:
       type: object
       additionalProperties: false
-      required: [total, data, next_cursor]
+      required: [total, notice_percents, data, next_cursor]
       properties:
         total: { $ref: "#/components/schemas/StorageUse" }
+        notice_percents: { $ref: "#/components/schemas/NoticePercents" }
         data: { type: array, items: { $ref: "#/components/schemas/ProjectUse" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
     InstanceOrganization:
       type: object
       additionalProperties: false
-      description: What an organization limits for itself is not shown, and `state` does not depend on it.
+      description: What an organization limits for itself is not shown, and `quota_state` does not depend on it.
       required:
         [id, slug, name, kind, owners, suspended, project_count, quota_bytes, quota_objects, limit_bytes, limit_objects, used_bytes,
-         reserved_bytes, object_count, reserved_objects, state, created_at]
+         reserved_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4943,12 +4964,14 @@ components:
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
-        state: { $ref: "#/components/schemas/QuotaState" }
+        quota_state: { $ref: "#/components/schemas/QuotaState" }
+        bytes_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
+        objects_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
         created_at: { type: string, format: date-time }
     InstanceOrganizationList:
       type: object
       additionalProperties: false
-      required: [defaults, organizations_per_account, data, next_cursor]
+      required: [defaults, notice_percents, organizations_per_account, data, next_cursor]
       properties:
         defaults:
           type: object
@@ -4960,6 +4983,7 @@ components:
           properties:
             organization: { $ref: "#/components/schemas/DefaultQuota" }
             personal: { $ref: "#/components/schemas/DefaultQuota" }
+        notice_percents: { $ref: "#/components/schemas/NoticePercents" }
         organizations_per_account:
           type: integer
           description: How many organizations a person can create without a limit of their own. It comes from the configuration of the server.
@@ -5915,6 +5939,7 @@ components:
       additionalProperties: false
       required:
         [id, project_id, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
+         quota_state, bytes_notice_percent, objects_notice_percent,
          public_base_url, attachment, created_at, updated_at]
       properties:
         id: { type: string, format: uuid }
@@ -5933,6 +5958,9 @@ components:
           type: integer
           format: int64
           description: Unfinished multipart uploads, and uploads that are under way and create an object. Counts toward the quota.
+        quota_state: { $ref: "#/components/schemas/QuotaState" }
+        bytes_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
+        objects_notice_percent: { $ref: "#/components/schemas/QuotaNoticePercent" }
         public_base_url:
           type: [string, "null"]
           description: Append the percent-encoded key. Null for private buckets, and while the instance does not allow public links.

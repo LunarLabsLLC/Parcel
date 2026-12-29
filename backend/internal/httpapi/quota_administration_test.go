@@ -56,27 +56,27 @@ func TestOnlyTheOperatorSetsTheQuotaOfAnOrganization(t *testing.T) {
 	}
 
 	r := admin.quota(owner.org, nil, 1000)
-	if r.value("quota_bytes") != 1000.0 || r.value("used_bytes") != 700.0 || r.value("reserved_bytes") != 100.0 || r.value("state") != "near_limit" || r.str("owners.0.name") != "olive" {
+	if r.value("quota_bytes") != 1000.0 || r.value("used_bytes") != 700.0 || r.value("reserved_bytes") != 100.0 || r.value("quota_state") != "near_limit" || r.str("owners.0.name") != "olive" {
 		t.Errorf("organization = %s", r.body)
 	}
 	conflict(limits{}, 1000.0)
 	conflict(limits{bytes: 999}, 1000.0)
 	conflict(limits{1000, 1}, 1000.0)
-	if r := admin.quota(owner.org, 1000, 800); r.value("state") != "reached" {
+	if r := admin.quota(owner.org, 1000, 800); r.value("quota_state") != "reached" {
 		t.Errorf("organization = %s", r.body)
 	}
 	viewer := owner.join("pia", "project-member")
 	for _, member := range []*client{owner.client, viewer} {
 		for _, path := range []string{owner.within(""), "/orgs", "/me"} {
-			if body := member.want(200, "GET", path, nil).body; strings.Count(string(body), `"quota_reached":true`) != 1 {
+			if body := member.want(200, "GET", path, nil).body; strings.Count(string(body), `"quota_state":"reached"`) != 1 {
 				t.Errorf("a member is not told that the quota is used up: %s", body)
 			}
 		}
 	}
-	if r := admin.quota(owner.org, 800, nil); r.value("quota_bytes") != nil || r.value("state") != "no_limit" {
+	if r := admin.quota(owner.org, 800, nil); r.value("quota_bytes") != nil || r.value("quota_state") != "no_limit" {
 		t.Errorf("organization = %s", r.body)
 	}
-	if owner.want(200, "GET", owner.within(""), nil).value("quota_reached") != false {
+	if owner.want(200, "GET", owner.within(""), nil).value("quota_state") != "no_limit" {
 		t.Error("an organization without a quota has used it up")
 	}
 	owner.want(201, "PUT", owner.file("b"), strings.Repeat("x", 5000))
@@ -184,7 +184,7 @@ func TestUsageOfAnOrganization(t *testing.T) {
 	var sizes []string
 	for cursor := ""; ; {
 		r := owner.want(200, "GET", owner.within("/usage?limit=1"+cursor), nil)
-		if r.value("total.limit_bytes") != 1000.0 || r.value("total.used_bytes") != 750.0 || r.value("total.reserved_bytes") != 30.0 || r.value("total.object_count") != 4.0 || r.value("total.state") != "ok" {
+		if r.value("total.limit_bytes") != 1000.0 || r.value("total.used_bytes") != 750.0 || r.value("total.reserved_bytes") != 30.0 || r.value("total.object_count") != 4.0 || r.value("total.quota_state") != "near_limit" || r.value("total.bytes_notice_percent") != 75.0 || r.value("total.objects_notice_percent") != nil {
 			t.Errorf("total = %s", r.body)
 		}
 		sizes = append(sizes, fmt.Sprint(r.str("data.0.slug"), " ", r.value("data.0.bucket_count"), " ", r.value("data.0.used_bytes"), " ", r.value("data.0.reserved_bytes"), " ", r.value("data.0.object_count")))
@@ -197,7 +197,7 @@ func TestUsageOfAnOrganization(t *testing.T) {
 		t.Errorf("projects = %q, want %q", sizes, want)
 	}
 	places[0].want(201, "PUT", places[0].file("b"), strings.Repeat("x", 220))
-	if r := owner.want(200, "GET", owner.within("/usage"), nil); r.value("total.state") != "reached" {
+	if r := owner.want(200, "GET", owner.within("/usage"), nil); r.value("total.quota_state") != "reached" {
 		t.Errorf("total = %s", r.body)
 	}
 	owner.join("vera", "viewer").want(200, "GET", owner.within("/usage"), nil)
@@ -278,42 +278,4 @@ func TestARecountWaitsForAChangeOfTheBucket(t *testing.T) {
 		t.Errorf("recount = %d %s", r.StatusCode, r.body)
 	}
 	in.adds()
-}
-
-func TestTheAuditLogTellsOnceThatTheQuotaIsNear(t *testing.T) {
-	t.Parallel()
-	in := start(t)
-	admin := in.firstAccount()
-	owner := in.tenant("olive")
-	admin.quota(owner.org, nil, 1000)
-	notices := func(want ...string) {
-		t.Helper()
-		got := strings.Fields(in.text(`SELECT coalesce(string_agg(replace(action, 'organization.quota_', ''), ' ' ORDER BY created_at, id), '') FROM audit_events
-			WHERE organization_id = $1 AND action LIKE 'organization.quota_%' AND action <> 'organization.quota_update'`, owner.org))
-		if !slices.Equal(got, want) {
-			t.Errorf("notices = %v, want %v", got, want)
-		}
-	}
-	owner.put("a", strings.Repeat("x", 799))
-	notices()
-	owner.put("b", "x")
-	notices("near_limit")
-	owner.put("c", strings.Repeat("x", 100))
-	notices("near_limit")
-	owner.put("d", strings.Repeat("x", 100))
-	notices("near_limit", "reached")
-	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("e"), "x")
-	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
-	owner.put("e", "x")
-	notices("near_limit", "reached")
-	owner.put("a", strings.Repeat("x", 700))
-	notices("near_limit", "reached", "near_limit")
-	admin.quota(owner.org, 1000, 902)
-	owner.want(204, "DELETE", owner.at("/objects?key=c"), nil)
-	owner.put("c", strings.Repeat("x", 100))
-	notices("near_limit", "reached", "near_limit", "reached")
-	log := owner.want(200, "GET", owner.within("/audit-events?action=organization.quota_reached"), nil)
-	if log.str("data.1.actor.name") != "Parcel" || log.value("data.1.ip") != nil || log.value("data.1.metadata.quota_bytes") != 1000.0 || log.value("data.1.metadata.counted_bytes") != 1000.0 {
-		t.Errorf("event = %s", log.body)
-	}
 }

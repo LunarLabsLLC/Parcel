@@ -62,6 +62,7 @@ type Config struct {
 
 	OrganizationQuota       Quota
 	PersonalQuota           Quota
+	QuotaNotices            []int32
 	OrganizationsPerAccount int
 }
 
@@ -170,6 +171,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogFormat:         l.oneOf("PARCEL_LOG_FORMAT", "json", "text"),
 
 		OrganizationQuota:       l.quota("PARCEL_ORGANIZATION_QUOTA", Quota{}),
+		QuotaNotices:            l.percentages("PARCEL_QUOTA_NOTICE_PERCENTAGES", 75, 90, 100),
 		OrganizationsPerAccount: int(l.integer("PARCEL_ORGANIZATIONS_PER_ACCOUNT", 5, 0, 10_000)),
 	}
 	c.PersonalQuota = l.quota("PARCEL_PERSONAL_QUOTA", c.OrganizationQuota)
@@ -268,6 +270,23 @@ func (l *loader) quota(name string, fallback Quota) Quota {
 		Bytes:   l.integer(name+"_BYTES", fallback.Bytes, 1, math.MaxInt64),
 		Objects: l.integer(name+"_OBJECTS", fallback.Objects, 1, math.MaxInt64),
 	}
+}
+
+func (l *loader) percentages(name string, fallback ...int32) []int32 {
+	found := []int32{100}
+	for _, item := range l.list(name) {
+		percent, err := strconv.ParseInt(item, 10, 32)
+		if err != nil || percent < 1 || percent > 100 {
+			l.fail(name, "must be whole numbers from 1 to 100, such as 75,90,100")
+			return fallback
+		}
+		found = append(found, int32(percent))
+	}
+	if len(found) == 1 {
+		return fallback
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 
 func (l *loader) boolean(name string, fallback bool) bool {

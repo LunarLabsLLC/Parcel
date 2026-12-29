@@ -2481,10 +2481,14 @@ export interface components {
             suspended: boolean;
             suspension_notice: string | null;
             requires_two_step: boolean;
-            quota_reached: boolean;
+            quota_state: components["schemas"]["QuotaState"];
+            bytes_notice_percent: components["schemas"]["QuotaNoticePercent"];
+            objects_notice_percent: components["schemas"]["QuotaNoticePercent"];
             created_at: string;
         };
         QuotaState: "no_limit" | "ok" | "near_limit" | "reached";
+        QuotaNoticePercent: number | null;
+        NoticePercents: number[];
         StorageUse: {
             quota_bytes: number | null;
             quota_objects: number | null;
@@ -2496,7 +2500,9 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             reserved_objects: number;
-            state: components["schemas"]["QuotaState"];
+            quota_state: components["schemas"]["QuotaState"];
+            bytes_notice_percent: components["schemas"]["QuotaNoticePercent"];
+            objects_notice_percent: components["schemas"]["QuotaNoticePercent"];
         };
         ProjectUse: {
             id: string;
@@ -2509,10 +2515,13 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             reserved_objects: number;
-            state: components["schemas"]["QuotaState"];
+            quota_state: components["schemas"]["QuotaState"];
+            bytes_notice_percent: components["schemas"]["QuotaNoticePercent"];
+            objects_notice_percent: components["schemas"]["QuotaNoticePercent"];
         };
         OrganizationUsage: {
             total: components["schemas"]["StorageUse"];
+            notice_percents: components["schemas"]["NoticePercents"];
             data: components["schemas"]["ProjectUse"][];
             next_cursor: components["schemas"]["NextCursor"];
         };
@@ -2535,7 +2544,9 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             reserved_objects: number;
-            state: components["schemas"]["QuotaState"];
+            quota_state: components["schemas"]["QuotaState"];
+            bytes_notice_percent: components["schemas"]["QuotaNoticePercent"];
+            objects_notice_percent: components["schemas"]["QuotaNoticePercent"];
             created_at: string;
         };
         InstanceOrganizationList: {
@@ -2543,6 +2554,7 @@ export interface components {
                 organization: components["schemas"]["DefaultQuota"];
                 personal: components["schemas"]["DefaultQuota"];
             };
+            notice_percents: components["schemas"]["NoticePercents"];
             organizations_per_account: number;
             data: components["schemas"]["InstanceOrganization"][];
             next_cursor: components["schemas"]["NextCursor"];
@@ -3039,6 +3051,9 @@ export interface components {
             reserved_bytes: number;
             object_count: number;
             reserved_objects: number;
+            quota_state: components["schemas"]["QuotaState"];
+            bytes_notice_percent: components["schemas"]["QuotaNoticePercent"];
+            objects_notice_percent: components["schemas"]["QuotaNoticePercent"];
             public_base_url: string | null;
             attachment: components["schemas"]["BucketAttachment"] | null;
             created_at: string;
