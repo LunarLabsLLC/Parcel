@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 )
 
 func (c *client) founds(slug string) string {
@@ -13,6 +15,9 @@ func (c *client) founds(slug string) string {
 
 func (c *client) cannotCreate(count, limit int) {
 	c.in.t.Helper()
+	if me := c.want(200, "GET", "/me", nil); me.value("organization_limit.created") != float64(count) || me.value("organization_limit.limit") != float64(limit) {
+		c.in.t.Errorf("me = %s", me.body)
+	}
 	r := c.refused(409, "organization_limit_reached", "POST", "/orgs", object{"name": "More", "slug": "more"})
 	if want := fmt.Sprintf("You own %d organizations that you created, and your limit is %d.", count, limit); !strings.Contains(r.str("detail"), want) {
 		c.in.t.Errorf("detail = %s", r.body)
@@ -31,6 +36,10 @@ func TestAPersonCreatesAsManyOrganizationsAsTheLimit(t *testing.T) {
 		made = append(made, olive.founds(fmt.Sprintf("olive-%d", n)))
 	}
 	olive.cannotCreate(5, 5)
+	_, token := nora.key(authz.Set{authz.OrgRead}, nil)
+	if me := in.keyClient(token).want(200, "GET", "/me", nil); me.value("organization_limit") != nil {
+		t.Errorf("a key is told about a limit: %s", me.body)
+	}
 	account := admin.want(200, "GET", "/admin/accounts?email=olive@example.test", nil)
 	if account.value("data.0.organizations_created") != 5.0 || account.value("data.0.organization_limit") != 5.0 || account.value("data.0.organization_limit_override") != nil {
 		t.Errorf("account = %s", account.body)
@@ -79,7 +88,7 @@ func TestOnlyTheOperatorChangesTheOrganizationLimitOfAPerson(t *testing.T) {
 	set := func(limit any, effective float64) {
 		t.Helper()
 		r := admin.want(200, "PUT", target, object{"organization_limit": limit})
-		if r.value("organization_limit") != effective || r.str("id") != olive.userID {
+		if r.value("organization_limit") != effective || r.value("organization_limit_default") != 1.0 || r.str("id") != olive.userID {
 			t.Errorf("account = %s", r.body)
 		}
 	}

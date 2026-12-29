@@ -67,6 +67,23 @@ func (s *Service) PerAccount() int {
 	return s.perAccount
 }
 
+type CreationLimit struct {
+	Created int `json:"created"`
+	Limit   int `json:"limit"`
+}
+
+func (s *Service) created(ctx context.Context, db database.Querier, userID string) (own CreationLimit, err error) {
+	err = db.QueryRow(ctx, `SELECT organizations_created(id), coalesce(organization_limit, $2) FROM users WHERE id = $1`, userID, s.perAccount).Scan(&own.Created, &own.Limit)
+	if err != nil {
+		return own, fmt.Errorf("count organizations of the account: %w", err)
+	}
+	return own, nil
+}
+
+func (s *Service) CreationLimit(ctx context.Context, userID string) (CreationLimit, error) {
+	return s.created(ctx, s.pool, userID)
+}
+
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
@@ -173,18 +190,17 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 	}
 	var org Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var limit, created int
-		if err := tx.QueryRow(ctx, `SELECT coalesce(organization_limit, $2) FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID, s.perAccount).Scan(&limit); err != nil {
-			return fmt.Errorf("read organization limit: %w", err)
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock account: %w", err)
 		}
-		if err := tx.QueryRow(ctx, `SELECT organizations_created($1)`, userID).Scan(&created); err != nil {
-			return fmt.Errorf("count organizations: %w", err)
+		own, err := s.created(ctx, tx, userID)
+		if err != nil {
+			return err
 		}
-		if created >= limit {
+		if own.Created >= own.Limit {
 			return problem.Conflict("organization_limit_reached",
-				fmt.Sprintf("You own %d organizations that you created, and your limit is %d. Delete one, or ask the operator of this instance for more.", created, limit))
+				fmt.Sprintf("You own %d organizations that you created, and your limit is %d. Delete one, or ask the operator of this instance for more.", own.Created, own.Limit))
 		}
-		var err error
 		if org, err = s.insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
 		}

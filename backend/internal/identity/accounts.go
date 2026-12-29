@@ -241,10 +241,11 @@ type Account struct {
 	OrganizationsCreated      int  `json:"organizations_created"`
 	OrganizationLimit         int  `json:"organization_limit"`
 	OrganizationLimitOverride *int `json:"organization_limit_override"`
+	OrganizationLimitDefault  int  `json:"organization_limit_default"`
 }
 
 const accountColumns = `id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at,
-	organizations_created(id), coalesce(organization_limit, $1), organization_limit`
+	organizations_created(id), coalesce(organization_limit, $1), organization_limit, $1::integer`
 
 func (s *Service) WithEmail(ctx context.Context, email string) (found []Account, err error) {
 	var fields validate.Fields

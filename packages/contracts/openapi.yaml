@@ -4477,7 +4477,8 @@ components:
     Account:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, disabled, two_step, created_at, organizations_created, organization_limit, organization_limit_override]
+      required: [id, email, name, instance_admin, disabled, two_step, created_at, organizations_created, organization_limit, organization_limit_override,
+         organization_limit_default]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
@@ -4495,6 +4496,9 @@ components:
         organization_limit_override:
           type: [integer, "null"]
           description: The limit that an administrator set for this person. `null` means that the default of the instance applies.
+        organization_limit_default:
+          type: integer
+          description: The limit of the instance for everyone who has none of their own.
     SetOrganizationLimitRequest:
       type: object
       additionalProperties: false
@@ -4692,10 +4696,22 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [authenticated_with, user, organizations]
+      required: [authenticated_with, user, organizations, organization_limit]
       properties:
         authenticated_with: { type: string, enum: [session, api_key] }
         user: { $ref: "#/components/schemas/User" }
+        organization_limit:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [created, limit]
+          description: |
+            How many organizations the caller can create. At `created` equal to or above `limit` the answer to `POST /orgs`
+            is `409` `organization_limit_reached`. Null for an API key, which cannot create organizations.
+          properties:
+            created:
+              type: integer
+              description: The organizations that the caller created and still owns. The personal workspace does not count.
+            limit: { type: integer }
         organizations:
           type: array
           items:

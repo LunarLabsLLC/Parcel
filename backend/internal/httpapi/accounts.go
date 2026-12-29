@@ -111,6 +111,7 @@ type me struct {
 	AuthenticatedWith string                       `json:"authenticated_with"`
 	User              identity.User                `json:"user"`
 	Organizations     []tenancy.OrganizationAccess `json:"organizations"`
+	OrganizationLimit *tenancy.CreationLimit       `json:"organization_limit"`
 }
 
 func (s *Server) writeMe(rq *transport.Request, status int, user identity.User, principal authz.Principal) error {
@@ -121,6 +122,12 @@ func (s *Server) writeMe(rq *transport.Request, status int, user identity.User, 
 	body := me{AuthenticatedWith: "session", User: user, Organizations: access}
 	if principal.APIKey != nil {
 		body.AuthenticatedWith = "api_key"
+	} else {
+		own, err := s.Tenancy.CreationLimit(rq.Context(), user.ID)
+		if err != nil {
+			return err
+		}
+		body.OrganizationLimit = &own
 	}
 	if body.Organizations == nil {
 		body.Organizations = []tenancy.OrganizationAccess{}

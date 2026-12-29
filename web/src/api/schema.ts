@@ -2296,6 +2296,7 @@ export interface components {
             organizations_created: number;
             organization_limit: number;
             organization_limit_override: number | null;
+            organization_limit_default: number;
         };
         SetOrganizationLimitRequest: {
             organization_limit: number | null;
@@ -2399,6 +2400,10 @@ export interface components {
         Me: {
             authenticated_with: "session" | "api_key";
             user: components["schemas"]["User"];
+            organization_limit: {
+                created: number;
+                limit: number;
+            } | null;
             organizations: {
                 organization: components["schemas"]["Organization"];
                 two_step_setup_needed: boolean;
