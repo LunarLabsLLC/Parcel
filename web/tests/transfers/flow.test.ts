@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { onlineManager } from "@tanstack/react-query";
 import { quickUpload } from "../../src/sharing/quick/upload";
 import { dropped } from "../../src/transfers/drop";
@@ -8,6 +8,8 @@ import { abort, MiB, upload, type Job } from "../../src/transfers/upload";
 const original = { fetch, XMLHttpRequest: globalThis.XMLHttpRequest };
 const file = new File(["catalog"], "index.txt");
 const checksum = new Bun.CryptoHasher("sha256").update("catalog").digest("hex");
+const part = { number: 1, size: file.size, checksum_sha256: checksum };
+const busy = { status: 409, code: "part_in_progress", title: "A part is still being stored." };
 const target = {
   base: "/orgs/org/projects/p/buckets/catalog",
   buckets: "/orgs/org/projects/p/buckets",
@@ -19,6 +21,9 @@ const target = {
 const signal = new AbortController().signal;
 let job: Job;
 let sends = 0;
+let busyParts: number;
+let busyCompletions: number;
+let completions: Request[];
 let stored = false;
 let responseCode = 404;
 let headers: Headers;
@@ -35,6 +40,8 @@ beforeEach(() => {
     rate: 0,
   };
   sends = 0;
+  busyParts = busyCompletions = 0;
+  completions = [];
   stored = false;
   responseCode = 404;
   headers = new Headers();
@@ -42,6 +49,11 @@ beforeEach(() => {
     fetch: async (input: string | Request) => {
       const path = typeof input === "string" ? input : input.url;
       if (path.endsWith("/auth/config")) return Response.json({});
+      if (typeof input !== "string" && path.endsWith("/complete")) {
+        completions.push(input);
+        if (completions.length <= busyCompletions) return Response.json(busy, { status: 409 });
+        return Response.json({ key: job.key });
+      }
       if (stored && path.includes("/objects/metadata"))
         return Response.json({ checksum_sha256: checksum, checksum_type: "full", size: file.size });
       return Response.json({ title: "Unavailable" }, { status: responseCode });
@@ -52,7 +64,11 @@ beforeEach(() => {
       setRequestHeader = headers.set.bind(headers);
       send() {
         sends++;
-        this.onerror();
+        if (job.upload) {
+          this.status = sends <= busyParts ? 409 : 200;
+          this.response = this.status === 409 ? busy : part;
+          this.onload();
+        } else this.onerror();
         this.onloadend();
       }
     },
@@ -62,16 +78,22 @@ afterEach(() => {
   Object.assign(globalThis, original);
 });
 
+function run(queue: ReturnType<typeof createQueue>) {
+  return new Promise<void>((resolve) => {
+    const unsubscribe = queue.subscribe(() => {
+      if (job.state !== "Done" && job.state !== "Failed") return;
+      unsubscribe();
+      resolve();
+    });
+    queue.start();
+  });
+}
+
 test("a browser send failure with a reachable API leaves the job failed and the app online", async () => {
   const queue = createQueue();
   queue.push([job]);
-  const failed = new Promise<void>((resolve) => {
-    queue.subscribe(() => {
-      if (job.state === "Failed") resolve();
-    });
-  });
-  queue.start();
-  await failed;
+  await run(queue);
+  expect(job.state).toBe("Failed");
   expect(job.error).toContain("Choose it again");
   expect(onlineManager.isOnline()).toBe(true);
   queue.start();
@@ -120,6 +142,63 @@ test("a matching object after a lost reply completes immediately", async () => {
   expect(sends).toBe(1);
 });
 
+test("busy parts and completion retry independently without repeating a stored part", async () => {
+  job.upload = "pending";
+  busyParts = busyCompletions = 1;
+  await upload(job, signal, () => {});
+  expect(sends).toBe(2);
+  expect(job.parts).toEqual([part]);
+  expect(completions).toHaveLength(2);
+  for (const request of completions) {
+    expect(request.headers.get("If-None-Match")).toBe("*");
+    expect(await request.json()).toEqual({ parts: [{ number: 1, checksum_sha256: checksum }] });
+  }
+});
+
+test.each(["part", "completion"])("a busy %s leaves Retry available after backoff", async (step) => {
+  job.upload = "pending";
+  job.quick = { batch: Symbol(), locked: false, options: { visibility: "members" }, root: "" };
+  if (step === "part") busyParts = 4;
+  else busyCompletions = 4;
+  const timeout = spyOn(AbortSignal, "timeout").mockImplementation(() => {
+    const timer = new AbortController();
+    queueMicrotask(() => timer.abort());
+    return timer.signal;
+  });
+  const queue = createQueue();
+  queue.push([job]);
+  try {
+    await run(queue);
+    expect(timeout.mock.calls).toEqual([[250], [500], [1000]]);
+  } finally {
+    timeout.mockRestore();
+  }
+  expect(job).toMatchObject({ state: "Failed", error: busy.title, upload: "pending" });
+  expect(job.refused).toBeFalsy();
+  expect(job.collision).toBeFalsy();
+  expect(sends).toBe(step === "part" ? 4 : 1);
+  expect(completions).toHaveLength(step === "part" ? 0 : 4);
+  job.state = "Queued";
+  await run(queue);
+  expect(job.state).toBe("Done");
+  expect(sends).toBe(step === "part" ? 5 : 1);
+});
+
+test("an explicit replacement stops on other completion conflicts", async () => {
+  job.upload = "pending";
+  job.replace = true;
+  job.parts = [part];
+  Object.assign(globalThis, {
+    fetch: async (request: Request) => {
+      completions.push(request);
+      return Response.json({ title: "Read only", code: "bucket_read_only" }, { status: 409 });
+    },
+  });
+  await expect(upload(job, signal, () => {})).rejects.toThrow("Read only");
+  expect(completions).toHaveLength(1);
+  expect(completions[0].headers.has("If-None-Match")).toBe(false);
+});
+
 test("cancelling a missing upload removes the last active job", async () => {
   job.state = "Failed";
   job.upload = "gone";
@@ -155,7 +234,7 @@ test("a retry after a failed cancel asks for the same password", async () => {
   Object.assign(job, {
     upload: "pending",
     partBytes: 8 * MiB,
-    parts: [{ number: 1, size: file.size, checksum_sha256: checksum }],
+    parts: [part],
     quick: quick(),
   });
   const queue = createQueue();
@@ -164,13 +243,7 @@ test("a retry after a failed cancel asks for the same password", async () => {
   expect(job).toMatchObject({ state: "Failed", upload: "pending", quick: { password: "correct horse" } });
 
   job.state = "Queued";
-  const done = new Promise<void>((resolve) => {
-    queue.subscribe(() => {
-      if (job.state === "Done" || job.state === "Failed") resolve();
-    });
-  });
-  queue.start();
-  await done;
+  await run(queue);
   expect(job.state).toBe("Done");
   expect(links).toMatchObject([{ visibility: "password", password: "correct horse" }]);
   expect(job.quick!.password).toBeUndefined();
@@ -198,7 +271,7 @@ test("a link without its password is never asked for as a public one", async () 
   Object.assign(job, {
     upload: "pending",
     partBytes: 8 * MiB,
-    parts: [{ number: 1, size: file.size, checksum_sha256: checksum }],
+    parts: [part],
     quick: { batch: Symbol(), locked: true, options: { visibility: "password" }, root: "" },
   });
   await quickUpload(job, signal, () => {}, [job]);

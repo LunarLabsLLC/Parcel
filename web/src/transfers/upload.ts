@@ -168,6 +168,26 @@ export async function verify(file: File, parts: Job["parts"], maxBody: number) {
 export function ensureAvailable(jobs: Job[], id: string) {
   if (jobs.some((job) => job.upload === id)) throw new Error("This upload is already in Transfers.");
 }
+async function retryBusyPart<T>(signal: AbortSignal, request: () => Promise<T>) {
+  for (let delay = 250; ; delay *= 2) {
+    try {
+      return await request();
+    } catch (error) {
+      if (
+        delay > 1000 ||
+        !(error instanceof ApiError) ||
+        error.problem.status !== 409 ||
+        error.problem.code !== "part_in_progress"
+      )
+        throw error;
+      signal.throwIfAborted();
+      await new Promise((resolve) => {
+        AbortSignal.any([signal, AbortSignal.timeout(delay)]).onabort = resolve;
+      });
+      signal.throwIfAborted();
+    }
+  }
+}
 export async function upload(j: Job, signal: AbortSignal, changed: () => void) {
   if (!multipart(j)) {
     await send(j, j.base + content(j.key), j.file, 0, changed, signal);
@@ -189,17 +209,14 @@ export async function upload(j: Job, signal: AbortSignal, changed: () => void) {
     j.upload = data!.id;
     changed();
   }
-  const route = path + "/" + j.upload;
+  const uploadId = j.upload;
+  const route = path + "/" + uploadId;
   for (let i = 0; i * size < j.file.size; i++) {
     signal.throwIfAborted();
     if (j.parts.some((p) => p.number === i + 1)) continue;
-    const part = await send<Schema["UploadedPart"]>(
-      j,
-      route + "/parts/" + (i + 1),
-      j.file.slice(i * size, (i + 1) * size),
-      i * size,
-      changed,
-      signal,
+    const data = j.file.slice(i * size, (i + 1) * size);
+    const part = await retryBusyPart(signal, () =>
+      send<Schema["UploadedPart"]>(j, route + "/parts/" + (i + 1), data, i * size, changed, signal),
     );
     j.parts.push(part!);
   }
@@ -230,9 +247,15 @@ export async function upload(j: Job, signal: AbortSignal, changed: () => void) {
   }
   signal.throwIfAborted();
   j.uncertain = true;
-  await api.POST(`${uploads}/{upload_id}/complete`, {
-    params: { path: { ...j.path, upload_id: j.upload } },
-    body: { parts: j.parts.map(({ number, checksum_sha256 }) => ({ number, checksum_sha256 })) },
-    signal,
-  });
+  const parts = j.parts.map(({ number, checksum_sha256 }) => ({ number, checksum_sha256 }));
+  await retryBusyPart(signal, () =>
+    api.POST(`${uploads}/{upload_id}/complete`, {
+      params: {
+        path: { ...j.path, upload_id: uploadId },
+        header: j.replace ? undefined : { "If-None-Match": "*" },
+      },
+      body: { parts },
+      signal,
+    }),
+  );
 }
