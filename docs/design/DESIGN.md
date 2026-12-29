@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.29 |
+| Version | 0.30 |
 | Last reviewed | 2026-12-28 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
@@ -1431,7 +1431,7 @@ Rules:
 - Shown after sign-in only when a person belongs to more than one organization and has no last-used one, and at `/orgs` on request. With only the personal organization it is skipped.
 - A list, not a card grid: tile, organization name at 600, slug in mono, and the person's role or a "Personal" tag. 48 px rows in a 480 px column, the personal organization first.
 - A filter field appears above seven organizations. Arrow keys and `Enter` work from load.
-- Below the list: "Create organization" for a new team organization. **0.29.** For a person who owns as many organizations as they may create, the button is disabled with the reason, and a refusal in the form has the server's sentence ([section 15.36](#1536-usage-and-quotas)).
+- Below the list: "Create organization" for a new team organization. **0.29.** For a person at their limit of organizations, the button is disabled with the reason, and a refusal in the form has the server's sentence ([section 15.36](#1536-usage-and-quotas)). **0.30.** The limit counts the organizations that the person created and that still exist, whoever owns them now.
 - Invitations are accepted from their link, not from this screen.
 - States: the list failed to load (error with "Try again"), the last-used organization is no longer available (says so and shows the list).
 
@@ -1514,7 +1514,7 @@ acme / web-assets / Object storage / release-artifacts ● Private / builds /   
 - Progress is announced at start, at each quarter and at the end, not on every tick.
 - The bar's fill is the share of bytes sent. A finished row shows its status and no bar.
 
-**Unfinished uploads.** The bucket menu opens a table of multipart uploads that were started and never completed: key and started, each with Abort; parts and size held load when a row is opened. The page says that these hold quota until they are completed or aborted.
+**Unfinished uploads.** The bucket menu opens a table of multipart uploads that were started and never completed: key and started, each with Abort; parts and size held load when a row is opened. The page says that these hold quota until they are completed or aborted. **0.30.** A request that is arriving now is a running upload, and it is not in this table. The people who set quotas see and end those under "Running uploads" in [section 15.36](#1536-usage-and-quotas).
 
 **Versions.** When the server supports object versions, "Show versions" expands each object into its versions: version id in mono, size, modified, and a "Current" tag, with Download, Restore as current and Delete this version. Until then the control is absent.
 
@@ -5057,7 +5057,9 @@ URLs that were signed with these keys work again too, until they expire.
 
 **0.28.** This section was written again for GitHub issue #26, organization quotas. **0.29.** It follows ADR 0011, "Organization quotas", and the contract, both at commit `29f325c` of the branch `feat/org-quotas`, which is not merged. The paths, fields, permissions, codes, states, events and names of settings here are the contract's. A security review of that branch is running, and it may change a detail. The owner's decisions of 28 December 2026 are in the table below, and the ADR follows them.
 
-A sentence marked **Provisional** names something the contract does not have, with its part of question 53 ([section 16.4](#164-questions-for-the-feasibility-review)). Two are left. Where one says "until then", that is what a page does on the contract as it is. Version 0.8 sketched these pages. Nothing here is a new element: the bar, the figures, the callouts, the fields of the bucket's form and the tables are the ones that exist.
+**0.30.** After [visual review 1](reviews/fable-quotas-visual-review-1.md) of the pages as built at `53a0d6c`, and after security review 1 of the backend, `docs/design/reviews/opus-quotas-review-1.md` at `a98dae5` of the same branch, whose verdict is NO-GO. The lead decided four things on that review, and the backend is building them. They are in the second table below. One of them reached the contract while this version was written: the limit of organizations, at `ba20ba9`. The commit before it, `07068ab`, is the fix of the review's must-fix finding, which changes how long an upload holds its room and adds no page. The other three decisions were not in the contract: the branch had work that was not committed. So every path, field, permission, code and event that 0.30 adds for them is **Provisional**.
+
+A sentence marked **Provisional** names something the contract does not have, with its part of question 53 or 54 ([section 16.4](#164-questions-for-the-feasibility-review)). Two are left of question 53, and question 54 holds what version 0.30 adds. Where one says "until then", that is what a page does on the contract as it is. Version 0.8 sketched these pages. Nothing here is a new element: the bar, the figures, the callouts, the fields of the bucket's form and the tables are the ones that exist.
 
 **What the owner decided**
 
@@ -5070,6 +5072,15 @@ A sentence marked **Provisional** names something the contract does not have, wi
 | 5 | Registration cannot be open until organizations get a finite storage quota and a finite object quota | "Open registration" |
 | 6 | Notices at marks that can be set: 75%, 90% and 100% unless changed | "The states of a quota" and "Notices near a quota" |
 | 7 | Usage and quotas are on the dashboard. Every change of a quota is in Activity. At a quota, uploads are refused, and downloads and deleting go on. Lowering a quota deletes nothing. There is no email | "On the project overview", and throughout |
+
+**0.30. What the lead decided after security review 1**
+
+| Finding | Decision | In this section |
+| --- | --- | --- |
+| S1 | A person's limit counts the organizations they created that still exist, whoever owns them now. Handing an organization over gives no place back | "How many organizations a person can create" |
+| S5 | The usage of an organization lists the projects that the reader can reach. Its total stays that of the whole organization | "Organization, Usage and quotas" |
+| S2 | The people who set quotas, and an administrator of the instance, see the uploads that are running and can end them | "Running uploads" |
+| The values a person saw | A change of a quota inside the organization names them, and the server answers `409` `quota_changed` where one is another value by now | "Changing a quota inside the organization" |
 
 **Two kinds of quota, four places**
 
@@ -5091,6 +5102,7 @@ A sentence marked **Provisional** names something the contract does not have, wi
 - **Never above the operator.** ADR 0011: "Nobody inside an organization can set more than the instance allows." Inside the organization nothing else is refused: a bucket's quota may be above its project's, and a project's above the organization's own. The lower one counts.
 - **Quotas do not add up.** The quotas of the buckets of a project may add up to more than the project's, and those of the projects to more than the organization's. ADR 0011: "A limit is no promise of room."
 - **What uploads hold.** Every upload holds its room from its start: the parts of an unfinished multipart upload, the announced size of an upload or a copy that is under way, and one object for each of them. This section says that a place "stores" what is finished and "uses" both. The figure for the held bytes reads "Held by uploads". The contract has the two as `reserved_bytes` and `reserved_objects`.
+- **0.30. Provisional: files that are deleted and still on the disk.** The backend's tree had a third number beside what is stored and what uploads hold, not committed when this version was written: `deleting_bytes`, "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." If it lands, deleting objects gives room back some minutes later and not at once. Three sentences then have to say so: the middle sentence of the callout at a quota, the callout of the owners' view, and the result of a deletion. Nothing is designed for it yet (question 54).
 - **What does not count:** an attached bucket, whose objects Parcel does not store ([section 15.29](#1529-attached-buckets)).
 - A number of use is the server's. The pages add up no use.
 
@@ -5115,15 +5127,15 @@ Of the quotas above an upload, the one with the least room stops it first. The p
 
 | Person | Reads | Changes |
 | --- | --- | --- |
-| An administrator of the instance | Instance, Organizations: every organization with its name, its owners, how many projects it has, what it uses and what it is allowed, of both kinds, and its state. Never the name of a project, a bucket or an object, and never a quota that an organization set for itself | What one organization is allowed. "Count again". How many organizations one person can create |
-| A member with `quota:manage` | Organization, Usage and quotas | The organization's own quotas, and the quotas of its projects and its buckets |
-| Another member whose organization role has `bucket:read` | The same page | No quota |
+| An administrator of the instance | Instance, Organizations: every organization with its name, its owners, how many projects it has, what it uses and what it is allowed, of both kinds, and its state. Never the name of a project, a bucket or an object, and never a quota that an organization set for itself. **0.30.** How many uploads of an organization are running and what they hold, with no name | What one organization is allowed. "Count again". How many organizations one person can create. **0.30.** Ending the running uploads of one organization |
+| A member with `quota:manage` | Organization, Usage and quotas. **0.30.** The running uploads of the organization | The organization's own quotas, and the quotas of its projects and its buckets. **0.30.** Ending a running upload |
+| Another member whose organization role has `bucket:read` | The same page. **0.30.** Its table lists the projects that they can reach | No quota |
 | Every other member, a Project Member among them | The state of the organization and the highest mark it has reached, with no number of its use. The use and the quotas of a project and of a bucket that they can open | No quota |
 
 - **`quota:manage` is a new permission.** Owner and Admin have it, and a custom role can be given it ([section 15.33](#1533-roles)). It belongs to the organization role: access to one project never carries it.
 - **No key has it.** ADR 0011: "No key can have it, neither of a person nor of a service account." A quota is changed by a person who is signed in.
 - **`bucket:update` is no longer enough for a bucket's quota.** ADR 0011: "a limit that everyone below it can remove is none". So a Developer reads the quotas of a bucket and cannot change them, and the control says who can. **0.29.** The same holds for a quota that is set when a bucket is created.
-- **A Project Member has no page.** `GET /orgs/{org}/usage` answers them `403`. ADR 0011: "The sums would tell them about projects that do not exist for them." Rule 12 of [section 15.33](#1533-roles) holds, and it holds simply: whoever reads the page reaches every project, so the total and the rows agree.
+- **A Project Member has no page.** `GET /orgs/{org}/usage` answers them `403`. ADR 0011: "The sums would tell them about projects that do not exist for them." Rule 12 of [section 15.33](#1533-roles) holds. **0.30.** It does not hold as simply as version 0.28 said. A custom role can have `bucket:read` and not reach every project (S5 of the security review). The table then lists the projects that the reader can reach, and the first line stays the whole organization, as "Projects" below has it.
 - **0.29. A project has its own answer.** `GET /orgs/{org}/projects/{project}/usage` gives the use and the quotas of one project to everyone who can open it. The contract: "It says nothing about the quotas of the organization, which can be lower."
 - **The administrator reads numbers and no names.** ADR 0011 keeps what ADR 0004 says: an administrator has no access to what tenants store. The names of the owners come without their email addresses.
 
@@ -5134,7 +5146,8 @@ The page joins the sidebar of the organization scope after Security, with the ic
 ```text
 acme / Usage and quotas                                                            [ Change quotas ]
 
-Storage  412.6 of 500 GiB  ▇▇▇▇▇▇▇▇▁▁  ⚠ 83% of quota     Objects  1,284,031 of 2,000,000  ▇▇▇▇▇▇▁▁▁▁  64%     Held by uploads  3.1 GiB
+Storage  415.7 of 500 GiB  ▇▇▇▇▇▇▇▇▁▁  ⚠ 83% of quota     Objects  1,284,031 of 2,000,000  ▇▇▇▇▇▇▁▁▁▁  64%     Held by uploads  3.1 GiB
+                                                                                                               Running uploads
 
 Quotas of acme                                 Storage               Objects
 Set by acme                                    None                  None
@@ -5142,21 +5155,21 @@ Allowed by the operator of storage.acme.dev    500 GiB  In effect    2,000,000  
 ──────────────────────────────────────────────────────────────────────────────────────────────────
 Projects                                                                                         3
 Project                 Storage                                        Objects                 Held by uploads
-▾ web-assets            288.8 of 300 GiB  ▇▇▇▇▇▇▇▇▇▇  ⚠ 97% of quota   1,102,400               2.9 GiB          ⋯
-    release-artifacts   201.3 / 300 GiB  ▇▇▇▇▇▇▇▁▁▁                    640,112                                  ⋯
+▾ web-assets            291.7 of 300 GiB  ▇▇▇▇▇▇▇▇▇▇  ⚠ 97% of quota   1,102,400               2.9 GiB          ⋯
+    release-artifacts   201.3 of 300 GiB  ▇▇▇▇▇▇▇▁▁▁                   640,112                                  ⋯
                         web-assets has less room: 8.3 GiB
-    site                87.5 GiB                                       462,288 / 500,000  ▇▇▇▇▇▇▇▇▇▁            ⋯
+    site                87.5 GiB                                       462,288 of 500,000  ▇▇▇▇▇▇▇▇▇▁           ⋯
     archive  Attached   1.2 TiB  Not counted                                                                    ⋯
-▸ mobile-builds         119.7 of 250 GiB  ▇▇▇▇▇▁▁▁▁▁  48%              180,031                 0.2 GiB          ⋯
+▸ mobile-builds         119.9 of 250 GiB  ▇▇▇▇▇▁▁▁▁▁  47%              180,031                 0.2 GiB          ⋯
                         acme has less room: 84.3 GiB
 ▸ internal-packages     4.1 GiB                                        1,600                   0                ⋯
 ```
 
-- **First line.** Inline figures and no cards, as on the project overview ([section 15.4](#154-project-overview)): the label in `caption`, the value in `title-2` with tabular figures. "Storage" and "Objects" each read what the organization has of that kind, then the quota that applies, which is `limit_bytes` or `limit_objects`, the bar and the share as a whole number. From a mark on, the share is the status: "83% of quota" (below). The bar is the bar of the bucket list: 4 px, with what uploads hold as a second, lighter segment and the two figures in its tooltip. The share counts both, as the bar does. "Held by uploads" is the third figure, because aborting unfinished uploads is the fastest way to get room back.
+- **First line.** Inline figures and no cards, as on the project overview ([section 15.4](#154-project-overview)): the label in `caption`, the value in `title-2` with tabular figures. "Storage" and "Objects" each read what the organization has of that kind, then the quota that applies, which is `limit_bytes` or `limit_objects`, the bar and the share as a whole number. From a mark on, the share is the status: "83% of quota" (below). The bar is the bar of the bucket list: 4 px, with what uploads hold as a second, lighter segment and the two figures in its tooltip. The share counts both, as the bar does. "Held by uploads" is the third figure, because aborting unfinished uploads is the fastest way to get room back. **0.30.** The value is what the organization uses, stored and held together, so that the number, the bar and the share agree: 412.6 GiB stored and 3.1 GiB held read "415.7 of 500 GiB". The share is rounded down, so "100%" never stands before a quota is reached. Under "Held by uploads" stands the link "Running uploads", for a person who can end them (below).
 - **"Quotas of acme"** is a small table and no card: one row for each of the two places that hold the whole organization, one column for each kind. The tag "In effect" stands beside the value that applies. The cases are in the table below.
 - **"Change quotas"** in the page header is a secondary button, for a person with `quota:manage`. It opens the organization's own quotas.
-- **Projects.** A table from `GET /orgs/{org}/usage`, in the server's order, the largest first, read page by page as the list grows. A row has the project, what it stores, how many objects it has, and what its uploads hold. Where the project has a quota of a kind, the cell reads "288.8 of 300 GiB" with the bar and the share. The fields are those of `ProjectUse`.
-- **A row opens to its buckets.** They are read from the project's list of buckets when the row opens. The contract: "The numbers of each bucket are in the list of buckets." Each bucket has the cell of the bucket list for each kind: its use against its own quota, with the bar.
+- **Projects.** A table from `GET /orgs/{org}/usage`, in the server's order, the largest first, read page by page as the list grows. A row has the project, what it stores, how many objects it has, and what its uploads hold. Where the project has a quota of a kind, the cell reads "288.8 of 300 GiB" with the bar and the share. The fields are those of `ProjectUse`. **0.30.** The rows are the projects that the reader can reach, by the rule of every list of projects (rule 12 of [section 15.33](#1533-roles)). For an owner and an admin that is every project. A custom role can have `bucket:read` in the organization and not reach every project. Its table is shorter, and its first line is still the whole organization, so the rows need not add up to the first line. The page says nothing about the difference: no count of the rest, and no line that something was left out. **Provisional:** the number beside "Projects" is `project_count`, where that counts the projects the reader can reach, as a team's does. It is never the number of rows that happen to be loaded. Until the contract says what it counts, the number stands only for a reader whose organization role has `project:read`. A name in this table breaks between words and never inside one.
+- **A row opens to its buckets.** They are read from the project's list of buckets when the row opens. The contract: "The numbers of each bucket are in the list of buckets." Each bucket has the cell of the bucket list for each kind: its use against its own quota, with the bar. **0.30.** The control that opens a row is a chevron, `arrow-right4` closed and `arrow-down4` open, and never an arrow with a tail, which means "go there". A cell has one edge: in a numeric column, as in the bucket list, the status and the line about less room are right aligned with the number.
 - **Row menu of a project:** "Change quotas", for a person with `quota:manage`. A person without it has no menu on the row.
 - **Row menu of a bucket:** "Open bucket", "Unfinished uploads", which opens that list of the bucket ([section 15.5](#155-bucket-browser)), and "Change quotas" for a person with `quota:manage`.
 - **An attached bucket** stands under its project with the tag "Attached" and its size, and "Not counted" in place of the bar.
@@ -5173,10 +5186,10 @@ The block "Quotas of acme":
 | The operator now allows 300 GiB, below the 400 GiB that acme set | "400 GiB" | "300 GiB" and "In effect". Under the block: "The operator allows less than acme set for itself, so 300 GiB counts. 400 GiB counts again when the operator allows that much." |
 | The reader is an administrator of the instance | As above | The link "Open Instance, Organizations" after the label. It asks for a recent sign-in like every page of that scope |
 
-- The fifth case is the ADR's. When the operator lowers what is allowed, nothing inside the organization is changed: "The higher one stays as it is, takes effect again when the operator raises theirs, and can be sent back unchanged." The same holds for a project and a bucket, whose bar then stands against what the operator allows.
+- The fifth case is the ADR's. When the operator lowers what is allowed, nothing inside the organization is changed: "The higher one stays as it is, takes effect again when the operator raises theirs, and can be sent back unchanged." The same holds for a project and a bucket. **0.30.** Each keeps its bar against its own quota, as built, and the line about less room names the place that counts.
 - The block does not say whether a value is the instance's default or was set for this organization. Nobody in the organization can act on the difference.
 - The last case is for the person who runs Parcel for themselves, on one machine, and is owner and operator at once.
-- The page has no "Request more" button and no price: Parcel has neither. Where only the operator can give more, the sentence that is built says so: "To ask about this, write to the operator of storage.acme.dev." It has no address (open decision 11).
+- The page has no "Request more" button and no price: Parcel has neither. Where only the operator can give more, the sentence that is built says so: "To ask about this, write to the operator of storage.acme.dev." It has no address (open decision 11). **0.30.** For a reader who is an administrator of the instance, the link "Open Instance, Organizations" stands in its place, in a dialog and in the callout alike. They are that operator.
 
 **Changing a quota inside the organization**
 
@@ -5186,7 +5199,8 @@ One dialog with the two fields of the bucket's form, at three places.
 | --- | --- | --- |
 | "Change quotas" in the page header | `Change the quotas of "acme"` | `PATCH /orgs/{org}/quota` |
 | The row menu of a project | `Change the quotas of "web-assets"` | `PATCH /orgs/{org}/projects/{project}/quota` |
-| The row menu of a bucket, and the bucket's form in the project ([section 15.5](#155-bucket-browser)) | The bucket's form as built, with the second field | The bucket's own request, as before |
+| The row menu of a bucket on this page | **0.30.** `Change the quotas of "release-artifacts"`, with the two quota fields and nothing else of the bucket's form | The bucket's own request, with its quotas alone |
+| The bucket's form in the project ([section 15.5](#155-bucket-browser)) | The bucket's form as built, with the second field | The bucket's own request, as before |
 
 ```text
 Change the quotas of "acme"
@@ -5208,18 +5222,22 @@ At most 2,000,000, which the operator of storage.acme.dev allows acme. Empty mea
                                                 Cancel   [ Change quotas ]
 ```
 
-- **The fields** are those of the bucket's form: "Storage quota (optional)", a number with its unit, and "Object quota (optional)", a whole number. An empty field means no quota of its own at that place.
+- **The fields** are those of the bucket's form: "Storage quota (optional)", a number with its unit, and "Object quota (optional)", a whole number. An empty field means no quota of its own at that place. **0.30.** A value that is no number above zero is refused under its field: "Enter a size above 0." and "Enter a whole number above 0."
 - **The line under a field** says the most it takes and whose that is. Where the operator has set nothing, it reads "The operator of storage.acme.dev has set no limit for acme. Empty means none." For a project and a bucket the line names what the operator allows too, because that is the one number nobody in the organization can pass.
 - **The first sentence** is what the place uses now, of both kinds, read when the dialog opens.
 - **A value above what the operator allows** is refused under its field, and the form is not sent: "At most 500 GiB. Only the operator of storage.acme.dev can allow acme more.", with the built sentence "To ask about this, write to the operator of storage.acme.dev." The field keeps what was typed. For a reader who is an administrator of the instance, the link "Open Instance, Organizations" stands in place of that sentence.
-- **0.29. The server refuses the same** with `422` `quota_above_instance_limit`, at every place, and names the field in `errors`. Where the page did not catch it, because the operator lowered the value meanwhile, the server's sentence stands under that field: "A quota cannot be larger than what the operator of this instance allows this organization." The page reads the usage again, so the line under the field has the new number. It never prints the detail of the field, which is a count of bytes.
+- **0.29. The server refuses the same** with `422` `quota_above_instance_limit`, at every place, and names the field in `errors`. Where the page did not catch it, because the operator lowered the value meanwhile, the page reads the usage again. **0.30.** It then shows its own refusal under that field, with the new number: "At most 450 GiB. Only the operator of storage.acme.dev can allow acme more." The server's sentence, "A quota cannot be larger than what the operator of this instance allows this organization.", stands only where the new number does not explain the refusal. The page never prints the detail of the field, which is a count of bytes.
 - **A value from before, above what the operator allows now,** is no error while it is not changed. ADR 0011: "Only a new value has to be within the limit of the instance." Under the field: "Set when the operator allowed more. It can stay, and 300 GiB counts."
 - **A value above a quota inside the organization,** such as a bucket's above its project's, is saved. One sentence above the buttons says what it means: "web-assets has a storage quota of 300 GiB, so this bucket can never hold more than that."
 - **A value below what the place uses** is never refused. The `caution` callout of the mock says the effect first, and it names the place: "web-assets uses more than 250 GiB. New uploads to it are refused at once, until it uses less." The button keeps its label.
 - **0.29. Only what changed is sent.** A `PATCH` names the quotas it changes, and `null` removes one. ADR 0011: "two people who change storage and files at the same time do not undo each other". The answer is the use of the place with its new quotas, and the page takes its numbers from it.
-- **Changed in the meantime.** **Provisional:** that a change names the values the person saw, as the operator's change does. The backend has it for a later round. Until then the last change of one quota wins, and the page shows what the server answered. With it, `409` keeps the dialog open with a `caution` callout: "Not changed. The quotas of acme were changed while this dialog was open." The fields keep what was typed, and the sentence above them takes the new numbers.
-- **Without `quota:manage`.** The bucket's form is open to a person with `bucket:update`. Its two quota fields are then read only, and under them: "Owners and admins of acme change quotas." The form still saves. The contract: "Without it, the values that the bucket already has are accepted." A `403` on a change keeps the dialog open with the `danger` callout of section 13, which names the permission. **0.29.** The form that creates a bucket shows the same sentence in place of its quota fields.
+- **Changed in the meantime. 0.30.** Decided by the lead after security review 1, and being built: a change names the value that the person saw for each quota it changes, as the operator's change does, and the server answers `409` `quota_changed` where one of them is another value by now. Nothing is saved. The dialog stays open with a `caution` callout that names the quota and what it is now: "Not changed. The storage quota of acme was changed to 450 GiB while this dialog was open." For a quota that is gone: "Not changed. The storage quota of acme was removed while this dialog was open." Where both kinds changed, the callout has both sentences. The fields keep what was typed. The first sentence, the lines under the fields and the row behind the dialog take the new numbers, and the next press sends the change against them.
+- A quota that the person did not change is not compared. So two people who change storage and objects at the same moment still do not undo each other, as the ADR asks.
+- The callout is `caution` and not `danger`: nothing is lost, and the person decides again with the new number in front of them.
+- **Provisional:** `expected_quota_bytes` and `expected_quota_objects` in the two `PATCH` requests, as in the operator's; whether the bucket's own request takes them; and the field of the `409` that holds the place as it is now. Until the contract has them, the last change of one quota wins, and the page shows what the server answered.
+- **Without `quota:manage`.** The bucket's form is open to a person with `bucket:update`. Its two quota fields are then read only, and under them: "Owners and admins of acme change quotas." **0.30.** Read only means text and no field: the label in `caption` without "(optional)", then the value as the pages write it, "125 GiB" and "50,000", or "None". A field that takes no typing looks like one that does. The form still saves. The contract: "Without it, the values that the bucket already has are accepted." A `403` on a change keeps the dialog open with the `danger` callout of section 13, which names the permission. **0.29.** The form that creates a bucket shows the same sentence in place of its quota fields.
 - The dialog has no field for a reason. The server stores none.
+- **0.30. The button.** "Change quotas" is enabled when nothing was changed. It then closes the dialog and sends nothing, as the operator's dialog does. Offline it is disabled with the reason "Connection lost."
 
 Every change of a quota is an event, with the values before and after. Its record reads, for each kind: "Storage quota 500 GiB to 400 GiB."
 
@@ -5230,6 +5248,7 @@ Every change of a quota is an event, with the values before and after. Its recor
 | A project's quotas | `project.quota_update` | "Quotas of web-assets changed" | The member |
 | A bucket's quotas | `bucket.quota_update` | "Quotas of release-artifacts changed" | The member |
 | What the instance allows by default | `instance.quota_update` | "Default quotas of storage.acme.dev changed", in the Activity of every organization that followed the default | "Parcel" |
+| **0.30.** A running upload that was ended | **Provisional:** its name | "Ended an upload to release-artifacts", or "Ended 14 running uploads" where the operator ended them | The member, or "Instance operator" |
 
 - **0.29.** The last row is one event for the instance, and the Activity of an organization shows it where the change reached that organization. Its record gives the values before and after, for organizations or for personal organizations. A change of the marks changes no quota and stays in the instance's log.
 - A change to the value that is set already writes no event.
@@ -5240,11 +5259,11 @@ Each kind of quota is drawn by the highest mark that it has reached, and the ser
 
 | What the server says of a kind | The figure | Everywhere else |
 | --- | --- | --- |
-| No quota applies | "Storage 412.6 GiB", with no bar and no share | Nothing |
+| No quota applies | "Storage 415.7 GiB", with no bar and no share | Nothing |
 | No mark is reached | The bar in `accent-border`, and the share as a plain number: "64%" | Nothing |
 | A mark that is not the last one before the quota: 75% unless changed | The share becomes the status "78% of quota" (`caution`, `warning`), and the bar is in `caution` | The event in Activity |
 | The last mark before the quota: 90% unless changed | The same status and bar | The event, the row under "Needs attention" and the callout of the owners' view |
-| 100 | The status "Quota reached" (`danger`) and the bar full, in `danger`. The figure stays true: "412.6 of 400 GiB", "103%" | The read-only state of [section 13](#13-states) for uploads to every bucket under that quota |
+| 100 | The status "Quota reached" (`danger`) and the bar full, in `danger`. The figure stays true: "415.7 of 400 GiB", "103%" | The read-only state of [section 13](#13-states) for uploads to every bucket under that quota |
 
 - **`quota_state` is one state for both kinds,** and the fuller one decides: `no_limit`, `ok`, `near_limit` from the first mark and `reached` from 100%. The filter of the instance's list uses it. **0.29.** A figure never takes its tone from it, because it does not say which kind it is about. The tone of a kind comes from that kind's mark.
 - **The status is the share.** It names no mark, so it stays true when an operator moves one. The tone and the icon come from the state, and the number from the two figures beside it.
@@ -5276,17 +5295,98 @@ A notice comes at each mark, for each kind and each place, in the app and in Act
 
 **The owners' view**
 
-From the last mark before the quota, a callout under the block says what can be done, in the order of how fast it helps:
+From the last mark before the quota, a callout under the block says what can be done. **0.30.** It is short paragraphs and no list, as built. It names running uploads first, because ending one gives room back at once.
 
-1. **Abort unfinished uploads.** The column shows which project holds them, and a bucket's row menu opens them.
-2. **Delete objects.** The largest project stands first, and a bucket's row opens it.
-3. **Give a project or a bucket a quota of its own,** so that one of them cannot fill acme.
-4. **Raise the quota of acme,** where the one in effect is its own and below what the operator allows: "Up to the 500 GiB that the operator allows", with the button "Change quotas".
-5. **Ask the operator,** where what the operator allows is in effect: "To ask about this, write to the operator of storage.acme.dev."
+| Part | Text | When |
+| --- | --- | --- |
+| Title | "acme is at 92% of its storage quota" in `caution`, or "The storage quota of acme is reached" in `danger` | Always. It names its kind, and each kind has its own callout |
+| How far over | "acme uses 15.7 GiB more than its storage quota of 400 GiB. New uploads are refused until that much is deleted or the quota is raised. Downloads, links and deleting still work." | Over the quota |
+| What gives room | "End running uploads, abort unfinished uploads or delete objects to make room. Give a project or a bucket a quota of its own so it cannot fill acme." | Always. "running uploads" is the link to that page, for a person who can end them. For a reader without `quota:manage` the paragraph goes on: "An owner or an admin of acme can do this." |
+| Who gives more | "Raise the quota of acme up to the 500 GiB that the operator allows." with the button "Change quotas" | The quota in effect is acme's own and below what the operator allows, and the reader has `quota:manage` |
+| Who gives more | "To ask about this, write to the operator of storage.acme.dev." | What the operator allows is in effect. For a reader who is an administrator of the instance, the link "Open Instance, Organizations" stands in its place |
 
-- The callout is `caution` with the title "acme is at 92% of its storage quota", and `danger` at the quota with the title "The storage quota of acme is reached". It names its kind, and each kind has its own callout.
-- A reader without `quota:manage` reads the same list. The third and the fourth item then end with "An owner or an admin of acme can do this." in place of a control.
+- The table of projects under the callout says where: the column "Held by uploads" shows which project holds room, the largest project stands first, and a bucket's row menu opens its unfinished uploads.
 - Below that mark and without a quota in effect the page gives no advice.
+
+**Running uploads**
+
+**0.30.** Security review 1 found that an upload can hold its room for as long as a little data keeps arriving, and that "Owners cannot see or end such uploads." (S2). One visitor with one signed URL could hold the whole quota of an organization that way, and every other bucket answered `507`. The server gets limits of its own against that. The lead decided that people get a list and a control as well. The request for it was not in the contract when this version was written. So its path, its fields, its permission, its codes and its event are **Provisional**, with question 54. The words, the places and the states are not.
+
+- **What a running upload is.** A request that is arriving now and holds room: an upload, a copy, or one part of a multipart upload. It holds what it announced from its start, also while almost nothing arrives. An "unfinished upload" is something else: a multipart upload between two parts, which holds the parts it has and is aborted in its bucket ([section 15.5](#155-bucket-browser)). "Held by uploads" counts both.
+- **Who.** A member with `quota:manage`, for their organization: they are the people a full quota sends everyone to. And an administrator of the instance, for one organization and without the name of anything, below. Nobody else has the link. **Provisional:** the permission. This brief takes `quota:manage`, which no key can have.
+- **The way in** is the link "Running uploads" under the figure "Held by uploads" on Usage and quotas, and the same words in the callout of the owners' view. The page is `/:org/-/usage/uploads`, a List in the organization scope, with the breadcrumb "acme / Usage and quotas / Running uploads". It has no row in the sidebar.
+- Nothing here is a new element: the table, the selection with its bulk bar, the confirming dialog and the toast are the ones that exist.
+
+```text
+acme / Usage and quotas / Running uploads
+
+14 uploads hold 3.1 GiB, as of 14:32.
+
+☐  Upload                             Holds      Received   Last data     Started   Sent with
+☐  builds/app-4.2.0.zip               1.0 GiB    6 KiB      12 min ago    14:02     Signed URL of the key "ci-deploy"    ⋯
+   web-assets / release-artifacts
+☐  video/intro.mp4  Part 7            64 MiB     12 MiB     2 s ago       14:30     The key "backup" of Jon Abel         ⋯
+   web-assets / site
+☐  avatars/7f3a.png                   100 KiB    100 KiB    Now           14:31     Mira Okafor                          ⋯
+   mobile-builds / avatars
+```
+
+- **The table** is the server's list, the upload that holds the most first, read page by page. A row has the key in mono, cut in the middle as every key is, with the project and the bucket under it in `caption`; what it holds; what has arrived; when data last arrived; when it started; and what sent it. A part of a multipart upload carries the tag "Part 7". **Provisional:** every one of these fields. Where the server gives no key, the first line reads "Upload to release-artifacts".
+- **"Last data"** is the column that tells an upload that works from one that only holds room: "Now", "2 s ago", "12 min ago". The page sets no mark of its own and calls no upload "stalled". The server has its own rule for ending one, and a slow line is no fault.
+- **"Sent with"** names what Activity names for an upload ([section 15.16](#1516-activity)): a member, a key with its owner, or a signed URL with the key that made it. No secret and no address of a signed URL is shown.
+- **The line above the table** gives how many uploads are running and what they hold together, with the time of the read.
+- **The list is read when the page opens and with the refresh control,** and never on a timer. A table that moves by itself puts another row under the pointer.
+- **Row menu:** "End upload" and "Open bucket". **Selection:** the bulk bar of [section 12](#12-tables-and-lists), with "End uploads", the count and what the selected uploads hold. It covers loaded, selected rows only.
+- **An upload whose bucket was deleted** while it arrives still holds room. The message of the commit `07068ab`: "Reservations outlive their bucket and count for the project and the organization." Its second line reads the project and "Bucket deleted", and it has no "Open bucket". **Provisional:** that the list has such rows.
+- **An organization cannot be deleted while an upload to it is arriving.** The same commit: "An organization cannot be deleted before they have ended." The server answers `409` `organization_not_empty` with "Parcel is still receiving or deleting files of this organization. Try again in a few minutes." The dialog that deletes the organization shows that sentence and, for a person who can end uploads, the link "Running uploads".
+
+Ending asks first:
+
+```text
+End the upload of "app-4.2.0.zip"?
+
+The upload stops, and the 1.0 GiB it holds are free again. Whoever sent it gets an
+error and can send it again. Nothing that is stored is deleted.
+
+To keep it from starting again, revoke the key "ci-deploy" first.
+
+                                                   Cancel   [ End upload ]
+```
+
+- For several: `End 3 uploads?` and "The 3 uploads stop, and the 1.2 GiB they hold are free again.", with the same sentences after it.
+- For a part, one sentence more: "The multipart upload keeps the parts that are finished. Abort it under "Unfinished uploads" of site to free those too."
+- **The sentence about the key** stands where a key or a signed URL sent the upload. Ending is no way to block anybody: the same sender can start again at once, for as long as the key works. So the order is the key first and the upload after it. The dialog has no control over the key. It names it, and the key is revoked where keys are ([section 15.13](#1513-api-credentials)).
+- The button is drawn as "Abort" is in the table of unfinished uploads. The dialog has no field to type in: nothing that is stored is lost.
+- **Result.** The rows leave, and a toast says what came back: "Upload ended. 1.0 GiB is free again." or "3 uploads ended. 1.2 GiB is free again." Usage and quotas reads its numbers again.
+- **An upload that ended by itself meanwhile** is no error. Its row leaves, and the toast counts it: "That upload had ended already." or "2 uploads ended. 1 had ended already."
+- **Whoever sent it** reads it where they are. In the app, the row in the transfers dock is "Failed" with the sentence of the table under "When an upload is refused", and "Retry" stays. A tool gets the server's answer. Question 54 asks for a status after which a tool does not send the file again at once, as `403` does for a quota.
+- **Ending is an event** in the Activity of the organization, with the bucket, the key, what the upload held and who ended it. A refused upload writes none, because anyone with a key could fill the log. An ended upload is the act of one of a few people.
+
+| State | Running uploads |
+| --- | --- |
+| Loading | Skeleton of the line above the table and of eight rows |
+| Refreshing | Section 13: the content stays, with the 2 px bar under the page header |
+| Empty | "No upload is running in acme." Where "Held by uploads" is above zero, a second sentence: "What uploads still hold belongs to unfinished multipart uploads. The column "Held by uploads" on Usage and quotas shows in which bucket." |
+| Error | Section 13 |
+| Partial | The loaded rows stand, and the status line says how many are loaded. A selection never reaches a row that is not loaded |
+| Permission denied | A person who cannot end uploads has no link. The address shows the permission-denied state of section 13, which names the permission and the owners |
+| Pending | The row shows a spinner in place of its menu and takes no second press. On failure the row stays and says why |
+| Ended already | The row leaves, and the toast says so, above |
+| Not available | A server without the request has no link and no page |
+| Suspended | The state of [section 15.21](#1521-moderation-states-in-the-workspace) fills the page |
+| Offline | The rows stay, marked stale with their time. "End upload" and "End uploads" are disabled with the reason "Connection lost." |
+| Phone | A row keeps the key with its place, and what it holds. The other columns move into the row's details ([section 12.4](#124-small-screens)). The bulk bar stands at the bottom edge, and the dialog is a sheet from it |
+
+**For an administrator of the instance** the list stays out of reach, and one action is left. ADR 0004 holds: an administrator reads no name of a project, a bucket or an object, and a key is a name too.
+
+- The row menu of Instance, Organizations gets a third action, "End running uploads".
+- It opens a dialog with the scope line: `End the running uploads of "acme"?` and "14 uploads hold 3.1 GiB of what acme is allowed. They stop, and that room is free again. Whoever sent them gets an error and can send again. Nothing that is stored is deleted, and unfinished multipart uploads keep their parts." The button is "End uploads", ink.
+- **It ends all of them.** An administrator has nothing to choose by. The other ways are harder: a restart of the server ends the uploads of everybody, and a suspension closes the organization.
+- Where none is running, the dialog says "No upload is running in acme." and has "Close" alone.
+- The answer is a toast and the row with its new numbers: "Ended 14 uploads of acme. 3.1 GiB is free again."
+- The organization reads one event, by "Instance operator". The instance's own log names the administrator.
+- The states are those of the instance's list: the recent sign-in, which loses nothing; a failure, which stands in the dialog; and offline, where the action is disabled with the reason.
+- **Provisional:** all of it. Question 54 asks whether the administrator has such a request, whether it gives the two numbers before anything is ended, and that it gives no name.
 
 **When an upload is refused**
 
@@ -5316,16 +5416,17 @@ Below a quota an upload can still be too large for the room that is left. Nothin
 
 | The server's answer, `507` | What it means | The row in the transfers dock |
 | --- | --- | --- |
-| `quota_exceeded`, built | Does not fit in the bucket's storage quota | "Failed", and the server's sentence: "This upload does not fit in the bucket quota." |
+| `quota_exceeded`, built | Does not fit in the bucket's storage quota | "Failed", and **0.30.** "This upload does not fit in the storage quota of release-artifacts." |
 | `project_quota_exceeded` | Does not fit in the project's storage quota | "Failed", and "This upload does not fit in the storage quota of web-assets." |
 | `organization_quota_exceeded` | Does not fit in a storage quota of the organization | "Failed", and "This upload does not fit in the storage quota of acme." |
 | `object_quota_exceeded` | The bucket's object quota is reached | "Failed", and "release-artifacts has reached its object quota." |
 | `project_object_quota_exceeded` | The project's object quota is reached | "Failed", and "web-assets has reached its object quota." |
 | `organization_object_quota_exceeded` | An object quota of the organization is reached | "Failed", and "acme has reached its object quota." |
-| `storage_full`, built | The storage of the instance is full. No quota is involved | "Failed", and the server's sentence |
+| `storage_full`, built | The storage of the instance is full. No quota is involved | "Failed", and **0.30.** "The storage of this instance is full." |
+| **0.30.** An upload that was ended. **Provisional:** its status and its code | Somebody who can end uploads ended it ("Running uploads") | "Failed", and "An owner or an admin of acme ended this upload.", or "The operator of storage.acme.dev ended this upload." where the server says that it was the operator |
 
 - **"Retry" stays** on every one of these rows. The same file goes through after someone made room. The dock retries nothing on its own.
-- **The dock names the place and the kind,** because the person in the app is a member and already reads those names on every page. It writes its sentence from the code, as it does for the refusals it knows. A code it does not know shows the server's sentence, as today. It adds no advice: the callout and the page Usage and quotas have it.
+- **The dock names the place and the kind,** because the person in the app is a member and already reads those names on every page. It writes its sentence from the code, as it does for the refusals it knows. A code it does not know shows the server's sentence, as today. **0.30.** It writes the sentence for all seven. Version 0.29 left the first and the last row to the server and quoted a sentence that the server no longer has. The server's sentences say "files", give advice and name no bucket, and for a full instance they say "backend". So the rows read alike, and a fixture sends the server's real sentences. It adds no advice: the callout and the page Usage and quotas have it.
 - **An S3 tool is sent `403` `QuotaExceeded` for all six,** with the server's sentence, whole. ADR 0011: "The message names what is full and has no numbers, because someone with an upload key, or only a signed URL, gets it too." An upload tool is sent the same sentence and shows it in its own way. `storage_full` is `507` `StorageFull`, built.
 - **0.29. The server's sentence says who can give more.** For storage it reads "This upload does not fit in the storage quota of the organization. Delete files, or ask an owner of the organization for more.", and for objects it begins "The organization has as many files as its quota allows." It names the bucket, the project or the organization. It ends with "the operator of this instance" only where what the operator allows is the quota that is full. The code is the same in both cases.
 - The server's sentence says "files". The dock says "objects", as the app does everywhere.
@@ -5353,19 +5454,19 @@ Set in the server's configuration. An organization follows these values unless i
 ──────────────────────────────────────────────────────────────────────────────────────────────────
 [ Find by name or slug…     ] [State ▾]
 Organization              Owners        Projects  Storage                                       Objects
-▣ acme                    Mira Okafor   3         412.6 of 500 GiB  ▇▇▇▇▇▇▇▇▁▁  ⚠ 83% of quota  1,284,031 of 2,000,000  ▇▇▇▇▇▇▁▁▁▁  64%   ⋯
+▣ acme                    Mira Okafor   3         415.7 of 500 GiB  ▇▇▇▇▇▇▇▇▁▁  ⚠ 83% of quota  1,284,031 of 2,000,000  ▇▇▇▇▇▇▁▁▁▁  64%   ⋯
 ▣ Nightfall Labs          Kai Brandt    1         12.0 of 50 GiB default  ▇▇▁▁▁▁▁▁▁▁  24%       12,480 of 1,000,000 default  ▁▁▁▁▁▁▁▁▁▁  1%  ⋯
 ▣ Mira Okafor  Personal   Mira Okafor   1         0.4 of 5 GiB default  ▁▁▁▁▁▁▁▁▁▁  8%          2,500 of 50,000 default  ▁▁▁▁▁▁▁▁▁▁  5%   ⋯
 ```
 
-- **The table** is `GET /admin/organizations`, the newest first and read page by page: the tile and the name, with the tag "Personal" where `kind` is `personal`; the names of its owners, the one who joined first at the start; how many projects it has; and for each kind what it uses of what it is allowed, which is `limit_bytes` or `limit_objects`, as the bar with the share and the state. What uploads hold is in the tooltip of the bar. Where `suspended` is true, the tag "Suspended" stands after the name and opens Moderation, Suspensions ([section 15.19](#1519-moderation)).
+- **The table** is `GET /admin/organizations`, the newest first and read page by page: the tile and the name, with the tag "Personal" where `kind` is `personal`; the names of its owners, the one who joined first at the start; how many projects it has; and for each kind what it uses of what it is allowed, which is `limit_bytes` or `limit_objects`, as the bar with the share and the state. What uploads hold is in the tooltip of the bar. Where `suspended` is true, the tag "Suspended" stands after the name and opens Moderation, Suspensions ([section 15.19](#1519-moderation)). **0.30.** A name breaks between words and never inside one, and the first column keeps the room for a name of 20 letters at every width that shows the table.
 - **"default"** follows a value that is the instance's, in `text-secondary`: `quota_bytes` or `quota_objects` of the row is `null`. A value without the word was set for this organization. Where the instance has no default and the organization has no value, the cell reads "12.0 GiB" and "No limit".
 - **The state is against what the operator allows,** and never against a quota the organization set for itself. The contract: "What an organization limits for itself is not shown, and `quota_state` does not depend on it." An organization at its own quota can help itself.
 - **No name of a project, a bucket or an object is on this page,** in a row, a tooltip or a dialog.
 - **The field is the server's search,** for a part of the name or of the slug. "State" filters by the server's state: "Near a quota", "Quota reached", "Below the marks" and "No limit". Both hold over every page of the list, because the server does them.
 - **The lines above the table** are the instance's values, and they have no control. They are set in the server's configuration: `PARCEL_ORGANIZATION_QUOTA_BYTES`, `PARCEL_ORGANIZATION_QUOTA_OBJECTS`, `PARCEL_PERSONAL_QUOTA_BYTES`, `PARCEL_PERSONAL_QUOTA_OBJECTS`, `PARCEL_ORGANIZATIONS_PER_ACCOUNT` and `PARCEL_QUOTA_NOTICE_PERCENTAGES`. ADR 0011 keeps them beside the registration setting they belong to: "The page shows them." The list gives them as `defaults`, with one pair for organizations and one for personal organizations, `organizations_per_account` and `notice_percents`. A missing value reads "No limit".
 - **An organization follows the default.** ADR 0011: "An organization without a limit of its own follows the default, also when it changes." So a default that is set later holds for the organizations that exist too. Nothing is deleted, and those above it cannot store more. The filter "Quota reached" finds them.
-- **A row has two actions,** "Change quotas" and "Count again".
+- **A row has three actions,** "Change quotas", "Count again" and, since 0.30, "End running uploads", which is under "Running uploads" above.
 
 ```text
 ▮ Instance administration · storage.acme.dev
@@ -5425,7 +5526,7 @@ Set in the server's configuration, PARCEL_REGISTRATION.
 Sign-in methods
 ```
 
-- **The line "Registration"** is the first of Instance, Authentication ([section 15.30](#1530-single-sign-on)), above "Sign-in methods". It reads "Open", "By invitation only" or "Closed until quotas are set" (`caution`, `warning`), with where it is set in `small` under it. It has no control. `GET /admin/authentication` gives it as `registration`, with `configured`, `effective` and `missing`. The third reading is for `configured` at `open` and `effective` at `invite_only`.
+- **The line "Registration"** is the first of Instance, Authentication ([section 15.30](#1530-single-sign-on)), above "Sign-in methods". It reads "Open", "By invitation only" or "Closed until quotas are set" (`caution`, `warning`), with where it is set in `small` under it. It has no control. `GET /admin/authentication` gives it as `registration`, with `configured`, `effective` and `missing`. The third reading is for `configured` at `open` and `effective` at `invite_only`. **0.30.** As built, "Registration" is a heading of the weight of "Sign-in methods", and its reading stands beside it.
 - **The callout** is `caution` and stands under the line, in the third state only. Its first sentence says what Parcel did, the next three say why, "Missing:" names every setting the server lists, and the end says where to set them and what that does to the organizations that exist. "How to limit storage" opens that part of the self-hosting guide.
 - **The same callout** stands above the lines of Instance, Organizations, where a missing value reads "Not set" in `caution`.
 - **The sign-in screen** is the one of an instance by invitation ([section 15.1](#151-authentication)): "New accounts need an invitation on this instance." It gives no reason, so a stranger learns nothing about the configuration. `GET /auth/config` says `invite_only` in this state.
@@ -5436,8 +5537,10 @@ Sign-in methods
 
 ADR 0011 and the contract. The instance has one number for everyone, `PARCEL_ORGANIZATIONS_PER_ACCOUNT`, which is 5 unless changed. An administrator of the instance can set another one for one person.
 
-- **What counts** is the organizations that a person created and still owns. The contract: "Personal workspaces, and organizations that somebody else created, do not count." Joining by invitation never counts.
-- So deleting an organization, or handing it to another owner, gives a place back.
+- **What counts. 0.30.** The organizations that a person created and that still exist, whoever owns them now. Version 0.29 counted the ones the person still owned. Security review 1 showed that two accounts could then create organizations without end, by handing each new one to the other (S1), and the lead decided the change. It is in the contract at `ba20ba9`: "The organizations that the caller created and that still exist, whoever owns them now. The personal workspace does not count." The reason is the operator's: an organization takes room for as long as it exists, whoever owns it. The contract goes on as before: "Personal workspaces, and organizations that somebody else created, do not count." Joining by invitation never counts. ADR 0011 still had the old rule at that commit. The contract and the server are what the pages follow.
+- So deleting an organization gives a place back, and handing it to another owner does not. A person who gave an organization away keeps it in their count until its owners delete it, or until the operator raises that person's limit.
+- The fields keep their names and have the new meaning: `organizations_created` of an account, and `created` in `organization_limit` of `GET /me`.
+- **Nothing tells a person which organizations count.** `GET /me` gives two numbers. A person who created five organizations and handed three over reads "5" and finds two in the chooser. So every sentence below says "created" and "still exist", and none says "own". **Provisional:** a mark on a membership for the organization that the person created. With it, the dialog in which that person leaves the organization, or gives up the role Owner, gets one sentence: "acme still counts toward the organizations you can create, for as long as it exists." Until then no dialog says it.
 
 On Instance, People ([section 15.38](#1538-people)) the result gets a fifth fact and a second action:
 
@@ -5445,21 +5548,21 @@ On Instance, People ([section 15.38](#1538-people)) the result gets a fifth fact
 Status                 ✓ Active
 Two-step sign-in       ✓ On
 Instance administrator No
-Organizations          Created 3 of 5
+Organizations created  3 of 5
 Created                12 Nov 2026
 
 [ Reset two-step sign-in ]   [ Change organization limit ]
 ```
 
-- **The fact** reads "Created 3 of 5", from `organizations_created` and `organization_limit` of the account. Where `organization_limit_override` holds a number, "Set for this account" follows in `small`.
-- **The action** is "Change organization limit", a secondary button beside the first one. It is there for the administrator's own account too: it ends no session.
+- **The fact. 0.30.** Its label is "Organizations created" and its value "3 of 5", from `organizations_created` and `organization_limit` of the account. Version 0.29 had "Organizations" and "Created 3 of 5", which put "Created" on two lines for two things. Where `organization_limit_override` holds a number, "Set for this account" follows in `small`.
+- **The action** is "Change organization limit", a secondary button beside the first one. It is there for the administrator's own account too: it ends no session. Offline it is disabled with the reason "Connection lost."
 
 ```text
 ▮ Instance administration · storage.acme.dev
 
 Organization limit for jon@acme.dev
 
-Jon Abel has created 3 organizations and still owns them.
+Jon Abel created 3 organizations that still exist.
 
 Limit     (•) The default of this instance, 5
           ( ) [ 12     ] organizations
@@ -5468,9 +5571,10 @@ Limit     (•) The default of this instance, 5
 ```
 
 - A dialog of `--pc-layout-dialog-md` with the scope line, and the ink button "Change limit". Two choices and no empty field: the default of the instance, which sends `null`, or a number from 0 to 10,000 for this account. 0 means that the person can create none.
+- **The first sentence. 0.30.** "Jon Abel created 3 organizations that still exist.", for one "Jon Abel created 1 organization that still exists.", and for none "Jon Abel created no organization that still exists." It no longer says that the person owns them.
 - **The first choice names its number,** from `organization_limit_default` of the account: "The default of this instance, 5".
-- **A number below what the person has created** is not refused. One sentence above the buttons says the effect: "Jon Abel keeps the 3 organizations and can create no more." ADR 0011: "A lower limit takes nothing away."
-- **Result.** The answer is the account. The dialog closes, and a `success` callout stands above the form: "jon@acme.dev can now create 12 organizations." The fact is set from the answer. The account is not looked up again, as after a reset.
+- **A number below what the person has created** is not refused. One sentence above the buttons says the effect. **0.30.** "The 3 organizations stay, and Jon Abel can create no more." ADR 0011: "A lower limit takes nothing away."
+- **Result.** The answer is the account. The dialog closes, and a `success` callout stands above the form. **0.30.** It reads "The organization limit of jon@acme.dev is now 12.", and for the first choice "jon@acme.dev follows the default of this instance again, which is 5." Version 0.29 had "can now create 12 organizations". That reads as what is left, and it is wrong for everyone who already created one. The fact is set from the answer. The account is not looked up again, as after a reset.
 - The person is told nothing. They read the number only when they are refused. The instance's log has `account.organization_limit_update`.
 - The states are those of the page: the recent sign-in of [section 15.23](#1523-sign-in-again-for-instance-administration), which keeps what was typed; `404`, where the account was deleted meanwhile; no response, with "Not changed. Try again." in the dialog; and offline, where the button is disabled with the reason.
 
@@ -5478,10 +5582,12 @@ A person at the limit:
 
 | Where | Design |
 | --- | --- |
-| The button "Create organization" on the organization chooser ([section 15.3](#153-organization-chooser)) | **0.29.** Disabled where `created` has reached `limit`, in `organization_limit` of `GET /me`. Under it in `small`: "You own 5 organizations that you created, and your limit is 5. To create another, delete one or ask the operator of storage.acme.dev." So the reason stands before the try, as section 13 asks |
-| The form, where the server still answers `409` `organization_limit_reached` | The limit was reached after the page was read. A `danger` callout in the panel: "Not created." and the server's sentence, whole: "You own 5 organizations that you created, and your limit is 5. Delete one, or ask the operator of this instance for more." What was typed is kept |
+| The button "Create organization" on the organization chooser ([section 15.3](#153-organization-chooser)) | Disabled where `created` has reached `limit`, in `organization_limit` of `GET /me`. Under it in `small`, **0.30.** "You created 5 organizations that still exist, and your limit is 5. To create another, delete one of them or ask the operator of storage.acme.dev." So the reason stands before the try, as section 13 asks |
+| The same button, where `created` is above `limit` | **0.30.** The operator lowered the limit, or set it to 0. Deleting one organization would not help, so the sentence ends another way: "You created 3 organizations that still exist, and your limit is 2. To create another, ask the operator of storage.acme.dev." |
+| The form, where the server still answers `409` `organization_limit_reached` | The limit was reached after the page was read. A `danger` callout in the panel: "Not created." and the server's sentence, whole. **0.30.** At `ba20ba9` it reads "You created 5 organizations that still exist, and your limit is 5. Delete one, or ask the operator of this instance for more." For one it says "1 organization that still exists", and with a limit of 0 it ends "Ask the operator of this instance for more." It still says "Delete one" to a person who is above a limit that is not 0, which question 54 asks about. What was typed is kept |
 
 - Both numbers in these sentences are the server's.
+- For one organization the page writes "1 organization that still exists".
 - The chooser shows no count before the limit. A person who creates their second organization needs no number.
 
 **On the project overview**
@@ -5489,7 +5595,7 @@ A person at the limit:
 The dashboard of Parcel is the overview of a project ([section 15.4](#154-project-overview)). It gets the quotas in three places, and no new figure.
 
 - **The two figures that are built** take their quotas. Where the project has a storage quota, "Storage" reads "288.8 of 300 GiB" with the bar and the share, as the sketch of section 15.4 has it, and "Objects" does the same with an object quota. The states are those above. **0.29.** The numbers are those of `GET /orgs/{org}/projects/{project}/usage`, for everyone who can open the project. The page no longer adds up its buckets.
-- **One line under the figures,** in `small` and `text-secondary`, for a person who can open Usage and quotas: "acme uses 412.6 of 500 GiB and 1,284,031 of 2,000,000 objects." and the link "Usage and quotas". Without a quota in effect it reads "acme uses 412.6 GiB and 1,284,031 objects." The numbers are `total` of the usage of the organization, against `limit_bytes` and `limit_objects`. The line takes no tone: the row below carries a warning.
+- **One line under the figures,** in `small` and `text-secondary`, for a person who can open Usage and quotas: "acme uses 415.7 of 500 GiB and 1,284,031 of 2,000,000 objects." and the link "Usage and quotas". Without a quota in effect it reads "acme uses 415.7 GiB and 1,284,031 objects." The numbers are `total` of the usage of the organization, against `limit_bytes` and `limit_objects`. The line takes no tone: the row below carries a warning.
 - **"Needs attention"** has the row of "Notices near a quota" for the organization, and the same row for the project and for a bucket, each with its own name and area.
 - A Project Member reads the figures of their project and no line about the organization.
 
@@ -5500,8 +5606,8 @@ Whoever sets a quota may want exactly that, so the change is never refused, at a
 | Side | When | What is shown |
 | --- | --- | --- |
 | Whoever lowers it | Before the change | The `caution` callout of their dialog, which names the place. The button keeps its label and its colour: the sentence carries the weight |
-| The operator | After | The row reads "412.6 of 400 GiB", the bar full in `danger`, and "Quota reached" |
-| The organization | After | The state `reached`, for that place and kind. The figure reads "412.6 of 400 GiB" and "103%". The callout of the owners' view names how much has to go: "acme uses 15.7 GiB more than its storage quota of 400 GiB. New uploads are refused until that much is deleted or the quota is raised. Downloads, links and deleting still work." |
+| The operator | After | The row reads "415.7 of 400 GiB", the bar full in `danger`, and "Quota reached" |
+| The organization | After | The state `reached`, for that place and kind. The figure reads "415.7 of 400 GiB" and "103%". The callout of the owners' view names how much has to go: "acme uses 15.7 GiB more than its storage quota of 400 GiB. New uploads are refused until that much is deleted or the quota is raised. Downloads, links and deleting still work." |
 | The organization | In Activity | The event of the change, from 500 GiB to 400 GiB, by the member or by "Instance operator" |
 | A member who is uploading | During | Nothing. ADR 0011: "Uploads that have their room may finish." A row that runs in the dock completes, and the next one is refused |
 
@@ -5516,22 +5622,23 @@ Whoever sets a quota may want exactly that, so the change is never refused, at a
 | --- | --- | --- |
 | Loading | Skeleton of the first line, of the block and of eight rows | Skeleton of the lines above the table and of eight rows |
 | Refreshing | Section 13: the content stays, with the 2 px bar under the page header | The same |
-| Empty | An organization without a project shows its figures and its block, and in place of the table: "acme has no projects yet." A project without a bucket opens to "No buckets." | Never empty: the administrator's own organization is in it. A search or a filter without a result: "No organizations match these filters." and "Clear filters" |
+| Empty | An organization without a project shows its figures and its block, and in place of the table: "acme has no projects yet." **0.30.** For a reader who does not reach every project the sentence is "No projects to show.", which is true whether acme has projects or not. A project without a bucket opens to "No buckets." | Never empty: the administrator's own organization is in it. A search or a filter without a result: "No organizations match these filters." and "Clear filters" |
 | Error | Section 13. A figure that could not be read is an en dash with "Try again", never a zero and never a full bar | Section 13 |
-| Partial | The first line and the projects stand when the buckets of one project cannot be read. That project opens to the compact error of section 13 with "Try again". The total is the server's and never the sum of what loaded | A row whose numbers the server could not give shows en dashes and keeps its two actions |
+| Partial | The first line and the projects stand when the buckets of one project cannot be read. That project opens to the compact error of section 13 with "Try again". The total is the server's and never the sum of what loaded | A row whose numbers the server could not give shows en dashes and keeps its actions |
 | Permission denied | The item is absent from the sidebar. A link to the page shows the permission-denied state of section 13, which names `bucket:read` and the owners | The state the instance scope has for a person who is no administrator |
 | Cannot change | A reader without `quota:manage` has no "Change quotas", in the page header or in a menu. The block still says who sets each quota | None |
 | Not configured | A server without organization quotas has no "Usage and quotas" in the sidebar | No "Organizations" in the sidebar |
 | No quota | The figures without bar and share, and the block with "None" and "No limit". No advice | "No limit" in the row, and no bar |
 | Recent sign-in needed | None | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration). What was typed in "Change quotas" is kept |
 | Pending | A quota that was just changed shows the new value with a spinner. On failure it goes back, and the row says why | The same |
-| Changed in the meantime | The callout in the dialog, above | `409` `quota_changed`, as the callout in the dialog, above |
+| Changed in the meantime | **0.30.** `409` `quota_changed`, as the callout in the dialog, above | The same |
 | Suspended | The state of [section 15.21](#1521-moderation-states-in-the-workspace) fills the page | The tag "Suspended". What it is allowed can still be changed |
 | Offline | The figures and rows stay, marked stale with their time. Every "Change quotas" is disabled with the reason. Transfers pause on their own and are not refused | The rows stay, marked stale. "Change quotas" and "Count again" are disabled with the reason |
 
 - A refusal in the transfers dock is no state of a page. It is in "When an upload is refused".
+- **0.30.** The page "Running uploads" has its own table of states, in its part above.
 - Instance, Authentication and Instance, People keep the states of their sections. What this section adds to them is under "Open registration" and "How many organizations a person can create".
-- **Phone.** The first line stacks its figures, and the block keeps its two columns. The table of projects keeps the project and its storage, with the line about less room under it, and a project still opens to its buckets. The other columns move into the row's details ([section 12.4](#124-small-screens)). The instance's list keeps the organization and its storage with the state. A dialog is a sheet from the bottom edge.
+- **Phone.** The first line stacks its figures, and the block keeps its two columns. The table of projects keeps the project and its storage, with the line about less room under it, and a project still opens to its buckets. The other columns move into the row's details ([section 12.4](#124-small-screens)). The instance's list keeps the organization and its storage with the state. A dialog is a sheet from the bottom edge. **0.30.** A row of the projects' table is the name, then the storage figure at full width under it, with the line about less room. Objects and "Held by uploads" open with the row, at the indent of the name. Version 0.29 said this, and the build put the two under the name and left storage a narrow column.
 
 ### 15.37 Sharing policy and settings
 
@@ -6034,8 +6141,18 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
     - **(q) What a limited caller is sent.** Closed: the lists leave out every project where the caller has no access. **0.24.** Closed: the counts. `project_count` of a team and of a service account, and `holders` and `assigned` of a role, leave out what the caller cannot reach. A refusal names no project the caller cannot see: `role_in_use` says that a role is used and not where. **0.26.** Two exceptions on purpose, from the second security review: with `api_key:read` the lists of keys send the ID of the project and the bucket and the prefix of every key, and with `audit:read` the audit log sends every event with the names in it. A list of keys sends no name for a place the caller cannot open, and the interface asks for none (rule 12 of [section 15.33](#1533-roles)).
     - **(r) Leads.** Closed: the operations with `x-parcel-team-lead`, `setTeamLead`, a lead who steps down or removes themselves, and no removal of another lead. Open: whether a lead can search the members of the organization by name to add them, since a lead without `member:read` has the ID alone. And a word in the membership that the person leads a team, so that the sidebar needs no request to `listTeams`.
 53. **0.28. What the pages of organization quotas still need.** **0.29.** Read against ADR 0011 and the contract at `29f325c` of the branch `feat/org-quotas`, which is not merged. The contract answers what version 0.28 asked: the object quota at every place, the organization's own quotas and a project's, the marks and the highest one that is reached for each kind, the six codes, the values of the instance in its list, registration in `GET /admin/authentication`, the use of one project for a person who can open it, a person's own numbers in `GET /me`, the default in the answer for an account, the field in `422` `quota_above_instance_limit`, a sentence of refusal that says who can give more, and a changed default in the Activity of the organizations it reaches. The contract has no field for the place with the least room, so the page works that out. Two parts are left, and each is a **Provisional** of [section 15.36](#1536-usage-and-quotas).
-    - **(a) Changing a quota inside the organization.** Whether the two `PATCH` requests and the bucket's request name the values the person saw, and what they answer when those changed. The backend has it for a later round.
+    - **(a) Changing a quota inside the organization.** Whether the two `PATCH` requests and the bucket's request name the values the person saw, and what they answer when those changed. The backend has it for a later round. **0.30.** The lead decided it after security review 1, and it is being built. It stays open until the contract has it, as part (g) of question 54.
     - **(b) The marks for a reader of one project.** `notice_percents` is in the usage of the organization and in the instance's list. A person who reads a project without them cannot tell the last mark before the quota from an earlier one.
+54. **0.30. What the changes after security review 1 still need.** Read against the branch `feat/org-quotas` at `ba20ba9`. Its contract has the new count of organizations and nothing else of the lead's four decisions. More work was in the tree and not committed. Each part is a **Provisional** of [section 15.36](#1536-usage-and-quotas).
+    - **(a) The list of running uploads.** Its path and its permission. For each upload: something to end it by, the project and the bucket, the key if the server has it, the number of a part, what it holds, what has arrived, when data last arrived, when it started, and what sent it, as Activity names an actor. The order, the one that holds the most first. A total: how many are running and what they hold. And what a row has when its bucket was deleted while the upload arrives.
+    - **(b) Ending one.** The request, and whether one request ends several. What it answers for an upload that has ended already. What the sender is sent: a code that the dock can tell from a refusal, whether an owner or the operator ended it, and a status after which an S3 tool does not send the file again at once. Whether a part that is ended leaves its multipart upload as it was.
+    - **(c) The event** of an ended upload: its name and what it records.
+    - **(d) For an administrator of the instance:** whether there is a request for one organization, that it gives numbers and no name, and that the numbers can be read before anything is ended.
+    - **(e) Who "the admin" is.** The decision says "owners and the admin". This brief reads it as the members with `quota:manage`, who are owners and admins of the organization, and apart from them an administrator of the instance. If it means the role Admin of the organization alone, part (d) and "For an administrator of the instance" go.
+    - **(f) The usage of an organization for a reader who does not reach every project:** that `project_count` counts the projects the reader can reach, as a team's does since 0.24.
+    - **(g) The values a person saw:** `expected_quota_bytes` and `expected_quota_objects` in the two `PATCH` requests, whether the bucket's own request takes them, that only a quota that is changed is compared, and the field of the `409` that holds the place as it is now. This is part (a) of question 53.
+    - **(h) The limit of organizations.** Answered at `ba20ba9` for the count, for "organization" in the sentence for one, and for a limit of 0. Still asked: no "Delete one" for a person who is above a limit that is not 0, where deleting one changes nothing. And a mark on a membership that says the person created that organization.
+    - **(i) Files that are deleted and still on the disk.** The tree had `deleting_bytes` for an organization, a project and a bucket, not committed: "Files that were deleted or replaced and are still on the disk, usually for about five minutes. Counts toward the quota." If it lands, a person who deletes objects to make room gets it some minutes later. Asked: whether it lands, and whether an answer says when that room is back. Section 15.36 names the sentences that then change, and designs nothing yet.
 
 ---
 
@@ -6122,6 +6239,7 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.22.** From the [second visual review of two-step sign-in](reviews/fable-two-step-visual-review-2.md): the leave dialog of the recovery codes sheet and of a key's sheet, each with "cannot be shown again"; the callout about passkeys as a member reads it and as an administrator of the instance reads it; and the reason of a provider's row under the whole row. The toast, the "Signing in" stage and the place of the mark after a change of window size are in the captures of that review and are not owed again.
 - **0.28.** Usage and quotas, in place of the list of 0.8: no quota in effect; below the first mark; past the first mark; past the last mark, with the callout of the owners' view with `quota:manage` and without it; at a storage quota; at an object quota with room in bytes; over a quota after it was lowered, with "103%"; the block "Quotas of acme" in each of its six cases; a project opened to its buckets, one of them attached, with a line about less room on a project and on a bucket; an organization without a project; one project whose buckets could not be read; the page of a personal organization; and the page as a Project Member is refused it. "Change quotas" for the organization, a project and a bucket: empty, with a value above what the operator allows, with an old value above it, with a value below what is used, and changed in the meantime. The bucket's form as a person with `bucket:update` and without `quota:manage` reads it. A bucket and Quick share at a quota of the organization, of the project and of the bucket, each with the callout and the disabled control, as a member with one project and as an owner read them. The transfers dock with a row for each of the six refusals, and a multipart upload refused part way. The project overview with both figures against quotas, the line about the organization, and the row under "Needs attention". Activity with a notice of each kind and a changed quota at each place. Instance, Organizations: the list with each state, a value that is the default and one that is not, a search without a result, the lines above the table with every value and with one missing, "Change quotas" with the default, with values, with a quota below what is used and with `409` `quota_changed`, and "Count again" with both answers. Instance, Authentication with each of the three readings of "Registration" and the callout, and the sign-in screen in that state. Instance, People with the fifth fact, with a number set for the account, and the dialog with a number below what the person created. The form of "Create organization" refused at the limit.
 - **0.29.** The block "Quotas of acme" with the same value in both rows. A bucket and Quick share at an object quota of the organization, and at both kinds at once. The form that creates a bucket as a person without `quota:manage` reads it. "Create organization" disabled at the limit, with its reason. Activity of an organization with a changed default. The project overview as a Project Member reads it, with the figures of the project and no line about the organization.
+- **0.30.** Running uploads: the list with an upload, a copy and a part, one of them without data for minutes; a selection with the bulk bar; the dialog for one upload, for several, for a part and for one that a key sent; the result, and the result where one had ended already; the empty page, with and without room that is still held; the page as a person without the permission is refused it; each state of its table; and the sender's row in the dock. Instance, Organizations with "End running uploads", and with none running. Usage and quotas as a reader who does not reach every project, with rows that do not add up to the first line and with no row. "Change quotas" for the organization, a project and a bucket refused with `409` `quota_changed` by the real server, for one kind and for both, and not with a patched answer. "Create organization" disabled at the limit, above the limit and with a limit of 0, and the `409` in the form. Instance, People with the fact, the dialog and both results. And the captures that [visual review 1](reviews/fable-quotas-visual-review-1.md) asks for again, N23 to N27.
 
 Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
 
@@ -6228,6 +6346,11 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] A callout at a quota says that downloads, links and deleting still work, and who can raise the quota. No dialog that lowers a quota offers to delete anything.
 - [ ] While Parcel keeps registration closed, the instance scope names every setting that is missing, and the sign-in screen gives no reason.
 - [ ] A member who cannot open Usage and quotas reads no number of the organization, in a callout or anywhere else.
+- [ ] An upload is ended only through a dialog that says what stops, what comes back and that nothing stored is deleted.
+- [ ] An administrator of the instance reads no key, bucket or project of a running upload.
+- [ ] The table of projects on Usage and quotas lists what the reader can reach and says nothing about the rest. Its empty sentence is true for a reader who reaches no project.
+- [ ] A sentence about a person's limit of organizations says "created" and "still exist", and never "own".
+- [ ] A quota that a person may read and not change is text, and not a field.
 - [ ] The instance scope shows no name of a project, a bucket or an object.
 - [ ] A bar is never more than full, and a number that could not be read is never a zero.
 
@@ -6266,7 +6389,7 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
 | 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
 | 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
-| 21 | Questions 19 to 53 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 21 | Questions 19 to 54 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
 | 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
 | 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
@@ -6320,3 +6443,4 @@ Closed:
 | 2026-12-28 | 0.27 | After [Delta 1 of the second visual review of roles, teams and service accounts](reviews/fable-roles-visual-review-2.md). One sentence of 0.26 was wrong. It named "Active" and "Expiring" as the statuses of a key that works. A key that was not used for 90 days reads "Unused" and works too, and a rotation does not change that, so such a key said nothing about an old secret that still worked (N54). [Section 15.35](#1535-service-accounts) now says it by what does not work: a key shows the sentence unless it reads "Stopped", "Revoked" or "Expired", or "No bucket" on the page Upload tools. [Section 15.13](#1513-api-credentials) names the two caution statuses. Section 17.3 has the line. No new page, no new element and no new capture: a fixture checks it. |
 | 2026-12-28 | 0.28 | Draft, before the pages of organization quotas are built (issue #26). It follows ADR 0011 as revised at `e544c10` for the owner's decisions of 28 December 2026, and the contract at `06b4efc`, both on the branch `feat/org-quotas`, which is not merged. [Section 15.36](#1536-usage-and-quotas) is written again and replaces the sketch of 0.8. No new element: the bar and the cell of the bucket list, the figures of the project overview, the callouts, the fields of the bucket's form, the dialogs of the instance scope and the row under "Needs attention". There are two kinds of quota, storage and objects, each with its own figure, state, notice and refusal, at four places: what the operator allows an organization, the organization's own quota, a project's and a bucket's. Members with `quota:manage` set the last three, never above what the operator allows, and the refusal names the operator. `bucket:update` alone no longer changes a bucket's quota. The pages name the quota with the least room, so that nobody raises one that changes nothing. The organization's page is for a person whose organization role has `bucket:read`. It shows what the organization uses of both quotas, the two places that hold all of it with the one in effect, and its projects, the largest first, each opening to its buckets. The marks are the server's, 75%, 90% and 100% unless changed: the share is the status, every mark writes an event, and the last mark before the quota adds the row under "Needs attention" and what an owner can do. There is no email. At a quota only what needs more room stops, and the callout says that downloads, links and deleting still work and whom to ask, without a number. A refusal names the place and the kind, in the transfers dock and in what an S3 tool is sent, and "Retry" stays. Every change of a quota is an event. A quota below what is used is never refused and deletes nothing, and both sides read the effect before and after. Instance, Organizations lists the organizations with their numbers and no name of what they hold, sets what one is allowed or returns it to the default, counts again, and shows the instance's values, with no control. Instance, Authentication says when Parcel keeps registration closed because a default quota is missing, and names the setting. Instance, People shows how many organizations a person can create and changes it, and a person at that limit reads the server's sentence in the form. The project overview draws its two figures against the project's quotas and gives the organization's use in one line. Sections 4.2, 4.7, 6.3, 9.4, 15.3, 15.4, 15.5, 15.14, 15.18, 15.28, 15.30, 15.33 and 15.38 follow, and sections 17.1 and 17.3 have the captures and the lines. Question 53 lists what neither the ADR nor the contract says, and every such sentence is marked **Provisional**. |
 | 2026-12-28 | 0.29 | After the contract of organization quotas, at `29f325c` of the branch `feat/org-quotas`, which is not merged and whose security review is running. [Section 15.36](#1536-usage-and-quotas) takes the contract's names for the fields, the paths, the codes and the events, and loses every "until then" that the contract made true. What changed in the design: a figure takes its tone from the mark of its own kind, `bytes_notice_percent` or `objects_notice_percent`, and never from `quota_state`, which is one state for both. The callout at a quota names its kind from those fields. Between the organization's two quotas a tie shows the operator's as the one in effect. A change inside an organization sends only the quota that changed. The form that creates a bucket has no quota fields without `quota:manage`. "Create organization" is disabled at the limit with its reason, from `GET /me`, and the default of the instance is always named in the dialog of Instance, People. The project overview reads the use of the project and no longer adds up buckets. A changed default is an event in the Activity of the organizations it reaches. The server's sentence of a refusal says who can give more, an owner or the operator. Question 53 is answered but for two parts: the values a person saw in a change inside an organization, which the backend has for a later round, and the marks for a person who reads one project. Sections 4.7, 15.3, 17.1 and 17.3 follow. |
+| 2026-12-28 | 0.30 | After [visual review 1 of organization quotas](reviews/fable-quotas-visual-review-1.md), on the pages as built at `53a0d6c`, and after security review 1 of the backend, `docs/design/reviews/opus-quotas-review-1.md` at `a98dae5` of the branch `feat/org-quotas`, which is not merged and whose verdict is NO-GO. The lead decided four things on the security review. One is in the contract at `ba20ba9`, and what this version adds for the other three is provisional, with question 54. One: a person's limit counts the organizations they created that still exist, whoever owns them now, so handing one over gives no place back. The sentences on the chooser, in the form, on Instance, People and in its dialog say "created" and "still exist". Two: the usage of an organization lists the projects that the reader can reach, and its first line stays the whole organization. The page says nothing about the difference, as rule 12 of section 15.33 asks. Three, and new: "Running uploads", a page under Usage and quotas where the people who set quotas see the requests that are arriving and hold room, and end one or several after a dialog. An administrator of the instance ends the running uploads of one organization without reading a name. No new element. Four: a change of a quota inside an organization names the values the person saw, and `409` `quota_changed` keeps the dialog open with what the quota is now. From the visual review, where the brief was wrong or behind the build: a figure reads what a place uses, stored and held together, with the share rounded down; a project and a bucket keep their bar against their own quota; a bucket's row on the usage page opens a dialog with the quotas alone; after `422` the page shows its own refusal with the new number; the owners' callout is paragraphs and no list, and ends with a link for an administrator of the instance; the transfers dock writes the sentence for all seven refusals; a quota that can be read and not changed is text and no field; the limit sentence has a second ending where the limit is below what the person created; and the callout on People names the limit and not what is left. Sections 15.3, 15.5, 16.4, 17.1 and 17.3 follow. |
