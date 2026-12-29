@@ -909,8 +909,8 @@ paths:
       tags: [quotas]
       summary: Read how much an organization stores
       description: |
-        `total` covers the whole organization on every page. `data` holds its projects, the largest first. Attached buckets
-        are left out, because Parcel stores nothing for them. The numbers of each bucket are in the list of buckets. If
+        `total` covers the whole organization on every page. `data` holds the projects that the caller can read, the largest
+        first, so it can add up to less than `total`. Attached buckets are left out, because Parcel stores nothing for them. The numbers of each bucket are in the list of buckets. If
         projects change their size between two pages, a project can be missing or appear twice.
       x-parcel-permission: bucket:read
       parameters:
@@ -4948,9 +4948,10 @@ components:
     OrganizationUsage:
       type: object
       additionalProperties: false
-      required: [total, notice_percents, data, next_cursor]
+      required: [total, project_count, notice_percents, data, next_cursor]
       properties:
         total: { $ref: "#/components/schemas/StorageUse" }
+        project_count: { type: integer, format: int64, description: Projects that the caller can read. }
         notice_percents: { $ref: "#/components/schemas/NoticePercents" }
         data: { type: array, items: { $ref: "#/components/schemas/ProjectUse" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }

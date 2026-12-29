@@ -23,7 +23,7 @@ func (s *Server) getOrganizationUsage(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	usage, err := s.Quotas.Usage(rq.Context(), rq.Grant.OrgID, page)
+	usage, err := s.Quotas.Usage(rq.Context(), rq.Grant, page)
 	if err != nil {
 		return err
 	}

@@ -57,6 +57,7 @@ type Project struct {
 type Usage struct {
 	paging.List[Project]
 	Total          Total   `json:"total"`
+	ProjectCount   int64   `json:"project_count"`
 	NoticePercents []int32 `json:"notice_percents"`
 }
 
@@ -76,6 +77,9 @@ const (
 		FROM projects p CROSS JOIN LATERAL (SELECT count(c.id) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.organization_id = p.organization_id AND c.project_id = p.id) u
 		CROSS JOIN LATERAL quota_standing(p.quota_bytes, ` + bytesOf + `, p.quota_objects, u.files + u.uploads) s
 		WHERE p.organization_id = $1 `
+
+	readable = `($2 OR EXISTS (
+		SELECT 1 FROM project_permissions r WHERE r.organization_id = p.organization_id AND r.project_id = p.id AND r.actor_id = nullif($3, '')::uuid AND 'project:read' = ANY (r.permissions)))`
 )
 
 func total(ctx context.Context, db database.Querier, orgID string) (Total, error) {
@@ -115,7 +119,7 @@ func (s *Service) Project(ctx context.Context, grant authz.Grant) (Project, erro
 	return project(ctx, s.pool, grant)
 }
 
-func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Usage, error) {
+func (s *Service) Usage(ctx context.Context, grant authz.Grant, page paging.Page) (Usage, error) {
 	var after pgtype.Int8
 	var id pgtype.UUID
 	if page.Cursor != "" {
@@ -128,16 +132,20 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 		}
 		after = pgtype.Int8{Int64: c.Bytes, Valid: true}
 	}
+	every, onlyOf := grant.ReadsProjects()
 	out := Usage{NoticePercents: s.notices}
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		var err error
-		if out.Total, err = total(ctx, tx, orgID); err != nil {
+		if out.Total, err = total(ctx, tx, grant.OrgID); err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, projects+`
-			AND ($2::bigint IS NULL OR (`+bytesOf+`, p.id) < ($2, $3::uuid))
-			ORDER BY `+bytesOf+` DESC, p.id DESC LIMIT $4`, orgID, after, id, page.Limit+1)
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM projects p WHERE p.organization_id = $1 AND `+readable, grant.OrgID, every, onlyOf).Scan(&out.ProjectCount); err != nil {
+			return fmt.Errorf("count projects: %w", err)
+		}
+		rows, err := tx.Query(ctx, projects+`AND `+readable+`
+			AND ($4::bigint IS NULL OR (`+bytesOf+`, p.id) < ($4, $5::uuid))
+			ORDER BY `+bytesOf+` DESC, p.id DESC LIMIT $6`, grant.OrgID, every, onlyOf, after, id, page.Limit+1)
 		if err != nil {
 			return fmt.Errorf("add up projects: %w", err)
 		}
