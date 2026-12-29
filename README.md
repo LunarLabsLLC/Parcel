@@ -33,7 +33,7 @@ Parcel is a self-hosted platform for storing and sharing files. One server gives
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Uploads of large files that continue after a lost connection\
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> File content on a disk or in S3-compatible storage\
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> An S3-compatible endpoint, tested with [seven clients](docs/storage/s3-compatibility.md#tested-clients)\
-<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> S3 access keys for that endpoint\
+<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Personal S3 access keys\
 <picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Buckets you already have elsewhere, read-only, tested with Versity S3 Gateway
 
 </td>
@@ -53,11 +53,12 @@ Parcel is a self-hosted platform for storing and sharing files. One server gives
 <th scope="row" align="left" valign="top">Access</th>
 <td>
 
-<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Organizations, projects and invitations\
-<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Built-in roles, API keys with scopes, and an audit log\
-<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Custom roles, teams and service accounts\
-<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Single sign-on with OpenID Connect, tested with Dex\
-<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Two-step sign-in with an authenticator app or a passkey
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Organizations, projects and teams\
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Built-in and custom roles, API keys with scopes, and an audit log\
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Service accounts with API keys and S3 access keys that expire\
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Single sign-on with OpenID Connect, tested with Dex\
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Two-step sign-in with an authenticator app or a passkey\
+<picture><img src="docs/readme/state/api.svg" alt="API only:" align="absmiddle"></picture> Sending invitations
 
 </td>
 </tr>
