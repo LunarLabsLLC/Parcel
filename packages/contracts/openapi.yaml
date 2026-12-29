@@ -92,13 +92,18 @@ info:
     **Quotas.** A bucket, a project and an organization can each have a quota for bytes and one for files, and an upload has
     to fit in all of them. What the operator of the instance allows is one more limit for the organization. Members with
     `quota:manage` set the others, never above it: `422` `quota_above_instance_limit`, with the fields in `errors`. If the
-    operator lowers it later, larger quotas stay as they are and the lowest one applies. Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its
-    parts with their bytes. An upload in one request counts as one file with its announced size before anything is stored,
-    or without one with the bytes that arrive. Replacing a file counts the difference. An upload that does not fit answers
-    `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with `project_` or `organization_` in
-    front for the others. `detail` says whether an owner or the operator can give more. A change that needs neither more bytes nor more files always works. While any quota is exceeded, for
-    example because it was lowered, everything else is refused. Reading, downloading, sharing and deleting never depend on a
-    quota.
+    operator lowers it later, larger quotas stay as they are and the lowest one applies.
+
+    Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its parts with
+    their bytes. An upload in one request counts as one file with its announced size before anything is stored, or without
+    one with the bytes that arrive. The bytes of a deleted or replaced file count until it is gone from the disk: five to
+    six minutes, or up to an hour while someone downloads it. **So replacing a file needs room for the whole new file**, also
+    if it is smaller than the old one. It needs no place in the quota of files.
+
+    An upload that does not fit answers `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with
+    `project_` or `organization_` in front for the others. `detail` says whether an owner or the operator can give more.
+    While any quota is exceeded, for example because it was lowered, everything that needs room is refused. An upload that
+    already holds its room can still be finished. Reading, downloading, sharing and deleting never depend on a quota.
 
     **Attached buckets.** A bucket can show the files of a bucket in other S3-compatible storage without copying them.
     Parcel keeps an index and reads the files on demand. Such a bucket is read-only: uploads, changes and deletions of
