@@ -380,7 +380,7 @@ func (s *Service) Delete(ctx context.Context, grant authz.Grant, detach func(ctx
 		if _, err := tx.Exec(ctx, `
 			WITH aborted AS (DELETE FROM multipart_uploads WHERE bucket_id = $1 RETURNING id, storage_key, storage_upload_id)
 			INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id)
-			SELECT storage_key, storage_upload_id, now(), (SELECT coalesce(sum(p.size), 0) FROM multipart_parts p WHERE p.upload_id = aborted.id), $2, $3, $1 FROM aborted
+			SELECT storage_key, storage_upload_id, now(), (SELECT coalesce(sum(p.bytes), 0) FROM counted_parts p WHERE p.upload_id = aborted.id), $2, $3, $1 FROM aborted
 			ON CONFLICT (storage_key) DO UPDATE SET storage_upload_id = EXCLUDED.storage_upload_id, not_before = now(), bytes = EXCLUDED.bytes`,
 			bucket.ID, grant.OrgID, bucket.ProjectID); err != nil {
 			return fmt.Errorf("abort uploads: %w", err)

@@ -16,6 +16,7 @@ var (
 	ErrChecksumMismatch = errors.New("content does not match the expected checksum")
 	ErrNoSpace          = errors.New("storage backend is full")
 	ErrInUse            = errors.New("stored object is being read")
+	ErrPartStays        = errors.New("a part stays stored until it is replaced or its upload ends")
 )
 
 type Written struct {

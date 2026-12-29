@@ -55,7 +55,7 @@ func (s *Service) recount(ctx context.Context, orgID, bucketID string) (wrong bo
 		var before, after Usage
 		if err := tx.QueryRow(ctx, `
 			SELECT b.name, b.project_id::text, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects, files.bytes, files.count,
-				(SELECT coalesce(sum(p.size), 0) FROM multipart_parts p JOIN multipart_uploads m ON m.id = p.upload_id WHERE m.bucket_id = b.id)
+				(SELECT coalesce(sum(parts.bytes), 0) FROM multipart_uploads m CROSS JOIN LATERAL (SELECT sum(bytes) AS bytes FROM counted_parts WHERE upload_id = m.id) parts WHERE m.bucket_id = b.id)
 				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id),
 				(SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)

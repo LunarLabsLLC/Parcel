@@ -64,16 +64,16 @@ func TestArrivingBytesBelongToTheirRequest(t *testing.T) {
 		}, 0, 404, 0},
 		"complete": {func(_ *client, place uploads) (sending, func()) {
 			upload := place.begin("a")
-			part := place.part(upload, 1, []byte("x"))
+			part := place.part(upload, 1, make([]byte, partSize))
 			return place.hold(upload+"/parts/2", arriving, 4096), func() { place.want(200, "POST", upload+"/complete", object{"parts": []object{part}}) }
-		}, 1, 404, 1},
+		}, partSize, 404, partSize},
 		"complete over S3": {func(_ *client, place uploads) (sending, func()) {
 			upload := place.startS3("a")
-			part := place.s3.okS3("PUT", "/"+place.name+"/"+upload+"&partNumber=1", "x").Header.Get("ETag")
+			part := place.s3.okS3("PUT", "/"+place.name+"/"+upload+"&partNumber=1", strings.Repeat("x", partSize)).Header.Get("ETag")
 			return place.s3.hold(place.signedS3(upload+"&partNumber=2"), arriving, 4096), func() {
 				place.s3.okS3("POST", "/"+place.name+"/"+upload, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+part+"</ETag></Part></CompleteMultipartUpload>")
 			}
-		}, 1, 404, 1},
+		}, partSize, 404, partSize},
 		"delete the old file":               {replace(false, func(_ *client, place uploads) { place.want(204, "DELETE", place.at("/objects?key=a"), nil) }), 0, 201, arriving},
 		"delete the old file over S3":       {replace(true, func(_ *client, place uploads) { place.s3.okS3("DELETE", "/"+place.name+"/a", "") }), 0, 200, arriving},
 		"make the old file smaller":         {replace(false, func(_ *client, place uploads) { place.put("a", "x") }), 1, 200, arriving},
@@ -94,20 +94,21 @@ func TestArrivingBytesBelongToTheirRequest(t *testing.T) {
 			admin := in.firstAccount()
 			owner := in.tenant("olive")
 			place := owner.siblings(1)[0].uploads()
-			admin.limits(owner.org, limits{}, limits{100_000, 2})
+			quota := 100_000 + int(tc.used)
+			admin.limits(owner.org, limits{}, limits{quota, 2})
 			owner.want(200, "PATCH", owner.at(""), object{"visibility": "public"})
 			held, meanwhile := tc.start(admin, place)
 			if name == "remove the old file as the operator" {
 				place.publish()
 				in.report(place.publicURL("a"), "illegal")
 			}
-			owner.in.eventually("the upload has its room", func() bool { return place.reserved() >= arriving })
+			owner.in.eventually("the upload has its room", func() bool { return place.reserved() >= arriving && in.temporary() == 1 })
 			meanwhile()
 			owner.uses(tc.used, arriving)
 			if tc.status == 201 {
 				owner.has(0, 1)
 			}
-			full := strings.Repeat("x", 100_000-arriving-int(tc.used)+1)
+			full := strings.Repeat("x", quota-arriving-int(tc.used)+1)
 			owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("more"), full)
 			owner.s3(authz.S3Scopes, nil, nil).refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/more", full)
 			if r := held.finish(arriving - 4096); r.StatusCode != tc.status {
@@ -115,9 +116,9 @@ func TestArrivingBytesBelongToTheirRequest(t *testing.T) {
 			}
 			owner.uses(tc.stays, 0)
 			in.sweep()
-			owner.want(201, "PUT", owner.file("more"), strings.Repeat("x", 100_000-int(tc.stays)))
-			if stored := in.storedBytes(); name != "remove the old file as the operator" && stored != 100_000 {
-				t.Errorf("%d bytes on disk", stored)
+			owner.want(201, "PUT", owner.file("more"), strings.Repeat("x", quota-int(tc.stays)))
+			if stored := in.storedBytes(); name != "remove the old file as the operator" && stored != int64(quota) {
+				t.Errorf("%d bytes on disk, want %d", stored, quota)
 			}
 			in.adds()
 		})

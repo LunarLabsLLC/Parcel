@@ -23,7 +23,7 @@ const (
 
 	mostEndedAtOnce = 200
 
-	running = `r.organization_id = $1 AND r.ended_by IS NULL AND r.expires_at > now()`
+	running = `r.organization_id = $1 AND r.ended_by IS NULL AND r.storing_upload_id IS NULL AND r.expires_at > now()`
 )
 
 type RunningProject struct {

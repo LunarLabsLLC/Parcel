@@ -998,8 +998,8 @@ paths:
         nothing, and its room is free then. The sender gets `403` `upload_ended`. A multipart upload keeps its finished
         parts. The sender can start again, so revoke the key first to keep an upload away.
 
-        Uploads that ended by themselves are no error. They are in `not_running`. Each ended upload is written to the audit log
-        as `upload.end`.
+        Uploads that ended by themselves are no error. They are in `not_running`, and so is a part that has arrived
+        completely. Each ended upload is written to the audit log as `upload.end`.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -3291,6 +3291,8 @@ paths:
 
         A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
         `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
+
+        `409` `part_in_progress` means that another request is storing the same part. Try again when it has ended.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"

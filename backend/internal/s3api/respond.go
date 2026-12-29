@@ -138,6 +138,7 @@ var faults = map[string]struct {
 	"upload_interrupted":       {http.StatusBadRequest, "IncompleteBody"},
 	"upload_timeout":           {http.StatusBadRequest, "RequestTimeout"},
 	"too_many_uploads":         {http.StatusServiceUnavailable, "SlowDown"},
+	"part_in_progress":         {http.StatusServiceUnavailable, "SlowDown"},
 	"length_required":          {http.StatusLengthRequired, "MissingContentLength"},
 	"content_type_not_allowed": {http.StatusBadRequest, "InvalidArgument"},
 	"validation_failed":        {http.StatusBadRequest, "InvalidArgument"},

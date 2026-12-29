@@ -2,19 +2,70 @@ package httpapi_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
+	"path"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3/s3test"
 )
 
+func onS3(t *testing.T) (in *instance, storedParts func() float64) {
+	t.Helper()
+	backend, away, prefix := s3test.Config(t), storageElsewhere(t), "api-"+rand.Text()
+	in = start(t,
+		"PARCEL_STORAGE_DRIVER=s3", "PARCEL_S3_ENDPOINT="+backend.Endpoint, "PARCEL_S3_REGION="+backend.Region, "PARCEL_S3_BUCKET="+backend.Bucket,
+		"PARCEL_S3_PREFIX="+prefix, "PARCEL_S3_ACCESS_KEY_ID="+backend.AccessKey, "PARCEL_S3_SECRET_ACCESS_KEY="+backend.SecretKey,
+		"PARCEL_S3_PATH_STYLE=true", "PARCEL_SPOOL_DIR="+backend.SpoolDir)
+	type upload struct{ Key, ID string }
+	seen := map[upload]bool{}
+	return in, func() (total float64) {
+		t.Helper()
+		rows, err := in.pool.Query(t.Context(), `SELECT storage_key, storage_upload_id FROM multipart_uploads`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[upload])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range found {
+			seen[u] = true
+		}
+		for u := range seen {
+			pages := s3.NewListPartsPaginator(away, &s3.ListPartsInput{Bucket: &away.bucket, Key: aws.String(prefix + "/" + u.Key), UploadId: &u.ID})
+			for pages.HasMorePages() {
+				page, err := pages.NextPage(t.Context())
+				if _, gone := errors.AsType[*types.NoSuchUpload](err); gone {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, part := range page.Parts {
+					total += float64(aws.ToInt64(part.Size))
+				}
+			}
+		}
+		return total
+	}
+}
+
 func TestObjectsOnS3Storage(t *testing.T) {
 	t.Parallel()
-	backend := s3test.Config(t)
-	in := start(t,
-		"PARCEL_STORAGE_DRIVER=s3", "PARCEL_S3_ENDPOINT="+backend.Endpoint, "PARCEL_S3_REGION="+backend.Region, "PARCEL_S3_BUCKET="+backend.Bucket,
-		"PARCEL_S3_PREFIX=api", "PARCEL_S3_ACCESS_KEY_ID="+backend.AccessKey, "PARCEL_S3_SECRET_ACCESS_KEY="+backend.SecretKey,
-		"PARCEL_S3_PATH_STYLE=true", "PARCEL_SPOOL_DIR="+backend.SpoolDir)
+	in, _ := onS3(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
 	owner.put("a.txt", "hello parcel")
@@ -38,4 +89,181 @@ func TestObjectsOnS3Storage(t *testing.T) {
 	if queued := in.count(`SELECT count(*) FROM storage_cleanup`); queued != 0 {
 		t.Errorf("%d cleanup entries could not be finished", queued)
 	}
+}
+
+type eventfulParts struct {
+	storage.Driver
+	stored  func() error
+	aborted atomic.Int64
+}
+
+func (d *eventfulParts) AbortMultipart(ctx context.Context, key, uploadID string) error {
+	d.aborted.Add(1)
+	return d.Driver.AbortMultipart(ctx, key, uploadID)
+}
+
+func (d *eventfulParts) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
+	part, written, err := d.Driver.PutPart(ctx, key, uploadID, number, r)
+	if stored := d.stored; err == nil && stored != nil {
+		d.stored = nil
+		if err := stored(); err != nil {
+			return storage.Part{Number: number}, storage.Written{}, err
+		}
+	}
+	return part, written, err
+}
+
+func TestPartsOnS3StorageCountUntilTheirUploadEnds(t *testing.T) {
+	t.Parallel()
+	in, storedParts := onS3(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	owner.limitBucket(object{"quota_bytes": 20 * partSize})
+	counts := func(when string, bytes float64) {
+		t.Helper()
+		if stored, reserved := storedParts(), owner.reserved(); stored != bytes || reserved != bytes {
+			t.Errorf("%s: the storage holds %v bytes and Parcel counts %v, want %v", when, stored, reserved, bytes)
+		}
+	}
+	end := func() response {
+		return owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": strings.Fields(in.text(`SELECT string_agg(id::text, ' ') FROM upload_reservations`))})
+	}
+	first, second := strings.Repeat("a", partSize), strings.Repeat("b", partSize)
+	upload, place := owner.begin("big.bin"), owner.uploads()
+
+	owner.part(upload, 3, []byte("x"))
+	for number := 4; number < 8; number++ {
+		owner.refused(422, "validation_failed", "PUT", fmt.Sprintf("%s/parts/%d", upload, number), first[1:])
+	}
+	counts("after refused small parts", 1)
+	other := owner.begin("other.bin")
+	var accepted atomic.Int64
+	var group sync.WaitGroup
+	for number := range 12 {
+		group.Go(func() {
+			if owner.send("PUT", fmt.Sprintf("%s/parts/%d", other, number+1), "yy").StatusCode == 200 {
+				accepted.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	counts("after twelve small parts at once", 3)
+	if accepted.Load() != 1 {
+		t.Errorf("%d of twelve small parts were accepted", accepted.Load())
+	}
+
+	saved := owner.part(upload, 1, []byte(first))
+	owner.refused(422, "validation_failed", "PUT", upload+"/parts/1", "small")
+	expire := func() { in.exec(`UPDATE upload_reservations SET expires_at = now()`) }
+	for code, lose := range map[string]func(){"upload_ended": func() { end() }, "upload_timeout": func() { expire(); in.sweep() }} {
+		replacing := owner.startPart(upload, 1, partSize)
+		in.eventually("a part arrives", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 1 })
+		lose()
+		if r := replacing.finish(partSize - 1); !r.stopped(code) {
+			t.Errorf("a part without room = %d %s, want %s", r.StatusCode, r.body, code)
+		}
+		counts("after a part without room", partSize+3)
+	}
+
+	lost, noAnswer := owner.begin("lost.bin"), func() error { return errors.New("the answer of the storage was lost") }
+	parts.stored = noAnswer
+	owner.refused(500, "internal_error", "PUT", lost+"/parts/1", "x")
+	owner.refused(422, "validation_failed", "PUT", lost+"/parts/2", "x")
+	parts.stored = func() error {
+		expire()
+		owner.part(lost, 3, []byte(first))
+		return nil
+	}
+	owner.part(lost, 3, []byte(first))
+	owner.want(204, "DELETE", lost, nil)
+	in.sweep()
+	counts("after an upload with a lost part", partSize+3)
+
+	late := owner.begin("late.bin")
+	parts.stored = func() error {
+		owner.want(204, "DELETE", late, nil)
+		in.sweep()
+		parts.aborted.Store(0)
+		return nil
+	}
+	owner.refused(404, "not_found", "PUT", late+"/parts/1", first)
+	if parts.aborted.Load() != 1 {
+		t.Error("the storage may keep a part that came after the end of its upload")
+	}
+	counts("after a late part", partSize+3)
+
+	deleted := owner.siblings(1)[0]
+	parts.stored = noAnswer
+	deleted.refused(500, "internal_error", "PUT", deleted.begin("a")+"/parts/1", first)
+	if r := admin.want(200, "POST", instanceOrganizations+"/"+owner.org+"/recount", nil); r.value("buckets_corrected") != 0.0 {
+		t.Errorf("a recount with a lost part = %s", r.body)
+	}
+	deleted.want(204, "DELETE", deleted.at(""), nil)
+	owner.deleting(partSize)
+	in.sweep()
+	owner.deleting(0)
+	counts("after a deleted bucket", partSize+3)
+
+	in.hurry(1<<40, 1)
+	parts.stored = func() error {
+		if r := end(); len(r.items("ended", "")) != 0 || len(r.items("not_running", "")) != 1 {
+			t.Errorf("ending a part that has arrived = %s", r.body)
+		}
+		if running := owner.running(owner.client); len(running.items("data", "id")) != 0 {
+			t.Errorf("a part that has arrived is running: %s", running.body)
+		}
+		return nil
+	}
+	owner.part(upload, 2, []byte(second))
+	counts("after a part that was ended while it was stored", 2*partSize+3)
+
+	parts.stored = func() error {
+		owner.refused(409, "part_in_progress", "PUT", upload+"/parts/2", first)
+		same := place.s3.sign(signing{}, "PUT", "/"+place.name+"/big.bin?partNumber=2&uploadId="+path.Base(upload), first)
+		if same.StatusCode != 503 || same.s3Code() != "SlowDown" {
+			t.Errorf("the same part through S3 = %d %s", same.StatusCode, same.body)
+		}
+		return nil
+	}
+	middle := owner.part(upload, 2, []byte(second))
+	counts("after the same number twice at once", 2*partSize+3)
+
+	in.exec(fmt.Sprintf(`ALTER TABLE multipart_parts ADD CONSTRAINT outage CHECK (size <> %d) NOT VALID`, partSize+1))
+	owner.refused(500, "internal_error", "PUT", upload+"/parts/4", first+"c")
+	counts("after a part that could not be saved", 3*partSize+4)
+	in.exec(`ALTER TABLE multipart_parts DROP CONSTRAINT outage`)
+	owner.part(upload, 4, []byte(first))
+	if stored, reserved := storedParts(), owner.reserved(); stored != 3*partSize+3 || reserved != 3*partSize+4 {
+		t.Errorf("after a smaller part in its place: %v stored, %v reserved", stored, reserved)
+	}
+
+	parts.stored = noAnswer
+	owner.refused(500, "internal_error", "PUT", upload+"/parts/5", first)
+	owner.part(upload, 5, []byte(first))
+	parts.stored = func() error {
+		expire()
+		in.sweep()
+		return nil
+	}
+	owner.refused(408, "upload_timeout", "PUT", upload+"/parts/6", first)
+	if stored, reserved := storedParts(), owner.reserved(); stored != 5*partSize+3 || reserved != 5*partSize+4 {
+		t.Errorf("after a lost answer and a lost room: %v stored, %v reserved", stored, reserved)
+	}
+	in.addsUp()
+
+	tail := owner.want(200, "GET", upload, nil).value("parts").([]any)[2].(map[string]any)
+	owner.want(200, "POST", upload+"/complete", object{"parts": []object{saved, middle, {"number": 3, "checksum_sha256": tail["checksum_sha256"]}}})
+	if got := owner.want(200, "GET", owner.file("big.bin"), nil); string(got.body) != first+second+"x" {
+		t.Errorf("the file has %d other bytes", len(got.body))
+	}
+	owner.want(204, "DELETE", other, nil)
+	in.sweep()
+	counts("after both uploads ended", 0)
+	in.addsUp()
 }

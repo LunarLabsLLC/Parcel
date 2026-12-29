@@ -151,6 +151,7 @@ func (in *instance) fingerprint(org string) map[string]string {
 		"roles": "organization_id = $1", "teams": "organization_id = $1", "team_members": "organization_id = $1", "service_accounts": "organization_id = $1", "project_access": "organization_id = $1",
 		"organization_quotas": "organization_id = $1", "upload_reservations": "organization_id = $1", "objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
+		"unsaved_parts":   "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
 		var sum string
 		err := in.pool.QueryRow(in.t.Context(), fmt.Sprintf(

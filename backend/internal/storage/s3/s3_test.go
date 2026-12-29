@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/s3/s3test"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/storagetest"
@@ -19,6 +20,22 @@ func TestConformance(t *testing.T) {
 		t.Fatal(err)
 	}
 	storagetest.Run(t, d)
+	id, err := d.CreateMultipart(t.Context(), "too-small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	small := make([]storage.Part, 2)
+	for i := range small {
+		if small[i], _, err = d.PutPart(t.Context(), "too-small", id, i+1, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.CompleteMultipart(t.Context(), "too-small", id, small); err != nil && !errors.Is(err, storage.ErrInvalidUpload) {
+		t.Errorf("two small parts: %v, want ErrInvalidUpload where they are refused", err)
+	}
+	if err := errors.Join(d.AbortMultipart(t.Context(), "too-small", id), d.Delete(t.Context(), "too-small", false)); err != nil {
+		t.Error(err)
+	}
 	for _, send := range []func(io.Reader) error{
 		func(r io.Reader) error { _, err := d.Put(t.Context(), "spooled", r); return err },
 		func(r io.Reader) error { _, _, err := d.PutPart(t.Context(), "spooled", "unknown", 1, r); return err },

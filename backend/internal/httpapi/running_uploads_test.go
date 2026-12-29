@@ -613,7 +613,7 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 		in.sweep()
 	}
 	stored := func(context.Context) {
-		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
+		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": []string{in.text(`SELECT id::text FROM upload_reservations`)}})
 		expire()
 	}
 	in.wrap = func(d storage.Driver) storage.Driver {

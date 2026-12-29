@@ -201,6 +201,7 @@ Everything else answers `501 NotImplemented`. So do parameters and headers that 
 - **An upload has to go on.** A request that sends less than 1 MiB in 5 minutes, or nothing for a minute, or that takes longer than 24 hours, answers `400 RequestTimeout`. This does not count for the rest of a body that is smaller, and only applies to parts and where a quota holds. If someone who manages the quotas ends the upload, the answer is `403 AccessDenied` with that reason.
 - **One presigned URL can receive three uploads at the same time.** More answer `503 SlowDown`. This also applies only to parts and where a quota holds.
 - **An upload can have one part below 5 MiB.** A second one answers `400 InvalidArgument` as soon as it is sent. Amazon S3 accepts it and refuses to complete the upload. Uploading the small part again works, also with another size.
+- **The same part twice at the same time.** While one request stores a part, another one with the same number answers `503 SlowDown`, and the client tries again. Amazon S3 takes both and keeps the later one.
 - **Completing twice at the same time.** While one request completes an upload, another one with a different list of parts answers `OperationAborted`. The same list gets the same answer, also later, until the file is replaced.
 - **Object keys follow Parcel's rules:** no leading `/`, no `.` or `..` as a path segment, no control characters.
 - **ACLs:** only `private` and `bucket-owner-full-control` are accepted, and both change nothing. Bucket visibility decides who can read.

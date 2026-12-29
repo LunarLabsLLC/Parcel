@@ -146,7 +146,7 @@ func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, 
 }
 
 func (d *Driver) DeletePart(context.Context, string, string, storage.Part) error {
-	return nil
+	return storage.ErrPartStays
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
@@ -215,7 +215,7 @@ func translate(err error) error {
 	switch code := api.ErrorCode(); {
 	case slices.Contains([]string{"NoSuchKey", "NotFound"}, code):
 		return storage.ErrNotFound
-	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder"}, code):
+	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder", "EntityTooSmall"}, code):
 		return fmt.Errorf("%w: %s", storage.ErrInvalidUpload, code)
 	default:
 		return err
