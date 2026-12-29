@@ -367,7 +367,7 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	}
 	owner.refused(500, "internal_error", "POST", upload+"/complete", list)
 	refused()
-	in.exec(`UPDATE multipart_uploads SET completing_until = now()`)
+	in.exec(`UPDATE multipart_uploads SET completing_until = ARRAY[now()]`)
 	owner.part(upload, 2, []byte("other"))
 
 	parts.completing = func(func() error) error {
@@ -377,7 +377,27 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	}
 	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
 	refused()
-	in.exec(`UPDATE multipart_uploads SET completing_until = now()`)
+	in.exec(`UPDATE multipart_uploads SET completing_until = ARRAY[now()]`)
+
+	second := make(chan response, 1)
+	reached, ended := make(chan struct{}), make(chan struct{})
+	parts.completing = func(func() error) error {
+		parts.completing = func(func() error) error {
+			close(reached)
+			<-ended
+			return storage.ErrInvalidUpload
+		}
+		go func() { second <- owner.send("POST", upload+"/complete", list) }()
+		<-reached
+		return storage.ErrInvalidUpload
+	}
+	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
+	refused()
+	close(ended)
+	if r := <-second; r.StatusCode != 409 || r.str("code") != "parts_changed" {
+		t.Errorf("the second of two refused completions = %d %s", r.StatusCode, r.body)
+	}
+	owner.part(upload, 2, []byte("both were refused"))
 
 	arriving := owner.startPart(upload, 2, 10)
 	in.eventually("a part arrives", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 1 })
