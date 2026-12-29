@@ -1,6 +1,6 @@
 # ADR 0008: Share links
 
-- Status: accepted. The server and the API are implemented. The pages of the web app are in progress.
+- Status: accepted. Implemented on the server and in the web app.
 - Date: 2026-12-27. Ownership, settings and the password cookie changed the same day
 
 ## Context
