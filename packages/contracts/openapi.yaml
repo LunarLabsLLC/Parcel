@@ -2145,6 +2145,25 @@ paths:
       responses:
         "204": { description: Deleted. }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/usage:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    get:
+      operationId: getProjectUsage
+      tags: [quotas]
+      summary: Read how much a project stores
+      description: |
+        For members who can open the project but not the use of the organization. It says nothing about the quotas of the
+        organization, which can be lower.
+      x-parcel-permission: bucket:read
+      responses:
+        "200":
+          description: The use of the project and its quota.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectUse" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/quota:
     parameters:
       - $ref: "#/components/parameters/Org"

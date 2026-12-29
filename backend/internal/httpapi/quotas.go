@@ -30,6 +30,14 @@ func (s *Server) getOrganizationUsage(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, usage)
 }
 
+func (s *Server) getProjectUsage(rq *transport.Request) error {
+	project, err := s.Quotas.Project(rq.Context(), rq.Grant)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, project)
+}
+
 func (s *Server) setOwnQuota(rq *transport.Request) error {
 	in, err := transport.Decode[quotaChange](rq)
 	if err != nil {

@@ -105,6 +105,10 @@ type sizeCursor struct {
 	ID    string `json:"i"`
 }
 
+func (s *Service) Project(ctx context.Context, grant authz.Grant) (Project, error) {
+	return project(ctx, s.pool, grant)
+}
+
 func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Usage, error) {
 	var after pgtype.Int8
 	var id pgtype.UUID

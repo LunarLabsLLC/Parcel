@@ -212,6 +212,36 @@ func TestUsageOfAnOrganization(t *testing.T) {
 	owner.refused(422, "validation_failed", "GET", owner.within("/usage?cursor=nonsense"), nil)
 }
 
+func TestUsageOfOneProject(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner, neighbour := in.tenant("olive"), in.tenant("nora")
+	other := owner.buckets(2)[1]
+	owner.put("a", strings.Repeat("x", 90))
+	other.put("a", strings.Repeat("x", 5000))
+	owner.limitOwn(object{"quota_bytes": 5555})
+	owner.limitProject(object{"quota_bytes": 100})
+	target := owner.within("/projects/app/usage")
+	local := owner.join("lena", "project-member")
+	local.refused(404, "not_found", "GET", target, nil)
+	owner.give("member", local.userID, owner.role("viewer"))
+	_, inProject := owner.key(authz.Set{authz.BucketRead}, owner.project)
+	_, elsewhere := owner.key(authz.Set{authz.BucketRead}, other.project)
+	for _, who := range []*client{owner.client, local, in.keyClient(inProject)} {
+		r := who.want(200, "GET", target, nil)
+		if r.str("id") != owner.project || r.value("quota_bytes") != 100.0 || r.value("used_bytes") != 90.0 || r.value("object_count") != 1.0 || r.value("bucket_count") != 2.0 ||
+			r.str("quota_state") != "near_limit" || r.value("bytes_notice_percent") != 90.0 || strings.Contains(string(r.body), "5555") {
+			t.Errorf("use = %s", r.body)
+		}
+	}
+	local.refused(404, "not_found", "GET", owner.within("/projects/"+other.project+"/usage"), nil)
+	local.refused(403, "permission_denied", "GET", owner.within("/usage"), nil)
+	in.keyClient(elsewhere).refused(404, "not_found", "GET", target, nil)
+	neighbour.refused(404, "not_found", "GET", target, nil)
+	neighbour.refused(404, "not_found", "GET", neighbour.within("/projects/"+owner.project+"/usage"), nil)
+}
+
 func TestARecountCorrectsWrongNumbers(t *testing.T) {
 	t.Parallel()
 	in := start(t)

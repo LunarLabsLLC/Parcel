@@ -346,6 +346,7 @@ func (s *Server) register() {
 	s.handle("GET "+project, can(authz.ProjectRead), s.getProject)
 	s.handle("PATCH "+project, can(authz.ProjectUpdate), s.updateProject)
 	s.handle("DELETE "+project, can(authz.ProjectDelete), s.deleteProject)
+	s.handle("GET "+project+"/usage", can(authz.BucketRead), s.getProjectUsage)
 	s.handle("PATCH "+project+"/quota", can(authz.QuotaManage).withSession(), s.setProjectQuota)
 	s.handle("GET "+project+"/access", can(authz.MemberRead, authz.ProjectGrant), s.listProjectAccess)
 	s.handle("POST "+project+"/access", can(authz.ProjectGrant), s.giveProjectAccess, idempotent)
