@@ -297,6 +297,19 @@ type eventfulParts struct {
 	aborted    atomic.Int64
 }
 
+func withEvents(t *testing.T) (*instance, *eventfulParts) {
+	t.Helper()
+	in := start(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	in.firstAccount()
+	return in, parts
+}
+
 func (d *eventfulParts) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
 	complete := func() error { return d.Driver.CompleteMultipart(ctx, key, uploadID, parts) }
 	if completing := d.completing; completing != nil {
@@ -324,14 +337,7 @@ func (d *eventfulParts) PutPart(ctx context.Context, key, uploadID string, numbe
 
 func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	t.Parallel()
-	in := start(t)
-	parts := &eventfulParts{}
-	in.wrap = func(d storage.Driver) storage.Driver {
-		parts.Driver = d
-		return parts
-	}
-	in.boot()
-	in.firstAccount()
+	in, parts := withEvents(t)
 	owner := in.tenant("olive")
 	place, upload := owner.uploads(), owner.begin("a.bin")
 	first := strings.Repeat("a", partSize)
@@ -455,14 +461,7 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 
 func TestASlowCompletionKeepsPartsAway(t *testing.T) {
 	t.Parallel()
-	in := start(t)
-	parts := &eventfulParts{}
-	in.wrap = func(d storage.Driver) storage.Driver {
-		parts.Driver = d
-		return parts
-	}
-	in.boot()
-	in.firstAccount()
+	in, parts := withEvents(t)
 	in.hurry(time.Hour, 1)
 	owner := in.tenant("olive")
 	upload := owner.begin("a")
@@ -503,16 +502,12 @@ func TestASlowCompletionKeepsPartsAway(t *testing.T) {
 
 func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
 	t.Parallel()
-	in := start(t)
-	parts := &eventfulParts{}
-	in.wrap = func(d storage.Driver) storage.Driver {
-		parts.Driver = d
-		return parts
-	}
-	in.boot()
-	in.firstAccount()
+	in, parts := withEvents(t)
 	owner := in.tenant("olive")
-	for _, answer := range []error{nil, errAnswerLost} {
+	for _, ending := range []struct {
+		answer error
+		busy   bool
+	}{{answer: nil}, {answer: errAnswerLost}, {answer: errAnswerLost, busy: true}} {
 		upload := owner.begin("a")
 		kept := owner.part(upload, 1, []byte("late"))
 		key := in.text(`SELECT storage_key FROM multipart_uploads`)
@@ -520,13 +515,16 @@ func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
 			owner.want(204, "DELETE", upload, nil)
 			in.sweep()
 			must[storage.Written](t)(parts.Put(t.Context(), key, strings.NewReader("late")))
-			return answer
+			if ending.busy {
+				time.AfterFunc(6*time.Second, in.takesEveryConnection())
+			}
+			return ending.answer
 		}
 		if r := owner.send("POST", upload+"/complete", object{"parts": []object{kept}}); r.StatusCode < 400 {
 			t.Errorf("completing an upload that was aborted = %d %s", r.StatusCode, r.body)
 		}
 		if files := in.storedFiles(); files != 0 {
-			t.Errorf("%d files that nobody counts after the storage answered %v", files, answer)
+			t.Errorf("%d files that nobody counts after the storage answered %v, busy database: %v", files, ending.answer, ending.busy)
 		}
 	}
 	in.addsUp()
@@ -534,14 +532,7 @@ func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
 
 func TestAFileIsKeptWhenItsUploadExpiresWhileItIsSaved(t *testing.T) {
 	t.Parallel()
-	in := start(t)
-	parts := &eventfulParts{}
-	in.wrap = func(d storage.Driver) storage.Driver {
-		parts.Driver = d
-		return parts
-	}
-	in.boot()
-	in.firstAccount()
+	in, parts := withEvents(t)
 	owner := in.tenant("olive")
 	upload := owner.begin("a")
 	list := object{"parts": []object{owner.part(upload, 1, []byte("kept"))}}

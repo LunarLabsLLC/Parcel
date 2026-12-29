@@ -15,6 +15,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
+const eraseTimeout = 10 * time.Minute
+
 type arrivingPart struct {
 	io.Reader
 	admit func() error
@@ -97,11 +99,17 @@ func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string
 }
 
 func (s *Service) keepRefusing(ctx context.Context, uploadID string, until *time.Time) (stop func()) {
-	stopped, renewal := make(chan struct{}), time.NewTicker(s.Pace.Renewal)
+	completing, stopRenewing := context.WithCancel(context.WithoutCancel(ctx))
+	renewal := time.NewTicker(s.Pace.Renewal)
 	renew := func() error {
+		conn, err := s.pool.Acquire(completing)
+		if err != nil {
+			return err
+		}
+		defer conn.Release()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 		defer cancel()
-		return s.pool.QueryRow(ctx, `
+		return conn.QueryRow(ctx, `
 			UPDATE multipart_uploads SET completing_until = array_remove(completing_until, $2) || (clock_timestamp() + $3::interval)
 			WHERE id = $1 RETURNING completing_until[cardinality(completing_until)]`, uploadID, *until, completingLease).Scan(until)
 	}
@@ -110,7 +118,7 @@ func (s *Service) keepRefusing(ctx context.Context, uploadID string, until *time
 		defer renewal.Stop()
 		for {
 			select {
-			case <-stopped:
+			case <-completing.Done():
 				return
 			case <-renewal.C:
 			}
@@ -118,13 +126,16 @@ func (s *Service) keepRefusing(ctx context.Context, uploadID string, until *time
 			if errors.Is(err, pgx.ErrNoRows) {
 				return
 			}
-			if err != nil {
+			if err != nil && completing.Err() == nil {
 				s.log.WarnContext(ctx, "the lease of a completion could not be renewed", "upload_id", uploadID, "error", err)
+				renewal.Reset(min(time.Second, s.Pace.Renewal))
+				continue
 			}
+			renewal.Reset(s.Pace.Renewal)
 		}
 	})
 	return func() {
-		close(stopped)
+		stopRenewing()
 		renewing.Wait()
 	}
 }
@@ -148,11 +159,11 @@ func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID st
 }
 
 func (s *Service) staysStored(ctx context.Context, upload MultipartUpload, part storage.Part) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-	defer cancel()
 	if s.eraseIfOver(ctx, upload) {
 		return false
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
 	err := s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part)
 	if err != nil && !errors.Is(err, storage.ErrPartStays) {
 		s.log.WarnContext(ctx, "a part that was not saved could not be deleted", "upload_id", upload.ID, "error", err)
@@ -161,10 +172,13 @@ func (s *Service) staysStored(ctx context.Context, upload MultipartUpload, part 
 }
 
 func (s *Service) eraseIfOver(ctx context.Context, upload MultipartUpload) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), eraseTimeout)
 	defer cancel()
-	var open bool
-	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM multipart_uploads WHERE id = $1)`, upload.ID).Scan(&open); err != nil || open {
+	open := true
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM multipart_uploads WHERE id = $1)`, upload.ID).Scan(&open); err != nil {
+		s.log.WarnContext(ctx, "what arrived after the end of an upload may be left in the storage", "upload_id", upload.ID, "storage_key", upload.storageKey, "error", err)
+	}
+	if open {
 		return false
 	}
 	if err := s.erase(ctx, upload.storageKey, &upload.storageUploadID, false); err != nil {
