@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -55,6 +56,104 @@ func TestFailedWritesLeaveNoTempFiles(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("%d temp files left behind", len(entries))
+	}
+}
+
+func TestAFileIsDeletedOnceNobodyReadsIt(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	read := func(key string, length int64) io.ReadCloser {
+		t.Helper()
+		if _, err := d.Size(t.Context(), key); err != nil {
+			if _, err := d.Put(t.Context(), key, strings.NewReader("content")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		body, err := d.Open(t.Context(), key, 1, length)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { body.Close() })
+		return body
+	}
+	first, second := read("read", storage.ToEnd), read("read", 3)
+	for _, body := range []io.ReadCloser{first, second} {
+		if err := d.Delete(t.Context(), "read", false); !errors.Is(err, storage.ErrInUse) {
+			t.Fatalf("delete while someone reads = %v, want ErrInUse", err)
+		}
+		body.Close()
+	}
+	if err := d.Delete(t.Context(), "read", false); err != nil {
+		t.Fatal(err)
+	}
+
+	cut, linked := read("cut", storage.ToEnd), read("linked", storage.ToEnd)
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := os.Link(filepath.Join(dir, objectsDir, "linked"), backup); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"cut", "linked"} {
+		if err := d.Delete(t.Context(), key, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rest, err := io.ReadAll(cut); err != nil || len(rest) != 0 {
+		t.Errorf("%q is still on the disk: %v", rest, err)
+	}
+	if rest, err := io.ReadAll(linked); err != nil || string(rest) != "ontent" {
+		t.Errorf("a file with another name = %q %v", rest, err)
+	}
+	if kept, err := os.ReadFile(backup); err != nil || string(kept) != "content" {
+		t.Errorf("the other name = %q %v", kept, err)
+	}
+	for _, key := range []string{"read", "cut", "linked"} {
+		if _, err := d.Open(t.Context(), key, 0, storage.ToEnd); !errors.Is(err, storage.ErrNotFound) {
+			t.Errorf("open %s after its deletion = %v, want ErrNotFound", key, err)
+		}
+	}
+}
+
+func TestOpeningWaitsForADeletion(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	for name, tc := range map[string]struct {
+		meanwhile func() error
+		want      error
+	}{
+		"deleted": {func() error { return os.Remove(filepath.Join(dir, objectsDir, "deleted")) }, storage.ErrNotFound},
+		"kept":    {func() error { return nil }, nil},
+	} {
+		if _, err := d.Put(t.Context(), name, strings.NewReader("content")); err != nil {
+			t.Fatal(err)
+		}
+		deletion, err := os.Open(filepath.Join(dir, objectsDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Flock(int(deletion.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		opened := make(chan error)
+		go func() {
+			body, err := d.Open(t.Context(), name, 0, storage.ToEnd)
+			if err == nil {
+				body.Close()
+			}
+			opened <- err
+		}()
+		select {
+		case err := <-opened:
+			t.Errorf("%s: opened during the deletion: %v", name, err)
+			continue
+		case <-time.After(100 * time.Millisecond):
+		}
+		if err := tc.meanwhile(); err != nil {
+			t.Fatal(err)
+		}
+		deletion.Close()
+		if err := <-opened; !errors.Is(err, tc.want) {
+			t.Errorf("%s: open = %v, want %v", name, err, tc.want)
+		}
 	}
 }
 

@@ -29,7 +29,7 @@ Each one can be set without the other. An upload has to fit in both.
 | Uploads in one request and copies that are under way | Their [reserved room](#room-for-uploads-that-are-under-way) | 1 each, unless they replace a file |
 | Old versions | Parcel keeps none. When it does, each version counts with its bytes and as one file | The same |
 | Files of [attached buckets](0002-storage-abstraction.md#attaching-existing-buckets-without-migration) | No. Their bytes are in the storage of the customer. Each file is a row in the database of Parcel, at most 1,000,000 for each bucket, and the number of attached buckets has no limit | No |
-| [Replaced and deleted files that wait for the cleanup](#deleted-files-count-until-they-are-gone), five to six minutes | Yes, `deleting_bytes` | No |
+| [Replaced and deleted files that wait for the cleanup](#deleted-files-count-until-they-are-gone), five to six minutes, or up to an hour while someone downloads them | Yes, `deleting_bytes` | No |
 | Files that moderation keeps after they were deleted | Until the operator decides the case, `deleting_bytes`. After that no: the operator keeps them as evidence, not the organization | No |
 | Registries and releases | Do not exist yet. They have to count in the same numbers, so that an organization has one limit | The same |
 
@@ -39,6 +39,11 @@ A replaced or deleted file stays on the disk for five minutes, because someone m
 
 - The row in `storage_cleanup` that deletes a file has its size, its organization, its project and its bucket. The bytes count there until the file is deleted, and the API shows them as `deleting_bytes`.
 - **So deleting files makes room after five to six minutes, not at once.** Someone at their limit who deletes a file and uploads another one directly gets the same refusal again. That is the price of a quota that holds on the disk.
+- **A download that is still running keeps its deleted file, for an hour at most.** Linux keeps the bytes of a removed file until the last reader closes it. The first version removed the name at once and stopped counting. Someone who read slowly could upload, download, delete and repeat, and fill the disk with a small quota.
+  - The filesystem driver takes a shared lock on each file that it reads. The cleanup asks for the exclusive one and does not wait. If someone is reading, the file stays, its bytes count, and the cleanup tries again two minutes later.
+  - After 55 minutes the cleanup cuts the file to zero bytes and removes it. The room is free at once, and the downloads that are left break off, all within the hour. Without that, a stranger with a public link and a slow connection could keep the room of an owner. Someone who needs longer for a large file has to start again if it is deleted or replaced meanwhile.
+  - A file that has a second name on the disk, such as a backup made of hard links, is removed and not cut, so the backup stays whole.
+  - With the S3 driver Parcel keeps no file open. What a download holds there is up to the storage.
 - The place in the quota of files is free at once. A file that waits is one row, and the bytes limit it.
 - A bucket that is deleted leaves its waiting files to the project and the organization.
 - A file that moderation keeps counts while its case is open. The members see only the sum, and it stays higher for longer than six minutes. That tells them that something is being reviewed, not what.
@@ -193,7 +198,7 @@ A limit can be set below what is stored, on every level:
 - Nothing is deleted. Downloads, links and deletions go on.
 - New uploads, new parts and new multipart uploads are refused at once, until the use is within the limit again.
 - Uploads that have their room may finish. They are counted already, so the use does not grow.
-- Deleting files makes room when they are gone from the disk, [five to six minutes later](#deleted-files-count-until-they-are-gone).
+- Deleting files makes room when they are gone from the disk, [five to six minutes later](#deleted-files-count-until-they-are-gone), or up to an hour later while someone downloads them.
 
 ### Refusals
 
@@ -326,6 +331,8 @@ Migrations `0017` to `0028` add the tables, columns, views and functions. **Afte
 | The defaults in a page for administrators | A second place for values that sit next to `PARCEL_REGISTRATION`, which they belong to. The page shows them. Can be added later without a change for organizations |
 | Stopping the server when registration is open without limits | The administrator could not sign in to see what is wrong, and an update would take the instance down |
 | Not counting deleted files and only shortening their five minutes | Fast copies would still fill the disk, and slow downloads of a replaced file would break |
+| Ending the downloads of a file when it is deleted | Replacing a file would break every download that is running. An hour is enough for most |
+| Letting the downloads of a deleted file finish, however long they take | Anyone who can read a file could keep its room for as long as they like |
 | Giving room back at once when an upload is ended or aborted | The bytes are still on the disk, and the request can still write. Repeating it would fill the disk with a small quota |
 | Ending uploads only through the limits of time | Someone whose quota is held by a mistake or an attack would wait up to a day |
 | `EntityTooLarge` or `SlowDown` in S3 for a full quota | The first says that the file is too large for any bucket. After the second one clients send the file again |
@@ -336,7 +343,7 @@ Migrations `0017` to `0028` add the tables, columns, views and functions. **Afte
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
 - An upload that holds room also writes one row every 5 seconds, for its progress.
 - **The sum of the quotas bounds the files on the disk, with three things on top:** multipart uploads that are being completed, because the filesystem driver joins the parts into a new file before it deletes them; evidence of decided moderation cases, for 365 days; and the spool directory of the S3 driver, for files that are on their way to the storage. Organizations without a limit are not bounded at all.
-- Someone at their limit waits five to six minutes after deleting files.
+- Someone at their limit waits five to six minutes after deleting files, and up to an hour if someone is downloading them.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
 - Replacing a large file needs room for both files, also when the new one is not larger.
 - Two uploads that replace the same file at the same time can be refused at the limit of files, although one after the other would fit.
@@ -365,7 +372,7 @@ The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test
 - **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` and `TestUploadsUnderWayCountAsFiles` keep uploads open and send more. Without the reservation, which is how Parcel worked before, the first one fails.
 - **Replacing and a lower limit.** `TestReplacingAFileNeedsRoomForBoth` covers two replacements of one file at once, and what still works after the quota was set below the use. `TestAQuotaSetDuringAReplacementCountsBothFiles` sets one while the new file is arriving.
 - **Bytes that are still arriving.** `TestArrivingBytesBelongToTheirRequest` keeps an upload open over REST and S3 while its multipart upload is aborted or completed, its bucket is deleted, or the file it replaces is deleted, made smaller or removed by the operator. The use never falls below what is on the disk.
-- **Deleted files.** `TestDeletedFilesCountUntilTheyAreGone` replaces, copies, deletes and aborts, and compares the use with the disk. `TestDeletedFilesOfADeletedBucketStillCount`, `TestAnUploadThatIsNotPublishedCountsUntilItIsGone` and `TestReportedFilesCountUntilTheOperatorDecides` cover the other places. `TestTemporaryFilesOfACrashGoWithoutHarmToUploads` starts a second server while uploads arrive.
+- **Deleted files.** `TestDeletedFilesCountUntilTheyAreGone` replaces, copies, deletes and aborts, and compares the use with the disk. `TestDeletedFilesOfADeletedBucketStillCount`, `TestAnUploadThatIsNotPublishedCountsUntilItIsGone` and `TestReportedFilesCountUntilTheOperatorDecides` cover the other places. `TestDeletedFilesCountWhileSomeoneDownloadsThem` keeps slow downloads open over REST, S3 and a signed URL, and also counts the files that the server holds without a name. `TestAFileIsDeletedOnceNobodyReadsIt` and `TestOpeningWaitsForADeletion` cover the locks in `backend/internal/storage/filesystem`. `TestTemporaryFilesOfACrashGoWithoutHarmToUploads` starts a second server while uploads arrive.
 - **Empty parts.** `TestOnlyALonePartCanBeEmpty`, also with two parts at the same moment.
 - **Uploads that only hold room.** `TestAnUploadThatOnlyHoldsRoomEnds`, `TestOnlyAClientThatLeavesIsLoggedAsGone`, `TestASlowSenderDoesNotWaitForTheAnswer`, `TestAnUploadEndsWithItsLease`, `TestAnUploadEndsWithTheAccessOfItsSender` and `TestOneLinkHoldsRoomForThreeUploads` use sessions, API keys, signed URLs, parts and S3. `TestOwnersSeeAndEndRunningUploads`, `TestRunningUploadsNameOnlyWhatTheCallerReads` and `TestTheOperatorEndsRunningUploadsWithoutNames` cover the list, ending, other organizations and missing permissions.
 - **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.

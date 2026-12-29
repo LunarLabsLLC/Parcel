@@ -1,6 +1,10 @@
 package httpapi_test
 
 import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +90,115 @@ func TestDeletedFilesCountUntilTheyAreGone(t *testing.T) {
 			in.sweep()
 			if on := in.storedBytes(); on != size {
 				t.Errorf("%d bytes on disk", on)
+			}
+		})
+	}
+}
+
+func (c *client) download(target string) io.Reader {
+	c.in.t.Helper()
+	res, err := c.http.Do(c.request("GET", target, nil))
+	if err != nil {
+		c.in.t.Fatal(err)
+	}
+	c.in.t.Cleanup(func() { res.Body.Close() })
+	if res.StatusCode != 200 {
+		c.in.t.Fatalf("GET %s = %d", target, res.StatusCode)
+	}
+	return res.Body
+}
+
+func (in *instance) namelessBytes() (total int64) {
+	in.t.Helper()
+	const open = "/proc/self/fd"
+	files, err := os.ReadDir(open)
+	if err != nil {
+		in.t.Fatal(err)
+	}
+	for _, file := range files {
+		at := filepath.Join(open, file.Name())
+		if name, err := os.Readlink(at); err != nil || !strings.HasPrefix(name, in.files) || !strings.HasSuffix(name, " (deleted)") {
+			continue
+		}
+		if info, err := os.Stat(at); err == nil {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
+	t.Parallel()
+	const size = 12 << 20
+	content := strings.Repeat("0123456789abcdef", size/16)
+	for name, takesTooLong := range map[string]bool{"until the download has finished": false, "for an hour at most": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := start(t)
+			in.firstAccount()
+			owner := in.tenant("olive")
+			running := map[string]io.Reader{}
+			places := map[string]uploads{}
+			siblings := owner.siblings(3)
+			for i, way := range []string{"browser", "S3", "signed URL"} {
+				place := siblings[i].uploads()
+				place.limitBucket(object{"quota_bytes": size + size/2})
+				place.put("a", content)
+				switch places[way] = place; way {
+				case "browser":
+					running[way] = place.download(place.file("a"))
+					place.want(204, "DELETE", place.at("/objects?key=a"), nil)
+				case "S3":
+					running[way] = place.s3.download(place.s3.prepare(presigned, "GET", "/"+place.name+"/a", "").URL.String())
+					place.s3.okS3("DELETE", "/"+place.name+"/a", "")
+				case "signed URL":
+					running[way] = in.visitor().download(place.presign(object{"method": "GET", "key": "a"}).str("url"))
+					place.want(200, "PUT", place.file("a"), "")
+				}
+			}
+			counts := func(deleting float64, upload int) {
+				t.Helper()
+				in.sweep()
+				for way, place := range places {
+					if bucket := place.want(200, "GET", place.at(""), nil); bucket.value("deleting_bytes") != deleting {
+						t.Errorf("%s: bucket = %s", way, bucket.body)
+					}
+					if r := place.client.send("PUT", place.file("b"), content); r.StatusCode != upload {
+						t.Errorf("%s: another upload = %d %s", way, r.StatusCode, r.body)
+					}
+				}
+				if held := in.namelessBytes(); held != 0 {
+					t.Errorf("%d bytes on the disk that nothing counts", held)
+				}
+			}
+			counts(size, 507)
+			for range 3 {
+				in.sweep()
+			}
+			if soon := in.count(`SELECT count(*) FROM storage_cleanup WHERE bytes > 0 AND not_before BETWEEN now() + interval '1 minute' AND now() + interval '3 minutes'`); soon != len(places) {
+				t.Errorf("%d files are tried again soon", soon)
+			}
+			if takesTooLong {
+				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '50 minutes'`)
+				counts(size, 507)
+				in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '55 minutes'`)
+				counts(0, 201)
+			}
+			for way, download := range running {
+				got, err := io.ReadAll(download)
+				if takesTooLong && (!errors.Is(err, io.ErrUnexpectedEOF) || len(got) >= size) {
+					t.Errorf("%s: %d bytes arrived after an hour: %v", way, len(got), err)
+				}
+				if !takesTooLong && (err != nil || string(got) != content) {
+					t.Errorf("%s: %d bytes arrived: %v", way, len(got), err)
+				}
+			}
+			if !takesTooLong {
+				in.eventually("the downloads close their files", func() bool {
+					in.sweep()
+					return in.count(`SELECT count(*) FROM storage_cleanup`) == 0
+				})
+				counts(0, 201)
 			}
 		})
 	}

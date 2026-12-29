@@ -20,7 +20,7 @@ PostgreSQL is the source of truth for which objects exist, who owns them, their 
 | `Put(key, reader)` | Store all bytes or nothing. Returns size and SHA-256 |
 | `Open(key, offset, length)` | Read a range |
 | `Size(key)` | Stored size |
-| `Delete(key)` | Remove; succeeds when the key is already gone |
+| `Delete(key, cutReaders)` | Remove; succeeds when the key is already gone. Refuses with `ErrInUse` while someone reads the file, or ends the reading with `cutReaders` |
 | `CreateMultipart`, `PutPart`, `CompleteMultipart`, `AbortMultipart` | Large uploads in parts |
 | `Check()` | Is the backend usable? Drives `/readyz` |
 
@@ -38,13 +38,15 @@ The cost: someone looking at the raw disk sees random names, and restoring needs
 
 ### Files are cleaned up through an outbox
 
-An upload first inserts a row in `storage_cleanup` that says "delete this file in 24 hours". The transaction that publishes the object removes the row. If the process dies in between, the row stays and the worker deletes the file. Replaced and deleted files are queued with a five-minute delay so downloads already running can finish. Their rows have the size and the bucket, because these files [count toward the quotas](0011-organization-quotas.md#deleted-files-count-until-they-are-gone) until they are gone.
+An upload first inserts a row in `storage_cleanup` that says "delete this file in 24 hours". The transaction that publishes the object removes the row. If the process dies in between, the row stays and the worker deletes the file. Replaced and deleted files are queued with a five-minute delay so downloads already running can finish. Their rows have the size and the bucket, because these files [count toward the quotas](0011-organization-quotas.md#deleted-files-count-until-they-are-gone) until they are gone. A file that someone is still downloading then is tried again every two minutes, and cut off within an hour.
 
 The parts of a multipart upload end the same way. The transaction that completes, aborts or expires an upload also queues the removal of its parts, so a crash right after it leaves nothing behind. The driver ends an upload before it deletes the parts, and refuses a part that arrives later.
 
 ### Filesystem driver
 
 Files are opened through `os.Root`, which refuses paths and symbolic links that leave the storage directory. A write goes to a temporary file, is synced, is renamed into place, and then the directory is synced. The parts of an upload share a directory. To end the upload, the directory is renamed first and deleted after that, so a late part finds no place to go.
+
+Someone who reads a stored file holds a shared lock on it (`flock`), and the driver deletes a file only under the exclusive one. After it has the shared lock, it checks that the file still has a name. So the storage has to support these locks, as local file systems do.
 
 Temporary files are in `tmp/`, and the driver locks each one while it writes. Files there without a lock are from a crash. They are deleted when the server starts, and by a task once nobody has written to them for 24 hours.
 

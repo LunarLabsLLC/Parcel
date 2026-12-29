@@ -11,9 +11,15 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
-const cleanupBatch = 100
+const (
+	cleanupBatch = 100
+
+	inUseRetry   = 2 * time.Minute
+	readersLeave = 55 * time.Minute
+)
 
 type leftover struct {
 	storageKey string
@@ -26,7 +32,7 @@ func enqueueCleanup(ctx context.Context, db database.Querier, loc Location, l le
 	_, err := db.Exec(ctx, `
 		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id)
 		VALUES ($1, $2, $3, $4, nullif($5, '')::uuid, nullif($6, '')::uuid, nullif($7, '')::uuid)
-		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before, bytes = EXCLUDED.bytes,
+		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before, bytes = EXCLUDED.bytes, created_at = now(),
 			organization_id = EXCLUDED.organization_id, project_id = EXCLUDED.project_id, bucket_id = EXCLUDED.bucket_id,
 			storage_upload_id = coalesce(EXCLUDED.storage_upload_id, storage_cleanup.storage_upload_id)`,
 		l.storageKey, l.uploadID, l.notBefore, l.bytes, loc.OrgID, loc.ProjectID, loc.BucketID)
@@ -63,7 +69,7 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 			SELECT storage_key FROM storage_cleanup WHERE not_before <= now()
 			ORDER BY not_before LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
-		RETURNING storage_key, storage_upload_id, not_before`, cleanupBatch)
+		RETURNING storage_key, storage_upload_id, not_before, created_at <= now() - $2::interval`, cleanupBatch, readersLeave)
 	if err != nil {
 		return 0, fmt.Errorf("claim storage cleanup: %w", err)
 	}
@@ -71,13 +77,22 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 		StorageKey string
 		UploadID   *string
 		NotBefore  time.Time
+		CutReaders bool
 	}
 	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[item])
 	if err != nil {
 		return 0, fmt.Errorf("claim storage cleanup: %w", err)
 	}
 	for _, it := range items {
-		if err := s.erase(ctx, it.StorageKey, it.UploadID); err != nil {
+		err := s.erase(ctx, it.StorageKey, it.UploadID, it.CutReaders)
+		if errors.Is(err, storage.ErrInUse) {
+			if _, err := s.pool.Exec(ctx, `UPDATE storage_cleanup SET attempts = 1, not_before = now() + $3::interval WHERE storage_key = $1 AND not_before = $2`,
+				it.StorageKey, it.NotBefore, inUseRetry); err != nil {
+				return 0, fmt.Errorf("wait for the readers of a deleted file: %w", err)
+			}
+			continue
+		}
+		if err != nil {
 			s.log.WarnContext(ctx, "storage cleanup failed and will be retried", "storage_key", it.StorageKey, "error", err)
 			if _, err := s.pool.Exec(ctx, `UPDATE storage_cleanup SET last_error = $2 WHERE storage_key = $1`, it.StorageKey, err.Error()); err != nil {
 				return 0, fmt.Errorf("record cleanup failure: %w", err)
@@ -91,7 +106,7 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 	return len(items), nil
 }
 
-func (s *Service) erase(ctx context.Context, storageKey string, uploadID *string) error {
+func (s *Service) erase(ctx context.Context, storageKey string, uploadID *string, cutReaders bool) error {
 	if uploadID != nil {
 		if err := s.driver.AbortMultipart(ctx, storageKey, *uploadID); err != nil {
 			return err
@@ -109,7 +124,7 @@ func (s *Service) erase(ctx context.Context, storageKey string, uploadID *string
 	if referenced {
 		return errors.New("stored object is still referenced")
 	}
-	return s.driver.Delete(ctx, storageKey)
+	return s.driver.Delete(ctx, storageKey, cutReaders)
 }
 
 func retire(ctx context.Context, tx pgx.Tx, loc Location, o Object) error {

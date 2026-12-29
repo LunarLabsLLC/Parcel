@@ -37,8 +37,8 @@ func Run(t *testing.T, d storage.Driver) {
 		expect(t, d, key, 0, 1, body[:1])
 		expect(t, d, key, 1000, 5000, body[1000:6000])
 		expect(t, d, key, 299_000, storage.ToEnd, body[299_000:])
-		must(t, d.Delete(ctx, key))
-		must(t, d.Delete(ctx, key))
+		must(t, d.Delete(ctx, key, false))
+		must(t, d.Delete(ctx, key, true))
 		if _, err := d.Size(ctx, key); !errors.Is(err, storage.ErrNotFound) {
 			t.Fatalf("size after delete: %v, want ErrNotFound", err)
 		}
@@ -89,7 +89,7 @@ func Run(t *testing.T, d storage.Driver) {
 			if _, err := d.Open(t.Context(), key, 0, storage.ToEnd); !errors.Is(err, storage.ErrInvalidKey) {
 				t.Errorf("open %q: %v, want ErrInvalidKey", key, err)
 			}
-			if err := d.Delete(t.Context(), key); !errors.Is(err, storage.ErrInvalidKey) {
+			if err := d.Delete(t.Context(), key, false); !errors.Is(err, storage.ErrInvalidKey) {
 				t.Errorf("delete %q: %v, want ErrInvalidKey", key, err)
 			}
 		}

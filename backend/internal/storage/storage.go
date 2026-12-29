@@ -15,6 +15,7 @@ var (
 	ErrInvalidUpload    = errors.New("invalid multipart upload")
 	ErrChecksumMismatch = errors.New("content does not match the expected checksum")
 	ErrNoSpace          = errors.New("storage backend is full")
+	ErrInUse            = errors.New("stored object is being read")
 )
 
 type Written struct {
@@ -31,7 +32,7 @@ type Driver interface {
 	Put(ctx context.Context, key string, r io.Reader) (Written, error)
 	Open(ctx context.Context, key string, offset, length int64) (io.ReadCloser, error)
 	Size(ctx context.Context, key string) (int64, error)
-	Delete(ctx context.Context, key string) error
+	Delete(ctx context.Context, key string, cutReaders bool) error
 
 	CreateMultipart(ctx context.Context, key string) (uploadID string, err error)
 	PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (Part, Written, error)

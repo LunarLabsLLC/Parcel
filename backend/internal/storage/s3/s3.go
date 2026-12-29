@@ -103,7 +103,7 @@ func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
 	return aws.ToInt64(out.ContentLength), nil
 }
 
-func (d *Driver) Delete(ctx context.Context, key string) error {
+func (d *Driver) Delete(ctx context.Context, key string, _ bool) error {
 	if err := storage.ValidateKey(key); err != nil {
 		return err
 	}
