@@ -450,6 +450,37 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	in.addsUp()
 }
 
+func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	in.firstAccount()
+	owner := in.tenant("olive")
+	for _, answer := range []error{nil, errAnswerLost} {
+		upload := owner.begin("a")
+		kept := owner.part(upload, 1, []byte("late"))
+		key := in.text(`SELECT storage_key FROM multipart_uploads`)
+		parts.completing = func(func() error) error {
+			owner.want(204, "DELETE", upload, nil)
+			in.sweep()
+			must[storage.Written](t)(parts.Put(t.Context(), key, strings.NewReader("late")))
+			return answer
+		}
+		if r := owner.send("POST", upload+"/complete", object{"parts": []object{kept}}); r.StatusCode < 400 {
+			t.Errorf("completing an upload that was aborted = %d %s", r.StatusCode, r.body)
+		}
+		if files := in.storedFiles(); files != 0 {
+			t.Errorf("%d files that nobody counts after the storage answered %v", files, answer)
+		}
+	}
+	in.addsUp()
+}
+
 func TestAFinishedFileHidesNoParts(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("PARCEL_TEST_S3_DISK") == "" {

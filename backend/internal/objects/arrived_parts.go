@@ -113,17 +113,26 @@ func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID st
 func (s *Service) staysStored(ctx context.Context, loc Location, upload MultipartUpload, part storage.Part) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	_, err := findUpload(ctx, s.pool, loc, upload.ID, "")
-	over := errors.Is(err, problem.NotFound("upload"))
-	if over {
-		err = s.driver.AbortMultipart(ctx, upload.storageKey, upload.storageUploadID)
-	} else {
-		err = s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part)
+	if s.eraseIfOver(ctx, loc, upload) {
+		return false
 	}
+	err := s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part)
 	if err != nil && !errors.Is(err, storage.ErrPartStays) {
 		s.log.WarnContext(ctx, "a part that was not saved could not be deleted", "upload_id", upload.ID, "error", err)
 	}
-	return err != nil && !over
+	return err != nil
+}
+
+func (s *Service) eraseIfOver(ctx context.Context, loc Location, upload MultipartUpload) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	if _, err := findUpload(ctx, s.pool, loc, upload.ID, ""); !errors.Is(err, problem.NotFound("upload")) {
+		return false
+	}
+	if err := s.erase(ctx, upload.storageKey, &upload.storageUploadID, false); err != nil {
+		s.log.WarnContext(ctx, "what arrived after the end of an upload could not be deleted", "upload_id", upload.ID, "error", err)
+	}
+	return true
 }
 
 func countUnsaved(ctx context.Context, tx pgx.Tx, uploadID string, number int, bytes int64) (added int64, err error) {

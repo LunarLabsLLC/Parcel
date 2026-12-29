@@ -385,7 +385,7 @@ func (s *Service) Completed(ctx context.Context, loc Location, key, uploadID str
 	return object, err
 }
 
-func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID string, refs []PartRef, condition Condition, clientChecksum *ClientChecksum) (Object, error) {
+func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID string, refs []PartRef, condition Condition, clientChecksum *ClientChecksum) (object Object, err error) {
 	detail, err := s.GetMultipart(ctx, loc, uploadID)
 	if err != nil {
 		return Object{}, err
@@ -430,6 +430,11 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if err != nil {
 		return Object{}, err
 	}
+	defer func() {
+		if err != nil {
+			s.eraseIfOver(ctx, loc, detail.Upload)
+		}
+	}()
 	err = s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored)
 	if errors.Is(err, storage.ErrInvalidUpload) {
 		if err = s.checkAssembled(ctx, upload.storageKey, parts, size); err != nil {
@@ -442,7 +447,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if err := s.checkStoredHead(ctx, p, upload.storageKey, size); err != nil {
 		return Object{}, err
 	}
-	object, _, err := s.commit(ctx, loc, commit{
+	object, _, err = s.commit(ctx, loc, commit{
 		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
 		condition: condition, storageKey: upload.storageKey, size: size, checksum: composite.Sum(nil), checksumType: checksumComposite,
 		etag: fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)), clientChecksum: clientChecksum, completedFrom: receipt(upload.ID, listed),
