@@ -29,7 +29,7 @@ Each one can be set without the other. An upload has to fit in both.
 | Uploads in one request and copies that are under way | Their [reserved room](#room-for-uploads-that-are-under-way) | 1 each, unless they replace a file |
 | Old versions | Parcel keeps none. When it does, each version counts with its bytes and as one file | The same |
 | Files of [attached buckets](0002-storage-abstraction.md#attaching-existing-buckets-without-migration) | No. Their bytes are in the storage of the customer. Each file is a row in the database of Parcel, at most 1,000,000 for each bucket, and the number of attached buckets has no limit | No |
-| [Replaced and deleted files that wait for the cleanup](#deleted-files-count-until-they-are-gone), five to six minutes | Yes, `deleting_bytes` | No |
+| [Replaced and deleted files that wait for the cleanup](#deleted-files-count-until-they-are-gone), five to six minutes, or up to an hour while someone downloads them | Yes, `deleting_bytes` | No |
 | Files that moderation keeps after they were deleted | Until the operator decides the case, `deleting_bytes`. After that no: the operator keeps them as evidence, not the organization | No |
 | Registries and releases | Do not exist yet. They have to count in the same numbers, so that an organization has one limit | The same |
 
@@ -39,6 +39,12 @@ A replaced or deleted file stays on the disk for five minutes, because someone m
 
 - The row in `storage_cleanup` that deletes a file has its size, its organization, its project and its bucket. The bytes count there until the file is deleted, and the API shows them as `deleting_bytes`.
 - **So deleting files makes room after five to six minutes, not at once.** Someone at their limit who deletes a file and uploads another one directly gets the same refusal again. That is the price of a quota that holds on the disk.
+- **A download that is still running keeps its deleted file, for an hour at most.** Linux keeps the bytes of a removed file until the last reader closes it. The first version removed the name at once and stopped counting. Someone who read slowly could upload, download, delete and repeat, and fill the disk with a small quota.
+  - The filesystem driver takes a shared lock on each file that it reads. The cleanup asks for the exclusive one and does not wait. If someone is reading, the file stays, its bytes count, and the cleanup tries again two minutes later.
+  - After 55 minutes the cleanup cuts the file to zero bytes and removes it. The room is free at once, and the downloads that are left break off, all within the hour. Without that, a stranger with a public link and a slow connection could keep the room of an owner. Someone who needs longer for a large file has to start again if it is deleted or replaced meanwhile.
+  - A file that has a second name on the disk, such as a backup made of hard links, is removed and not cut, so the backup stays whole.
+  - With the S3 driver Parcel keeps no file open. What a download holds there is up to the storage.
+- **A file whose upload fails counts the same way.** Its row is there before the first byte arrives, and gets the size as soon as the storage has the file. While the upload still holds its room, only the room counts. After that the row does, also if the server stopped or could not give the room back. The first version wrote the size only when the upload was settled. If that failed, the file stayed for a day and counted for nobody.
 - The place in the quota of files is free at once. A file that waits is one row, and the bytes limit it.
 - A bucket that is deleted leaves its waiting files to the project and the organization.
 - A file that moderation keeps counts while its case is open. The members see only the sum, and it stays higher for longer than six minutes. That tells them that something is being reviewed, not what.
@@ -145,10 +151,13 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
 | The same without an announced length | One file, and room ahead of the bytes that arrived: as much again, and at most 16 MiB. Where that does not fit, only the bytes themselves | The same |
 
 - An upload in one request reserves only where a limit applies, in its bucket, its project or its organization. Elsewhere it would cost a transaction and protect nothing. A part always reserves.
-- **An empty file reserves one file before it is stored**, like any other. So neither one after the other nor all at once can empty files pass the limit. An empty part is accepted only as part 1 of an upload that has no other part. Otherwise one upload could store 10,000 empty files and count as one.
+- **An empty file reserves one file before it is stored**, like any other. So neither one after the other nor all at once can empty files pass the limit.
+- **An upload can have one part below 5 MiB.** A second one is refused when it arrives, with `422` `validation_failed`, in S3 `400` `InvalidArgument`. Each part is a file on the disk and a row in the database, but only the whole upload counts as a file. So with tiny parts, one upload could store 10,000 files for 7 days and count as one. Only the last part of an upload that can be completed is that small, so nobody loses anything. A small part can be replaced, and is not in the way once it is large enough.
+  - This is stricter than S3, which refuses small parts only at the end. The first version refused only empty parts, and one byte got around it. None of the [tested clients](../storage/s3-compatibility.md) sends a second small part.
 - **Replacing a file needs room for the whole new file**, because the old one stays on the disk until the cleanup. It needs no place in the quota of files. Only one upload at a time can count on the place of the old file. A second one that replaces the same file meanwhile needs a place of its own.
 - A multipart upload counts as one file even if it will replace one, because until it is completed there are two.
-- The reservation makes sure that there is room. It is not needed for the numbers to be right: publishing checks all limits again for whatever was not reserved.
+- The reservation makes sure that there is room. Publishing checks all limits again for whatever was not reserved.
+- **An upload that held room is saved only if it still holds it.** Otherwise it answers `408` `upload_timeout`, also if the file would still fit. Someone may have ended it, and the row that said so is gone.
 
 **The room belongs to the request that sends the bytes**, not to the multipart upload or the file it replaces. Each request has its own row in `upload_reservations`, and only the end of that request gives the room back, or the end of its lease after a crash.
 
@@ -158,7 +167,7 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
 
 ### Uploads that only hold room
 
-A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive. Without further rules, a sender could hold a whole quota with one byte now and then. So a renewal has conditions, and an upload that does not meet them ends.
+A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive, and while the storage takes them. Without further rules, a sender could hold a whole quota with one byte now and then. So a renewal has conditions, and an upload that does not meet them ends.
 
 | Condition | Answer in REST | In S3 |
 | --- | --- | --- |
@@ -173,12 +182,13 @@ A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive
 - 1 MiB in 5 minutes is about 3.5 KB in a second. A slower line can send the file in parts, but each part needs the same speed.
 - **One signed URL can hold room for 3 uploads at the same time**, also a presigned S3 URL. More answer `429` `too_many_uploads`, in S3 `503` `SlowDown`. Three allow someone to try again while a broken connection has not ended yet. The database keeps a hash of the URL while an upload is running, never the URL. A request that an API key or S3 access key signs itself has no such limit.
 - A signed URL that was made with a session names no account, so nothing is asked again at a renewal. [ADR 0005](0005-untrusted-content-origin.md) accepts that such a URL works until it expires. The other conditions still end the upload.
-- With the S3 driver, no bytes arrive while Parcel sends the finished file to the storage. If that takes longer than about ten minutes, the reservation can end before it. The upload is then refused at the end if its room is gone.
-- If the server stops, a task gives the room back when the lease of 15 minutes has ended. The temporary file is deleted when the server starts, and files that nobody has written to for 24 hours are deleted by a task. A file in its final place is removed by the cleanup of [ADR 0002](0002-storage-abstraction.md#files-are-cleaned-up-through-an-outbox), at the latest after 24 hours.
+- With the S3 driver, no bytes arrive while Parcel sends the finished file to the storage. The reservation is renewed during that time too, until the request is 24 hours old. An upload that is ended meanwhile is refused when the storage has the file, and the file is deleted.
+- If the server stops, a task gives the room back when the lease of 15 minutes has ended. The temporary file is deleted when the server starts, and files that nobody has written to for 24 hours are deleted by a task. A file in its final place [counts](#deleted-files-count-until-they-are-gone) until the cleanup of [ADR 0002](0002-storage-abstraction.md#files-are-cleaned-up-through-an-outbox) removes it, at the latest after 24 hours. A part that was stored and not saved stays until its upload ends, at most seven days, and does not count.
 
 **Owners see these uploads and can end them.** `GET /orgs/{org}/running-uploads` lists every request that holds room, the largest first: the key, the bucket, the number of the part, what it holds, what has arrived, when data arrived last, and who sent it with which key. `POST /orgs/{org}/running-uploads/end` takes up to 200 IDs.
 
 - Both need `quota:manage` and a session. A project, a bucket or a key that the caller may not read is `null`, but the upload is listed and can be ended: it uses the room of everyone.
+- **People and keys need their own permissions too.** Without `member:read` in the organization, `sent_by` is `null`. Without `api_key:read`, only the name and the ID of the key are shown, and not its prefix, the ID of an S3 access key or its owner. The built-in roles with `quota:manage` have both. Access to one project is not enough, as in the lists of members and keys.
 - An upload that is ended leaves the list at once. Its room is free when the request has stopped and its file is deleted, within seconds, or within a minute if the sender sends nothing. An upload that is just being published is either finished or ended, never both.
 - IDs that are not running are in `not_running` of the answer, whether the upload has ended or belongs to someone else.
 - Ending a part leaves its multipart upload as it was.
@@ -193,7 +203,7 @@ A limit can be set below what is stored, on every level:
 - Nothing is deleted. Downloads, links and deletions go on.
 - New uploads, new parts and new multipart uploads are refused at once, until the use is within the limit again.
 - Uploads that have their room may finish. They are counted already, so the use does not grow.
-- Deleting files makes room when they are gone from the disk, [five to six minutes later](#deleted-files-count-until-they-are-gone).
+- Deleting files makes room when they are gone from the disk, [five to six minutes later](#deleted-files-count-until-they-are-gone), or up to an hour later while someone downloads them.
 
 ### Refusals
 
@@ -299,7 +309,7 @@ provider → account → organization → service account → bucket → file, u
 
 ### Migration
 
-Migrations `0017` to `0028` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
+Migrations `0017` to `0029` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
 
 - With `PARCEL_REGISTRATION=open` and no defaults, registration is closed after the update until the operator sets them.
 - Once the operator sets a default, it applies to the organizations that exist too. Nothing is deleted, but those above it cannot store more. The self-hosting guide says how to find them.
@@ -326,6 +336,8 @@ Migrations `0017` to `0028` add the tables, columns, views and functions. **Afte
 | The defaults in a page for administrators | A second place for values that sit next to `PARCEL_REGISTRATION`, which they belong to. The page shows them. Can be added later without a change for organizations |
 | Stopping the server when registration is open without limits | The administrator could not sign in to see what is wrong, and an update would take the instance down |
 | Not counting deleted files and only shortening their five minutes | Fast copies would still fill the disk, and slow downloads of a replaced file would break |
+| Ending the downloads of a file when it is deleted | Replacing a file would break every download that is running. An hour is enough for most |
+| Letting the downloads of a deleted file finish, however long they take | Anyone who can read a file could keep its room for as long as they like |
 | Giving room back at once when an upload is ended or aborted | The bytes are still on the disk, and the request can still write. Repeating it would fill the disk with a small quota |
 | Ending uploads only through the limits of time | Someone whose quota is held by a mistake or an attack would wait up to a day |
 | `EntityTooLarge` or `SlowDown` in S3 for a full quota | The first says that the file is too large for any bucket. After the second one clients send the file again |
@@ -333,10 +345,11 @@ Migrations `0017` to `0028` add the tables, columns, views and functions. **Afte
 ## Consequences
 
 - In an organization with a limit, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many buckets make it slower. With a quota on every level, the check took 1.6 ms for 1,000 buckets and 3.6 ms for 10,000, on an idle Postgres 16 and 18. The way out would be the counter from the alternatives.
+- **Many deleted files make each check slower.** It adds up every file of the organization that waits for the cleanup. With 200,000 of them, an upload took 0.2 to 0.3 seconds instead of 0.02, and the list of 41 buckets about 2 seconds. They are gone after five to six minutes. A sum for each bucket would solve it, but it changes every path that deletes, keeps or finishes a file, so it is a change of its own: [issue 64](https://github.com/LunarLabsLLC/Parcel/issues/64).
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
 - An upload that holds room also writes one row every 5 seconds, for its progress.
 - **The sum of the quotas bounds the files on the disk, with three things on top:** multipart uploads that are being completed, because the filesystem driver joins the parts into a new file before it deletes them; evidence of decided moderation cases, for 365 days; and the spool directory of the S3 driver, for files that are on their way to the storage. Organizations without a limit are not bounded at all.
-- Someone at their limit waits five to six minutes after deleting files.
+- Someone at their limit waits five to six minutes after deleting files, and up to an hour if someone is downloading them.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
 - Replacing a large file needs room for both files, also when the new one is not larger.
 - Two uploads that replace the same file at the same time can be refused at the limit of files, although one after the other would fit.
@@ -358,22 +371,22 @@ The owner also asked for notices at configurable thresholds with 75%, 90% and 10
 
 ## Evidence
 
-The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test.go`, `*_uploads_test.go`, `organization_limit_test.go` and `registration_guard_test.go` of `backend/internal/httpapi`. [Security review 1](../design/reviews/opus-quotas-review-1.md) found bytes that no quota counted and uploads that nobody could end. The sections above have the fixes. Its second check has not run yet.
+The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test.go`, `*_uploads_test.go`, `organization_limit_test.go` and `registration_guard_test.go` of `backend/internal/httpapi`. [Security review 1](../design/reviews/opus-quotas-review-1.md) found bytes that no quota counted and uploads that nobody could end. The sections above have the fixes. [Security review 2](../design/reviews/opus-quotas-review-2.md) found that slow downloads kept deleted files on the disk without counting, that tiny parts got around the quota of files, and six smaller points. They are fixed too, except for the speed of the check, see [consequences](#consequences). The check of these fixes has not run yet.
 
 - **Every way to store a file, for every limit.** `TestEachQuotaStopsWhatNeedsMore` and `TestEmptyFilesDoNotGetAroundTheQuota` use ten ways: with and without a length, with an API key, over a share link and a signed URL, in parts, and four kinds of S3 requests. They cover size and files, for a bucket, a project, the organization by its owners and by the operator, one after the other and at the same moment. Reading and deleting keep working.
 - **Parallel uploads across buckets.** `TestAnOrganizationQuotaHoldsAcrossBuckets` sends 40 uploads at once to six buckets in several projects. Exactly as many are stored as fit, and another organization notices nothing.
 - **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` and `TestUploadsUnderWayCountAsFiles` keep uploads open and send more. Without the reservation, which is how Parcel worked before, the first one fails.
 - **Replacing and a lower limit.** `TestReplacingAFileNeedsRoomForBoth` covers two replacements of one file at once, and what still works after the quota was set below the use. `TestAQuotaSetDuringAReplacementCountsBothFiles` sets one while the new file is arriving.
 - **Bytes that are still arriving.** `TestArrivingBytesBelongToTheirRequest` keeps an upload open over REST and S3 while its multipart upload is aborted or completed, its bucket is deleted, or the file it replaces is deleted, made smaller or removed by the operator. The use never falls below what is on the disk.
-- **Deleted files.** `TestDeletedFilesCountUntilTheyAreGone` replaces, copies, deletes and aborts, and compares the use with the disk. `TestDeletedFilesOfADeletedBucketStillCount`, `TestAnUploadThatIsNotPublishedCountsUntilItIsGone` and `TestReportedFilesCountUntilTheOperatorDecides` cover the other places. `TestTemporaryFilesOfACrashGoWithoutHarmToUploads` starts a second server while uploads arrive.
-- **Empty parts.** `TestOnlyALonePartCanBeEmpty`, also with two parts at the same moment.
+- **Deleted files.** `TestDeletedFilesCountUntilTheyAreGone` replaces, copies, deletes and aborts, and compares the use with the disk. `TestDeletedFilesOfADeletedBucketStillCount`, `TestAnUploadThatIsNotPublishedCountsUntilItIsGone`, `TestAStoredFileCountsWhenItsUploadCannotBeSettled` and `TestReportedFilesCountUntilTheOperatorDecides` cover the other places. `TestDeletedFilesCountWhileSomeoneDownloadsThem` keeps slow downloads open over REST, S3 and a signed URL, and also counts the files that the server holds without a name. `TestADownloadKeepsItsHourAfterALateCleanup` covers a file with an older cleanup. `TestAFileIsDeletedOnceNobodyReadsIt` and `TestOpeningWaitsForADeletion` cover the locks in `backend/internal/storage/filesystem`. `TestTemporaryFilesOfACrashGoWithoutHarmToUploads` starts a second server while uploads arrive.
+- **Small parts.** `TestAnUploadHasOnePartBelowFiveMebibytes`, also with 20 of them at the same moment.
 - **Uploads that only hold room.** `TestAnUploadThatOnlyHoldsRoomEnds`, `TestOnlyAClientThatLeavesIsLoggedAsGone`, `TestASlowSenderDoesNotWaitForTheAnswer`, `TestAnUploadEndsWithItsLease`, `TestAnUploadEndsWithTheAccessOfItsSender` and `TestOneLinkHoldsRoomForThreeUploads` use sessions, API keys, signed URLs, parts and S3. `TestOwnersSeeAndEndRunningUploads`, `TestRunningUploadsNameOnlyWhatTheCallerReads` and `TestTheOperatorEndsRunningUploadsWithoutNames` cover the list, ending, other organizations and missing permissions.
-- **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.
+- **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom` takes the room away while the storage has the file, and also uses a slow storage. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.
 - **Nobody raises their own limit.** `TestNobodyInAnOrganizationGetsAboveTheInstanceLimit` tries it on every level, also after the operator lowered the limit. `TestAnOutdatedChangeOfAQuotaIsRefused` covers changes at the same time, on every level. `TestUsageNamesOnlyTheProjectsOfTheCaller` covers custom roles, project access and keys. `TestOnlyQuotaManagersSetQuotas` covers strangers, a developer, a custom role with everything else, project access as an admin, API keys and service accounts. `isolation_test.go` calls every route as an outsider, with each role, with each single scope and with the IDs of another organization.
 - **The operator.** `TestOnlyTheOperatorSetsTheQuotaOfAnOrganization`, `TestTheOperatorSeesSizesAndNoContents` and `TestOnlyTheOperatorChangesTheOrganizationLimitOfAPerson` cover the routes of the administrator.
 - **Defaults.** `TestOrganizationsFollowTheDefaultsOfTheInstance` changes them for organizations and personal workspaces. `TestAChangedDefaultIsInTheActivityOfThoseItReaches` covers who sees the event. `TestRegistrationStaysClosedWithoutLimits` covers each missing value, and that the administration stays open. `TestRegistrationClosesWhenAnotherServerDropsTheLimits` covers two servers.
 - **Organizations for each person.** `TestAPersonCreatesAsManyOrganizationsAsTheLimit`, `TestSimultaneousOrganizationsDoNotPassTheLimit` and `TestAHelperAccountDoesNotFreeAPlace`.
 - **Notices.** `TestEachQuotaGivesNoticeOnceAtEachThreshold`, `TestSimultaneousUploadsGiveOneNotice`, `TestTheOperatorChoosesTheThresholds` and `TestOnlySavedFilesGiveNotice`.
 - **Locks.** `TestLocksOfQuotasDoNotBlockEachOther` mixes uploads, aborts, deleted service accounts, changes on every level, recounts and the maintenance tasks. PostgreSQL ends none of them, and all numbers are right after it.
-- **Do the tests notice a missing check?** For the first version, 58 changes each removed or weakened one check, lock, reservation or audit event in the code or a migration. For limits of files, owners, people and defaults, the guard of registration and the notices, there were 72 more. The first pass showed three gaps in the tests: parallel uploads when only a project has a limit, another size for personal workspaces, and who may read the use of a project. They are closed, and a test now fails for 70 of the 72. The other two remove the first of two checks of `quota:manage`; without both, a test fails.
+- **Do the tests notice a missing check?** For the first version, 58 changes each removed or weakened one check, lock, reservation or audit event in the code or a migration. For limits of files, owners, people and defaults, the guard of registration and the notices, there were 72 more. The first pass showed three gaps in the tests: parallel uploads when only a project has a limit, another size for personal workspaces, and who may read the use of a project. They are closed, and a test now fails for 70 of the 72. The other two remove the first of two checks of `quota:manage`; without both, a test fails. For the fixes of review 2 there were 28 more. The first pass showed two gaps, which are closed: asking for more room after it was lost, and the hour of a download when an older cleanup of the same file was still waiting. A test now fails for 26. The other two change nothing, because access to a project never includes members or keys.
 - **Migrations.** `TestOrganizationsKeepTheirRoomWithTheQuotasMigration` upgrades a database with buckets in use. No organization gets a quota, and no number changes. `TestTheAuditLogTellsWhoCreatedAnOrganization` and `TestUnfinishedUploadsCountAfterTheUpgrade` cover what the later ones derive.

@@ -23,7 +23,7 @@ const (
 	tempDir      = "tmp"
 	endedSuffix  = ".ended"
 
-	removeAttempts = 10
+	raceAttempts   = 10
 	abandonedAfter = 24 * time.Hour
 )
 
@@ -73,7 +73,7 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 	if err := errors.Join(ctx.Err(), storage.ValidateKey(key)); err != nil {
 		return nil, err
 	}
-	f, err := d.root.Open(path.Join(objectsDir, key))
+	f, err := d.openToRead(path.Join(objectsDir, key))
 	if err != nil {
 		return nil, translate(err)
 	}
@@ -87,6 +87,29 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 		io.Reader
 		io.Closer
 	}{io.LimitReader(f, length), f}, nil
+}
+
+func (d *Driver) openToRead(name string) (*os.File, error) {
+	for range raceAttempts {
+		f, err := d.root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH)
+		stat, failed := statOf(f)
+		if err = errors.Join(err, failed); err == nil && stat.Nlink > 0 {
+			return f, nil
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
+			return nil, fmt.Errorf("lock stored object: %w", err)
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
+func statOf(f *os.File) (stat syscall.Stat_t, err error) {
+	err = syscall.Fstat(int(f.Fd()), &stat)
+	return stat, err
 }
 
 func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
@@ -103,14 +126,42 @@ func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
 	return info.Size(), nil
 }
 
-func (d *Driver) Delete(ctx context.Context, key string) error {
+func (d *Driver) Delete(ctx context.Context, key string, cutReaders bool) error {
 	if err := errors.Join(ctx.Err(), storage.ValidateKey(key)); err != nil {
 		return err
 	}
-	if err := d.root.Remove(path.Join(objectsDir, key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	name := path.Join(objectsDir, key)
+	f, err := d.root.OpenFile(name, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open stored object to delete it: %w", err)
+	}
+	defer f.Close()
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	switch {
+	case err != nil && cutReaders:
+		if err := empty(f); err != nil {
+			return fmt.Errorf("cut stored object: %w", err)
+		}
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return storage.ErrInUse
+	case err != nil:
+		return fmt.Errorf("lock stored object: %w", err)
+	}
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("delete stored object: %w", err)
 	}
 	return nil
+}
+
+func empty(f *os.File) error {
+	stat, err := statOf(f)
+	if err != nil || stat.Nlink > 1 {
+		return err
+	}
+	return f.Truncate(0)
 }
 
 func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error) {
@@ -213,7 +264,7 @@ func (d *Driver) endUpload(uploadID string) error {
 }
 
 func (d *Driver) removeEnded(uploadID string) (err error) {
-	for range removeAttempts {
+	for range raceAttempts {
 		if err = d.root.RemoveAll(path.Join(multipartDir, uploadID+endedSuffix)); !errors.Is(err, syscall.ENOTEMPTY) {
 			return err
 		}

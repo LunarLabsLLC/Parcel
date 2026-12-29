@@ -456,7 +456,7 @@ func TestS3Multipart(t *testing.T) {
 
 	small := must[*s3.CreateMultipartUploadOutput](t)(client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: aws.String("small")}))
 	at := "/files/small?uploadId=" + *small.UploadId
-	one, two := key.okS3("PUT", at+"&partNumber=1", "a").Header.Get("ETag"), key.okS3("PUT", at+"&partNumber=2", "b").Header.Get("ETag")
+	one, two := key.okS3("PUT", at+"&partNumber=1", "a").Header.Get("ETag"), key.okS3("PUT", at+"&partNumber=2", string(first)).Header.Get("ETag")
 	key.refusedS3(400, "EntityTooSmall", signing{}, "POST", at, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+one+
 		"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>"+two+"</ETag></Part></CompleteMultipartUpload>")
 	key.refusedS3(400, "InvalidArgument", signing{}, "PUT", at+"&partNumber=10001", "a")
@@ -579,7 +579,7 @@ func TestConditionalCompleteAssemblesNothingItRefuses(t *testing.T) {
 	alice.put("big", "in the way")
 	key := alice.s3(authz.S3Scopes, nil, nil)
 	at := strings.Replace(key.multipart("big"), "partNumber=1&", "", 1)
-	parts, tags := map[int]string{1: strings.Repeat("1", 100), 2: strings.Repeat("2", 100), 3: strings.Repeat("3", 100)}, map[int]string{}
+	parts, tags := map[int]string{1: strings.Repeat("1", partSize), 2: strings.Repeat("2", partSize), 3: strings.Repeat("3", 100)}, map[int]string{}
 	upload := func(number int) {
 		t.Helper()
 		tags[number] = key.okS3("PUT", fmt.Sprintf("%s&partNumber=%d", at, number), parts[number]).Header.Get("ETag")
@@ -593,7 +593,7 @@ func TestConditionalCompleteAssemblesNothingItRefuses(t *testing.T) {
 	key.refusedS3(412, "PreconditionFailed", signing{}, "POST", at, list(1), `If-Match: "another"`)
 	upload(3)
 
-	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size <> 100) NOT VALID`)
+	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size < 100) NOT VALID`)
 	key.refusedS3(500, "InternalError", signing{}, "POST", at, list(1))
 	in.exec(`ALTER TABLE objects DROP CONSTRAINT outage`)
 	key.refusedS3(409, "OperationAborted", signing{}, "POST", at, list(2))

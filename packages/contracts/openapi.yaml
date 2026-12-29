@@ -92,13 +92,18 @@ info:
     **Quotas.** A bucket, a project and an organization can each have a quota for bytes and one for files, and an upload has
     to fit in all of them. What the operator of the instance allows is one more limit for the organization. Members with
     `quota:manage` set the others, never above it: `422` `quota_above_instance_limit`, with the fields in `errors`. If the
-    operator lowers it later, larger quotas stay as they are and the lowest one applies. Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its
-    parts with their bytes. An upload in one request counts as one file with its announced size before anything is stored,
-    or without one with the bytes that arrive. Replacing a file counts the difference. An upload that does not fit answers
-    `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with `project_` or `organization_` in
-    front for the others. `detail` says whether an owner or the operator can give more. A change that needs neither more bytes nor more files always works. While any quota is exceeded, for
-    example because it was lowered, everything else is refused. Reading, downloading, sharing and deleting never depend on a
-    quota.
+    operator lowers it later, larger quotas stay as they are and the lowest one applies.
+
+    Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its parts with
+    their bytes. An upload in one request counts as one file with its announced size before anything is stored, or without
+    one with the bytes that arrive. The bytes of a deleted or replaced file count until it is gone from the disk: five to
+    six minutes, or up to an hour while someone downloads it. **So replacing a file needs room for the whole new file**, also
+    if it is smaller than the old one. It needs no place in the quota of files.
+
+    An upload that does not fit answers `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with
+    `project_` or `organization_` in front for the others. `detail` says whether an owner or the operator can give more.
+    While any quota is exceeded, for example because it was lowered, everything that needs room is refused. An upload that
+    already holds its room can still be finished. Reading, downloading, sharing and deleting never depend on a quota.
 
     **Attached buckets.** A bucket can show the files of a bucket in other S3-compatible storage without copying them.
     Parcel keeps an index and reads the files on demand. Such a bucket is read-only: uploads, changes and deletions of
@@ -966,6 +971,8 @@ paths:
         appear twice if it grows between two pages.
 
         `project`, `bucket` and `key` are null where the caller cannot read the project, read its buckets or list its files.
+        `sent_by` is null without `member:read` in the organization, and `prefix` and `owner` of the key are null without
+        `api_key:read`. Such an upload can still be ended.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -2913,9 +2920,9 @@ paths:
 
         While a quota applies, the upload holds room for its whole size and has to go on: it ends with `408`
         `upload_timeout` if less than 1 MiB arrives in 5 minutes and that is not the rest of it, if nothing arrives
-        for a minute, or after 24 hours. It also ends when the key or session that sent it stops working. `403`
-        `upload_ended` means that somebody who manages the quotas of the organization ended it, and `403`
-        `upload_ended_by_operator` that the operator did.
+        for a minute, after 24 hours, or if it lost its room before it was saved. It also ends when the key or session
+        that sent it stops working. `403` `upload_ended` means that somebody who manages the quotas of the organization
+        ended it, and `403` `upload_ended_by_operator` that the operator did.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"
@@ -3279,7 +3286,8 @@ paths:
       summary: Upload or replace one part
       description: |
         Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
-        least 5 MiB. Only part 1 can be empty, and then the upload has no other part.
+        least 5 MiB, so an upload can have one smaller part. A second one answers `422` `validation_failed` when it is
+        sent, before the upload is completed. The small part itself can be replaced.
 
         A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
         `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
@@ -5012,8 +5020,10 @@ components:
       enum: [no_limit, ok, near_limit, reached]
       description: |
         The fuller one of the quotas for bytes and files decides. `near_limit` begins at the first percentage of
-        `PARCEL_QUOTA_NOTICE_PERCENTAGES`, 75 without a setting, and `reached` at 100%. What is stored and what is reserved
-        counts. An upload that is larger than the room that is left is refused before `reached`.
+        `PARCEL_QUOTA_NOTICE_PERCENTAGES`, 75 without a setting, and `reached` at 100%. For bytes, it adds up `used_bytes`,
+        `reserved_bytes` and `deleting_bytes`, so the state can stay `reached` for some minutes after files were deleted. For
+        files, it adds up what is stored and reserved. An upload that is larger than the room that is left is refused before
+        `reached`.
     QuotaNoticePercent:
       type: [integer, "null"]
       minimum: 1
@@ -5042,7 +5052,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: The lower one of the two. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, for up to an hour while someone downloads them, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -5064,7 +5074,7 @@ components:
         quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
         used_bytes: { type: integer, format: int64 }
         reserved_bytes: { type: integer, format: int64 }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, for up to an hour while someone downloads them, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64 }
         reserved_objects: { type: integer, format: int64 }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -5110,7 +5120,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: What the instance allows. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, for up to an hour while someone downloads them, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -5224,7 +5234,11 @@ components:
         received_bytes: { type: integer, format: int64, description: Can be a few seconds old. }
         started_at: { type: string, format: date-time }
         last_progress_at: { type: string, format: date-time, description: When data arrived last. Can be a few seconds old. }
-        sent_by: { $ref: "#/components/schemas/AuditActor" }
+        sent_by:
+          description: Null if the caller cannot read the members of the organization.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/AuditActor"
         used_key:
           description: The API key or S3 access key that sent the upload or made its signed URL. Null for a session.
           oneOf:
@@ -5235,8 +5249,12 @@ components:
               properties:
                 id: { type: string, format: uuid }
                 name: { type: string }
-                prefix: { type: string, description: "The public start of the API key, or the ID of the S3 access key." }
-                owner: { type: [string, "null"], description: Name of the person or service account. Null for a signed URL. }
+                prefix:
+                  type: [string, "null"]
+                  description: The public start of the API key, or the ID of the S3 access key. Null if the caller cannot read the keys of the organization.
+                owner:
+                  type: [string, "null"]
+                  description: Name of the person or service account. Null for a signed URL, or if the caller cannot read the keys of the organization.
     RunningUploadList:
       type: object
       additionalProperties: false
@@ -6205,7 +6223,7 @@ components:
           type: integer
           format: int64
           description: Parts of unfinished multipart uploads, and room for uploads that are under way. Counts toward the quota.
-        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, for up to an hour while someone downloads them, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects:
           type: integer

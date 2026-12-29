@@ -16,6 +16,7 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
 const (
@@ -119,7 +120,10 @@ func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
 type impatient struct{ http.ResponseWriter }
 
 func (w impatient) SetReadDeadline(until time.Time) error {
-	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(until.Add(400*time.Millisecond - time.Minute))
+	if time.Until(until) > 30*time.Second {
+		until = until.Add(400*time.Millisecond - time.Minute)
+	}
+	return http.NewResponseController(w.ResponseWriter).SetReadDeadline(until)
 }
 
 func (w impatient) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -514,8 +518,9 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 	owner := in.tenant("olive")
 	admin.quota(owner.org, nil, 100*large)
 	secret := owner.buckets(2)
-	secret[0].hold(secret[0].file("salaries.pdf"), 2*large, block)
-	secret[1].hold(secret[1].file("merger.pdf"), large, block)
+	withKey, withS3 := secret[0].uploads(), secret[1].uploads()
+	withKey.key.hold(withKey.file("salaries.pdf"), 2*large, block)
+	withS3.s3.hold(withS3.signedS3("merger.pdf"), large, block)
 	in.eventually("two uploads are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 2 })
 	keeper := owner.join("kim", "viewer")
 	onlyQuotas := owner.customRole("Quotas", authz.QuotaManage)
@@ -535,9 +540,32 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 			t.Errorf("row %d = %v, want %v, %v and %v: %s", row, got, project, bucket, key, r.body)
 		}
 	}
+	prefix := in.text(`SELECT prefix FROM api_keys WHERE starts_with($1, prefix)`, withKey.key.apiKey)
+	knows := func(want ...any) {
+		t.Helper()
+		r := owner.running(keeper)
+		var got []any
+		for _, field := range []string{"used_key.name", "sent_by", "used_key.prefix", "used_key.owner"} {
+			for _, row := range []string{"data.0.", "data.1."} {
+				value := r.value(row + field)
+				if sender, ok := value.(map[string]any); ok {
+					value = sender["name"]
+				}
+				got = append(got, value)
+			}
+		}
+		if !slices.Equal(got, append([]any{"key", "s3"}, want...)) {
+			t.Errorf("senders and keys = %v, want %v: %s", got, want, r.body)
+		}
+	}
 	change(onlyQuotas)
 	sees(0, nil, nil, nil)
 	sees(1, nil, nil, nil)
+	knows(nil, nil, nil, nil, nil, nil)
+	change(owner.customRole("Members", authz.QuotaManage, authz.MemberRead))
+	knows("key", "s3", nil, nil, nil, nil)
+	change(owner.customRole("Keys", authz.QuotaManage, authz.APIKeyRead))
+	knows(nil, nil, prefix, withS3.s3.accessKey, "olive", "olive")
 	change(owner.customRole("Projects", authz.QuotaManage, authz.ProjectRead))
 	sees(0, "app", nil, nil)
 	change(owner.customRole("Buckets", authz.QuotaManage, authz.ProjectRead, authz.BucketRead))
@@ -546,10 +574,104 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 	secret[1].give("member", keeper.userID, owner.role("viewer"))
 	sees(0, nil, nil, nil)
 	sees(1, "other-1", "bucket-1", "merger.pdf")
+	knows(nil, nil, nil, nil, nil, nil)
 	ids := owner.running(keeper).items("data", "id")
 	if r := keeper.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": ids}); len(r.items("ended", "")) != 2 || strings.Contains(string(r.body), "salaries") {
 		t.Errorf("ended = %s", r.body)
 	}
+}
+
+type slowStorage struct {
+	storage.Driver
+	stored func(ctx context.Context)
+}
+
+func (d slowStorage) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
+	written, err := d.Driver.Put(ctx, key, r)
+	if err == nil {
+		d.stored(ctx)
+	}
+	return written, err
+}
+
+func (d slowStorage) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
+	part, written, err := d.Driver.PutPart(ctx, key, uploadID, number, r)
+	if err == nil {
+		d.stored(ctx)
+	}
+	return part, written, err
+}
+
+func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	expire := func() {
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		in.sweep()
+	}
+	stored := func(context.Context) {
+		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
+		expire()
+	}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		return slowStorage{d, func(ctx context.Context) { stored(ctx) }}
+	}
+	in.boot()
+	place := owner.uploads()
+	for _, way := range ways {
+		if way == "S3 copy" {
+			continue
+		}
+		if r := place.send(way, "ended", strings.Repeat("x", large)); !r.stopped(inTime(way)) || !strings.Contains(string(r.body), "lost the room") {
+			t.Errorf("%s: an upload that was ended while it was stored = %d %s", way, r.StatusCode, r.body)
+		}
+	}
+	growing := place.hold(place.file("ended"), -1, block)
+	owner.uses(0, 2*block)
+	stored(t.Context())
+	stored = func(context.Context) {}
+	owner.uses(0, 0)
+	if r := growing.finish(large); !r.stopped("upload_timeout") {
+		t.Errorf("an ended upload that needs more room = %d %s", r.StatusCode, r.body)
+	}
+	in.sweep()
+	if on := in.storedBytes(); on != 0 {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	owner.has(0, 0)
+
+	in.hurry(time.Hour, 1)
+	stored = func(context.Context) {
+		in.exec(`UPDATE upload_reservations SET expires_at = now() + interval '1 second'`)
+		in.eventually("the room is kept", func() bool {
+			return in.count(`SELECT count(*) FROM upload_reservations WHERE expires_at > now() + interval '10 minutes'`) == 1
+		})
+		in.sweep()
+	}
+	for i, way := range ways {
+		if way == "S3 copy" {
+			continue
+		}
+		if r := place.send(way, fmt.Sprint("slow-", i), strings.Repeat("x", large)); r.StatusCode >= 300 {
+			t.Errorf("%s into slow storage = %d %s", way, r.StatusCode, r.body)
+		}
+	}
+	in.hurry(500*time.Millisecond, 1)
+	stored = func(context.Context) {
+		in.eventually("the request is too old", func() bool {
+			return in.count(`SELECT count(*) FROM upload_reservations WHERE started_at < now() - interval '500 milliseconds'`) == 1
+		})
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		time.Sleep(600 * time.Millisecond)
+		in.sweep()
+	}
+	if r := place.send("browser", "endless", strings.Repeat("x", large)); !r.stopped("upload_timeout") {
+		t.Errorf("an upload into storage that takes too long = %d %s", r.StatusCode, r.body)
+	}
+	in.adds()
 }
 
 func TestTheOperatorEndsRunningUploadsWithoutNames(t *testing.T) {

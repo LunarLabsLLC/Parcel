@@ -2696,11 +2696,11 @@ export interface components {
             received_bytes: number;
             started_at: string;
             last_progress_at: string;
-            sent_by: components["schemas"]["AuditActor"];
+            sent_by: null | components["schemas"]["AuditActor"];
             used_key: null | {
                 id: string;
                 name: string;
-                prefix: string;
+                prefix: string | null;
                 owner: string | null;
             };
         };

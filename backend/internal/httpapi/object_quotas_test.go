@@ -209,7 +209,7 @@ func TestUploadsUnderWayCountAsFiles(t *testing.T) {
 	owner.has(2, 0)
 	owner.put("b", "")
 	owner.put("c", "")
-	if r := stuck.finish(5000 - 4096); r.StatusCode != 507 || r.str("code") != "organization_object_quota_exceeded" {
+	if r := stuck.finish(5000 - 4096); r.StatusCode != 408 || r.str("code") != "upload_timeout" {
 		t.Errorf("an upload that lost its room = %d %s", r.StatusCode, r.body)
 	}
 	owner.want(204, "DELETE", owner.at("/objects?key=c"), nil)
@@ -217,10 +217,10 @@ func TestUploadsUnderWayCountAsFiles(t *testing.T) {
 	owner.has(3, 1)
 	in.exec(`UPDATE upload_reservations SET expires_at = now()`)
 	in.sweep()
-	if r := last.finish(5000 - 4096); r.StatusCode != 201 {
+	if r := last.finish(5000 - 4096); r.StatusCode != 408 || r.str("code") != "upload_timeout" {
 		t.Errorf("an upload that lost its room and still fits = %d %s", r.StatusCode, r.body)
 	}
-	owner.has(4, 0)
+	owner.has(3, 0)
 	in.adds()
 }
 

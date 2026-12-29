@@ -77,7 +77,7 @@ func ActorFrom(ctx context.Context) Actor {
 type UsedKey struct {
 	ID     string  `json:"id"`
 	Name   string  `json:"name"`
-	Prefix string  `json:"prefix"`
+	Prefix *string `json:"prefix"`
 	Owner  *string `json:"owner"`
 }
 
@@ -90,7 +90,7 @@ func KeyFrom(ctx context.Context) *UsedKey {
 	if key == nil {
 		return nil
 	}
-	used := &UsedKey{ID: key.ID, Name: key.Name, Prefix: key.PublicID}
+	used := &UsedKey{ID: key.ID, Name: key.Name, Prefix: &key.PublicID}
 	if owner := p.UserName + p.ServiceAccountName; owner != "" {
 		used.Owner = &owner
 	}

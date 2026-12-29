@@ -48,7 +48,7 @@ type RunningUpload struct {
 	ReceivedBytes int64           `json:"received_bytes"`
 	StartedAt     time.Time       `json:"started_at"`
 	ProgressAt    time.Time       `json:"last_progress_at"`
-	SentBy        audit.Actor     `json:"sent_by"`
+	SentBy        *audit.Actor    `json:"sent_by"`
 	UsedKey       *audit.UsedKey  `json:"used_key"`
 }
 
@@ -117,6 +117,12 @@ func (s *Service) Running(ctx context.Context, grant authz.Grant, page paging.Pa
 			}
 			if allowed.Has(authz.ObjectRead) {
 				u.Key = &key
+			}
+			if !grant.Permissions.Has(authz.MemberRead) {
+				u.SentBy = nil
+			}
+			if u.UsedKey != nil && !grant.Permissions.Has(authz.APIKeyRead) {
+				u.UsedKey.Prefix, u.UsedKey.Owner = nil, nil
 			}
 			return u, nil
 		})

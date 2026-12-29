@@ -479,14 +479,18 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 			room.release(ctx, leftover{storageKey: storageKey, bytes: written.Size, notBefore: time.Now()})
 		}
 	}()
-	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, notBefore: time.Now().Add(uploadLease)}); err != nil {
+	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, reservation: room.id, notBefore: time.Now().Add(uploadLease)}); err != nil {
 		return Object{}, false, err
 	}
 	digest := md5.New()
+	defer room.keep(ctx)()
 	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
 		written = storage.Written{}
 		return Object{}, false, uploadFailure(err)
+	}
+	if err := s.countUnpublished(ctx, storageKey, written.Size); err != nil {
+		return Object{}, false, err
 	}
 	var clientChecksum *ClientChecksum
 	if u.ClientChecksum != nil {

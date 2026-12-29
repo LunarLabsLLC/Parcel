@@ -264,9 +264,6 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 	if err != nil {
 		return UploadedPart{}, err
 	}
-	if in.Length == 0 && number > 1 {
-		return UploadedPart{}, emptyPartNotAlone()
-	}
 	room := s.reserve(loc, upload.Key, &number, in.Length, in.Sender)
 	if err := room.cover(ctx, in.Length); err != nil {
 		return UploadedPart{}, err
@@ -284,6 +281,7 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		sums = io.MultiWriter(digest, in.Checksum)
 	}
 	limited := &limitedReader{source: in.Body, limit: limit, follow: func(read int64) error { return room.follow(ctx, read) }}
+	defer room.keep(ctx)()
 	stored, written, err := s.driver.PutPart(ctx, upload.storageKey, upload.storageUploadID, number, storage.VerifySHA256(io.TeeReader(limited, sums), in.SHA256))
 	if errors.Is(err, storage.ErrInvalidUpload) {
 		return UploadedPart{}, problem.NotFound("upload")
@@ -305,13 +303,13 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read part: %w", err)
 		}
-		var emptyAmongOthers bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM multipart_parts WHERE upload_id = $1 AND number <> $2 AND (size = 0 OR $3 = 0))`,
-			uploadID, number, part.Size).Scan(&emptyAmongOthers); err != nil {
-			return fmt.Errorf("find empty parts: %w", err)
+		var secondSmall bool
+		if err := tx.QueryRow(ctx, `SELECT $3::bigint < $4 AND EXISTS (SELECT 1 FROM multipart_parts WHERE upload_id = $1 AND number <> $2 AND size < $4)`,
+			uploadID, number, part.Size, minPartBytes).Scan(&secondSmall); err != nil {
+			return fmt.Errorf("find small parts: %w", err)
 		}
-		if emptyAmongOthers {
-			return emptyPartNotAlone()
+		if secondSmall {
+			return problem.InvalidField("part_number", "must not be a second part below 5 MiB, because only the last part of an upload can be that small")
 		}
 		usage, err := room.take(ctx, tx)
 		if err != nil {
@@ -333,10 +331,6 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 		s.deletePart(ctx, upload, previous)
 	}
 	return part, err
-}
-
-func emptyPartNotAlone() error {
-	return problem.InvalidField("part_number", "must be 1 for an empty part, and an upload with an empty part has no other part")
 }
 
 func lockUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (MultipartUpload, error) {
