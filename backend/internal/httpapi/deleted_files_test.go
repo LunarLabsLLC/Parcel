@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
 func (tn tenant) deleting(bytes float64) {
@@ -270,6 +273,55 @@ func TestAnUploadThatIsNotPublishedCountsUntilItIsGone(t *testing.T) {
 	if waiting := in.count(`SELECT count(*) FROM storage_cleanup WHERE bytes > 0`); waiting != 0 {
 		t.Errorf("%d uploads still wait", waiting)
 	}
+}
+
+func TestAStoredFileCountsWhenItsUploadCannotBeSettled(t *testing.T) {
+	t.Parallel()
+	const size = 30_000
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 100_000)
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	var unlock func()
+	in.wrap = func(d storage.Driver) storage.Driver {
+		return slowStorage{d, func(sending context.Context) {
+			if ctx.Err() != nil {
+				return
+			}
+			unlock = in.holds(`buckets WHERE id = $1`, owner.bucket)
+			leave()
+			<-sending.Done()
+		}}
+	}
+	in.boot()
+	res, err := owner.http.Do(owner.request("PUT", owner.file("a"), strings.NewReader(strings.Repeat("x", size))).WithContext(ctx))
+	if err == nil {
+		res.Body.Close()
+		t.Fatalf("the client got %d", res.StatusCode)
+	}
+	in.wantWaiting(1)
+	in.exec(`SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)
+	in.eventually("nobody settles the upload", func() bool { return strings.Contains(in.logs.String(), "stays reserved until its lease ends") })
+	unlock()
+	owner.uses(0, size)
+	owner.deleting(0)
+	in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+	in.sweep()
+	owner.uses(0, 0)
+	owner.deleting(size)
+	if on := in.storedBytes(); on != size {
+		t.Errorf("%d bytes on the disk", on)
+	}
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("b"), strings.Repeat("x", 70_001))
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	in.sweep()
+	owner.deleting(0)
+	if on := in.storedBytes(); on != 0 {
+		t.Errorf("%d bytes on the disk after the cleanup", on)
+	}
+	in.adds()
 }
 
 func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {

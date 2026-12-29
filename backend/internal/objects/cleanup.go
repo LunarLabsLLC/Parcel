@@ -22,22 +22,32 @@ const (
 )
 
 type leftover struct {
-	storageKey string
-	uploadID   *string
-	bytes      int64
-	notBefore  time.Time
+	storageKey  string
+	uploadID    *string
+	reservation string
+	bytes       int64
+	notBefore   time.Time
 }
 
 func enqueueCleanup(ctx context.Context, db database.Querier, loc Location, l leftover) error {
 	_, err := db.Exec(ctx, `
-		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id)
-		VALUES ($1, $2, $3, $4, nullif($5, '')::uuid, nullif($6, '')::uuid, nullif($7, '')::uuid)
+		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id, reservation_id)
+		VALUES ($1, $2, $3, $4, nullif($5, '')::uuid, nullif($6, '')::uuid, nullif($7, '')::uuid, nullif($8, '')::uuid)
 		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before, bytes = EXCLUDED.bytes, created_at = now(),
 			organization_id = EXCLUDED.organization_id, project_id = EXCLUDED.project_id, bucket_id = EXCLUDED.bucket_id,
 			storage_upload_id = coalesce(EXCLUDED.storage_upload_id, storage_cleanup.storage_upload_id)`,
-		l.storageKey, l.uploadID, l.notBefore, l.bytes, loc.OrgID, loc.ProjectID, loc.BucketID)
+		l.storageKey, l.uploadID, l.notBefore, l.bytes, loc.OrgID, loc.ProjectID, loc.BucketID, l.reservation)
 	if err != nil {
 		return fmt.Errorf("queue storage cleanup: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) countUnpublished(ctx context.Context, storageKey string, bytes int64) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	if _, err := s.pool.Exec(ctx, `UPDATE storage_cleanup SET bytes = $2 WHERE storage_key = $1`, storageKey, bytes); err != nil {
+		return fmt.Errorf("record the size of a stored file: %w", err)
 	}
 	return nil
 }

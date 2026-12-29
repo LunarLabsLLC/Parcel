@@ -555,13 +555,13 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 
 type slowStorage struct {
 	storage.Driver
-	stored func()
+	stored func(ctx context.Context)
 }
 
 func (d slowStorage) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
 	written, err := d.Driver.Put(ctx, key, r)
 	if err == nil {
-		d.stored()
+		d.stored(ctx)
 	}
 	return written, err
 }
@@ -569,7 +569,7 @@ func (d slowStorage) Put(ctx context.Context, key string, r io.Reader) (storage.
 func (d slowStorage) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
 	part, written, err := d.Driver.PutPart(ctx, key, uploadID, number, r)
 	if err == nil {
-		d.stored()
+		d.stored(ctx)
 	}
 	return part, written, err
 }
@@ -584,11 +584,13 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
 		in.sweep()
 	}
-	stored := func() {
+	stored := func(context.Context) {
 		owner.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": owner.running(owner.client).items("data", "id")})
 		expire()
 	}
-	in.wrap = func(d storage.Driver) storage.Driver { return slowStorage{d, func() { stored() }} }
+	in.wrap = func(d storage.Driver) storage.Driver {
+		return slowStorage{d, func(ctx context.Context) { stored(ctx) }}
+	}
 	in.boot()
 	place := owner.uploads()
 	for _, way := range ways {
@@ -601,7 +603,7 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 	}
 	growing := place.hold(place.file("ended"), -1, block)
 	owner.uses(0, 2*block)
-	stored()
+	stored(t.Context())
 	owner.uses(0, 0)
 	if r := growing.finish(large); !r.stopped("upload_timeout") {
 		t.Errorf("an ended upload that needs more room = %d %s", r.StatusCode, r.body)
@@ -613,7 +615,7 @@ func TestAnUploadIsSavedOnlyIfItStillHoldsItsRoom(t *testing.T) {
 	owner.has(0, 0)
 
 	in.hurry(time.Hour, 1)
-	stored = func() {
+	stored = func(context.Context) {
 		in.exec(`UPDATE upload_reservations SET expires_at = now() + interval '1 second'`)
 		in.eventually("the room is kept", func() bool {
 			return in.count(`SELECT count(*) FROM upload_reservations WHERE expires_at > now() + interval '10 minutes'`) == 1
