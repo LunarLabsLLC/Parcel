@@ -515,8 +515,9 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 	owner := in.tenant("olive")
 	admin.quota(owner.org, nil, 100*large)
 	secret := owner.buckets(2)
-	secret[0].hold(secret[0].file("salaries.pdf"), 2*large, block)
-	secret[1].hold(secret[1].file("merger.pdf"), large, block)
+	withKey, withS3 := secret[0].uploads(), secret[1].uploads()
+	withKey.key.hold(withKey.file("salaries.pdf"), 2*large, block)
+	withS3.s3.hold(withS3.signedS3("merger.pdf"), large, block)
 	in.eventually("two uploads are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 2 })
 	keeper := owner.join("kim", "viewer")
 	onlyQuotas := owner.customRole("Quotas", authz.QuotaManage)
@@ -536,9 +537,32 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 			t.Errorf("row %d = %v, want %v, %v and %v: %s", row, got, project, bucket, key, r.body)
 		}
 	}
+	prefix := in.text(`SELECT prefix FROM api_keys WHERE starts_with($1, prefix)`, withKey.key.apiKey)
+	knows := func(want ...any) {
+		t.Helper()
+		r := owner.running(keeper)
+		var got []any
+		for _, field := range []string{"used_key.name", "sent_by", "used_key.prefix", "used_key.owner"} {
+			for _, row := range []string{"data.0.", "data.1."} {
+				value := r.value(row + field)
+				if sender, ok := value.(map[string]any); ok {
+					value = sender["name"]
+				}
+				got = append(got, value)
+			}
+		}
+		if !slices.Equal(got, append([]any{"key", "s3"}, want...)) {
+			t.Errorf("senders and keys = %v, want %v: %s", got, want, r.body)
+		}
+	}
 	change(onlyQuotas)
 	sees(0, nil, nil, nil)
 	sees(1, nil, nil, nil)
+	knows(nil, nil, nil, nil, nil, nil)
+	change(owner.customRole("Members", authz.QuotaManage, authz.MemberRead))
+	knows("key", "s3", nil, nil, nil, nil)
+	change(owner.customRole("Keys", authz.QuotaManage, authz.APIKeyRead))
+	knows(nil, nil, prefix, withS3.s3.accessKey, "olive", "olive")
 	change(owner.customRole("Projects", authz.QuotaManage, authz.ProjectRead))
 	sees(0, "app", nil, nil)
 	change(owner.customRole("Buckets", authz.QuotaManage, authz.ProjectRead, authz.BucketRead))
@@ -547,6 +571,7 @@ func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
 	secret[1].give("member", keeper.userID, owner.role("viewer"))
 	sees(0, nil, nil, nil)
 	sees(1, "other-1", "bucket-1", "merger.pdf")
+	knows(nil, nil, nil, nil, nil, nil)
 	ids := owner.running(keeper).items("data", "id")
 	if r := keeper.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": ids}); len(r.items("ended", "")) != 2 || strings.Contains(string(r.body), "salaries") {
 		t.Errorf("ended = %s", r.body)

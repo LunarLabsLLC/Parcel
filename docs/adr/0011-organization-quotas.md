@@ -188,6 +188,7 @@ A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive
 **Owners see these uploads and can end them.** `GET /orgs/{org}/running-uploads` lists every request that holds room, the largest first: the key, the bucket, the number of the part, what it holds, what has arrived, when data arrived last, and who sent it with which key. `POST /orgs/{org}/running-uploads/end` takes up to 200 IDs.
 
 - Both need `quota:manage` and a session. A project, a bucket or a key that the caller may not read is `null`, but the upload is listed and can be ended: it uses the room of everyone.
+- **People and keys need their own permissions too.** Without `member:read` in the organization, `sent_by` is `null`. Without `api_key:read`, only the name and the ID of the key are shown, and not its prefix, the ID of an S3 access key or its owner. The built-in roles with `quota:manage` have both. Access to one project is not enough, as in the lists of members and keys.
 - An upload that is ended leaves the list at once. Its room is free when the request has stopped and its file is deleted, within seconds, or within a minute if the sender sends nothing. An upload that is just being published is either finished or ended, never both.
 - IDs that are not running are in `not_running` of the answer, whether the upload has ended or belongs to someone else.
 - Ending a part leaves its multipart upload as it was.

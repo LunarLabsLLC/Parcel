@@ -966,6 +966,8 @@ paths:
         appear twice if it grows between two pages.
 
         `project`, `bucket` and `key` are null where the caller cannot read the project, read its buckets or list its files.
+        `sent_by` is null without `member:read` in the organization, and `prefix` and `owner` of the key are null without
+        `api_key:read`. Such an upload can still be ended.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -5225,7 +5227,11 @@ components:
         received_bytes: { type: integer, format: int64, description: Can be a few seconds old. }
         started_at: { type: string, format: date-time }
         last_progress_at: { type: string, format: date-time, description: When data arrived last. Can be a few seconds old. }
-        sent_by: { $ref: "#/components/schemas/AuditActor" }
+        sent_by:
+          description: Null if the caller cannot read the members of the organization.
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/AuditActor"
         used_key:
           description: The API key or S3 access key that sent the upload or made its signed URL. Null for a session.
           oneOf:
@@ -5236,8 +5242,12 @@ components:
               properties:
                 id: { type: string, format: uuid }
                 name: { type: string }
-                prefix: { type: string, description: "The public start of the API key, or the ID of the S3 access key." }
-                owner: { type: [string, "null"], description: Name of the person or service account. Null for a signed URL. }
+                prefix:
+                  type: [string, "null"]
+                  description: The public start of the API key, or the ID of the S3 access key. Null if the caller cannot read the keys of the organization.
+                owner:
+                  type: [string, "null"]
+                  description: Name of the person or service account. Null for a signed URL, or if the caller cannot read the keys of the organization.
     RunningUploadList:
       type: object
       additionalProperties: false
