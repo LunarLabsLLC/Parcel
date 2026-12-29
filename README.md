@@ -148,7 +148,7 @@ A new instance shares nothing publicly until you [allow it](docs/self-hosting/si
 
 ## Security
 
-Report a vulnerability to [hello@lunarlabs.dev](mailto:hello@lunarlabs.dev), not in a public issue. The [threat model](docs/security/threat-model.md) lists what Parcel defends against and what is still open.
+Report a vulnerability to [hello@lunarlabs.dev](mailto:hello@lunarlabs.dev), not in a public issue. The [security policy](SECURITY.md) says what to include. The [threat model](docs/security/threat-model.md) lists what Parcel defends against and what is still open.
 
 ## Contributing
 
