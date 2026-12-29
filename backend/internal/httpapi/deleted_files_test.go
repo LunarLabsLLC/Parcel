@@ -207,6 +207,35 @@ func TestDeletedFilesCountWhileSomeoneDownloadsThem(t *testing.T) {
 	}
 }
 
+func TestTheLogTellsACutDownloadFromADamagedFile(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	breaks := func(message string, end func()) {
+		t.Helper()
+		owner.put("a", strings.Repeat("0123456789abcdef", 12<<16))
+		download := owner.download(owner.file("a"))
+		end()
+		if got, err := io.ReadAll(download); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Errorf("%d bytes arrived: %v", len(got), err)
+		}
+		in.eventually(message, func() bool { return strings.Contains(in.logs.String(), message) })
+	}
+	breaks(`"level":"INFO","msg":"download of a deleted file ended"`, func() {
+		owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+		in.exec(`UPDATE storage_cleanup SET created_at = now() - interval '1 hour', not_before = now()`)
+		in.sweep()
+	})
+	in.adds()
+	breaks(`"level":"ERROR","msg":"download stopped early"`, func() {
+		at := filepath.Join(in.files, "objects", in.text(`SELECT storage_key FROM objects`))
+		if err := os.Truncate(at, 100); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestLargeDeletedFilesWaitAnHourAtMost(t *testing.T) {
 	t.Parallel()
 	in := start(t)

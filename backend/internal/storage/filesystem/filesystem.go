@@ -81,12 +81,36 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 		return nil, errors.Join(err, f.Close())
 	}
 	if length == storage.ToEnd {
-		return f, nil
+		info, err := f.Stat()
+		if err != nil {
+			return nil, errors.Join(err, f.Close())
+		}
+		length = info.Size() - offset
 	}
-	return struct {
-		io.Reader
-		io.Closer
-	}{io.LimitReader(f, length), f}, nil
+	return &storedObject{file: f, left: length}, nil
+}
+
+type storedObject struct {
+	file *os.File
+	left int64
+}
+
+func (o *storedObject) Read(p []byte) (int, error) {
+	if o.left <= 0 {
+		return 0, io.EOF
+	}
+	n, err := o.file.Read(p[:min(int64(len(p)), o.left)])
+	o.left -= int64(n)
+	if err == io.EOF {
+		if stat, failed := statOf(o.file); failed == nil && stat.Nlink == 0 {
+			return n, storage.ErrGone
+		}
+	}
+	return n, err
+}
+
+func (o *storedObject) Close() error {
+	return o.file.Close()
 }
 
 func (d *Driver) openToRead(name string) (*os.File, error) {
@@ -139,26 +163,28 @@ func (d *Driver) Delete(ctx context.Context, key string, cutReaders bool) error 
 		return fmt.Errorf("open stored object to delete it: %w", err)
 	}
 	defer f.Close()
-	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	switch {
-	case err != nil && cutReaders:
-		if err := empty(f); err != nil {
-			return fmt.Errorf("cut stored object: %w", err)
-		}
-	case errors.Is(err, syscall.EWOULDBLOCK):
+	locked := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if !cutReaders && errors.Is(locked, syscall.EWOULDBLOCK) {
 		return storage.ErrInUse
-	case err != nil:
-		return fmt.Errorf("lock stored object: %w", err)
+	}
+	if !cutReaders && locked != nil {
+		return fmt.Errorf("lock stored object: %w", locked)
 	}
 	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("delete stored object: %w", err)
 	}
+	if locked == nil {
+		return nil
+	}
+	if err := cut(f); err != nil {
+		return fmt.Errorf("cut stored object: %w", err)
+	}
 	return nil
 }
 
-func empty(f *os.File) error {
+func cut(f *os.File) error {
 	stat, err := statOf(f)
-	if err != nil || stat.Nlink > 1 {
+	if err != nil || stat.Nlink > 0 {
 		return err
 	}
 	return f.Truncate(0)
