@@ -14,7 +14,7 @@ S3 appears in Parcel in three places. Do not mix them up:
 | --- | --- |
 | `HeadBucket` | Startup and `/readyz` |
 | `PutObject` | Uploads |
-| `GetObject` with `Range` | Downloads |
+| `GetObject` with `Range` and `If-Match` | Downloads, in ranges of up to 8 MiB |
 | `HeadObject` | Size of a stored file |
 | `DeleteObject` | Cleanup |
 | `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload` | Large files |
@@ -23,7 +23,7 @@ The credentials need these rights on one bucket and nothing else. On AWS that is
 
 ### Tested servers
 
-Tested means that the driver suite and the full path through the HTTP API passed on 2026-12-27.
+Tested means that the driver suite and the full path through the HTTP API passed on 2026-12-29.
 
 | Server | Version | Result |
 | --- | --- | --- |

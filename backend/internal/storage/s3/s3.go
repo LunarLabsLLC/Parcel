@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"syscall"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -32,6 +33,8 @@ type Config struct {
 }
 
 type Driver struct {
+	RangeTime time.Duration
+
 	client *s3.Client
 	cfg    Config
 }
@@ -56,7 +59,7 @@ func New(ctx context.Context, cfg Config) (*Driver, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 	})
-	return &Driver{client: client, cfg: cfg}, nil
+	return &Driver{RangeTime: rangeTime, client: client, cfg: cfg}, nil
 }
 
 func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
@@ -78,11 +81,15 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 	if err := storage.ValidateKey(key); err != nil {
 		return nil, err
 	}
+	if length > 0 {
+		o := &download{driver: d, ctx: ctx, key: d.key(key), offset: offset, end: offset + length}
+		if err := o.next(); err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
 	in := &s3.GetObjectInput{Bucket: &d.cfg.Bucket, Key: d.key(key)}
-	switch {
-	case length > 0:
-		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
-	case offset > 0:
+	if offset > 0 {
 		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
 	}
 	out, err := d.client.GetObject(ctx, in)
@@ -217,6 +224,8 @@ func translate(err error) error {
 		return storage.ErrNotFound
 	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder", "EntityTooSmall"}, code):
 		return fmt.Errorf("%w: %s", storage.ErrInvalidUpload, code)
+	case code == "PreconditionFailed":
+		return ErrChanged
 	default:
 		return err
 	}

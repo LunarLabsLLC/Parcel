@@ -81,6 +81,9 @@ func TestObjectsOnS3Storage(t *testing.T) {
 	if across := owner.want(206, "GET", owner.at("/objects/content?key=big.bin"), nil, fmt.Sprintf("Range: bytes=%d-", partSize-2)); string(across.body) != "aabb" {
 		t.Errorf("range across parts = %q", across.body)
 	}
+	if whole := owner.want(200, "GET", owner.file("big.bin"), nil); !bytes.Equal(whole.body, append(first, "bb"...)) {
+		t.Errorf("%d other bytes", len(whole.body))
+	}
 	owner.want(204, "DELETE", owner.begin("aborted.bin"), nil)
 	for _, key := range []string{"a.txt", "big.bin"} {
 		owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
@@ -89,6 +92,24 @@ func TestObjectsOnS3Storage(t *testing.T) {
 	if queued := in.count(`SELECT count(*) FROM storage_cleanup`); queued != 0 {
 		t.Errorf("%d cleanup entries could not be finished", queued)
 	}
+}
+
+func TestADeletedFileOnS3StorageEndsItsDownloads(t *testing.T) {
+	t.Parallel()
+	in, _ := onS3(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	content := strings.Repeat("0123456789abcdef", 30<<16)
+	owner.put("a", content)
+	download := owner.download(owner.file("a"))
+	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	in.sweep()
+	if got, err := io.ReadAll(download); !errors.Is(err, io.ErrUnexpectedEOF) || !strings.HasPrefix(content, string(got)) {
+		t.Errorf("%d bytes arrived: %v", len(got), err)
+	}
+	in.eventually("the log knows why", func() bool { return strings.Contains(in.logs.String(), "download of a deleted file ended") })
+	in.adds()
 }
 
 type eventfulParts struct {

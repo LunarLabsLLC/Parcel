@@ -57,6 +57,13 @@ The driver uses eight object operations and one bucket operation, listed in [S3 
 - Ceiling: the spool directory needs room for the largest upload times the number of uploads at once. A single upload is limited to 5 GiB by default (`PARCEL_MAX_UPLOAD_BYTES`); larger files use multipart, which spools one part at a time.
 - Way out if that hurts: stream uploads above a threshold as a backend multipart upload.
 
+**A download is many requests for up to 8 MiB each, and none stays open for longer than a minute.** Versity S3 Gateway keeps a deleted file until its last reader has left. With one request for the whole file, slow readers kept files there that nothing counted. A range of 8 MiB usually fits into the buffers of the connection. Where it does not, the minute ends the request, and the driver asks for the rest when the reader goes on.
+
+- Every request after the first has `If-Match` with the ETag of the first answer. The driver also compares the ETag and the length of each answer, for storage that ignores the condition. So a reader never gets parts of two objects. The download ends with an error.
+- If the object is gone, the driver returns `ErrGone`.
+- This costs one more round trip for each 8 MiB. Against a local server, one download reached 1,300 to 1,600 MiB in a second, and with a single request at least 2,100.
+- The scan for malware and the check of a completed upload read the whole object in one request. Nobody outside can slow them down.
+
 The SDK's automatic CRC checksums are switched to "when required", since older S3-compatible servers reject the extra headers. Parcel verifies SHA-256 itself.
 
 ### Attaching existing buckets without migration
@@ -88,13 +95,13 @@ Rules for attached buckets:
 
 ## Compatibility notes
 
-"Tested" means the conformance suite and an upload, range read, multipart and delete through the HTTP API passed on 2026-12-27 against the version named. "By documentation" means the vendor documents every operation the driver uses and nobody has run the suite there yet.
+"Tested" means the conformance suite and an upload, range read, multipart and delete through the HTTP API passed on 2026-12-29 against the version named. "By documentation" means the vendor documents every operation the driver uses and nobody has run the suite there yet.
 
 | Backend | Status | Notes |
 | --- | --- | --- |
 | RustFS 1.0.6 | Tested | |
 | Garage 2.5.0 | Tested | Region must match `s3_region` in `garage.toml`. No bucket versioning or ACLs, which Parcel does not use |
-| Versity S3 Gateway 1.11.0 | Tested | Used in Parcel's own CI |
+| Versity S3 Gateway 1.11.0 | Tested | Used in Parcel's own CI. A deleted file stays while a request reads it, so for a minute at most, and does not count then |
 | MinIO RELEASE.2026-12-21 (Chainguard build) | Tested | The upstream `minio/minio` repository is archived and marked "no longer maintained". Prefer another server for a new installation |
 | SeaweedFS | By documentation | |
 | Ceph RGW | By documentation | |
