@@ -117,6 +117,8 @@ func TestADeletedFileOnS3StorageEndsItsDownloads(t *testing.T) {
 	in.adds()
 }
 
+var errAnswerLost = fmt.Errorf("the answer of the storage was lost: %w", io.ErrUnexpectedEOF)
+
 type silentStorage struct {
 	storage.Driver
 	silent atomic.Bool
@@ -125,7 +127,7 @@ type silentStorage struct {
 func (d *silentStorage) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
 	written, err := d.Driver.Put(ctx, key, r)
 	if err == nil && d.silent.Load() {
-		err = errors.New("the answer of the storage was lost")
+		err = errAnswerLost
 	}
 	return written, err
 }
@@ -148,6 +150,9 @@ func TestAnUploadCountsWhenTheAnswerOfTheStorageIsLost(t *testing.T) {
 			t.Errorf("%s = %d %s", way, r.StatusCode, r.body)
 		}
 		owner.deleting(float64(30_000 * (i + 1)))
+	}
+	if told := strings.Count(in.logs.String(), errAnswerLost.Error()); told != 2 {
+		t.Errorf("the log tells %d of 2 failures of the storage", told)
 	}
 	if on := in.storedBytes(); on != 60_000 {
 		t.Errorf("%d bytes on the disk", on)
@@ -231,7 +236,7 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 		parts.completing = func(func() error) error { return storage.ErrInvalidUpload }
 		owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
 		refused()
-		return errors.New("the answer of the storage was lost")
+		return errAnswerLost
 	}
 	owner.refused(500, "internal_error", "POST", upload+"/complete", list)
 	refused()
@@ -346,7 +351,7 @@ func TestPartsOnS3StorageCountUntilTheirUploadEnds(t *testing.T) {
 		counts("after a part without room", partSize+3)
 	}
 
-	lost, noAnswer := owner.begin("lost.bin"), func() error { return errors.New("the answer of the storage was lost") }
+	lost, noAnswer := owner.begin("lost.bin"), func() error { return errAnswerLost }
 	parts.stored = noAnswer
 	owner.refused(500, "internal_error", "PUT", lost+"/parts/1", "x")
 	owner.refused(422, "validation_failed", "PUT", lost+"/parts/2", "x")

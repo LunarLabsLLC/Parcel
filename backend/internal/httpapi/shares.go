@@ -369,7 +369,7 @@ func (s *Server) sentFile(rq *transport.Request) (objects.Upload, error) {
 		if err != nil {
 			return objects.Upload{}, err
 		}
-		upload.Body, upload.Length, upload.ContentType = part, -1, part.Header.Get("Content-Type")
+		upload.Body, upload.Length, upload.ContentType = transport.Sent{Reader: part}, -1, part.Header.Get("Content-Type")
 		mediaType = ""
 		if name == "" && part.FileName() != "" {
 			name = path.Base(strings.ReplaceAll(part.FileName(), `\`, "/"))

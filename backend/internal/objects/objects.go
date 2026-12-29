@@ -760,8 +760,6 @@ func uploadFailure(err error) error {
 		return problem.New(http.StatusUnprocessableEntity, "checksum_mismatch", "The uploaded bytes do not match X-Checksum-Sha256.")
 	case errors.Is(err, storage.ErrNoSpace):
 		return problem.New(http.StatusInsufficientStorage, "storage_full", "The storage backend is full.")
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return problem.New(http.StatusBadRequest, "upload_interrupted", "The upload ended before all bytes arrived.")
 	default:
 		return err
 	}

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/md5"
 	"crypto/sha256"
@@ -8,6 +9,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -314,6 +317,38 @@ func TestInterruptedUploadLeavesNothing(t *testing.T) {
 		in.sweep()
 		return in.storedFiles() == 1
 	})
+}
+
+func TestAShortUploadIsTheFaultOfItsSender(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	sender := in.keyClient(second(owner.key([]string{"shares.create", "object:read", "object:write"}, nil)))
+	body, header := form(t, "file", "a.txt", "text/plain", strings.Repeat("x", 600))
+	for way, req := range map[string]*http.Request{
+		"file": sender.request("PUT", owner.file("a.txt"), strings.NewReader(strings.Repeat("x", 600))),
+		"form": sender.request("POST", owner.at("/shares"), bytes.NewReader(body[:500]), header),
+	} {
+		req.ContentLength += 400
+		var sent bytes.Buffer
+		_ = req.Write(&sent)
+		conn := must[net.Conn](t)(new(net.Dialer).DialContext(t.Context(), "tcp", in.server.Listener.Addr().String()))
+		defer conn.Close()
+		must[int](t)(conn.Write(sent.Bytes()))
+		if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.ReadResponse(bufio.NewReader(conn), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if told := string(must[[]byte](t)(io.ReadAll(res.Body))); res.StatusCode != 400 || !strings.Contains(told, "upload_interrupted") {
+			t.Errorf("%s = %d %s", way, res.StatusCode, told)
+		}
+	}
+	sender.refused(400, "upload_interrupted", "POST", owner.at("/shares"), body[:len(body)-20], header)
 }
 
 func TestReplacedContentIsRemovedLater(t *testing.T) {
