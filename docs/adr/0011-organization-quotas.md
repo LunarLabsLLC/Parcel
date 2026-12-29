@@ -318,8 +318,9 @@ provider → account → organization → service account → bucket → file, u
 
 ### Migration
 
-Migrations `0017` to `0032` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
+Migrations `0017` to `0032` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Four things change:
 
+- With S3 storage, completing a multipart upload needs the right `s3:ListMultipartUploadParts`. **Add it to the credentials before the update.** Without it, small files keep working and every multipart upload answers `500` when it is completed.
 - With `PARCEL_REGISTRATION=open` and no defaults, registration is closed after the update until the operator sets them.
 - Once the operator sets a default, it applies to the organizations that exist too. Nothing is deleted, but those above it cannot store more. The self-hosting guide says how to find them.
 - Developers, custom roles with `bucket:update` and API keys can no longer change the quota of a bucket. A custom role can get `quota:manage` for that.

@@ -359,6 +359,8 @@ The database is changed automatically at startup. An older version refuses to st
 
 The version with sign-in providers stops at startup when the table `user_identities` has rows, and changes nothing. Parcel never wrote to it before, so this only happens when someone entered rows by hand. They never signed anybody in: empty the table and start again.
 
+**Before the version with quotas for organizations**, if Parcel keeps its files in S3 storage: add the right `s3:ListMultipartUploadParts` to its credentials. Without it, small files keep working, and every multipart upload answers `500` when it is completed. The log then says `ListParts` and `AccessDenied`. [S3 compatibility](../storage/s3-compatibility.md#operations-parcel-sends) lists all rights.
+
 **After the version with quotas for organizations.**
 
 - With `PARCEL_REGISTRATION=open`, registration is closed after the upgrade until you set [default quotas](#limit-storage). Everyone who has an account can still sign in.
