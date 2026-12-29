@@ -252,3 +252,59 @@ Three notes of review 1 stand as they were: the link "How to limit storage" (N29
 ## Summary
 
 The contract round is built as briefed, and most of it is proven against the real server: five kinds of sender, rows that hide their names from a real second account, 201 uploads ended in two requests, a quota changed under an open dialog, and deleted objects that still count. Review 2's conditions and nits are closed. Two things on the new page are left as conditions, both about the name column where it is narrow: a key that breaks inside itself on a phone, and an error that is repeated in every selected row. Five nits and the capture notes may ride along. The dock's timeout came from the real server while I worked. I need ten files to close the conditions.
+
+## Delta 1
+
+29 Dec 2026. A check of the two conditions, from ten new captures and from the source.
+
+### Verdict
+
+**APPROVED. N52 and N53 are closed, and the approval has no condition left.**
+
+On a phone no key breaks inside a name any more, the name cell has one left edge, and the number has no empty room before it. A failed "End uploads" says so once, above the table, and the rows stay selected.
+
+The five nits are changed in the source as well. No new capture shows them, and I did not ask for one. Two states that the fix added are in the script and in no file (N64). They come with the next full run and do not hold the merge.
+
+This is the design review only. It does not stand for a review by Astra or by Opus.
+
+### What was reviewed
+
+- **Captures.** The ten files I asked for, in `docs/design/reviews/screens/phase2-quotas-review-3/` of the web worktree: `running`, `running-senders` and `running-failure` at 1440, 390 and 320 in light, and `running-failure` at 390 in dark. They were written at 06:19 UTC on 29 Dec 2026, and the pages say "as of 06:17". I opened all ten, at 100% to 150%. The other 2,250 files are those of the review above, and I did not open them again.
+- **Source.** `feat/quotas-web` at `181e259`, "fix(web): fit upload keys and show one error per failed action", one commit after `20a3516`, 12 files. I read the whole change. The backend branch is at `4ebcb92`, one commit after `c80355f`. That commit adds a review document and no code.
+- **Not seen.** `running` at 1024, the tooltip, `creation-at`, the bucket list at 320, the failure of one row, a long key, and the patched dock under its new name. The folder has 2,260 files as before, with no new name among them.
+
+### The two conditions
+
+| Finding | Result | What shows it |
+| --- | --- | --- |
+| N52. On a phone the key breaks inside itself | Closed | At 390 all eight keys of the two lists stand on one line: "builds/app-4.2.0.zip", "video/intro.mp4", "archive/export.tar". At 320 a key takes two lines at most and breaks after the slash: "builds/" over "app-4.2.0.zip", "avatars/" over "7f3a.png", "archive/" over "export.tar". "video/intro.mp4" and "photos/park.jpg" fit on one. The key, the tag "Part 7", the place and the lines of an opened row start at one edge, and the control that opens the row has a column of its own. "100 KiB" stands right beside the name cell. A row at 320 is about 85 px tall where it was about 115 |
+| N53. A failed "End uploads" writes its error into every selected row | Closed | At 1440 one box, "Parcel could not finish this request.", stands beside "3 selected · 1.06 GiB", "End uploads" and "Clear selection". No row has a box, and the three rows are still selected. At 390 and 320 the box is one line above the table, in light and in dark. The script now fails if a box is inside the table or if the selection is lost (`uploads.mjs:289` to `290`) |
+
+Three remarks, none of which asks for a change:
+
+- **The cut of a long key is in the source and not in a file.** The keys of the captures are short. The folder and the name are two parts, and each is cut in the middle by the component that cuts every key (`Uploads.tsx:28` to `37`). An opened row shows the whole key on as many lines as it needs (`Uploads.module.css:88` to `92`). The script tries a key of more than 100 characters at 320 and checks that it takes two lines at most, that the table does not scroll sideways, and that the opened row cuts nothing (`uploads.mjs:330` to `345`). It takes no picture of it. See N64.
+- **On a phone the box is at the top of the screen and "End uploads" at the bottom.** Both are in view in the captures. It reads well enough.
+- **The first row of `running` is still the upload that could not exist:** 6 KiB of 1 GiB since 05:47, as of 06:17. It is N60, and N60 was not part of this fix.
+
+### The nits and the capture notes
+
+| Finding | Result | What shows it |
+| --- | --- | --- |
+| N54. At 1024 the name has the narrowest column | Changed, not seen at 1024 | The name takes the free room, the three figure columns are as wide as their content, and "Sent with" keeps 26% (`Uploads.module.css:1` to `4`). At 1440 the table reads as before, with "video/intro.mp4" whole beside "Part 7" |
+| N55. The title has no limit | Changed, not seen | The title takes the whole key, cut in the middle at 48 characters (`Uploads.tsx:65`, `packages/ui/src/format/index.tsx:63` to `66`). The dialog of a moderation case uses the same function now, which is the right place for it |
+| N56. The tooltip covers its figure | Changed, not seen | It opens under the bar (`packages/ui/src/feedback/States.tsx:151`) |
+| N57. "delete one of them" | Changed, not seen | "delete it or ask the operator" where one organization was created (`Session.tsx:80` to `84`). The script waits for the sentence (`run.mjs:476`) |
+| N58. A bucket's name at 320 | Changed, not seen | The figure column takes 35% where it took 38%, and the two cells lose the padding between them (`packages/ui/src/table/Table.module.css:162`, `:186` to `:191`) |
+| N59. The names of the two dock captures | Closed in the script | The real case writes `dock-timeout` (`live.mjs:222`) and the patched dock writes `dock-timeout-fixture` (`run.mjs:697`). The folder has no `dock-timeout-fixture` file yet |
+| N60. Five things in the patched states | Open, as it was | The prefix is still "build" (`uploads.mjs:211`). Fixtures only. They do not block |
+
+### N64. Two states of the fix are in the script and in no file
+
+- **The failure of one row.** When "End upload" from a row's menu fails, the box runs under the whole row (`Uploads.tsx:263` to `267`, `Uploads.module.css:27` to `41`). The script has the state, `running-row-failure`, and checks that the box is nearly as wide as the table (`uploads.mjs:322` to `329`). No file of that name is in the folder.
+- **A long key at 320,** closed and opened. The script builds it and checks it, and takes no picture.
+
+**Wanted:** with the next full run, `running-row-failure` at 1440 and 320 in light, and two pictures of the long key at 320, one closed and one opened. That run also writes `running` at 1024, the tooltip, `creation-at`, `buckets-mixed` at 320 and `dock-timeout-fixture`, and I look at those then. None of it holds the merge.
+
+### What this delta does not cover
+
+The lead tells me that security review 2 will make the server leave out the sender and the details of the key for a custom role that cannot read members or keys. Those fields will then be null for such a reader. The page as approved here shows them for everyone with `quota:manage`. When the contract lands, "Sent with" and the sentence about the key in the dialog need the same "Not shown" as a project or a bucket has. 0.32 takes it, and the pages get a look of their own then.
