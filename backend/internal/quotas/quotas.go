@@ -51,7 +51,7 @@ func (l Limits) Validate(fields *validate.Fields) {
 	}
 }
 
-func (l Limits) equal(other Limits) bool {
+func (l Limits) Equal(other Limits) bool {
 	return same(l.Bytes, other.Bytes) && same(l.Objects, other.Objects)
 }
 
@@ -96,8 +96,11 @@ func exceeded(level string, files bool) error {
 		code, refusal = "object_quota_exceeded", "The %s has as many files as its quota allows."
 	}
 	helper := "an owner of the organization"
-	if level == "organization" {
-		code, helper = "organization_"+code, "the operator of this instance"
+	if level == "instance" {
+		level, helper = "organization", "the operator of this instance"
+	}
+	if level != "bucket" {
+		code = level + "_" + code
 	}
 	return problem.New(http.StatusInsufficientStorage, code, fmt.Sprintf(refusal+" Delete files, or ask %s for more.", level, helper))
 }
@@ -138,8 +141,8 @@ func Check(ctx context.Context, tx pgx.Tx, bucketID string) error {
 	var noticed State
 	err := tx.QueryRow(ctx, `
 		SELECT q.organization_id::text, q.noticed_state FROM organization_quotas q
-		JOIN buckets b ON b.organization_id = q.organization_id JOIN organization_limits l ON l.organization_id = q.organization_id
-		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects) > 0 FOR UPDATE OF q`, bucketID).Scan(&orgID, &noticed)
+		JOIN buckets b ON b.organization_id = q.organization_id JOIN projects p ON p.id = b.project_id JOIN organization_limits l ON l.organization_id = q.organization_id
+		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects, p.quota_bytes, p.quota_objects) > 0 FOR UPDATE OF q`, bucketID).Scan(&orgID, &noticed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("lock quota: %w", err)
 	}
@@ -162,9 +165,9 @@ func notice(ctx context.Context, tx pgx.Tx, orgID string, noticed State, l level
 	var name string
 	var state State
 	err := tx.QueryRow(ctx, `
-		UPDATE organization_quotas q SET noticed_state = quota_state($3, $4, $5, $6) FROM organizations o
-		WHERE q.organization_id = $1 AND o.id = q.organization_id AND quota_state($3, $4, $5, $6) <> $2
-		RETURNING o.name, q.noticed_state`, orgID, noticed, l.Bytes, l.CountedBytes, l.Objects, l.CountedObjects).Scan(&name, &state)
+		UPDATE organization_quotas q SET noticed_state = quota_state(l.limit_bytes, $3, l.limit_objects, $4) FROM organizations o JOIN organization_limits l ON l.organization_id = o.id
+		WHERE q.organization_id = $1 AND o.id = q.organization_id AND num_nonnulls(l.limit_bytes, l.limit_objects) > 0 AND quota_state(l.limit_bytes, $3, l.limit_objects, $4) <> $2
+		RETURNING o.name, q.noticed_state, l.limit_bytes, l.limit_objects`, orgID, noticed, l.CountedBytes, l.CountedObjects).Scan(&name, &state, &l.Bytes, &l.Objects)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

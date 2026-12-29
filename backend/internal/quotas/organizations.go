@@ -49,6 +49,8 @@ type Filter struct {
 	State  State
 }
 
+const allowedState = `quota_state(l.instance_bytes, u.used + u.reserved, l.instance_objects, u.files + u.uploads)`
+
 const organizations = `
 	SELECT o.id::text, o.slug, o.name, o.kind,
 		(SELECT coalesce(jsonb_agg(jsonb_build_object('user_id', w.id, 'name', w.name) ORDER BY m.created_at, w.id), '[]')
@@ -56,7 +58,7 @@ const organizations = `
 			WHERE m.organization_id = o.id AND r.organization_id IS NULL AND r.key = '` + authz.RoleOwner + `'),
 		EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 		(SELECT count(*) FROM projects p WHERE p.organization_id = o.id),
-		q.quota_bytes, q.quota_objects, ` + limit + `, ` + counted + `, ` + state + `, o.created_at
+		q.quota_bytes, q.quota_objects, l.instance_bytes, l.instance_objects, ` + counted + `, ` + allowedState + `, o.created_at
 	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id JOIN organization_limits l ON l.organization_id = o.id
 	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u `
 
@@ -73,7 +75,7 @@ func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page)
 	}
 	rows, err := s.pool.Query(ctx, organizations+`
 		WHERE (position(lower($1) IN lower(o.name)) > 0 OR position(lower($1) IN o.slug) > 0)
-			AND ($2 = '' OR `+state+` = $2)
+			AND ($2 = '' OR `+allowedState+` = $2)
 			AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4::uuid))
 		ORDER BY o.created_at DESC, o.id DESC LIMIT $5`, f.Search, f.State, at, id, page.Limit+1)
 	if err != nil {
@@ -125,7 +127,7 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits)
 		if err != nil {
 			return err
 		}
-		if !before.equal(expected) {
+		if !before.Equal(expected) {
 			conflict := problem.Conflict("quota_changed", "This quota changed after you loaded it, so nothing was saved. Look at it again, then decide.")
 			conflict.Current.Organization = before
 			return conflict

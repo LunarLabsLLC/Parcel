@@ -45,6 +45,8 @@ const (
 	ServiceAccountManage Permission = "service_account:manage"
 
 	ObjectList Permission = "object:list"
+
+	QuotaManage Permission = "quota:manage"
 )
 
 var All = Set{
@@ -54,7 +56,7 @@ var All = Set{
 	BucketCreate, BucketRead, BucketUpdate, BucketDelete,
 	ObjectRead, ObjectWrite, ObjectDelete,
 	SharesCreate, SharesReadOwn, SharesReadAll, SharesUpdateOwn, SharesUpdateAll, SharesRevokeOwn, SharesRevokeAll, SharesSettingsManage,
-	OrgSecurityManage,
+	OrgSecurityManage, QuotaManage,
 }
 
 var OwnerOnly = Set{OrgDelete, OrgSecurityManage}
@@ -63,7 +65,7 @@ var administration = Set{MemberManage, RoleManage, TeamManage, ProjectGrant}
 
 var Scopes = ServiceAccountScopes.Without(administration)
 
-var ServiceAccountScopes = All.Without(Set{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage})
+var ServiceAccountScopes = All.Without(Set{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage, QuotaManage})
 
 var InProject = Set{
 	ProjectRead, ProjectUpdate, ProjectDelete, ProjectGrant,

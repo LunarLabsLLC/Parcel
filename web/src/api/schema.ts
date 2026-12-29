@@ -543,6 +543,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orgs/{org}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateOwnQuota"];
+        trace?: never;
+    };
     "/orgs/{org}/roles": {
         parameters: {
             query?: never;
@@ -1216,6 +1234,25 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/orgs/{org}/projects/{project}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["updateProjectQuota"];
         trace?: never;
     };
     "/orgs/{org}/projects/{project}/access": {
@@ -2118,7 +2155,7 @@ export interface components {
         Metadata: {
             [key: string]: string;
         };
-        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "shares.settings.manage" | "org.security.manage" | "role:manage" | "team:manage" | "project:grant" | "service_account:manage";
+        Permission: "org:read" | "org:update" | "org:delete" | "member:read" | "member:manage" | "api_key:read" | "api_key:create" | "api_key:revoke" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "shares.settings.manage" | "org.security.manage" | "role:manage" | "team:manage" | "project:grant" | "service_account:manage" | "quota:manage";
         Scope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all";
         ServiceAccountScope: "org:read" | "org:update" | "member:read" | "api_key:read" | "audit:read" | "project:create" | "project:read" | "project:update" | "project:delete" | "bucket:create" | "bucket:read" | "bucket:update" | "bucket:delete" | "object:read" | "object:write" | "object:delete" | "shares.create" | "shares.read.own" | "shares.read.all" | "shares.update.own" | "shares.update.all" | "shares.revoke.own" | "shares.revoke.all" | "member:manage" | "role:manage" | "team:manage" | "project:grant";
         NextCursor: string | null;
@@ -2449,6 +2486,10 @@ export interface components {
         };
         QuotaState: "no_limit" | "ok" | "near_limit" | "reached";
         StorageUse: {
+            quota_bytes: number | null;
+            quota_objects: number | null;
+            instance_quota_bytes: number | null;
+            instance_quota_objects: number | null;
             limit_bytes: number | null;
             limit_objects: number | null;
             used_bytes: number;
@@ -2462,10 +2503,13 @@ export interface components {
             slug: string;
             name: string;
             bucket_count: number;
+            quota_bytes: number | null;
+            quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
             reserved_objects: number;
+            state: components["schemas"]["QuotaState"];
         };
         OrganizationUsage: {
             total: components["schemas"]["StorageUse"];
@@ -2506,6 +2550,10 @@ export interface components {
         DefaultQuota: {
             quota_bytes: number | null;
             quota_objects: number | null;
+        };
+        UpdateQuotaRequest: {
+            quota_bytes?: number | null;
+            quota_objects?: number | null;
         };
         SetOrganizationQuotaRequest: {
             quota_bytes: number | null;
@@ -4472,6 +4520,32 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    updateOwnQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateQuotaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageUse"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     listRoles: {
         parameters: {
             query?: never;
@@ -5952,6 +6026,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Project"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateProjectQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+                project: components["parameters"]["Project"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateQuotaRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectUse"];
                 };
             };
             default: components["responses"]["Problem"];

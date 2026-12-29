@@ -134,6 +134,8 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"max_key_lifetime_days": 30}
 	case "PUT two-step":
 		return object{"required": false}
+	case "PATCH quota":
+		return object{"quota_bytes": 1}
 	case "PATCH {org}", "PATCH {project}":
 		return object{"name": "Defaced"}
 	}
@@ -263,7 +265,7 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 	viewer, developer, admin := owner.join("vera", "viewer"), owner.join("dave", "developer"), owner.join("ada", "admin")
 	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
 	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage,
-		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage}
+		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage, authz.QuotaManage}
 	member := owner.join("pia", "project-member")
 	untouched := in.fingerprint(owner.org)
 	for _, r := range tenantRoutes(in) {

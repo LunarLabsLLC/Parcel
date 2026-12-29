@@ -275,6 +275,7 @@ func (s *Server) register() {
 	const org = "/orgs/{org}"
 	s.handle("GET "+org, can(authz.OrgRead), s.getOrganization)
 	s.handle("GET "+org+"/usage", can(authz.BucketRead), s.getOrganizationUsage)
+	s.handle("PATCH "+org+"/quota", can(authz.QuotaManage).withSession(), s.setOwnQuota)
 	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
 	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
 	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
@@ -345,6 +346,7 @@ func (s *Server) register() {
 	s.handle("GET "+project, can(authz.ProjectRead), s.getProject)
 	s.handle("PATCH "+project, can(authz.ProjectUpdate), s.updateProject)
 	s.handle("DELETE "+project, can(authz.ProjectDelete), s.deleteProject)
+	s.handle("PATCH "+project+"/quota", can(authz.QuotaManage).withSession(), s.setProjectQuota)
 	s.handle("GET "+project+"/access", can(authz.MemberRead, authz.ProjectGrant), s.listProjectAccess)
 	s.handle("POST "+project+"/access", can(authz.ProjectGrant), s.giveProjectAccess, idempotent)
 	s.handle("PATCH "+project+"/access/{access_id}", can(authz.ProjectGrant), s.changeProjectAccess)

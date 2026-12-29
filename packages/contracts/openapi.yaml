@@ -88,12 +88,14 @@ info:
     `share_policy_violation` with the fields in `errors`. Without settings a link ends after 30 days, and no link may live
     longer until the organization raises `max_expires_in_seconds`. An expired link never deletes its file.
 
-    **Quotas.** A bucket and an organization can each have a quota for bytes and one for files, and an upload has to fit in
-    all of them. Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its
+    **Quotas.** A bucket, a project and an organization can each have a quota for bytes and one for files, and an upload has
+    to fit in all of them. What the operator of the instance allows is one more limit for the organization. Members with
+    `quota:manage` set the others, never above it: `422` `quota_above_instance_limit`, with the fields in `errors`. If the
+    operator lowers it later, larger quotas stay as they are and the lowest one applies. Stored files count, and so do uploads under way. An unfinished multipart upload counts as one file, and its
     parts with their bytes. An upload in one request counts as one file with its announced size before anything is stored,
     or without one with the bytes that arrive. Replacing a file counts the difference. An upload that does not fit answers
-    `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with `organization_` in front for the
-    organization. A change that needs neither more bytes nor more files always works. While any quota is exceeded, for
+    `507`: `quota_exceeded` or `object_quota_exceeded` for the bucket, and the same with `project_` or `organization_` in
+    front for the others. `detail` says whether an owner or the operator can give more. A change that needs neither more bytes nor more files always works. While any quota is exceeded, for
     example because it was lowered, everything else is refused. Reading, downloading, sharing and deleting never depend on a
     quota.
 
@@ -919,6 +921,31 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrganizationUsage" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/quota:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    patch:
+      operationId: updateOwnQuota
+      tags: [quotas]
+      summary: Limit the own organization
+      description: |
+        Fields left out stay as they are. A quota below the current use deletes nothing. New uploads are refused until the use
+        is below it.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateQuotaRequest" }
+      responses:
+        "200":
+          description: The use of the organization with the new quota.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StorageUse" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/roles:
     parameters:
@@ -2118,6 +2145,32 @@ paths:
       responses:
         "204": { description: Deleted. }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/projects/{project}/quota:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+      - $ref: "#/components/parameters/Project"
+    patch:
+      operationId: updateProjectQuota
+      tags: [quotas]
+      summary: Limit a project
+      description: |
+        Works as `updateOwnQuota`. The quota may be larger than the one that the owners set for the organization. The lower one
+        applies.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateQuotaRequest" }
+      responses:
+        "200":
+          description: The use of the project with the new quota.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectUse" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/projects/{project}/access:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -2440,6 +2493,8 @@ paths:
       operationId: createBucket
       tags: [buckets]
       summary: Create a bucket
+      description: |
+        A quota needs `quota:manage` too.
       x-parcel-permission: bucket:create
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -2585,6 +2640,8 @@ paths:
       operationId: updateBucket
       tags: [buckets]
       summary: Change visibility or quota
+      description: |
+        Changing the quota needs `quota:manage` too. Without it, the values that the bucket already has are accepted.
       x-parcel-permission: bucket:update
       requestBody:
         required: true
@@ -4005,6 +4062,7 @@ components:
         - team:manage
         - project:grant
         - service_account:manage
+        - quota:manage
     Scope:
       type: string
       description: Permissions an API key can carry. They mean the same as in `Permission`.
@@ -4811,10 +4869,16 @@ components:
     StorageUse:
       type: object
       additionalProperties: false
-      required: [limit_bytes, limit_objects, used_bytes, reserved_bytes, object_count, reserved_objects, state]
+      required:
+        [quota_bytes, quota_objects, instance_quota_bytes, instance_quota_objects, limit_bytes, limit_objects, used_bytes,
+         reserved_bytes, object_count, reserved_objects, state]
       properties:
-        limit_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
-        limit_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        quota_bytes: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
+        quota_objects: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
+        instance_quota_bytes: { type: [integer, "null"], format: int64, description: What the operator allows. Null means no limit. }
+        instance_quota_objects: { type: [integer, "null"], format: int64, description: What the operator allows. Null means no limit. }
+        limit_bytes: { type: [integer, "null"], format: int64, description: The lower one of the two. Null means no limit. }
+        limit_objects: { type: [integer, "null"], format: int64, description: The lower one of the two. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
@@ -4823,16 +4887,22 @@ components:
     ProjectUse:
       type: object
       additionalProperties: false
-      required: [id, slug, name, bucket_count, used_bytes, reserved_bytes, object_count, reserved_objects]
+      required:
+        [id, slug, name, bucket_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects, state]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
         name: { type: string }
         bucket_count: { type: integer, format: int64, description: Without attached buckets. }
+        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
         used_bytes: { type: integer, format: int64 }
         reserved_bytes: { type: integer, format: int64 }
         object_count: { type: integer, format: int64 }
         reserved_objects: { type: integer, format: int64 }
+        state:
+          $ref: "#/components/schemas/QuotaState"
+          description: Against the quota of the project alone.
     OrganizationUsage:
       type: object
       additionalProperties: false
@@ -4844,6 +4914,7 @@ components:
     InstanceOrganization:
       type: object
       additionalProperties: false
+      description: What an organization limits for itself is not shown, and `state` does not depend on it.
       required:
         [id, slug, name, kind, owners, suspended, project_count, quota_bytes, quota_objects, limit_bytes, limit_objects, used_bytes,
          reserved_bytes, object_count, reserved_objects, state, created_at]
@@ -4866,8 +4937,8 @@ components:
         project_count: { type: integer, format: int64 }
         quota_bytes: { type: [integer, "null"], format: int64, description: Null means that it follows the default of the instance. }
         quota_objects: { type: [integer, "null"], format: int64, description: Null means that it follows the default of the instance. }
-        limit_bytes: { type: [integer, "null"], format: int64, description: What applies. Null means no limit. }
-        limit_objects: { type: [integer, "null"], format: int64, description: What applies. Null means no limit. }
+        limit_bytes: { type: [integer, "null"], format: int64, description: What the instance allows. Null means no limit. }
+        limit_objects: { type: [integer, "null"], format: int64, description: What the instance allows. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
@@ -4901,6 +4972,13 @@ components:
       properties:
         quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
         quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
+    UpdateQuotaRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
     SetOrganizationQuotaRequest:
       type: object
       additionalProperties: false

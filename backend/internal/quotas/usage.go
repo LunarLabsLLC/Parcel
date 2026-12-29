@@ -2,12 +2,16 @@ package quotas
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 )
 
 type Counted struct {
@@ -22,7 +26,14 @@ type Limit struct {
 	LimitObjects *int64 `json:"limit_objects"`
 }
 
+type Allowed struct {
+	AllowedBytes   *int64 `json:"instance_quota_bytes"`
+	AllowedObjects *int64 `json:"instance_quota_objects"`
+}
+
 type Total struct {
+	Limits
+	Allowed
 	Limit
 	Counted
 	State State `json:"state"`
@@ -33,7 +44,9 @@ type Project struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	BucketCount int64  `json:"bucket_count"`
+	Limits
 	Counted
+	State State `json:"state"`
 }
 
 type Usage struct {
@@ -44,10 +57,41 @@ type Usage struct {
 const (
 	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved,
 		coalesce(sum(c.object_count), 0)::bigint AS files, coalesce(sum(c.reserved_objects), 0)::bigint AS uploads`
-	limit   = `l.limit_bytes, l.limit_objects`
 	counted = `u.used, u.reserved, u.files, u.uploads`
-	state   = `quota_state(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads)`
+
+	projects = `
+		SELECT p.id::text, p.slug, p.name, u.buckets, p.quota_bytes, p.quota_objects, ` + counted + `, quota_state(p.quota_bytes, u.used + u.reserved, p.quota_objects, u.files + u.uploads)
+		FROM projects p CROSS JOIN LATERAL (SELECT count(*) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.project_id = p.id) u
+		WHERE p.organization_id = $1 `
 )
+
+func total(ctx context.Context, db database.Querier, orgID string) (Total, error) {
+	rows, err := db.Query(ctx, `
+		SELECT l.own_bytes, l.own_objects, l.instance_bytes, l.instance_objects, l.limit_bytes, l.limit_objects, `+counted+`,
+			quota_state(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads)
+		FROM organization_limits l CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
+		WHERE l.organization_id = $1`, orgID)
+	if err != nil {
+		return Total{}, fmt.Errorf("add up organization: %w", err)
+	}
+	t, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Total])
+	if err != nil {
+		return Total{}, fmt.Errorf("add up organization: %w", err)
+	}
+	return t, nil
+}
+
+func project(ctx context.Context, db database.Querier, grant authz.Grant) (Project, error) {
+	rows, err := db.Query(ctx, projects+`AND p.id = $2`, grant.OrgID, grant.ProjectID)
+	if err != nil {
+		return Project{}, fmt.Errorf("add up project: %w", err)
+	}
+	p, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Project])
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, problem.NotFound("project")
+	}
+	return p, err
+}
 
 type sizeCursor struct {
 	Bytes int64  `json:"b"`
@@ -70,29 +114,21 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 	var out Usage
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT `+limit+`, `+counted+`, `+state+`
-			FROM organization_limits l CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
-			WHERE l.organization_id = $1`, orgID)
-		if err != nil {
-			return fmt.Errorf("add up organization: %w", err)
+		var err error
+		if out.Total, err = total(ctx, tx, orgID); err != nil {
+			return err
 		}
-		if out.Total, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Total]); err != nil {
-			return fmt.Errorf("add up organization: %w", err)
-		}
-		rows, err = tx.Query(ctx, `
-			SELECT p.id::text, p.slug, p.name, u.buckets, `+counted+`
-			FROM projects p CROSS JOIN LATERAL (SELECT count(*) AS buckets, `+sums+` FROM counted_buckets c WHERE c.project_id = p.id) u
-			WHERE p.organization_id = $1 AND ($2::bigint IS NULL OR (u.used + u.reserved, p.id) < ($2, $3::uuid))
+		rows, err := tx.Query(ctx, projects+`
+			AND ($2::bigint IS NULL OR (u.used + u.reserved, p.id) < ($2, $3::uuid))
 			ORDER BY u.used + u.reserved DESC, p.id DESC LIMIT $4`, orgID, after, id, page.Limit+1)
 		if err != nil {
 			return fmt.Errorf("add up projects: %w", err)
 		}
-		projects, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Project])
+		found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Project])
 		if err != nil {
 			return fmt.Errorf("read projects: %w", err)
 		}
-		out.List = paging.Cut(projects, page.Limit, func(p Project) sizeCursor {
+		out.List = paging.Cut(found, page.Limit, func(p Project) sizeCursor {
 			return sizeCursor{Bytes: p.UsedBytes + p.ReservedBytes, ID: p.ID}
 		})
 		return nil

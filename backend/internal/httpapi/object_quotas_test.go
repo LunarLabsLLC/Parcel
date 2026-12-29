@@ -104,27 +104,30 @@ func (tn tenant) has(files, uploads float64) {
 
 func TestEmptyFilesDoNotGetAroundTheQuota(t *testing.T) {
 	t.Parallel()
+	inOneProject := func(owner tenant) []tenant { return append(owner.siblings(2), owner) }
+	inAll := func(owner tenant) []tenant { return owner.buckets(3) }
 	for name, tc := range map[string]struct {
 		limit   func(admin *client, owner tenant)
 		code    string
 		message string
-		apart   bool
+		places  func(owner tenant) []tenant
 	}{
 		"bucket": {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_objects": 24}) }, "object_quota_exceeded",
-			"The bucket has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", false},
-		"organization": {func(admin *client, owner tenant) { admin.limits(owner.org, limits{}, limits{files: 24}) }, "organization_object_quota_exceeded", fullOfFiles, true},
+			"The bucket has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", func(owner tenant) []tenant { return []tenant{owner} }},
+		"project": {func(_ *client, owner tenant) { owner.limitProject(object{"quota_objects": 24}) }, "project_object_quota_exceeded",
+			"The project has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", inOneProject},
+		"organization, by its owners": {func(_ *client, owner tenant) { owner.limitOwn(object{"quota_objects": 24}) }, "organization_object_quota_exceeded",
+			"The organization has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", inAll},
+		"organization, by the operator": {func(admin *client, owner tenant) { admin.limits(owner.org, limits{}, limits{files: 24}) }, "organization_object_quota_exceeded", fullOfFiles, inAll},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			in := start(t)
 			admin := in.firstAccount()
 			owner := in.tenant("olive")
-			places := []uploads{owner.uploads()}
-			if tc.apart {
-				places = nil
-				for _, place := range owner.buckets(3) {
-					places = append(places, place.uploads())
-				}
+			var places []uploads
+			for _, place := range tc.places(owner) {
+				places = append(places, place.uploads())
 			}
 			for _, place := range places {
 				place.put("source-0", "")
@@ -231,23 +234,34 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 	upload := owner.begin("parts")
 	part := owner.part(upload, 1, []byte(strings.Repeat("p", 50)))
 	storageMessage, filesMessage := "This upload does not fit in the storage quota of the ", " has as many files as its quota allows."
-	organization := limits{}
+	allowed := limits{}
+	owners, operator := " Delete files, or ask an owner of the organization for more.", " Delete files, or ask the operator of this instance for more."
 	for _, tc := range []struct {
-		name                 string
-		bucket, organization limits
-		code, message        string
+		name                          string
+		bucket, project, own, allowed limits
+		code, message                 string
 	}{
-		{"organization has too many files", limits{}, limits{nil, 2}, "organization_object_quota_exceeded", "The organization" + filesMessage},
-		{"bucket has too many files", limits{nil, 2}, limits{}, "object_quota_exceeded", "The bucket" + filesMessage},
-		{"organization is exactly full of files", limits{}, limits{1000, 5}, "organization_object_quota_exceeded", "The organization" + filesMessage},
-		{"both levels are full of files", limits{nil, 5}, limits{nil, 5}, "object_quota_exceeded", "The bucket" + filesMessage},
-		{"organization has less room for files", limits{nil, 4}, limits{nil, 3}, "organization_object_quota_exceeded", "The organization" + filesMessage},
-		{"storage comes before files", limits{nil, 2}, limits{300, nil}, "organization_quota_exceeded", storageMessage + "organization."},
-		{"bucket has too many bytes and room for files", limits{300, 100}, limits{1000, 100}, "quota_exceeded", storageMessage + "bucket."},
+		{"organization has too many files", limits{}, limits{}, limits{}, limits{nil, 2}, "organization_object_quota_exceeded", "The organization" + filesMessage + operator},
+		{"its owners allow fewer files", limits{}, limits{}, limits{nil, 2}, limits{nil, 3}, "organization_object_quota_exceeded", "The organization" + filesMessage + owners},
+		{"project has too many files", limits{}, limits{nil, 2}, limits{}, limits{}, "project_object_quota_exceeded", "The project" + filesMessage + owners},
+		{"bucket has too many files", limits{nil, 2}, limits{}, limits{}, limits{}, "object_quota_exceeded", "The bucket" + filesMessage + owners},
+		{"organization is exactly full of files", limits{}, limits{}, limits{}, limits{1000, 5}, "organization_object_quota_exceeded", "The organization" + filesMessage + operator},
+		{"all levels are full of files", limits{nil, 5}, limits{nil, 5}, limits{nil, 5}, limits{nil, 5}, "object_quota_exceeded", "The bucket" + filesMessage + owners},
+		{"all but the bucket are full of files", limits{nil, 6}, limits{nil, 5}, limits{nil, 5}, limits{nil, 5}, "project_object_quota_exceeded", "The project" + filesMessage + owners},
+		{"the owners allow as much as the operator", limits{}, limits{}, limits{nil, 5}, limits{nil, 5}, "organization_object_quota_exceeded", "The organization" + filesMessage + operator},
+		{"project has less room for files", limits{nil, 4}, limits{nil, 2}, limits{nil, 3}, limits{nil, 3}, "project_object_quota_exceeded", "The project" + filesMessage + owners},
+		{"organization has less room for files", limits{nil, 4}, limits{nil, 4}, limits{}, limits{nil, 3}, "organization_object_quota_exceeded", "The organization" + filesMessage + operator},
+		{"storage comes before files", limits{nil, 2}, limits{nil, 2}, limits{}, limits{300, nil}, "organization_quota_exceeded", storageMessage + "organization." + operator},
+		{"its owners allow less storage", limits{}, limits{}, limits{300, nil}, limits{301, nil}, "organization_quota_exceeded", storageMessage + "organization." + owners},
+		{"project has too many bytes and room for files", limits{}, limits{300, 100}, limits{}, limits{1000, 100}, "project_quota_exceeded", storageMessage + "project." + owners},
+		{"bucket has too many bytes and room for files", limits{300, 100}, limits{}, limits{}, limits{1000, 100}, "quota_exceeded", storageMessage + "bucket." + owners},
 	} {
-		owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": tc.bucket.bytes, "quota_objects": tc.bucket.files})
-		admin.limits(owner.org, organization, tc.organization)
-		organization = tc.organization
+		admin.limits(owner.org, allowed, limits{})
+		owner.want(200, "PATCH", owner.at(""), tc.bucket.object())
+		owner.limitProject(tc.project.object())
+		owner.limitOwn(tc.own.object())
+		admin.limits(owner.org, limits{}, tc.allowed)
+		allowed = tc.allowed
 		for _, way := range ways {
 			place.isRefused(way, "more", strings.Repeat("x", 10), tc.code, tc.message)
 		}

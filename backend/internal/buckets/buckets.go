@@ -234,6 +234,9 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 	}
 	var bucket Bucket
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := quotas.Decide(ctx, tx, grant, quotas.Limits{}, quota); err != nil {
+			return err
+		}
 		p, err := s.policy.Lock(ctx, tx)
 		if err != nil {
 			return err
@@ -301,6 +304,9 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 			}
 			return problem.InvalidField(field, "does not apply to an attached bucket")
 		}
+		if err := quotas.Decide(ctx, tx, grant, before.Limits, quota); err != nil {
+			return err
+		}
 		if before.Attachment != nil && change.Visibility != nil && *change.Visibility == Public {
 			if err := rules.CheckAttached(before.Attachment.Trusted); err != nil {
 				return err
@@ -325,8 +331,15 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 			if err := policy.Queue(ctx, tx, p, bucket.ID); err != nil {
 				return err
 			}
+			if err := record(ctx, tx, "bucket.update", grant, bucket); err != nil {
+				return err
+			}
 		}
-		return record(ctx, tx, "bucket.update", grant, bucket)
+		if quota.Equal(before.Limits) {
+			return nil
+		}
+		event := audit.Entry{Action: "bucket.quota_update", ProjectID: bucket.ProjectID, Resource: audit.Resource{Type: "bucket", ID: &bucket.ID, Name: bucket.Name}}
+		return quotas.Record(ctx, tx, grant, event, before.Limits, quota)
 	})
 	if err == nil && change.Visibility != nil {
 		s.policy.Wake()

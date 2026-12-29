@@ -144,6 +144,8 @@ var faults = map[string]struct {
 	"parts_changed":            {http.StatusConflict, "OperationAborted"},
 
 	"object_quota_exceeded":              {http.StatusForbidden, "QuotaExceeded"},
+	"project_quota_exceeded":             {http.StatusForbidden, "QuotaExceeded"},
+	"project_object_quota_exceeded":      {http.StatusForbidden, "QuotaExceeded"},
 	"organization_quota_exceeded":        {http.StatusForbidden, "QuotaExceeded"},
 	"organization_object_quota_exceeded": {http.StatusForbidden, "QuotaExceeded"},
 }

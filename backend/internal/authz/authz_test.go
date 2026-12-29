@@ -15,7 +15,7 @@ func TestBuiltInRolesNest(t *testing.T) {
 }
 
 func TestScopesExcludeAccountTakeoverPermissions(t *testing.T) {
-	for _, p := range []Permission{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage} {
+	for _, p := range []Permission{OrgDelete, OrgSecurityManage, ServiceAccountManage, APIKeyCreate, APIKeyRevoke, SharesSettingsManage, QuotaManage} {
 		if Scopes.Has(p) || ServiceAccountScopes.Has(p) {
 			t.Errorf("an API key can carry %s", p)
 		}

@@ -41,7 +41,7 @@ func (s *Service) Start(ctx context.Context) error {
 			kind     string
 			from, to Limits
 		}{{"team", before.Organization, s.defaults.Organization}, {"personal", before.Personal, s.defaults.Personal}} {
-			if of.from.equal(of.to) {
+			if of.from.Equal(of.to) {
 				continue
 			}
 			if err := audit.Record(ctx, tx, audit.Entry{
