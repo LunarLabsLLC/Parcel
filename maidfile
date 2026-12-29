@@ -42,6 +42,10 @@ script = "PARCEL_TEST_DATABASE_URL='postgres://parcel:parcel@127.0.0.1:55432/par
 info = "Build the parcel-server container image"
 script = "docker build --file deploy/docker/Dockerfile --tag parcel-server:local ."
 
+[tasks.readme]
+info = "Draw the pictures in docs/readme, with the toolchain of packages/brand/tools"
+script = "python3 -B scripts/readme/draw.py"
+
 [tasks.ci]
 info = "Run what CI runs; start services-up first"
 depends = { stdout = true, tasks = ["format-check", "lint", "vet", "build", "test-integration"] }

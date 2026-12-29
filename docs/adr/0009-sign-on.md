@@ -1,6 +1,6 @@
 # ADR 0009: Sign-on
 
-- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server. The pages of the web app are not built yet.
+- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app.
 - Date: 2026-12-27
 
 ## Context

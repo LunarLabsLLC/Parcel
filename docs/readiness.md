@@ -2,10 +2,11 @@
 
 This page is the source of truth for what works. A mark needs evidence: code for "implemented", a passing automated test for "tested", a written security review by someone who did not write the code for "security-reviewed", and a production installation for "production-ready".
 
-- Last updated: 2026-12-28
+- Last updated: 2026-12-29
 - **Nothing is production-ready.** Nobody outside the project has reviewed the security, and no load test has happened.
 - **Security reviews so far**, all inside the project: moderation ([review](design/reviews/opus-code-review-moderation.md)), sharing ([review 1](design/reviews/opus-sharing-review-1.md)), the S3 endpoint and attached buckets ([review 1](design/reviews/opus-s3-review-1.md), [review 2](design/reviews/opus-s3-review-2.md)), and sharing and S3 together ([final review](design/reviews/opus-phase2-final-review.md): go, no must-fix). Sign-in with providers was reviewed three times: no-go twice ([review 1](design/reviews/opus-signon-oidc-review-1.md), [review 2](design/reviews/opus-signon-oidc-review-2.md)), then go without a must-fix ([review 3](design/reviews/opus-signon-oidc-review-3.md)). Two-step sign-in was reviewed once: go without a must-fix ([review 1](design/reviews/opus-signon-two-step-review-1.md)). A [verification](design/reviews/opus-signon-fix-verification.md) then checked all fixes of both, up to commit `24853b0`: go without a must-fix. A [final delta review](design/reviews/opus-signon-final-delta.md) checked the fixes of that verification and the notices of two-step sign-in, up to commit `1ec1b5a`: go without a must-fix. A [review of the last batch](design/reviews/opus-signon-last-batch.md) checked the fixes of S8 and N25 to N30 and ending all other sessions, up to commit `d61627a`: go without a must-fix. It found that N27 was closed only in part. The fix of S9 closes the rest. N31 to N34 are fixed too, and N35 is a known gap in the [threat model](security/threat-model.md). Roles, teams, project access and service accounts were reviewed twice, both times go without a must-fix: up to commit `95c8f7d` ([review 1](design/reviews/opus-roles-review-1.md)), and with the fixes up to `bedb607` ([review 2](design/reviews/opus-roles-review-2.md)).
 - **Changed after the final review, not reviewed again:** what presigned S3 URLs answer while sharing is closed, tags of blocked files, removing an upload whose link cannot be created, and the password of a cancelled quick share. Each has a test that failed before. For sign-on: the fixes of S9, which the reviewer had tried themselves, and of N31, N32 and N34. For roles, teams and service accounts, after review 2: the fix of S5, the key behind a signed upload in the audit log (N7), and that a signed URL counts as use of its key (N8).
+- **Not reviewed for security:** the pages of the web app for sign-in with providers, two-step sign-in, roles, teams and service accounts. The reviews above cover their server and API only.
 - License: LunarLabs Open Source License (LOSL) 1.0. See `LICENSE`.
 
 ✅ yes, ◐ in part, – no
@@ -17,9 +18,9 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Single binary, Postgres 16 and 18, automatic migrations | ✅ | ✅ | – | – | |
 | Configuration checks, secrets from files | ✅ | ✅ | – | – | |
 | Health, readiness, Prometheus metrics, traces, JSON logs | ✅ | ✅ | – | – | |
-| Docker image and Compose file | ✅ | ◐ | – | – | Smoke test by hand; amd64 only |
+| Docker image and Compose file | ✅ | ◐ | – | – | CI builds and scans the image, but does not start it. Started by hand, on amd64 only |
 | Serving the web app from the server | ✅ | ✅ | – | – | |
-| CI on GitHub Actions | ✅ | – | – | – | Checked with actionlint. Never ran, nothing has been pushed |
+| CI on GitHub Actions | ✅ | ◐ | – | – | Runs for every push to `main`, with Postgres 16 and 18. The check of commit messages is for pull requests only and has not run yet, because there was none |
 | Signed release images | – | – | – | – | |
 | Several server nodes, Valkey | – | – | – | – | Phase 6 |
 
@@ -28,23 +29,23 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Registration, sign-in, sessions | ✅ | ✅ | – | – | No email is sent, no password reset by email |
-| Organizations, projects, invitations | ✅ | ✅ | – | – | Invitation links are passed on by hand |
+| Organizations, projects, invitations | ✅ | ✅ | – | – | Invitation links are passed on by hand. The web app opens them, but sending an invitation is API only. So is renaming or deleting an organization or a project |
 | Built-in roles, tenant isolation | ✅ | ✅ | – | – | |
 | API keys: scopes, project limit, expiry, rotation | ✅ | ✅ | – | – | |
 | API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
 | Audit log | ✅ | ✅ | – | – | |
-| Custom roles | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The web app has no pages for it yet. See [ADR 0010](adr/0010-roles-teams-service-accounts.md#evidence) |
-| Project Member: a role that sees only the projects someone is given | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The web app does not use the permissions of a project yet |
-| Teams and access to single projects | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The web app has no pages for it yet, and does not use the permissions of a project yet |
-| Team leads, and what a member can reach through which team | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The web app has no pages for it yet |
-| Service accounts with API keys that end | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)): lifetime set by the organization, rotation with an overlap and its end, disabling. The web app has no pages for it yet |
-| S3 access keys for service accounts: one bucket, prefix, four scopes | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The web app has no pages for it yet. See [ADR 0010](adr/0010-roles-teams-service-accounts.md#service-accounts) |
-| Notices before a key of a service account ends | ◐ | ✅ | ◐ | – | Server and API, both reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)), with a count of unseen notices. The web app does not show them yet. No email |
-| Single sign-on (OIDC) | ◐ | ✅ | ◐ | – | Server and API. The web app has no pages for it yet. Tested with Dex, not with a real Google account. See [ADR 0009](adr/0009-sign-on.md) |
+| Custom roles | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). See [ADR 0010](adr/0010-roles-teams-service-accounts.md#evidence) |
+| Project Member: a role that sees only the projects someone is given | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)) |
+| Teams and access to single projects | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)) |
+| Team leads, and what a member can reach through which team | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)) |
+| Service accounts with API keys that end | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)): lifetime set by the organization, rotation with an overlap and its end, disabling |
+| S3 access keys for service accounts: one bucket, prefix, four scopes | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). See [ADR 0010](adr/0010-roles-teams-service-accounts.md#service-accounts) |
+| Notices before a key of a service account ends | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)), with a count of unseen notices. No email |
+| Single sign-on (OIDC) | ✅ | ✅ | ◐ | – | Server, API and web app. Tested with Dex, not with a real Google account. See [ADR 0009](adr/0009-sign-on.md) |
 | Recent sign-in for instance administration | ✅ | ✅ | – | – | One hour |
 | Disabled accounts learn the reason at sign-in | ✅ | ✅ | – | – | After the right password only |
-| Two-step sign-in: authenticator app, recovery codes, passkeys | ◐ | ✅ | ◐ | – | Server and API. The web app has no pages for it yet. Passkeys were tested with a device in software and by hand in Chromium 154, not with a real key or phone. See [ADR 0009](adr/0009-sign-on.md#two-step-sign-in) |
-| Requiring two-step sign-in in an organization, reset by an administrator | ◐ | ✅ | ◐ | – | Server and API. API keys of members without it keep working |
+| Two-step sign-in: authenticator app, recovery codes, passkeys | ✅ | ✅ | ◐ | – | Server, API and web app. Passkeys were tested with a device in software and by hand in Chromium 154, not with a real key or phone. See [ADR 0009](adr/0009-sign-on.md#two-step-sign-in) |
+| Requiring two-step sign-in in an organization, reset by an administrator | ✅ | ✅ | ◐ | – | Server, API and web app. API keys of members without it keep working |
 
 ## Storage and sharing
 
@@ -57,7 +58,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Previews for signed-in members, also while sharing is closed | ✅ | ✅ | – | – | Server, API and web app. The web app sends the [preview token](adr/0005-untrusted-content-origin.md#previews-in-the-web-app) before it loads a file. Checked in Chromium and Firefox, not in Safari |
 | Filesystem driver | ✅ | ✅ | – | – | |
 | S3 driver | ✅ | ✅ | – | – | Four servers tested, see [S3 compatibility](storage/s3-compatibility.md) |
-| S3-compatible endpoint, S3 access keys | ✅ | ✅ | ✅ | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). API only for keys. Off until the operator sets `PARCEL_S3_API_URL`. The scopes and prefixes of keys of service accounts came later and were part of the reviews of roles ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The final review confirmed the fixes of the first two |
+| S3-compatible endpoint, S3 access keys | ✅ | ✅ | ✅ | – | Seven clients in the test run, see [tested clients](storage/s3-compatibility.md#tested-clients). The web app makes keys for service accounts; keys of people are API only. Off until the operator sets `PARCEL_S3_API_URL`. The scopes and prefixes of keys of service accounts came later and were part of the reviews of roles ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). The final review confirmed the fixes of the first two |
 | Attached buckets, read-only | ✅ | ✅ | ✅ | – | Tested with Versity S3 Gateway only. API only. Only endpoints from the list of the operator. The final review confirmed the fixes of the first two. The four connection tests that can run at once are shared by all organizations |
 | Sharing files of attached buckets | ✅ | ✅ | ✅ | – | Off until a project or a bucket allows it, and only for endpoints the operator trusts |
 | Lifetime limit for signed and presigned URLs | ✅ | ✅ | ✅ | – | Holds for new URLs and at every use |
@@ -102,7 +103,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Web app | ◐ | ◐ | – | – | In progress. Accounts, organizations, buckets, files, share links, upload keys, API keys, the audit log and moderation have pages. S3 access keys and attached buckets have none. Automated tests cover moderation, transfers and the rules of sharing |
+| Web app | ◐ | ◐ | – | – | In progress. Accounts, sign-in with providers, two-step sign-in, organizations, members, roles, teams, service accounts, buckets, files, share links, upload keys, API keys, the audit log and moderation have pages. Sending invitations, S3 access keys of people and attached buckets have none. Automated tests cover moderation, transfers, the rules of sharing, and some rules of roles and sign-in. CI does not run the browser scripts in `web/tests` |
 | `parcel` command line | – | – | – | – | Phase 3 |
 
 ## Registries, releases and edge
@@ -118,7 +119,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 
 ## Evidence
 
-| Check on 2026-12-27 and 2026-12-28 | Result |
+| Check from 2026-12-27 to 2026-12-29 | Result |
 | --- | --- |
 | Go tests with the race detector, Postgres 18.7, Versity S3 Gateway and ClamAV 1.5 | Pass |
 | The same tests on Postgres 16.16, also with the race detector | Pass |
@@ -129,7 +130,9 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Trivy on the repository and configuration | No high or critical findings |
 | Trivy on the image | No high or critical findings |
 | Gitleaks | No findings |
-| Web app: types, lint, 67 tests, build and size limits | Pass |
+| Web app: types, lint, 81 tests, build and size limits | Pass |
+| CI on `main` up to `8b12852`, 38 runs with Postgres 16 and 18 | 29 passed, the last one included. 8 were cancelled by a newer push. 1 failed on a test of the sign-in limit that depended on timing, fixed in `666c95c` |
+| Design of the pages for [sign-in with providers](design/reviews/fable-signon-visual-review-2.md), [two-step sign-in](design/reviews/fable-two-step-visual-review-2.md), and [roles, teams and service accounts](design/reviews/fable-roles-visual-review-2.md), from screenshots | Approved. The last one on a condition (N54), which `1ec1b25` met before the merge |
 | 32 security checks of share links and bucket keys removed one at a time | A test failed each time. Before the sharing settings were added |
 | The same for 12 rules of the list, the count, the uploads and the page of share links | A test failed each time. Before the sharing settings were added |
 | The same for 67 rules of the sharing settings, the permissions, the password cookie and the review fixes | A test failed each time |

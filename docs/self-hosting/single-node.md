@@ -120,7 +120,7 @@ The Compose file passes on the settings listed in `.env.example`. Add others und
 
 ## Sign-in providers
 
-People can sign in with an account at Google, Keycloak, Authentik or another OpenID Connect provider. The web app has no page for it yet, so an instance administrator uses the API.
+People can sign in with an account at Google, Keycloak, Authentik or another OpenID Connect provider. An instance administrator adds the provider in the web app, under **Instance administration**, **Authentication**. The same with the API:
 
 1. Read `GET /api/v1/admin/authentication`. `new_provider` has an `id` and a `redirect_url`.
 2. Create a client at your provider: type "web" or "confidential", with exactly this redirect address. Parcel asks for the scopes `openid`, `email` and `profile`.
@@ -148,14 +148,14 @@ Things to know:
 
 ## Two-step sign-in
 
-Everyone can add an authenticator app or a passkey to their own account. The web app has no page for it yet, so it works through the API only. Nothing has to be configured.
+Everyone can add an authenticator app or a passkey to their own account, in the web app under **Sign-in and security**. Nothing has to be configured.
 
 - **Passkeys need `https` and a host name** in `PARCEL_PUBLIC_URL`, or `localhost`. With an IP address or plain HTTP, only authenticator apps are offered.
 - **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password or provider, and a code. Those who have only a passkey cannot sign in, and those who have used all recovery codes need a reset, see below. With the old host name the passkeys work again.
 - The clock of the server must be right. A code is accepted for at most 30 seconds before and after its time.
 - After five wrong codes an account has to wait, longer each time. Recovery codes and passkeys still work.
 
-**When someone is locked out**, make sure that the person is who they say. Then find the account and reset it, as an instance administrator:
+**When someone is locked out**, make sure that the person is who they say. Then find the account and reset it, as an instance administrator. In the web app, this is under **Instance administration**, **People**. With the API:
 
 1. `GET /api/v1/admin/accounts?email=mira@example.com`
 2. `DELETE /api/v1/admin/accounts/{id}/two-step`
@@ -176,7 +176,7 @@ With this, tools such as `aws`, `rclone` and `restic` work with Parcel buckets. 
 1. Choose a host name of its own, for example `s3.example.com`. It must differ from the app and the content address.
 2. Set `PARCEL_S3_API_URL=https://s3.example.com` and restart.
 3. Point the name at the same port 8080 through your proxy.
-4. Create an access key while signed in: [`POST /api/v1/orgs/{org}/s3-keys`](../storage/s3-compatibility.md#connect). The web app has no page for it yet.
+4. Create an access key while signed in: [`POST /api/v1/orgs/{org}/s3-keys`](../storage/s3-compatibility.md#connect). The web app has no page for your own keys yet. It can create one for a service account, under **Service accounts**.
 
 The proxy must follow the [rules above](#go-online), and for this name also:
 
