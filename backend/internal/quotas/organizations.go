@@ -32,6 +32,7 @@ type Organization struct {
 	Suspended    bool    `json:"suspended"`
 	ProjectCount int64   `json:"project_count"`
 	Limits
+	Limit
 	Counted
 	State     State     `json:"state"`
 	CreatedAt time.Time `json:"created_at"`
@@ -39,7 +40,8 @@ type Organization struct {
 
 type Organizations struct {
 	paging.List[Organization]
-	NewOrganizations *int64 `json:"new_organization_quota_bytes"`
+	Defaults                Defaults `json:"defaults"`
+	OrganizationsPerAccount int      `json:"organizations_per_account"`
 }
 
 type Filter struct {
@@ -54,8 +56,8 @@ const organizations = `
 			WHERE m.organization_id = o.id AND r.organization_id IS NULL AND r.key = '` + authz.RoleOwner + `'),
 		EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 		(SELECT count(*) FROM projects p WHERE p.organization_id = o.id),
-		` + limits + `, ` + counted + `, ` + state + `, o.created_at
-	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id
+		q.quota_bytes, q.quota_objects, ` + limit + `, ` + counted + `, ` + state + `, o.created_at
+	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id JOIN organization_limits l ON l.organization_id = o.id
 	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u `
 
 func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page) (Organizations, error) {
@@ -81,7 +83,7 @@ func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page)
 	if err != nil {
 		return Organizations{}, fmt.Errorf("read organizations: %w", err)
 	}
-	return Organizations{NewOrganizations: s.newOrganizations, List: paging.Cut(found, page.Limit, func(o Organization) paging.TimeCursor {
+	return Organizations{Defaults: s.defaults, List: paging.Cut(found, page.Limit, func(o Organization) paging.TimeCursor {
 		return paging.TimeCursor{At: o.CreatedAt, ID: o.ID}
 	})}, nil
 }
@@ -128,9 +130,8 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits)
 			conflict.Current.Organization = before
 			return conflict
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3, noticed_state = coalesce(nullif(quota_state($2, $4, $3, $5), 'no_limit'), 'ok')
-			WHERE organization_id = $1`, orgID, quota.Bytes, quota.Objects, before.UsedBytes+before.ReservedBytes, before.ObjectCount+before.ReservedObjects); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3, noticed_state = 'ok' WHERE organization_id = $1`,
+			orgID, quota.Bytes, quota.Objects); err != nil {
 			return fmt.Errorf("set quota: %w", err)
 		}
 		if after, err = find(ctx, tx, orgID); err != nil {

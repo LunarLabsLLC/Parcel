@@ -148,25 +148,27 @@ func About(ctx context.Context, db database.Querier, resourceType, resourceID st
 	return events, nil
 }
 
+const matching = `
+	WHERE organization_id = $1
+		AND ($2 = '' OR action = $2)
+		AND ($3 = '' OR actor_id = nullif($3, '')::uuid)
+		AND ($4 = '' OR resource_type = $4)
+		AND ($5::timestamptz IS NULL OR created_at >= $5)
+		AND ($6::timestamptz IS NULL OR created_at < $6)
+		AND ($7::timestamptz IS NULL OR (created_at, id) < ($7, $8::uuid))
+		AND ($10 = '' OR project_id = nullif($10, '')::uuid)
+		AND ($11 = '' OR resource_id = nullif($11, '')::uuid)
+	ORDER BY created_at DESC, id DESC LIMIT $9`
+
 func List(ctx context.Context, db database.Querier, orgID string, f Filter, page paging.Page) (paging.List[Event], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[Event]{}, err
 	}
 	rows, err := db.Query(ctx, `
-		SELECT `+columns+`
-		FROM audit_events
-		WHERE organization_id = $1
-			AND ($2 = '' OR action = $2)
-			AND ($3 = '' OR actor_id = nullif($3, '')::uuid)
-			AND ($4 = '' OR resource_type = $4)
-			AND ($5::timestamptz IS NULL OR created_at >= $5)
-			AND ($6::timestamptz IS NULL OR created_at < $6)
-			AND ($7::timestamptz IS NULL OR (created_at, id) < ($7, $8::uuid))
-			AND ($10 = '' OR project_id = nullif($10, '')::uuid)
-			AND ($11 = '' OR resource_id = nullif($11, '')::uuid)
-		ORDER BY created_at DESC, id DESC
-		LIMIT $9`,
+		SELECT `+columns+` FROM audit_events WHERE id IN (
+			(SELECT id FROM audit_events `+matching+`) UNION ALL (SELECT id FROM default_quota_events `+matching+`)
+		) ORDER BY created_at DESC, id DESC LIMIT $9`,
 		orgID, f.Action, f.ActorID, f.ResourceType, f.Since, f.Until, at, id, page.Limit+1, f.ProjectID, f.ResourceID)
 	if err != nil {
 		return paging.List[Event]{}, fmt.Errorf("list audit events: %w", err)

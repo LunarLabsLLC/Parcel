@@ -79,7 +79,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		announced += line.SetupToken
-		warned = warned || strings.Contains(line.Msg, "PARCEL_NEW_ORGANIZATION_QUOTA_BYTES")
+		warned = warned || strings.Contains(line.Msg, "PARCEL_ORGANIZATION_QUOTA_BYTES and PARCEL_ORGANIZATION_QUOTA_OBJECTS")
 		if line.Msg == "listening" {
 			addresses[line.Server] = "http://" + line.Addr
 		}
@@ -92,7 +92,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 		t.Errorf("no setup token was announced for an empty instance")
 	}
 	if !warned {
-		t.Error("nothing warns about open registration without a quota for new organizations")
+		t.Error("nothing warns about open registration without limits")
 	}
 	if status, body := get(t, addresses["api"]+"/readyz", ""); status != http.StatusOK {
 		t.Errorf("readyz = %d %s", status, body)

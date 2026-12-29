@@ -2444,8 +2444,8 @@ export interface components {
         };
         QuotaState: "no_limit" | "ok" | "near_limit" | "reached";
         StorageUse: {
-            quota_bytes: number | null;
-            quota_objects: number | null;
+            limit_bytes: number | null;
+            limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
@@ -2480,6 +2480,8 @@ export interface components {
             project_count: number;
             quota_bytes: number | null;
             quota_objects: number | null;
+            limit_bytes: number | null;
+            limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
@@ -2488,9 +2490,17 @@ export interface components {
             created_at: string;
         };
         InstanceOrganizationList: {
-            new_organization_quota_bytes: number | null;
+            defaults: {
+                organization: components["schemas"]["DefaultQuota"];
+                personal: components["schemas"]["DefaultQuota"];
+            };
+            organizations_per_account: number;
             data: components["schemas"]["InstanceOrganization"][];
             next_cursor: components["schemas"]["NextCursor"];
+        };
+        DefaultQuota: {
+            quota_bytes: number | null;
+            quota_objects: number | null;
         };
         SetOrganizationQuotaRequest: {
             quota_bytes: number | null;

@@ -29,16 +29,12 @@ const (
 var states = []State{NoLimit, OK, NearLimit, Reached}
 
 type Service struct {
-	pool             *pgxpool.Pool
-	newOrganizations *int64
+	pool     *pgxpool.Pool
+	defaults Defaults
 }
 
-func New(pool *pgxpool.Pool, newOrganizations int64) *Service {
-	s := &Service{pool: pool}
-	if newOrganizations > 0 {
-		s.newOrganizations = &newOrganizations
-	}
-	return s
+func New(pool *pgxpool.Pool, defaults Defaults) *Service {
+	return &Service{pool: pool, defaults: defaults}
 }
 
 type Limits struct {
@@ -137,22 +133,13 @@ func Storage(ctx context.Context, db database.Querier, bucketID string) (room *R
 	return tightest(found, false), len(found) > 0, err
 }
 
-func (s *Service) Start(ctx context.Context, tx pgx.Tx, orgID string) error {
-	if s.newOrganizations == nil {
-		return nil
-	}
-	if _, err := tx.Exec(ctx, `UPDATE organization_quotas SET quota_bytes = $2 WHERE organization_id = $1`, orgID, *s.newOrganizations); err != nil {
-		return fmt.Errorf("set quota of new organization: %w", err)
-	}
-	return nil
-}
-
 func Check(ctx context.Context, tx pgx.Tx, bucketID string) error {
 	var orgID string
 	var noticed State
 	err := tx.QueryRow(ctx, `
-		SELECT q.organization_id::text, q.noticed_state FROM organization_quotas q JOIN buckets b ON b.organization_id = q.organization_id
-		WHERE b.id = $1 AND num_nonnulls(q.quota_bytes, q.quota_objects) > 0 FOR UPDATE OF q`, bucketID).Scan(&orgID, &noticed)
+		SELECT q.organization_id::text, q.noticed_state FROM organization_quotas q
+		JOIN buckets b ON b.organization_id = q.organization_id JOIN organization_limits l ON l.organization_id = q.organization_id
+		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects) > 0 FOR UPDATE OF q`, bucketID).Scan(&orgID, &noticed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("lock quota: %w", err)
 	}
@@ -175,9 +162,9 @@ func notice(ctx context.Context, tx pgx.Tx, orgID string, noticed State, l level
 	var name string
 	var state State
 	err := tx.QueryRow(ctx, `
-		UPDATE organization_quotas q SET noticed_state = quota_state(q.quota_bytes, $3, q.quota_objects, $4) FROM organizations o
-		WHERE q.organization_id = $1 AND o.id = q.organization_id AND quota_state(q.quota_bytes, $3, q.quota_objects, $4) <> $2
-		RETURNING o.name, q.noticed_state`, orgID, noticed, l.CountedBytes, l.CountedObjects).Scan(&name, &state)
+		UPDATE organization_quotas q SET noticed_state = quota_state($3, $4, $5, $6) FROM organizations o
+		WHERE q.organization_id = $1 AND o.id = q.organization_id AND quota_state($3, $4, $5, $6) <> $2
+		RETURNING o.name, q.noticed_state`, orgID, noticed, l.Bytes, l.CountedBytes, l.Objects, l.CountedObjects).Scan(&name, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

@@ -17,8 +17,13 @@ type Counted struct {
 	ReservedObjects int64 `json:"reserved_objects"`
 }
 
+type Limit struct {
+	LimitBytes   *int64 `json:"limit_bytes"`
+	LimitObjects *int64 `json:"limit_objects"`
+}
+
 type Total struct {
-	Limits
+	Limit
 	Counted
 	State State `json:"state"`
 }
@@ -39,9 +44,9 @@ type Usage struct {
 const (
 	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved,
 		coalesce(sum(c.object_count), 0)::bigint AS files, coalesce(sum(c.reserved_objects), 0)::bigint AS uploads`
-	limits  = `q.quota_bytes, q.quota_objects`
+	limit   = `l.limit_bytes, l.limit_objects`
 	counted = `u.used, u.reserved, u.files, u.uploads`
-	state   = `quota_state(q.quota_bytes, u.used + u.reserved, q.quota_objects, u.files + u.uploads)`
+	state   = `quota_state(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads)`
 )
 
 type sizeCursor struct {
@@ -66,9 +71,9 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT `+limits+`, `+counted+`, `+state+`
-			FROM organization_quotas q CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = q.organization_id) u
-			WHERE q.organization_id = $1`, orgID)
+			SELECT `+limit+`, `+counted+`, `+state+`
+			FROM organization_limits l CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
+			WHERE l.organization_id = $1`, orgID)
 		if err != nil {
 			return fmt.Errorf("add up organization: %w", err)
 		}

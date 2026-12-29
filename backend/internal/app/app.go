@@ -120,8 +120,11 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
-	quotaService := quotas.New(pool, cfg.NewOrganizationQuota)
-	organizations := tenancy.New(pool, quotaService, cfg.OrganizationsPerAccount)
+	quotaService := quotas.New(pool, quotas.Defaults{Organization: quotas.FromConfig(cfg.OrganizationQuota), Personal: quotas.FromConfig(cfg.PersonalQuota)})
+	if err := quotaService.Start(ctx); err != nil {
+		return nil, err
+	}
+	organizations := tenancy.New(pool, cfg.OrganizationsPerAccount)
 	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL), log)
 	a := &App{
 		SetupToken:  setupToken,
@@ -278,8 +281,8 @@ func (a *App) announce(ctx context.Context, cfg config.Config) error {
 	if !cfg.ContentIsolated() {
 		a.log.WarnContext(ctx, "PARCEL_CONTENT_URL is not a separate origin; uploaded files are only served as downloads")
 	}
-	if cfg.Registration == config.RegistrationOpen && cfg.NewOrganizationQuota == 0 {
-		a.log.WarnContext(ctx, "registration is open and new organizations have no storage quota; set PARCEL_NEW_ORGANIZATION_QUOTA_BYTES")
+	if cfg.Registration == config.RegistrationOpen && (cfg.OrganizationQuota.Bytes == 0 || cfg.OrganizationQuota.Objects == 0) {
+		a.log.WarnContext(ctx, "registration is open without a limit for new organizations; set PARCEL_ORGANIZATION_QUOTA_BYTES and PARCEL_ORGANIZATION_QUOTA_OBJECTS")
 	}
 	p, err := a.policy.Current(ctx)
 	if err != nil {

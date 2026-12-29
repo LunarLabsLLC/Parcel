@@ -1916,6 +1916,9 @@ paths:
       operationId: listAuditEvents
       tags: [audit]
       summary: Search the audit log
+      description: |
+        Next to the events of the organization this has `instance.quota_update`: the default quotas of the instance changed
+        while the organization followed them. It is one event for every organization that it reaches, with the same `id`.
       x-parcel-permission: audit:read
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -3428,7 +3431,7 @@ paths:
     put:
       operationId: setOrganizationQuota
       tags: [quotas]
-      summary: Set or remove the quota of an organization
+      summary: Set the quotas of an organization
       description: |
         A quota below the current use deletes nothing. New uploads are refused until the use is below it, and uploads that
         have reserved their room may finish.
@@ -4794,10 +4797,10 @@ components:
     StorageUse:
       type: object
       additionalProperties: false
-      required: [quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects, state]
+      required: [limit_bytes, limit_objects, used_bytes, reserved_bytes, object_count, reserved_objects, state]
       properties:
-        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
-        quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        limit_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        limit_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
@@ -4828,8 +4831,8 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, slug, name, kind, owners, suspended, project_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count,
-         reserved_objects, state, created_at]
+        [id, slug, name, kind, owners, suspended, project_count, quota_bytes, quota_objects, limit_bytes, limit_objects, used_bytes,
+         reserved_bytes, object_count, reserved_objects, state, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4847,8 +4850,10 @@ components:
               name: { type: string }
         suspended: { type: boolean }
         project_count: { type: integer, format: int64 }
-        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
-        quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        quota_bytes: { type: [integer, "null"], format: int64, description: Null means that it follows the default of the instance. }
+        quota_objects: { type: [integer, "null"], format: int64, description: Null means that it follows the default of the instance. }
+        limit_bytes: { type: [integer, "null"], format: int64, description: What applies. Null means no limit. }
+        limit_objects: { type: [integer, "null"], format: int64, description: What applies. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
         object_count: { type: integer, format: int64, description: Finished objects. }
@@ -4858,23 +4863,37 @@ components:
     InstanceOrganizationList:
       type: object
       additionalProperties: false
-      required: [new_organization_quota_bytes, data, next_cursor]
+      required: [defaults, organizations_per_account, data, next_cursor]
       properties:
-        new_organization_quota_bytes:
-          type: [integer, "null"]
-          format: int64
+        defaults:
+          type: object
+          additionalProperties: false
+          required: [organization, personal]
           description: |
-            The quota that new organizations and personal workspaces get. It comes from
-            `PARCEL_NEW_ORGANIZATION_QUOTA_BYTES` in the configuration of the server. Null means that they get none.
+            The quotas of every organization and personal workspace that has none of its own. They come from the configuration
+            of the server.
+          properties:
+            organization: { $ref: "#/components/schemas/DefaultQuota" }
+            personal: { $ref: "#/components/schemas/DefaultQuota" }
+        organizations_per_account:
+          type: integer
+          description: How many organizations a person can create without a limit of their own. It comes from the configuration of the server.
         data: { type: array, items: { $ref: "#/components/schemas/InstanceOrganization" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    DefaultQuota:
+      type: object
+      additionalProperties: false
+      required: [quota_bytes, quota_objects]
+      properties:
+        quota_bytes: { type: [integer, "null"], format: int64, description: Null means no limit. }
+        quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
     SetOrganizationQuotaRequest:
       type: object
       additionalProperties: false
       required: [quota_bytes, quota_objects, expected_quota_bytes, expected_quota_objects]
       properties:
-        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
-        quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null returns to the default of the instance. }
+        quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null returns to the default of the instance. }
         expected_quota_bytes:
           type: [integer, "null"]
           format: int64

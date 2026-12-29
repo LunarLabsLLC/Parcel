@@ -60,8 +60,14 @@ type Config struct {
 	Attachments       Attachments
 	OIDCPrivate       []string
 
-	NewOrganizationQuota    int64
+	OrganizationQuota       Quota
+	PersonalQuota           Quota
 	OrganizationsPerAccount int
+}
+
+type Quota struct {
+	Bytes   int64
+	Objects int64
 }
 
 type Attachments struct {
@@ -142,9 +148,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogLevel:          l.level("PARCEL_LOG_LEVEL"),
 		LogFormat:         l.oneOf("PARCEL_LOG_FORMAT", "json", "text"),
 
-		NewOrganizationQuota:    l.integer("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES", 0, 1, math.MaxInt64),
+		OrganizationQuota:       l.quota("PARCEL_ORGANIZATION_QUOTA", Quota{}),
 		OrganizationsPerAccount: int(l.integer("PARCEL_ORGANIZATIONS_PER_ACCOUNT", 5, 0, 10_000)),
 	}
+	c.PersonalQuota = l.quota("PARCEL_PERSONAL_QUOTA", c.OrganizationQuota)
 	c.ContentURL = c.PublicURL
 	if l.str("PARCEL_CONTENT_URL", "") != "" {
 		c.ContentURL = l.origin("PARCEL_CONTENT_URL", "")
@@ -233,6 +240,13 @@ func (l *loader) integer(name string, fallback, low, high int64) int64 {
 		return fallback
 	}
 	return v
+}
+
+func (l *loader) quota(name string, fallback Quota) Quota {
+	return Quota{
+		Bytes:   l.integer(name+"_BYTES", fallback.Bytes, 1, math.MaxInt64),
+		Objects: l.integer(name+"_OBJECTS", fallback.Objects, 1, math.MaxInt64),
+	}
 }
 
 func (l *loader) boolean(name string, fallback bool) bool {

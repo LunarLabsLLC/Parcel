@@ -18,7 +18,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
@@ -55,12 +54,11 @@ type OrganizationAccess struct {
 
 type Service struct {
 	pool       *pgxpool.Pool
-	quotas     *quotas.Service
 	perAccount int
 }
 
-func New(pool *pgxpool.Pool, quotaService *quotas.Service, perAccount int) *Service {
-	return &Service{pool: pool, quotas: quotaService, perAccount: perAccount}
+func New(pool *pgxpool.Pool, perAccount int) *Service {
+	return &Service{pool: pool, perAccount: perAccount}
 }
 
 func (s *Service) PerAccount() int {
@@ -87,8 +85,8 @@ func (s *Service) CreationLimit(ctx context.Context, userID string) (CreationLim
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
-	EXISTS (SELECT 1 FROM organization_quotas q WHERE q.organization_id = o.id AND quota_state(q.quota_bytes,
-		(SELECT sum(c.used_bytes + c.reserved_bytes)::bigint FROM counted_buckets c WHERE c.organization_id = o.id), q.quota_objects,
+	EXISTS (SELECT 1 FROM organization_limits l WHERE l.organization_id = o.id AND quota_state(l.limit_bytes,
+		(SELECT sum(c.used_bytes + c.reserved_bytes)::bigint FROM counted_buckets c WHERE c.organization_id = o.id), l.limit_objects,
 		(SELECT sum(c.object_count + c.reserved_objects)::bigint FROM counted_buckets c WHERE c.organization_id = o.id)) = 'reached')`
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
@@ -201,7 +199,7 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 			return problem.Conflict("organization_limit_reached",
 				fmt.Sprintf("You own %d organizations that you created, and your limit is %d. Delete one, or ask the operator of this instance for more.", own.Created, own.Limit))
 		}
-		if org, err = s.insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
+		if org, err = insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
 		}
 		return recordOrg(ctx, tx, "organization.create", org)
@@ -216,7 +214,7 @@ func slugTaken() error {
 	return problem.Conflict("slug_taken", "This slug is already in use.")
 }
 
-func (s *Service) insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
+func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
 	rows, err := tx.Query(ctx, `
 		INSERT INTO organizations AS o (slug, name, kind, created_by, personal_user_id)
 		VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'personal' THEN $4::uuid END)
@@ -234,7 +232,7 @@ func (s *Service) insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug,
 	if err != nil {
 		return Organization{}, fmt.Errorf("add owner: %w", err)
 	}
-	return org, s.quotas.Start(ctx, tx, org.ID)
+	return org, nil
 }
 
 func reserved(slug string) bool {
@@ -264,7 +262,7 @@ func (s *Service) CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID
 	if taken || reserved(base) {
 		base += "-" + strings.ToLower(rand.Text()[:8])
 	}
-	return s.insertOrg(ctx, tx, userID, name, base, KindPersonal)
+	return insertOrg(ctx, tx, userID, name, base, KindPersonal)
 }
 
 func (s *Service) RenameOrganization(ctx context.Context, orgID, name string) (Organization, error) {

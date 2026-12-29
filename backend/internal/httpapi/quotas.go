@@ -40,6 +40,7 @@ func (s *Server) listOrganizationQuotas(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	found.OrganizationsPerAccount = s.Tenancy.PerAccount()
 	return rq.JSON(http.StatusOK, found)
 }
 

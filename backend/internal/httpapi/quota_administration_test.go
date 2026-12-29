@@ -114,33 +114,6 @@ func TestSimultaneousQuotaChangesDoNotOverwriteEachOther(t *testing.T) {
 	}
 }
 
-func TestNewOrganizationsGetTheQuotaOfTheConfiguration(t *testing.T) {
-	t.Parallel()
-	in := start(t)
-	admin := in.firstAccount()
-	before := in.tenant("before")
-	if r := admin.want(200, "GET", instanceOrganizations, nil); r.value("new_organization_quota_bytes") != nil || in.count(`SELECT count(quota_bytes) FROM organization_quotas`) != 0 {
-		t.Errorf("organizations have a quota without a configuration: %s", r.body)
-	}
-	in.boot("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES=5000")
-	olive := in.tenant("olive")
-	if r := admin.want(200, "GET", instanceOrganizations, nil); r.value("new_organization_quota_bytes") != 5000.0 {
-		t.Errorf("list = %s", r.body)
-	}
-	in.boot("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES=7000")
-	in.tenant("nora")
-	if got := in.text(`
-		SELECT string_agg(o.kind || ' ' || coalesce(q.quota_bytes::text, 'none'), ', ' ORDER BY o.created_at)
-		FROM organizations o LEFT JOIN organization_quotas q ON q.organization_id = o.id`); got != "personal none, personal none, team none, personal 5000, team 5000, personal 7000, team 7000" {
-		t.Errorf("quotas = %s", got)
-	}
-	before.want(201, "PUT", before.file("a"), strings.Repeat("x", 9000))
-	olive.refused(507, "organization_quota_exceeded", "PUT", olive.file("a"), strings.Repeat("x", 5001))
-	olive.want(204, "DELETE", olive.within("/projects/"+olive.project+"/buckets/"+olive.bucket), nil)
-	olive.want(204, "DELETE", olive.within("/projects/"+olive.project), nil)
-	olive.want(204, "DELETE", olive.within(""), nil)
-}
-
 func TestTheOperatorSeesSizesAndNoContents(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -209,7 +182,7 @@ func TestUsageOfAnOrganization(t *testing.T) {
 	var sizes []string
 	for cursor := ""; ; {
 		r := owner.want(200, "GET", owner.within("/usage?limit=1"+cursor), nil)
-		if r.value("total.quota_bytes") != 1000.0 || r.value("total.used_bytes") != 750.0 || r.value("total.reserved_bytes") != 30.0 || r.value("total.object_count") != 4.0 || r.value("total.state") != "ok" {
+		if r.value("total.limit_bytes") != 1000.0 || r.value("total.used_bytes") != 750.0 || r.value("total.reserved_bytes") != 30.0 || r.value("total.object_count") != 4.0 || r.value("total.state") != "ok" {
 			t.Errorf("total = %s", r.body)
 		}
 		sizes = append(sizes, fmt.Sprint(r.str("data.0.slug"), " ", r.value("data.0.bucket_count"), " ", r.value("data.0.used_bytes"), " ", r.value("data.0.reserved_bytes"), " ", r.value("data.0.object_count")))
@@ -336,9 +309,9 @@ func TestTheAuditLogTellsOnceThatTheQuotaIsNear(t *testing.T) {
 	admin.quota(owner.org, 1000, 902)
 	owner.want(204, "DELETE", owner.at("/objects?key=c"), nil)
 	owner.put("c", strings.Repeat("x", 100))
-	notices("near_limit", "reached", "near_limit")
+	notices("near_limit", "reached", "near_limit", "reached")
 	log := owner.want(200, "GET", owner.within("/audit-events?action=organization.quota_reached"), nil)
-	if log.str("data.0.actor.name") != "Parcel" || log.value("data.0.ip") != nil || log.value("data.0.metadata.quota_bytes") != 1000.0 || log.value("data.0.metadata.counted_bytes") != 1000.0 {
+	if log.str("data.1.actor.name") != "Parcel" || log.value("data.1.ip") != nil || log.value("data.1.metadata.quota_bytes") != 1000.0 || log.value("data.1.metadata.counted_bytes") != 1000.0 {
 		t.Errorf("event = %s", log.body)
 	}
 }
