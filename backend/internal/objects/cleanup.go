@@ -19,6 +19,8 @@ const (
 
 	inUseRetry   = 2 * time.Minute
 	readersLeave = 55 * time.Minute
+
+	slowestReader = 64 << 10
 )
 
 type leftover struct {
@@ -79,7 +81,8 @@ func (s *Service) cleanBatch(ctx context.Context) (int, error) {
 			SELECT storage_key FROM storage_cleanup WHERE not_before <= now()
 			ORDER BY not_before LIMIT $1 FOR UPDATE SKIP LOCKED
 		)
-		RETURNING storage_key, storage_upload_id, not_before, created_at <= now() - $2::interval`, cleanupBatch, readersLeave)
+		RETURNING storage_key, storage_upload_id, not_before,
+			created_at <= now() - least($2::interval, $3::interval + bytes / $4 * interval '1 second')`, cleanupBatch, readersLeave, replaceGrace, slowestReader)
 	if err != nil {
 		return 0, fmt.Errorf("claim storage cleanup: %w", err)
 	}
