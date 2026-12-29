@@ -59,6 +59,8 @@ The driver uses nine object operations and one bucket operation, listed in [S3 c
 
 **Before the driver completes an upload, it reads the list of its parts and overwrites each one that is left out with a single byte.** MinIO keeps parts that are left out inside the finished object until that is deleted, and its API does not show them. With a quota of 64 MiB, 8 uploads left 419 MB there and counted 8 bytes. Other storage deletes them, but the driver does not rely on it. An empty part would leave nothing at all, but Garage refuses those. Large uploads that leave out many parts take longer to complete, one request for each.
 
+**A request that writes to the storage goes on for up to 10 minutes after its sender has left**, and the room of the upload is held until it has ended. The first version cancelled it at once. MinIO then kept what it had so far where its API does not show it, or stored the part after Parcel had stopped counting it: in 70 seconds, 8.7 GB stayed there with a quota of 64 MiB.
+
 **A download is many requests for up to 8 MiB each, and none stays open for longer than a minute.** Versity S3 Gateway keeps a deleted file until its last reader has left. With one request for the whole file, slow readers kept files there that nothing counted. A range of 8 MiB usually fits into the buffers of the connection. Where it does not, the minute ends the request, and the driver asks for the rest when the reader goes on.
 
 - Every request after the first has `If-Match` with the ETag of the first answer. The driver also compares the ETag and the length of each answer, for storage that ignores the condition. So a reader never gets parts of two objects. The download ends with an error.

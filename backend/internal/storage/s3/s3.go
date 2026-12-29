@@ -22,6 +22,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
+const afterSender = 10 * time.Minute
+
 type Config struct {
 	Endpoint     string
 	Region       string
@@ -67,7 +69,7 @@ func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Writ
 	if err := storage.ValidateKey(key); err != nil {
 		return storage.Written{}, err
 	}
-	return d.spool(ctx, r, func(f *os.File, size int64) error {
+	return d.spool(ctx, r, func(ctx context.Context, f *os.File, size int64) error {
 		_, err := d.client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket:        &d.cfg.Bucket,
 			Key:           d.key(key),
@@ -126,6 +128,8 @@ func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error
 	if err := storage.ValidateKey(key); err != nil {
 		return "", err
 	}
+	ctx, stop := outlive(ctx)
+	defer stop()
 	out, err := d.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &d.cfg.Bucket, Key: d.key(key)})
 	if err != nil {
 		return "", translate(err)
@@ -135,7 +139,7 @@ func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error
 
 func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
 	part := storage.Part{Number: number}
-	written, err := d.spool(ctx, r, func(f *os.File, size int64) error {
+	written, err := d.spool(ctx, r, func(ctx context.Context, f *os.File, size int64) error {
 		out, err := d.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        &d.cfg.Bucket,
 			Key:           d.key(key),
@@ -180,6 +184,8 @@ func (d *Driver) shrinkLeftOut(ctx context.Context, key, uploadID string, parts 
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	ctx, stop := outlive(ctx)
+	defer stop()
 	if err := d.shrinkLeftOut(ctx, key, uploadID, parts); err != nil {
 		return err
 	}
@@ -219,7 +225,16 @@ func (d *Driver) DeleteTemporary(context.Context) error {
 	return nil
 }
 
-func (d *Driver) spool(ctx context.Context, r io.Reader, send func(f *os.File, size int64) error) (written storage.Written, err error) {
+func outlive(sender context.Context) (ctx context.Context, stop func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(sender))
+	stays := context.AfterFunc(sender, func() { time.AfterFunc(afterSender, cancel) })
+	return ctx, func() {
+		stays()
+		cancel()
+	}
+}
+
+func (d *Driver) spool(ctx context.Context, r io.Reader, send func(ctx context.Context, f *os.File, size int64) error) (written storage.Written, err error) {
 	f, err := os.CreateTemp(d.cfg.SpoolDir, "parcel-spool-*")
 	if err != nil {
 		return written, fmt.Errorf("create spool file: %w", err)
@@ -237,7 +252,9 @@ func (d *Driver) spool(ctx context.Context, r io.Reader, send func(f *os.File, s
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return written, err
 	}
-	return written, translate(send(f, written.Size))
+	ctx, stop := outlive(ctx)
+	defer stop()
+	return written, translate(send(ctx, f, written.Size))
 }
 
 func translate(err error) error {

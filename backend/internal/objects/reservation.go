@@ -83,7 +83,7 @@ func (r *reservation) keep(ctx context.Context) (stop context.CancelFunc) {
 	if !r.held {
 		return func() {}
 	}
-	ctx, stop = context.WithDeadline(ctx, r.started.Add(r.service.Pace.Lease))
+	ctx, stop = context.WithDeadline(context.WithoutCancel(ctx), r.started.Add(r.service.Pace.Lease))
 	id, renewal := r.id, time.NewTicker(r.service.Pace.Renewal)
 	go func() {
 		defer renewal.Stop()

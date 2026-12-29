@@ -4,9 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -162,6 +168,123 @@ func TestAnUploadCountsWhenTheAnswerOfTheStorageIsLost(t *testing.T) {
 	owner.deleting(0)
 	owner.refused(422, "checksum_mismatch", "PUT", owner.file("a"), "bad", "X-Checksum-Sha256: "+sum("good"))
 	owner.deleting(0)
+}
+
+type heldRequest struct {
+	method, query string
+	taken, resume chan struct{}
+	ended         chan error
+}
+
+func holdingStorage(t *testing.T, in *instance) (next *atomic.Pointer[heldRequest], aborted *atomic.Int64) {
+	t.Helper()
+	next, aborted = &atomic.Pointer[heldRequest]{}, &atomic.Int64{}
+	endpoint := must[*url.URL](t)(url.Parse(in.env["PARCEL_S3_ENDPOINT"]))
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = endpoint.Scheme, endpoint.Host, r.In.Host
+	}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "DELETE" && r.URL.Query().Has("uploadId") {
+			aborted.Add(1)
+		}
+		held := next.Load()
+		if held == nil || r.Method != held.method || !strings.Contains(r.URL.RawQuery, held.query) {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		next.Store(nil)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		close(held.taken)
+		select {
+		case <-held.resume:
+			proxy.ServeHTTP(w, r)
+		case <-r.Context().Done():
+		}
+		held.ended <- r.Context().Err()
+	}))
+	t.Cleanup(server.Close)
+	in.boot("PARCEL_S3_ENDPOINT=" + server.URL)
+	return next, aborted
+}
+
+func TestTheStorageFinishesWhatASenderLeaves(t *testing.T) {
+	t.Parallel()
+	in, storedParts := onS3(t)
+	next, aborted := holdingStorage(t, in)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	owner.limitBucket(object{"quota_bytes": 20 * partSize})
+	in.hurry(time.Hour, 1)
+	leaves := func(method, query, target, body string) (finish func()) {
+		t.Helper()
+		held := &heldRequest{method: method, query: query, taken: make(chan struct{}), resume: make(chan struct{}), ended: make(chan error, 1)}
+		resume := sync.OnceFunc(func() { close(held.resume) })
+		t.Cleanup(resume)
+		next.Store(held)
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		left := make(chan struct{})
+		go func() {
+			defer close(left)
+			if res, err := owner.http.Do(owner.request(method, target, strings.NewReader(body), "Content-Type: application/json").WithContext(ctx)); err == nil {
+				res.Body.Close()
+				t.Errorf("%s %s = %d before its sender left", method, target, res.StatusCode)
+			}
+		}()
+		<-held.taken
+		leave()
+		<-left
+		return func() {
+			t.Helper()
+			resume()
+			if err := <-held.ended; err != nil {
+				t.Errorf("%s %s: the request to the storage ended with its sender: %v", method, target, err)
+			}
+			in.eventually("the upload ends", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 0 })
+		}
+	}
+	holdsItsRoom := func(bytes float64) {
+		t.Helper()
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		in.eventually("the room is renewed", func() bool { return in.count(`SELECT count(*) FROM upload_reservations WHERE expires_at > now()`) == 1 })
+		in.sweep()
+		if reserved := owner.reserved(); reserved != bytes {
+			t.Errorf("%v bytes reserved while the storage takes %v", reserved, bytes)
+		}
+	}
+	content := strings.Repeat("x", 30_000)
+
+	finish := leaves("PUT", "x-id=PutObject", owner.file("a"), content)
+	holdsItsRoom(30_000)
+	finish()
+	owner.deleting(30_000)
+	in.sweep()
+	owner.deleting(0)
+
+	upload := owner.begin("b")
+	kept := owner.part(upload, 1, bytes.Repeat([]byte("x"), partSize))
+	list := object{"parts": []object{kept}}
+	finish = leaves("PUT", "partNumber=2", upload+"/parts/2", content)
+	holdsItsRoom(partSize + 30_000)
+	owner.refused(409, "part_in_progress", "POST", upload+"/complete", list)
+	finish()
+	if stored, reserved := storedParts(), owner.reserved(); stored != partSize+30_000 || reserved != stored {
+		t.Errorf("%v bytes stored, %v reserved", stored, reserved)
+	}
+
+	aborted.Store(0)
+	leaves("POST", "uploads", owner.at("/multipart-uploads"), `{"key":"c"}`)()
+	in.eventually("the storage has no upload that Parcel does not know", func() bool { return aborted.Load() == 1 })
+
+	leaves("POST", "uploadId=", upload+"/complete", string(must[[]byte](t)(json.Marshal(list))))()
+	owner.want(200, "POST", upload+"/complete", list)
+	in.sweep()
+	owner.uses(partSize, 0)
+	in.addsUp()
 }
 
 type eventfulParts struct {

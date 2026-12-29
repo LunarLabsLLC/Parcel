@@ -176,7 +176,7 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
 
 ### Uploads that only hold room
 
-A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive, and while the storage takes them. Without further rules, a sender could hold a whole quota with one byte now and then. So a renewal has conditions, and an upload that does not meet them ends.
+A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive, and while the storage takes them, [also after the sender has left](0002-storage-abstraction.md#s3-driver). Without further rules, a sender could hold a whole quota with one byte now and then. So a renewal has conditions, and an upload that does not meet them ends.
 
 | Condition | Answer in REST | In S3 |
 | --- | --- | --- |
@@ -364,7 +364,7 @@ Migrations `0017` to `0031` add the tables, columns, views and functions. **Afte
   - The spool directory of the S3 driver, for files that are on their way to the storage.
   - Deleted files that S3 storage keeps for its readers, as Versity S3 Gateway does, for up to a minute.
   - The trash of MinIO. It moves files and parts that were deleted or replaced to `.minio.sys/tmp/.trash`, and empties that every 5 minutes. Someone who sends one part again and again fills it as fast as their line allows: 1 GB in 12 seconds, with a quota of 64 MiB. [A setting](../storage/s3-compatibility.md#rules-for-the-bucket) of MinIO empties it every few seconds.
-  - What a crash leaves behind. A file that was stored in the moment before is deleted within 24 hours. On a disk, a part that was stored and not saved is there twice if it is sent again, until its upload ends. Each crash leaves at most the uploads that were running.
+  - What a crash leaves behind. A file that was stored in the moment before is deleted within 24 hours. On a disk, a part that was stored and not saved is there twice if it is sent again, until its upload ends. Each crash leaves at most the uploads that were running. MinIO still had the parts among them after half an hour, and restarting it removed them. The same happens if the storage needs longer than 10 minutes after the sender of a part has left.
 - Organizations without a limit are not bounded at all.
 - Someone at their limit waits five to six minutes after deleting files, longer if someone is downloading them, and up to an hour if they are large.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
