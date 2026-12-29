@@ -172,3 +172,76 @@ The ring of the text field runs down both sides of "The storage quota of release
 ## Summary
 
 0.32 is built, and the readers who must not see a name do not see it: I read the four lists and their dialogs from the real server at desktop and phone widths, in light and dark. The sentences are true of the server now, where two of them were not. Review 3's nits and its missing captures are closed. Three small nits may ride along with any later change. For the design, this is the last gate of #26, with one thing for the lead to weigh: no file of this run is at 768.
+
+## Delta 1
+
+29 Dec 2026. A check of the three nits and of N68, from 260 new captures and from the source. The lead took the strict reading of N68.
+
+### Verdict
+
+**APPROVED. N65 to N68 are closed, and nothing that holds #26 is open.**
+
+The tooltip of a bar starts at the left edge of its bar and no longer lies on the sidebar. "Not shown" stays whole and moves to the next line as one. The end of a cut key follows its ellipsis directly. The run has a tablet width now: all 32 states of this folder are at 768 in light and dark, and I looked at each of those 64 files.
+
+The change to the shared bar cannot alter a page at rest. It moves one thing, the place of an open tooltip, and only on a bar that counts deleted objects. "The shared bar" below says how I checked that.
+
+One note about the captures is new, N72, and it asks for nothing before the merge. N69 to N71 are as they were.
+
+This is the design review only. It does not stand for a review by Astra or by Opus. For the design, this is the last gate of #26.
+
+### What was reviewed
+
+- **Source.** `feat/quotas-web` at `38c262f`, "fix(web): align quota tooltips and keep upload labels intact", one commit after `3b23ef9`, three files. I read the whole change. The backend branch is still at `e182f30`. For the shared bar I also read the installed code of React Aria, `react-aria-components` 1.23.0 and `react-aria` 3.54.0, the versions that `packages/ui/package.json` pins.
+- **Captures.** 260 files, 32 states, in `docs/design/reviews/screens/phase2-quotas-review-4-delta/` of the web worktree: 29 states of "Running uploads", `usage-deleted-tooltip`, `storage-full` and `dock-replacement`. Each is at 1440, 768, 390 and 320 in light and dark. `running`, `running-long` and `running-long-dialog` are at 1024 as well, and `running-long-open` is at 768, 390 and 320 only. The runs wrote them between 11:51 and 11:56 UTC on 29 Dec 2026, and the pages say "as of 11:51", "11:52" and "11:56". The commit is from 11:57 UTC, so the files show the working tree that became it. 152 files are from the real server and 82 from patched answers, split as in the review above. 26 are from a third run (N72).
+- **Opened.** 91 files: 38 at full size or larger, of which 11 are dark, and 53 on sheets at 50% to 75%. At full size: the tooltip at all four widths, the opened row without a sender, the long key closed at all five widths and opened at three, the rows without a bucket, and the six files that N68 asked for. Every file at 768 is among the 91.
+- **Compared.** All 192 files that review 4's folder has under the same name, by pixel. 12 are the same picture: `storage-full` and `dock-replacement` at 1440, 390 and 320. 4 differ by the place of the tooltip, at 1440 and at 390. The other 176 differ in lines of text and nowhere else: the time of the page and of the rows, the random prefix of a patched key, the port of the test host, and the lines of the three fixes. The end of some keys moved by less than a pixel, which I could not see at 300%. In some files another row lies under the pointer and has its shade.
+- **Not opened.** 169 files at 1440, 1024, 390 and 320. Each has a file of the same name in review 4's folder, so the compare covers it.
+
+### The four findings
+
+| Finding | Result | What shows it |
+| --- | --- | --- |
+| N65. At 1440 the tooltip of the bar lies on the sidebar | Closed | `usage-deleted-tooltip` at 1440, 768, 390 and 320, light and dark. At 1440 the tooltip started at 192 px and starts at 272 px now, which is the left edge of the bar. The sidebar ends at 248 px, and "Ctrl K" is free. At 768 and 390 it starts at the edge of the bar as well. At 320 it is as wide as the bar and ends with it (`packages/ui/src/feedback/States.tsx:151`) |
+| N66. "Not shown" breaks between its two words | Closed | `running-hidden-sender` at 320, light and dark: "Sent with ·" and "Not shown" on the next line. At 390 and 768 the line is whole. The line of the place had the same break, and review 4 did not name it: `running-no-bucket` at 320 read "Web assets / Not" over "shown" in all five rows. It reads "Web assets /" over "Not shown" now. Every "Not shown" of the page is one element that does not wrap (`Uploads.tsx:28` to `32`), and its colour is as it was |
+| N67. A gap after the ellipsis of a cut key | Closed | `running-long` at 390, light and dark: "release-archives/linu...-29/" and "production-aaa...-x64.tar.gz". There is no gap at 320, 768 and 1024 either, and the key is whole at 1440. The page no longer sets a width of its own for a key (`Uploads.module.css:61` to `63`), so the width of every other list of keys applies, which is a whole number of letters (`packages/ui/src/base.css:192`). The opened row shows the whole key as before, at 768, 390 and 320 |
+| N68. This run has no tablet width | Closed | All 32 states at 768 in light and dark, and the six files that I named are among them. `running-keys`: the columns "Upload", "Holds", "Received" and "Started", five rows "Upload" over "Not shown", and the sender in the opened row. `storage-full`: the callout is three lines, with the hour and "Change quotas". `dock-replacement`: both rows have their sentence with the hour. The dialogs stand in the middle of the window, and the title of the long key takes two lines |
+
+Nothing at 768 asks for a change. The table there has the control that opens a row, and "Sent with" stands inside the opened row.
+
+### The shared bar
+
+The lead asked whether the change to `packages/ui/src/feedback/States.tsx` can alter the states of other pages. It cannot alter a page at rest. This is what I checked.
+
+- **The change is one word.** `placement="bottom"` became `placement="bottom start"` on the tooltip of `Meter` (`States.tsx:151`). The line is inside the branch that runs only when `tooltip` is set (`:148`). The bar, its two fills and its `title` are not touched.
+- **One caller sets `tooltip`.** `Meter` has three callers. The transfers dock (`web/src/transfers/Dock.tsx:156`) and the detail of a share link (`web/src/sharing/links/Detail.tsx:229`) do not set it, so they never reach the changed line. `Figure` sets it, and only when the figure counts deleted objects (`web/src/quotas/Figure.tsx:36`). `web` is the only package that uses `@parcel/ui`.
+- **`Figure` is on five pages.** "Usage and quotas", in the summary and in the rows of projects and buckets (`Usage.tsx:113`, `Projects.tsx:62`). The bucket list (`Buckets.tsx:90`, `:109`, `:122`). The overview of a project (`Overview.tsx:119`). Instance, Organizations (`Organizations.tsx:118`).
+- **A closed tooltip is not on the page.** React Aria's `Tooltip` returns nothing while it is closed, and it uses `placement` only to place an open tooltip. So a page is the same as it was, in its elements and in its layout, until the pointer rests on such a bar for 600 ms or the keyboard reaches it.
+- **An open tooltip stays in the window.** `bottom start` is one of the placements that React Aria knows. It puts the left edge of the tooltip on the left edge of the bar, and the right edges together where a page reads from right to left. Then it moves the tooltip so that it keeps 12 px from the edge of the page. The tooltip is at most 90% of the window wide (`packages/ui/src/controls/Button.module.css:117`, not changed). At 390 and 320 it is as wide as its bar or nearly, and it lies inside the page without being moved. So the move itself is in no file, and I take it from React Aria's code.
+
+So what the change can move is the open tooltip of a bar with deleted objects: it starts at the left edge of its bar, where it was centred on it. That is the same on all five pages, because all five draw the bar through `Figure` and through this one line.
+
+I saw it on one of the five, in the summary of "Usage and quotas". The scripts open the tooltip of a bar in one place (`web/tests/quotas/live.mjs:337` to `342`), and `usage-deleted-tooltip` is the only state of that kind in any folder of captures. So no picture that a review approved changes. For the other four pages I take it from the source. If the next full run can add one state, let it be the bucket list with the tooltip of a row open, at 1440 and at 320: a short bar in a narrow column near the right edge is the case that the summary does not show. It does not hold the merge.
+
+### N72. Three states are from a run that the scripts of the commit do not make
+
+`running-long`, `running-long-open` and `running-long-dialog`, 26 files.
+
+- **The row is from the real server.** The prefix of its key is `pcl_xd7nsnzhxtyx`. A patched answer takes its prefix from a UUID (`web/tests/quotas/uploads.mjs:211`), which has no "x" and no "z". The row has received 0 B and started at 11:56, as of 11:56.
+- **The only script that writes these three names patches the answer** (`uploads.mjs:330` to `358`). It writes `running-long-open` at 390 and 320 (`:347` to `:350`), and the folder has it at 768 as well.
+- **`38c262f` changes no script,** and the worktree has no uncommitted change.
+
+So the run was made with a script, or with a change to one, that is not in the commit. The patched run wrote the three states too, and I opened two of its files in `dist/q33-pages` of the worktree: they show the same fix. The verdict does not rest on which run a file is from. A long key from the real server is the better picture, and I am glad that it is here. But the next full run will not write it.
+
+**Wanted:** with the next change to the scripts, the long key goes into `live.mjs`, and 768 into the widths of `running-long-open`. Or the lead says that it was a one-off. Neither holds the merge.
+
+### What is left
+
+| Finding | State |
+| --- | --- |
+| N65 to N68 | Closed |
+| N69. A role with `quota:manage` and without `bucket:read` has no way to the page | Open, for 0.33. `running-keys` at 768 shows the same sidebar, with one row |
+| N70. A quick share at 320 shows the focus ring beside its reason | Open, with the next change to the sheet of Quick share |
+| N71. What the build has and the brief does not | Taken as it is |
+| N72. Three states are from a run that the scripts do not make | Open, with the next change to the scripts |
+
+For `DESIGN.md`, the list of 0.33 above stands. Its third point is built now: the tooltip of a bar starts at the left edge of the bar, and 0.33 writes it down.
