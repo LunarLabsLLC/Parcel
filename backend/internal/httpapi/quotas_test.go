@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -20,14 +21,43 @@ type limits struct{ bytes, files any }
 
 func (l limits) object() object { return object{"quota_bytes": l.bytes, "quota_objects": l.files} }
 
+func (tn tenant) seen(place string, change object) object {
+	tn.in.t.Helper()
+	at, prefix := place, ""
+	switch {
+	case place == tn.within("/quota"):
+		at, prefix = tn.within("/usage"), "total."
+	case strings.HasSuffix(place, "/quota"):
+		at = strings.TrimSuffix(place, "/quota") + "/usage"
+	}
+	current := tn.want(200, "GET", at, nil)
+	seen := maps.Clone(change)
+	for _, name := range []string{"quota_bytes", "quota_objects"} {
+		if _, changes := change[name]; changes {
+			seen["expected_"+name] = current.value(prefix + name)
+		}
+	}
+	return seen
+}
+
+func (tn tenant) limitAt(place string, change object) response {
+	tn.in.t.Helper()
+	return tn.want(200, "PATCH", place, tn.seen(place, change))
+}
+
 func (tn tenant) limitOwn(change object) response {
 	tn.in.t.Helper()
-	return tn.want(200, "PATCH", tn.within("/quota"), change)
+	return tn.limitAt(tn.within("/quota"), change)
 }
 
 func (tn tenant) limitProject(change object) response {
 	tn.in.t.Helper()
-	return tn.want(200, "PATCH", tn.within("/projects/"+tn.project+"/quota"), change)
+	return tn.limitAt(tn.within("/projects/"+tn.project+"/quota"), change)
+}
+
+func (tn tenant) limitBucket(change object) response {
+	tn.in.t.Helper()
+	return tn.limitAt(tn.at(""), change)
 }
 
 func (c *client) limits(org string, from, to limits) response {
@@ -79,12 +109,14 @@ func (in *instance) adds() {
 		SELECT coalesce(string_agg(format('%s: %s used, %s reserved, %s objects, %s uploads', b.name, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects), '; '), '') FROM buckets b
 		WHERE b.used_bytes <> (SELECT coalesce(sum(size), 0) FROM objects WHERE bucket_id = b.id)
 			OR b.object_count <> (SELECT count(*) FROM objects WHERE bucket_id = b.id)
-			OR b.reserved_bytes <> (SELECT coalesce(sum(pending_bytes), 0) FROM multipart_uploads WHERE bucket_id = b.id)
-				+ (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
+			OR b.reserved_bytes <> (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
 				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id)
 			OR b.reserved_objects <> (SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
 		in.t.Errorf("wrong numbers: %s", wrong)
+	}
+	if waiting := in.count(`SELECT count(*) FROM storage_cleanup WHERE num_nulls(organization_id, project_id, bucket_id) > 0`); waiting != 0 {
+		in.t.Errorf("%d files wait for the cleanup and belong to nobody", waiting)
 	}
 	if strings.Contains(in.logs.String(), `"level":"ERROR"`) {
 		in.t.Error("the log has errors")
@@ -151,7 +183,7 @@ func TestUploadsUnderWayHoldTheirRoom(t *testing.T) {
 		code  string
 		other func(owner tenant) tenant
 	}{
-		"bucket":       {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100_000}) }, "quota_exceeded", func(owner tenant) tenant { return owner }},
+		"bucket":       {func(_ *client, owner tenant) { owner.limitBucket(object{"quota_bytes": 100_000}) }, "quota_exceeded", func(owner tenant) tenant { return owner }},
 		"project":      {func(_ *client, owner tenant) { owner.limitProject(object{"quota_bytes": 100_000}) }, "project_quota_exceeded", func(owner tenant) tenant { return owner.siblings(1)[0] }},
 		"its owners":   {func(_ *client, owner tenant) { owner.limitOwn(object{"quota_bytes": 100_000}) }, "organization_quota_exceeded", elsewhere},
 		"organization": {func(admin *client, owner tenant) { admin.quota(owner.org, nil, 100_000) }, "organization_quota_exceeded", elsewhere},
@@ -195,32 +227,37 @@ func TestUploadsUnderWayHoldTheirRoom(t *testing.T) {
 	}
 }
 
-func TestReplacingAFileCountsTheDifference(t *testing.T) {
+func TestReplacingAFileNeedsRoomForBoth(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	admin := in.firstAccount()
 	owner := in.tenant("olive")
+	key := owner.s3(authz.S3Scopes, nil, nil)
 	admin.quota(owner.org, nil, 100_000)
 	owner.want(201, "PUT", owner.file("a"), strings.Repeat("a", 60_000))
-	first := owner.hold(owner.file("a"), 80_000, 4096)
-	owner.uses(60_000, 20_000)
-	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("b", 80_000))
-	owner.want(200, "PUT", owner.file("a"), strings.Repeat("c", 20_000))
-	if r := first.finish(80_000 - 4096); r.StatusCode != 200 {
+	first := owner.hold(owner.file("a"), 30_000, 4096)
+	owner.uses(60_000, 30_000)
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("b", 10_001))
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), io.MultiReader(strings.NewReader(strings.Repeat("b", 10_001))))
+	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/a", strings.Repeat("b", 10_001))
+	if r := first.finish(30_000 - 4096); r.StatusCode != 200 {
 		t.Errorf("replacement = %d %s", r.StatusCode, r.body)
 	}
-	owner.uses(80_000, 0)
+	owner.uses(30_000, 0)
+	in.sweep()
+	key.okS3("PUT", "/files/a", strings.Repeat("c", 70_000))
+	owner.uses(70_000, 0)
+	in.sweep()
 
 	upload := owner.begin("parts")
 	part := owner.part(upload, 1, []byte(strings.Repeat("p", 15_000)))
 	held := owner.hold(owner.file("held"), 5_000, 4096)
-	owner.uses(80_000, 20_000)
+	owner.uses(70_000, 20_000)
 	admin.quota(owner.org, 100_000, 50_000)
 	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("new"), "x")
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), "x")
 	owner.refused(507, "organization_quota_exceeded", "PUT", upload+"/parts/2", "x")
-	owner.want(200, "PUT", owner.file("a"), strings.Repeat("d", 80_000))
-	owner.want(200, "PUT", owner.file("a"), io.MultiReader(strings.NewReader(strings.Repeat("e", 70_000))))
-	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("f", 70_001))
+	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/a", "x")
 	owner.want(200, "POST", upload+"/complete", object{"parts": []object{part}})
 	if r := held.finish(5_000 - 4096); r.StatusCode != 201 {
 		t.Errorf("an upload that had its room = %d %s", r.StatusCode, r.body)
@@ -230,6 +267,7 @@ func TestReplacingAFileCountsTheDifference(t *testing.T) {
 		t.Errorf("%d bytes downloaded", len(got.body))
 	}
 	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.sweep()
 	owner.want(201, "PUT", owner.file("new"), strings.Repeat("x", 30_000))
 	in.adds()
 }
@@ -256,8 +294,10 @@ func TestFailedUploadsGiveTheirRoomBack(t *testing.T) {
 	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), content)
 	owner.want(204, "DELETE", upload, nil)
 	owner.uses(0, 0)
+	in.sweep()
 	owner.part(owner.begin("forgotten"), 1, []byte(content))
 	in.exec(`UPDATE multipart_uploads SET expires_at = now()`)
+	in.sweep()
 	in.sweep()
 	owner.uses(0, 0)
 
@@ -274,6 +314,8 @@ func TestFailedUploadsGiveTheirRoomBack(t *testing.T) {
 	if r := held.finish(90_000 - 4096); r.StatusCode != 507 || r.str("code") != "organization_quota_exceeded" {
 		t.Errorf("an upload that lost its room = %d %s", r.StatusCode, r.body)
 	}
+	owner.deleting(90_000)
+	in.sweep()
 	if r := late.finish(9_000 - 4096); r.StatusCode != 201 {
 		t.Errorf("an upload that lost its room and still fits = %d %s", r.StatusCode, r.body)
 	}
@@ -318,7 +360,7 @@ func TestARefusalNamesTheQuotaWithLessRoom(t *testing.T) {
 		{100, nil, "quota_exceeded", "This upload does not fit in the storage quota of the bucket. Delete files, or ask an owner of the organization for more."},
 	} {
 		admin.quota(owner.org, organization, nil)
-		owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": tc.bucket})
+		owner.limitBucket(object{"quota_bytes": tc.bucket})
 		admin.quota(owner.org, nil, tc.organization)
 		organization = tc.organization
 		for _, answer := range []response{
@@ -393,7 +435,7 @@ func TestLocksOfQuotasDoNotBlockEachOther(t *testing.T) {
 			owner.limitOwn(object{"quota_bytes": 60_000 + 10_000*n})
 			for _, place := range places {
 				place.limitProject(object{"quota_bytes": 40_000 + 10_000*n, "quota_objects": 5 + n})
-				place.want(200, "PATCH", place.at(""), object{"quota_bytes": 30_000 + 10_000*n})
+				place.limitBucket(object{"quota_bytes": 30_000 + 10_000*n})
 			}
 		}
 	})

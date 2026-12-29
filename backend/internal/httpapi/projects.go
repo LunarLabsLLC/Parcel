@@ -119,7 +119,11 @@ func (s *Server) updateBucket(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	bucket, err := s.Buckets.Update(rq.Context(), rq.Grant, buckets.Change{Visibility: in.Visibility, Quota: in.change()})
+	quota, err := in.change()
+	if err != nil {
+		return err
+	}
+	bucket, err := s.Buckets.Update(rq.Context(), rq.Grant, buckets.Change{Visibility: in.Visibility, Quota: quota})
 	if err != nil {
 		return err
 	}

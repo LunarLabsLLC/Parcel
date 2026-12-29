@@ -166,6 +166,13 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		if rq.Grant, err = s.Authorizer.Authorize(rq.Context(), principal, target, r.access.permissions...); err != nil {
 			return err
 		}
+		rq.StillAllowed = func() error {
+			principal, err := s.authenticate(req)
+			if err == nil {
+				_, err = s.Authorizer.Authorize(req.Context(), principal, target, r.access.permissions...)
+			}
+			return err
+		}
 	}
 	if r.access.recent && !principal.SignedInRecently() {
 		return identity.RecentSignInRequired("Sign in again to do this.")
@@ -276,6 +283,8 @@ func (s *Server) register() {
 	s.handle("GET "+org, can(authz.OrgRead), s.getOrganization)
 	s.handle("GET "+org+"/usage", can(authz.BucketRead), s.getOrganizationUsage)
 	s.handle("PATCH "+org+"/quota", can(authz.QuotaManage).withSession(), s.setOwnQuota)
+	s.handle("GET "+org+"/running-uploads", can(authz.QuotaManage).withSession(), s.listRunningUploads)
+	s.handle("POST "+org+"/running-uploads/end", can(authz.QuotaManage).withSession(), s.endRunningUploads)
 	s.handle("PATCH "+org, can(authz.OrgUpdate), s.updateOrganization)
 	s.handle("DELETE "+org, can(authz.OrgDelete), s.deleteOrganization)
 	s.handle("GET "+org+"/two-step", can(authz.OrgRead), s.getTwoStepRequirement)
@@ -414,6 +423,8 @@ func (s *Server) register() {
 	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)
 	s.handle("PUT "+organizations+"/{organization_id}/quota", instanceAdmin, s.setOrganizationQuota)
 	s.handle("POST "+organizations+"/{organization_id}/recount", instanceAdmin, s.recountOrganization)
+	s.handle("GET "+organizations+"/{organization_id}/running-uploads", instanceAdmin, s.countRunningUploads)
+	s.handle("POST "+organizations+"/{organization_id}/running-uploads/end", instanceAdmin, s.endAllRunningUploads)
 
 	const moderation = "/admin/moderation"
 	s.handle("GET "+moderation+"/summary", instanceAdmin, s.moderationSummary)

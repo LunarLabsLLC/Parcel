@@ -135,10 +135,13 @@ type Service struct {
 	contentURL string
 	maxUpload  int64
 	log        *slog.Logger
+
+	Pace Pace
 }
 
 func New(pool *pgxpool.Pool, bucketService *buckets.Service, policyStore *policy.Store, driver storage.Driver, contentURL string, maxUpload int64, log *slog.Logger) *Service {
-	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log}
+	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log,
+		Pace: Pace{Report: 5 * time.Second, Renewal: 5 * time.Minute, Lease: uploadLease, Progress: 1 << 20}}
 }
 
 const columns = `o.id::text, o.key, o.size, o.content_type, o.etag, encode(o.checksum_sha256, 'hex'), o.checksum_type,
@@ -397,6 +400,7 @@ type Upload struct {
 	SHA256       []byte
 	MaxSize      int64
 	Condition
+	Sender
 	ClientChecksum func() *ClientChecksum
 }
 
@@ -434,7 +438,7 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err := p.CheckDeclaredType(contentType); err != nil {
 		return Object{}, false, err
 	}
-	limit, err := s.limitFor(ctx, loc, p, existing.Size, u.MaxSize)
+	limit, err := s.limitFor(ctx, loc, p, u.MaxSize)
 	if err != nil {
 		return Object{}, false, err
 	}
@@ -452,9 +456,12 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err := p.CheckContent(head); err != nil {
 		return Object{}, false, err
 	}
-	storageKey := newStorageKey(loc)
+	most := limit.bytes
+	if u.Length >= 0 {
+		most = u.Length
+	}
+	room := s.reserve(loc, u.Key, nil, most, u.Sender)
 	if limit.reserved {
-		room := &reservation{service: s, loc: loc, key: u.Key, storageKey: storageKey, most: limit.bytes}
 		if u.Length >= 0 {
 			err = room.cover(ctx, u.Length)
 		} else {
@@ -463,24 +470,22 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		if err != nil {
 			return Object{}, false, err
 		}
-		defer func() {
-			if err != nil {
-				room.release(ctx)
-			}
-		}()
 		limited.follow = func(read int64) error { return room.follow(ctx, read) }
 	}
-	if _, err := s.pool.Exec(ctx, `INSERT INTO storage_cleanup (storage_key, not_before) VALUES ($1, $2)`, storageKey, time.Now().Add(uploadLease)); err != nil {
-		return Object{}, false, fmt.Errorf("lease storage key: %w", err)
-	}
+	storageKey := newStorageKey(loc)
+	var written storage.Written
 	defer func() {
 		if err != nil {
-			s.discard(ctx, storageKey)
+			room.release(ctx, leftover{storageKey: storageKey, bytes: written.Size, notBefore: time.Now()})
 		}
 	}()
+	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, notBefore: time.Now().Add(uploadLease)}); err != nil {
+		return Object{}, false, err
+	}
 	digest := md5.New()
-	written, err := s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
+	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
+		written = storage.Written{}
 		return Object{}, false, uploadFailure(err)
 	}
 	var clientChecksum *ClientChecksum
@@ -495,7 +500,7 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 			if err := releaseLease(ctx, tx, storageKey); err != nil {
 				return buckets.Usage{}, err
 			}
-			return takeReservation(ctx, tx, storageKey)
+			return room.take(ctx, tx)
 		},
 	})
 }
@@ -538,14 +543,14 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage.Used = c.size - previous.Size
+		usage.Used, usage.Deleting = c.size-previous.Size, previous.Size
 		if created {
 			usage.Objects = 1
 		} else {
 			if previous.Moderation == policy.Quarantined {
 				return policy.Blocked()
 			}
-			if err := retire(ctx, tx, previous.storageKey); err != nil {
+			if err := retire(ctx, tx, loc, previous); err != nil {
 				return err
 			}
 		}
@@ -664,10 +669,10 @@ func (s *Service) remove(ctx context.Context, loc Location, key string, storageK
 		if object.Moderation == policy.Quarantined {
 			return policy.Blocked()
 		}
-		if err := buckets.AdjustUsage(ctx, tx, loc.BucketID, buckets.Usage{Used: -object.Size, Objects: -1}); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, loc.BucketID, object.ID, object.Size); err != nil {
 			return err
 		}
-		if err := retire(ctx, tx, object.storageKey); err != nil {
+		if err := retire(ctx, tx, loc, object); err != nil {
 			return err
 		}
 		return record(ctx, tx, "object.delete", loc, object, map[string]any{"size": object.Size})
@@ -704,7 +709,7 @@ type byteLimit struct {
 	reserved bool
 }
 
-func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, freed, requested int64) (byteLimit, error) {
+func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, requested int64) (byteLimit, error) {
 	limit := byteLimit{bytes: s.maxUpload, exceeded: problem.New(http.StatusRequestEntityTooLarge, "upload_too_large",
 		fmt.Sprintf("One request can carry at most %d bytes. Use a multipart upload for larger files.", s.maxUpload))}
 	if requested > 0 && requested < limit.bytes {
@@ -718,8 +723,8 @@ func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, f
 	if err != nil {
 		return byteLimit{}, err
 	}
-	if room != nil && max(0, room.Left)+freed < limit.bytes {
-		limit = byteLimit{bytes: max(0, room.Left) + freed, exceeded: room.Exceeded}
+	if room != nil && max(0, room.Left) < limit.bytes {
+		limit = byteLimit{bytes: max(0, room.Left), exceeded: room.Exceeded}
 	}
 	limit.reserved = limited
 	return limit, nil

@@ -17,6 +17,9 @@ type Current struct {
 	Role       any `json:"current_role,omitempty"`
 
 	Organization any `json:"current_organization,omitempty"`
+	Usage        any `json:"current_usage,omitempty"`
+	Project      any `json:"current_project,omitempty"`
+	Bucket       any `json:"current_bucket,omitempty"`
 }
 
 type Error struct {

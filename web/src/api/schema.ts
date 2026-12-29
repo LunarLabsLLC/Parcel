@@ -561,6 +561,42 @@ export interface paths {
         patch: operations["updateOwnQuota"];
         trace?: never;
     };
+    "/orgs/{org}/running-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get: operations["listRunningUploads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/orgs/{org}/running-uploads/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endRunningUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orgs/{org}/roles": {
         parameters: {
             query?: never;
@@ -1995,6 +2031,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/organizations/{organization_id}/running-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        get: operations["countRunningUploads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organizations/{organization_id}/running-uploads/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["endAllRunningUploads"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/moderation/summary": {
         parameters: {
             query?: never;
@@ -2164,6 +2236,9 @@ export interface components {
             current_policy?: components["schemas"]["ModerationPolicy"];
             current_role?: components["schemas"]["Role"];
             current_organization?: components["schemas"]["InstanceOrganization"];
+            current_usage?: components["schemas"]["StorageUse"];
+            current_project?: components["schemas"]["ProjectUse"];
+            current_bucket?: components["schemas"]["Bucket"];
             current_suspension?: components["schemas"]["Suspension"];
         };
         Sha256: string;
@@ -2517,6 +2592,7 @@ export interface components {
             limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2532,6 +2608,7 @@ export interface components {
             quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2540,6 +2617,7 @@ export interface components {
         };
         OrganizationUsage: {
             total: components["schemas"]["StorageUse"];
+            project_count: number;
             notice_percents: components["schemas"]["NoticePercents"];
             data: components["schemas"]["ProjectUse"][];
             next_cursor: components["schemas"]["NextCursor"];
@@ -2561,6 +2639,7 @@ export interface components {
             limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2585,12 +2664,58 @@ export interface components {
         UpdateQuotaRequest: {
             quota_bytes?: number | null;
             quota_objects?: number | null;
+            expected_quota_bytes?: number | null;
+            expected_quota_objects?: number | null;
         };
         SetOrganizationQuotaRequest: {
             quota_bytes: number | null;
             quota_objects: number | null;
             expected_quota_bytes: number | null;
             expected_quota_objects: number | null;
+        };
+        HeldByUploads: {
+            uploads: number;
+            held_bytes: number;
+            held_objects: number;
+        };
+        RunningUpload: {
+            id: string;
+            project: null | {
+                id: string;
+                slug: string;
+                name: string;
+            };
+            bucket: null | {
+                id: string;
+                name: string;
+            };
+            key: string | null;
+            part_number: number | null;
+            held_bytes: number;
+            held_objects: number;
+            received_bytes: number;
+            started_at: string;
+            last_progress_at: string;
+            sent_by: components["schemas"]["AuditActor"];
+            used_key: null | {
+                id: string;
+                name: string;
+                prefix: string;
+                owner: string | null;
+            };
+        };
+        RunningUploadList: {
+            total: components["schemas"]["HeldByUploads"];
+            data: components["schemas"]["RunningUpload"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        EndRunningUploadsRequest: {
+            ids: string[];
+        };
+        EndedUploads: {
+            ended: string[];
+            not_running: string[];
+            total: components["schemas"]["HeldByUploads"];
         };
         OrganizationRecount: {
             organization: components["schemas"]["InstanceOrganization"];
@@ -3014,6 +3139,8 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
             quota_objects?: number | null;
+            expected_quota_bytes?: number | null;
+            expected_quota_objects?: number | null;
         };
         StorageCredentials: {
             access_key_id: string;
@@ -3068,6 +3195,7 @@ export interface components {
             quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -4575,6 +4703,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageUse"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listRunningUploads: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunningUploadList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endRunningUploads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: components["parameters"]["Org"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EndRunningUploadsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndedUploads"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7628,6 +7807,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizationRecount"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    countRunningUploads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldByUploads"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endAllRunningUploads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_id: components["parameters"]["OrganizationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeldByUploads"];
                 };
             };
             default: components["responses"]["Problem"];

@@ -116,13 +116,6 @@ func (c Config) MissingForOpenRegistration() []string {
 	return missing
 }
 
-func (c Config) EffectiveRegistration() Registration {
-	if len(c.MissingForOpenRegistration()) > 0 {
-		return RegistrationInviteOnly
-	}
-	return c.Registration
-}
-
 func (c Config) ContentIsolated() bool {
 	return c.ContentURL.Host != c.PublicURL.Host
 }

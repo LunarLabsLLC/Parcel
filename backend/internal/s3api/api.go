@@ -95,10 +95,7 @@ func (c *call) serve(known bool) error {
 	if err != nil {
 		return err
 	}
-	principal, err := c.api.Keys.AuthenticateS3(r.Context(), claim.KeyID, func(secret string) error { return claim.Verify(r, secret) })
-	if errors.Is(err, apikeys.ErrInvalid) {
-		return fault.New(http.StatusForbidden, "InvalidAccessKeyId", "This access key is unknown, expired or revoked.")
-	}
+	principal, err := c.authenticate(claim.KeyID, func(secret string) error { return claim.Verify(r, secret) })
 	if err != nil {
 		return err
 	}
@@ -129,6 +126,24 @@ func (c *call) serve(known bool) error {
 		return err
 	}
 	return c.op.handle(c)
+}
+
+func (c *call) authenticate(keyID string, verify func(secret string) error) (authz.Principal, error) {
+	principal, err := c.api.Keys.AuthenticateS3(c.Context(), keyID, verify)
+	if errors.Is(err, apikeys.ErrInvalid) {
+		err = fault.New(http.StatusForbidden, "InvalidAccessKeyId", "This access key is unknown, expired or revoked.")
+	}
+	return principal, err
+}
+
+func (c *call) sender() objects.Sender {
+	return objects.Sender{Link: c.claim.Link(), StillAllowed: func() error {
+		principal, err := c.authenticate(c.claim.KeyID, func(string) error { return nil })
+		if err == nil {
+			_, err = c.api.Authorizer.Authorize(c.Context(), principal, authz.Target{Org: c.loc.OrgID, Project: c.loc.ProjectID, Bucket: c.loc.BucketID}, c.op.needs...)
+		}
+		return noSuchBucket(err)
+	}}
 }
 
 func (c *call) checkLimits() error {

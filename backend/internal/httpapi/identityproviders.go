@@ -48,9 +48,13 @@ func (s *Server) getAuthentication(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	effective, missing, err := s.Accounts.EffectiveRegistration(rq.Context(), s.Pool)
+	if err != nil {
+		return err
+	}
 	id := uuid.NewString()
 	return rq.JSON(http.StatusOK, authentication{
-		Registration: registration{Configured: s.cfg.Registration, Effective: s.cfg.EffectiveRegistration(), Missing: s.cfg.MissingForOpenRegistration()},
+		Registration: registration{Configured: s.cfg.Registration, Effective: effective, Missing: missing},
 		Password:     accountCount{Accounts: withPassword}, Passkeys: usage, Providers: found, NewProvider: providerDraft{ID: id, RedirectURL: s.Providers.RedirectURL(id)},
 	})
 }

@@ -71,6 +71,20 @@ type CreationLimit struct {
 	Limit   int `json:"limit"`
 }
 
+func (l CreationLimit) reached() error {
+	noun, way := "organizations that still exist", "Delete one, or ask"
+	if l.Created == 1 {
+		noun = "organization that still exists"
+	}
+	if l.Limit == 0 {
+		way = "Ask"
+	} else if l.Created > l.Limit {
+		way = fmt.Sprintf("Delete %d, or ask", l.Created-l.Limit+1)
+	}
+	return problem.Conflict("organization_limit_reached",
+		fmt.Sprintf("You created %d %s, and your limit is %d. %s the operator of this instance for more.", l.Created, noun, l.Limit, way))
+}
+
 func (s *Service) created(ctx context.Context, db database.Querier, userID string) (own CreationLimit, err error) {
 	err = db.QueryRow(ctx, `SELECT organizations_created(id), coalesce(organization_limit, $2) FROM users WHERE id = $1`, userID, s.perAccount).Scan(&own.Created, &own.Limit)
 	if err != nil {
@@ -195,8 +209,7 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 			return err
 		}
 		if own.Created >= own.Limit {
-			return problem.Conflict("organization_limit_reached",
-				fmt.Sprintf("You own %d organizations that you created, and your limit is %d. Delete one, or ask the operator of this instance for more.", own.Created, own.Limit))
+			return own.reached()
 		}
 		if org, err = insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
@@ -290,6 +303,13 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE id = $1`, orgID); err != nil {
 			return fmt.Errorf("delete organization: %w", err)
+		}
+		var left bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM counted_buckets WHERE organization_id = $1)`, orgID).Scan(&left); err != nil {
+			return fmt.Errorf("find what is left of the organization: %w", err)
+		}
+		if left && org.State != quotas.NoLimit {
+			return problem.Conflict("organization_not_empty", "Parcel is still receiving or deleting files of this organization. Try again in a few minutes. If this stays, ask the operator of this instance.")
 		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})

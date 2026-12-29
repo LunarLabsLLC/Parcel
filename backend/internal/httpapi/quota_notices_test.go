@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,7 @@ func (tn tenant) noticed(want ...string) {
 func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 	t.Parallel()
 	for name, limit := range map[string]func(admin *client, owner tenant, from, to limits){
-		"bucket":  func(_ *client, owner tenant, _, to limits) { owner.want(200, "PATCH", owner.at(""), to.object()) },
+		"bucket":  func(_ *client, owner tenant, _, to limits) { owner.limitBucket(to.object()) },
 		"project": func(_ *client, owner tenant, _, to limits) { owner.limitProject(to.object()) },
 		"organization, by its owners": func(_ *client, owner tenant, _, to limits) {
 			owner.limitOwn(to.object())
@@ -45,7 +46,11 @@ func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 				owner.noticed(seen...)
 			}
 			fill := func(key string, size int) { t.Helper(); owner.put(key, strings.Repeat("x", size)) }
-			empty := func(key string) { t.Helper(); owner.want(204, "DELETE", owner.at("/objects?key="+key), nil) }
+			empty := func(key string) {
+				t.Helper()
+				owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
+				in.sweep()
+			}
 
 			limit(admin, owner, limits{}, limits{1000, nil})
 			fill("a", 749)
@@ -90,11 +95,10 @@ func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 			empty("j")
 			empty("i")
 			empty("h")
-			upload := owner.begin("parts")
-			notices()
 			fill("h", 0)
+			notices()
+			fill("i", 0)
 			notices("objects:90")
-			owner.want(204, "DELETE", upload, nil)
 
 			r := owner.want(200, "GET", owner.within("/audit-events?action="+place+".quota_notice"), nil)
 			if r.str("data.0.actor.name") != "Parcel" || r.value("data.0.ip") != nil || r.str("data.0.request_id") != "" || r.value("data.0.metadata.quota") != 10.0 || r.value("data.0.metadata.counted") != 9.0 {
@@ -127,7 +131,7 @@ func TestTheEffectiveLimitGivesTheNotice(t *testing.T) {
 	owner.put("c", "x")
 	owner.noticed("organization:bytes:75", "organization:bytes:90", "organization:bytes:90")
 	owner.limitProject(object{"quota_bytes": 855})
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 853})
+	owner.limitBucket(object{"quota_bytes": 853})
 	owner.put("d", "xx")
 	owner.noticed("organization:bytes:75", "organization:bytes:90", "organization:bytes:90", "bucket:bytes:100", "project:bytes:90")
 	if n := in.count(`SELECT count(*) FROM quota_notices`); n != 3 {
@@ -141,6 +145,7 @@ func TestTheEffectiveLimitGivesTheNotice(t *testing.T) {
 	if n := in.count(`SELECT count(*) FROM quota_notices WHERE subject_id <> $1`, owner.org); n != 0 {
 		t.Errorf("%d notices of a deleted bucket and project are remembered", n)
 	}
+	in.sweep()
 	owner.want(204, "DELETE", owner.within(""), nil)
 	if n := in.count(`SELECT count(*) FROM quota_notices`); n != 0 {
 		t.Errorf("%d notices of a deleted organization are remembered", n)
@@ -183,7 +188,7 @@ func TestTheOperatorChoosesTheThresholds(t *testing.T) {
 		}
 	}
 	percents(75.0, 90.0, 100.0)
-	for _, change := range []func(object) response{owner.limitOwn, owner.limitProject, func(o object) response { return owner.want(200, "PATCH", owner.at(""), o) }} {
+	for _, change := range []func(object) response{owner.limitOwn, owner.limitProject, func(o object) response { return owner.limitBucket(o) }} {
 		change(object{"quota_bytes": 1000, "quota_objects": 4})
 	}
 	admin.limits(owner.org, limits{}, limits{1000, 4})
@@ -239,5 +244,63 @@ func TestNoticesDoNotNameTheUploader(t *testing.T) {
 	r := owner.want(200, "GET", owner.within("/audit-events?action=organization.quota_notice"), nil)
 	if strings.Contains(string(r.body), key.keyID) || strings.Contains(string(r.body), owner.userID) || strings.Contains(string(r.body), owner.ip) {
 		t.Errorf("event = %s", r.body)
+	}
+}
+
+func TestOnlySavedFilesGiveNotice(t *testing.T) {
+	t.Parallel()
+	for name, announce := range map[string]func(place uploads) (held sending, finish func(uploaded response)){
+		"browser": func(place uploads) (sending, func(response)) {
+			return place.hold(place.file("large"), 90_000, 4096), nil
+		},
+		"S3": func(place uploads) (sending, func(response)) {
+			return place.s3.hold(place.signedS3("large"), 90_000, 4096), nil
+		},
+		"browser in parts": func(place uploads) (sending, func(response)) {
+			upload := place.begin("large")
+			return place.hold(upload+"/parts/1", 90_000, 4096), func(r response) {
+				place.want(200, "POST", upload+"/complete", object{"parts": []object{{"number": 1, "checksum_sha256": r.str("checksum_sha256")}}})
+			}
+		},
+		"S3 in parts": func(place uploads) (sending, func(response)) {
+			upload := place.startS3("large")
+			return place.s3.hold(place.signedS3(upload+"&partNumber=1"), 90_000, 4096), func(r response) {
+				place.s3.okS3("POST", "/"+place.name+"/"+upload, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+r.Header.Get("ETag")+"</ETag></Part></CompleteMultipartUpload>")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := start(t)
+			in.firstAccount()
+			owner := in.tenant("olive")
+			place := owner.uploads()
+			owner.limitOwn(object{"quota_bytes": 100_000, "quota_objects": 4})
+			broken, _ := announce(place)
+			owner.begin("never finished")
+			in.eventually("the upload has its room", func() bool { return owner.reserved() >= 90_000 })
+			owner.noticed()
+			owner.put("small", "x")
+			owner.noticed()
+			_ = broken.body.CloseWithError(io.ErrUnexpectedEOF)
+			<-broken.answer
+			in.eventually("the room is free", func() bool { return owner.reserved() == 0 })
+			owner.noticed()
+
+			in.exec(`UPDATE multipart_uploads SET expires_at = now()`)
+			in.sweep()
+			held, finish := announce(place)
+			r := held.finish(90_000 - 4096)
+			if r.StatusCode >= 300 {
+				t.Fatalf("the upload = %d %s", r.StatusCode, r.body)
+			}
+			if finish != nil {
+				owner.noticed()
+				finish(r)
+			}
+			owner.noticed("organization:bytes:90")
+			owner.put("third", "")
+			owner.noticed("organization:bytes:90", "organization:objects:75")
+		})
 	}
 }

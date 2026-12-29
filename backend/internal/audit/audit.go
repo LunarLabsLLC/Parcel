@@ -74,6 +74,29 @@ func ActorFrom(ctx context.Context) Actor {
 	}
 }
 
+type UsedKey struct {
+	ID     string  `json:"id"`
+	Name   string  `json:"name"`
+	Prefix string  `json:"prefix"`
+	Owner  *string `json:"owner"`
+}
+
+func KeyFrom(ctx context.Context) *UsedKey {
+	p, _ := authz.PrincipalFrom(ctx)
+	key, signed := ctx.Value(signedURLKey{}).(*authz.APIKeyPrincipal)
+	if !signed {
+		key = p.APIKey
+	}
+	if key == nil {
+		return nil
+	}
+	used := &UsedKey{ID: key.ID, Name: key.Name, Prefix: key.PublicID}
+	if owner := p.UserName + p.ServiceAccountName; owner != "" {
+		used.Owner = &owner
+	}
+	return used
+}
+
 func Record(ctx context.Context, tx pgx.Tx, e Entry) error {
 	actor := ActorFrom(ctx)
 	if e.Actor != nil {

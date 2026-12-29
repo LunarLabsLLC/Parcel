@@ -212,6 +212,65 @@ func TestUsageOfAnOrganization(t *testing.T) {
 	owner.refused(422, "validation_failed", "GET", owner.within("/usage?cursor=nonsense"), nil)
 }
 
+func TestUsageNamesOnlyTheProjectsOfTheCaller(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	places := owner.buckets(4)
+	for i, size := range []int{100, 200, 50, 650} {
+		places[i].put("a", strings.Repeat("x", size))
+	}
+	hidden := owner.want(201, "POST", owner.within("/projects"), object{"name": "Empty", "slug": "empty"}).str("id")
+	sees := func(who *client, slugs ...string) {
+		t.Helper()
+		listed := []string{}
+		for cursor := ""; ; {
+			r := who.want(200, "GET", owner.within("/usage?limit=1"+cursor), nil)
+			if r.value("total.used_bytes") != 1000.0 || r.value("total.object_count") != 4.0 || r.value("project_count") != float64(len(slugs)) {
+				t.Errorf("use = %s", r.body)
+			}
+			listed = append(listed, r.items("data", "slug")...)
+			for _, secret := range []string{"app", "other-1", "other-3", "empty", hidden, owner.project} {
+				if len(slugs) == 0 && strings.Contains(string(r.body), secret) {
+					t.Errorf("%s is named: %s", secret, r.body)
+				}
+			}
+			if r.value("next_cursor") == nil {
+				break
+			}
+			cursor = "&cursor=" + r.str("next_cursor")
+		}
+		if !slices.Equal(listed, slugs) {
+			t.Errorf("projects = %q, want %q", listed, slugs)
+		}
+	}
+	every := []string{"other-3", "other-1", "app", "empty"}
+	sees(owner.client, every...)
+	sees(owner.join("vera", "viewer"), every...)
+
+	cara := owner.join("cara", "admin")
+	hers := tenant{client: cara, org: owner.org}
+	_, herBuckets := hers.key(authz.Set{authz.BucketRead}, nil)
+	_, herProjects := hers.key(authz.Set{authz.BucketRead, authz.ProjectRead}, nil)
+	owner.want(200, "PATCH", owner.within("/members/"+cara.userID), object{"role_id": owner.customRole("Accountant", authz.BucketRead)})
+	sees(cara)
+	if r := cara.want(200, "GET", owner.within("/projects"), nil); len(r.items("data", "id")) != 0 {
+		t.Errorf("projects = %s", r.body)
+	}
+	places[1].give("member", cara.userID, owner.role("viewer"))
+	sees(cara, "other-1")
+	places[3].give("member", cara.userID, owner.role("viewer"))
+	sees(cara, "other-3", "other-1")
+
+	_, bucketsOnly := owner.key(authz.Set{authz.BucketRead}, nil)
+	sees(in.keyClient(bucketsOnly))
+	_, both := owner.key(authz.Set{authz.BucketRead, authz.ProjectRead}, nil)
+	sees(in.keyClient(both), every...)
+	sees(in.keyClient(herBuckets))
+	sees(in.keyClient(herProjects), "other-3", "other-1")
+}
+
 func TestUsageOfOneProject(t *testing.T) {
 	t.Parallel()
 	in := start(t)

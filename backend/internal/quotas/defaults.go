@@ -61,3 +61,13 @@ func (s *Service) Start(ctx context.Context) error {
 		return nil
 	})
 }
+
+func MissingForOpenRegistration(ctx context.Context, db database.Querier) (missing []string, err error) {
+	if err := db.QueryRow(ctx, `
+		SELECT ARRAY(SELECT v.name FROM (VALUES ('PARCEL_ORGANIZATION_QUOTA_BYTES', team_bytes), ('PARCEL_ORGANIZATION_QUOTA_OBJECTS', team_objects)) v (name, quota)
+			WHERE v.quota IS NULL ORDER BY v.name)
+		FROM quota_settings`).Scan(&missing); err != nil {
+		return nil, fmt.Errorf("read default quotas: %w", err)
+	}
+	return missing, nil
+}

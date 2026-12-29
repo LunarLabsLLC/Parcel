@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
@@ -23,6 +24,7 @@ const (
 	endedSuffix  = ".ended"
 
 	removeAttempts = 10
+	abandonedAfter = 24 * time.Hour
 )
 
 var uploadIDPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
@@ -50,6 +52,7 @@ func New(dir string) (*Driver, error) {
 	if err := d.Check(context.Background()); err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
+	_ = d.deleteTemporary(0)
 	return d, nil
 }
 
@@ -233,6 +236,43 @@ func (d *Driver) claim(uploadID string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+func (d *Driver) DeleteTemporary(context.Context) error {
+	return d.deleteTemporary(abandonedAfter)
+}
+
+func (d *Driver) deleteTemporary(idle time.Duration) error {
+	entries, err := fs.ReadDir(d.root.FS(), tempDir)
+	if err != nil {
+		return fmt.Errorf("list temporary files: %w", err)
+	}
+	for _, entry := range entries {
+		err = errors.Join(err, d.deleteAbandoned(path.Join(tempDir, entry.Name()), idle))
+	}
+	return err
+}
+
+func (d *Driver) deleteAbandoned(name string, idle time.Duration) error {
+	f, err := d.root.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open temporary file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("look at temporary file: %w", err)
+	}
+	if time.Since(info.ModTime()) < idle || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return nil
+	}
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete temporary file: %w", err)
+	}
+	return nil
+}
+
 func (d *Driver) Check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -241,7 +281,10 @@ func (d *Driver) Check(ctx context.Context) error {
 	if err := d.root.WriteFile(name, []byte("ok"), 0o600); err != nil {
 		return fmt.Errorf("storage directory is not writable: %w", translate(err))
 	}
-	return d.root.Remove(name)
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("storage directory is not writable: %w", err)
+	}
+	return nil
 }
 
 func (d *Driver) appendPart(ctx context.Context, w io.Writer, uploadID string, part storage.Part) error {
@@ -277,16 +320,19 @@ func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written
 			_ = d.root.Remove(temp)
 		}
 	}()
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return written, fmt.Errorf("lock temporary file: %w", err)
+	}
 	if written, err = write(f); err != nil {
 		return written, translate(err)
 	}
 	if err = f.Sync(); err != nil {
 		return written, translate(err)
 	}
-	if err = f.Close(); err != nil {
+	if err = d.root.Rename(temp, name); err != nil {
 		return written, translate(err)
 	}
-	if err = d.root.Rename(temp, name); err != nil {
+	if err = f.Close(); err != nil {
 		return written, translate(err)
 	}
 	return written, translate(d.syncDir(path.Dir(name)))

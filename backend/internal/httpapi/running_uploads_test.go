@@ -1,0 +1,485 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/objects"
+)
+
+const (
+	block = 4096
+	large = 1_000_000
+)
+
+func (in *instance) hurry(lease time.Duration, progress int64) {
+	in.app.API.Objects.Pace = objects.Pace{Report: 20 * time.Millisecond, Renewal: 250 * time.Millisecond, Lease: lease, Progress: progress}
+}
+
+func (s sending) drip(enough func() bool) (r response, ended bool) {
+	for !enough() {
+		select {
+		case r := <-s.answer:
+			return r, true
+		case <-time.After(20 * time.Millisecond):
+			_, _ = io.WriteString(s.body, strings.Repeat("x", block))
+		}
+	}
+	return r, false
+}
+
+func later(wait time.Duration) func() bool {
+	until := time.Now().Add(wait)
+	return func() bool { return time.Now().After(until) }
+}
+
+func (r response) stopped(code string) bool {
+	if status, s3Code, found := strings.Cut(code, " S3 "); found {
+		return fmt.Sprint(r.StatusCode) == status && r.s3Code() == s3Code
+	}
+	return strings.Contains(string(r.body), `"code":"`+code+`"`)
+}
+
+func (u uploads) signed(key string) string {
+	u.in.t.Helper()
+	return u.presign(object{"method": "PUT", "key": key}).str("url")
+}
+
+func (u uploads) arriving(key string, length int) map[string]func() sending {
+	return map[string]func() sending{
+		"browser":    func() sending { return u.hold(u.file(key), length, block) },
+		"API key":    func() sending { return u.key.hold(u.file(key), length, block) },
+		"part":       func() sending { return u.hold(u.begin(key)+"/parts/1", length, block) },
+		"signed URL": func() sending { return u.in.visitor().hold(u.signed(key), length, block) },
+		"S3":         func() sending { return u.s3.hold(u.signedS3(key), length, block) },
+		"S3 part":    func() sending { return u.s3.hold(u.signedS3(u.startS3(key)+"&partNumber=1"), length, block) },
+	}
+}
+
+func inTime(way, code string) string {
+	if strings.HasPrefix(way, "S3") {
+		return "400 S3 RequestTimeout"
+	}
+	return code
+}
+
+func TestAnUploadThatOnlyHoldsRoomEnds(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	places := owner.siblings(3)
+	in.hurry(time.Hour, 100*block)
+	type running struct {
+		sending
+		name, code string
+	}
+	var all []running
+	add := func(name, code string, s sending) { all = append(all, running{s, name, code}) }
+	for way, begin := range places[0].uploads().arriving("slow", large) {
+		add(way, inTime(way, "upload_timeout"), begin())
+	}
+	add("browser without a length", "upload_timeout", places[1].hold(places[1].file("slow"), -1, block))
+	add("fast at the start", "upload_timeout", places[1].hold(places[1].file("fast"), large, 120*block))
+	for _, upload := range all {
+		r, _ := upload.drip(later(30 * time.Second))
+		if !r.stopped(upload.code) || !strings.Contains(string(r.body), "too slow. At least 409600 bytes") {
+			t.Errorf("%s = %d %s", upload.name, r.StatusCode, r.body)
+		}
+	}
+	owner.uses(0, 0)
+
+	in.hurry(time.Hour, large)
+	for way, begin := range places[2].uploads().arriving("rest", 2*block) {
+		upload := begin()
+		time.Sleep(300 * time.Millisecond)
+		if r := upload.finish(block); r.StatusCode >= 300 {
+			t.Errorf("%s: the rest of an upload = %d %s", way, r.StatusCode, r.body)
+		}
+	}
+	in.adds()
+}
+
+func TestAnUploadEndsWithItsLease(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 50*large)
+	in.hurry(600*time.Millisecond, 1)
+	for way, begin := range owner.uploads().arriving("long", large) {
+		began := time.Now()
+		r, _ := begin().drip(later(30 * time.Second))
+		if !r.stopped(inTime(way, "upload_timeout")) || !strings.Contains(string(r.body), "Use a multipart upload") || time.Since(began) < 500*time.Millisecond {
+			t.Errorf("%s after %s = %d %s", way, time.Since(began), r.StatusCode, r.body)
+		}
+	}
+	owner.uses(0, 0)
+	in.adds()
+}
+
+func TestAnUploadEndsWithTheAccessOfItsSender(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 100*large)
+	in.hurry(time.Hour, 1)
+	place := owner.uploads()
+	leaver, signedOut := owner.join("lea", "developer"), owner.join("sam", "developer")
+	keyID, token := owner.key(authz.Set{authz.ObjectRead, authz.ObjectWrite}, nil)
+	signerID, signerToken := owner.key(authz.Set{authz.ObjectRead, authz.ObjectWrite}, nil)
+	signed := in.keyClient(signerToken).want(200, "POST", owner.at("/presign"), object{"method": "PUT", "key": "signed", "expires_in_seconds": 60}).str("url")
+	robot := owner.serviceAccount("robot", owner.role("developer"))
+	_, automated := owner.serviceKey(robot, authz.Set{authz.ObjectWrite}, nil)
+	parts := owner.uploads()
+	for name, tc := range map[string]struct {
+		upload sending
+		code   string
+	}{
+		"left":            {leaver.hold(owner.file("left"), large, block), "not_found"},
+		"signed out":      {signedOut.hold(owner.begin("out")+"/parts/1", large, block), "unauthenticated"},
+		"revoked key":     {in.keyClient(token).hold(owner.file("key"), large, block), "invalid_api_key"},
+		"signed URL":      {in.visitor().hold(signed, large, block), "signature_revoked"},
+		"service account": {in.keyClient(automated).hold(owner.file("robot"), large, block), "invalid_api_key"},
+		"S3":              {place.s3.hold(place.signedS3("s3"), large, block), "403 S3 InvalidAccessKeyId"},
+		"S3 part":         {parts.s3.hold(parts.signedS3(parts.startS3("s3-part")+"&partNumber=1"), large, block), "403 S3 InvalidAccessKeyId"},
+	} {
+		if r, stopped := tc.upload.drip(later(700 * time.Millisecond)); stopped {
+			t.Errorf("%s ended early: %d %s", name, r.StatusCode, r.body)
+			continue
+		}
+		switch name {
+		case "left":
+			owner.want(204, "DELETE", owner.within("/members/"+leaver.userID), nil)
+		case "signed out":
+			signedOut.want(204, "POST", "/auth/logout", nil)
+		case "revoked key":
+			owner.want(204, "DELETE", owner.within("/api-keys/"+keyID), nil)
+		case "signed URL":
+			owner.want(204, "DELETE", owner.within("/api-keys/"+signerID), nil)
+		case "service account":
+			owner.want(200, "POST", owner.within("/service-accounts/"+robot+"/disable"), nil)
+		case "S3":
+			owner.want(204, "DELETE", owner.within("/s3-keys/"+place.s3.keyID), nil)
+		case "S3 part":
+			owner.want(204, "DELETE", owner.within("/s3-keys/"+parts.s3.keyID), nil)
+		}
+		if r, _ := tc.upload.drip(later(30 * time.Second)); !r.stopped(tc.code) {
+			t.Errorf("%s = %d %s, want %s", name, r.StatusCode, r.body, tc.code)
+		}
+	}
+	owner.uses(0, 0)
+	in.adds()
+}
+
+func TestOneLinkHoldsRoomForThreeUploads(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 100*large)
+	places := owner.siblings(3)
+	links := map[string]func(place uploads, key string) string{
+		"signed URL": func(place uploads, key string) string { return place.signed(key) },
+		"S3":         func(place uploads, key string) string { return place.signedS3(key) },
+		"S3 part":    func(place uploads, key string) string { return place.signedS3(place.startS3(key) + "&partNumber=1") },
+	}
+	for way, sign := range links {
+		place := places[0].uploads()
+		places = places[1:]
+		who, link, code := in.visitor(), sign(place, "a"), "too_many_uploads"
+		if strings.HasPrefix(way, "S3") {
+			who, code = place.s3.client, "503 S3 SlowDown"
+		}
+		held := make([]sending, 3)
+		for i := range held {
+			held[i] = who.hold(link, large, block)
+		}
+		holds := func(uploads int) {
+			t.Helper()
+			in.eventually(fmt.Sprint(uploads, " uploads hold room"), func() bool {
+				return in.count(`SELECT coalesce(sum(bytes), 0)::bigint FROM upload_reservations`) == uploads*large
+			})
+		}
+		small := func(link string) response { return who.hold(link, 2*block, block).finish(block) }
+		holds(3)
+		if r := small(link); !r.stopped(code) || !strings.Contains(string(r.body), "receiving 3 uploads already") {
+			t.Errorf("%s: a fourth upload = %d %s", way, r.StatusCode, r.body)
+		}
+		if r := small(sign(place, "b")); r.StatusCode >= 300 {
+			t.Errorf("%s: another link = %d %s", way, r.StatusCode, r.body)
+		}
+		for i, upload := range held {
+			upload.body.CloseWithError(io.ErrUnexpectedEOF)
+			<-upload.answer
+			holds(2 - i)
+			if r := small(link); r.StatusCode >= 300 {
+				t.Errorf("%s: an upload after one has ended = %d %s", way, r.StatusCode, r.body)
+			}
+		}
+	}
+	place := owner.uploads()
+	held := make([]sending, 5)
+	for i := range held {
+		held[i] = place.key.hold(place.file("a"), 2*block, block)
+	}
+	in.eventually("five uploads of a key are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 5 })
+	for _, upload := range held {
+		if r := upload.finish(block); r.StatusCode >= 300 {
+			t.Errorf("a key = %d %s", r.StatusCode, r.body)
+		}
+	}
+	in.adds()
+}
+
+func (tn tenant) running(who *client) response {
+	tn.in.t.Helper()
+	return who.want(200, "GET", tn.within("/running-uploads"), nil)
+}
+
+func TestOwnersSeeAndEndRunningUploads(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner, stranger := in.tenant("olive"), in.tenant("nora")
+	admin.quota(owner.org, nil, 100*large)
+	admin.quota(stranger.org, nil, 100*large)
+	owner.put("replaced", "x")
+	place := owner.uploads()
+	dave := owner.join("dave", "developer")
+	_, token := owner.key(signs, nil)
+	link, _ := owner.signedBy(in.keyClient(token), "PUT", 60)
+	doomed := owner.siblings(1)[0]
+	prefix := func(token string) string {
+		return in.text(`SELECT prefix FROM api_keys WHERE starts_with($1, prefix)`, token)
+	}
+	uploads := []struct {
+		sending
+		key, sentBy, usedKey, code string
+		size                       int
+		part, files                any
+	}{
+		{dave.hold(owner.file("video/intro.mp4"), 6*large, block), "video/intro.mp4", "user dave", "", "upload_ended", 6 * large, nil, 1.0},
+		{place.s3.hold(place.signedS3(place.startS3("s3-parts")+"&partNumber=7"), 5*large, block), "s3-parts", "s3_key s3", "s3 " + place.s3.accessKey + " olive", "403 S3 AccessDenied", 5 * large, 7.0, 0.0},
+		{in.visitor().hold(link, 4*large, block), "a.txt", "signed_url Signed URL", "key " + prefix(token) + " <nil>", "upload_ended", 4 * large, nil, 1.0},
+		{place.key.hold(owner.file("replaced"), 3*large, block), "replaced", "api_key key", "key " + prefix(place.key.apiKey) + " olive", "upload_ended", 3 * large, nil, 0.0},
+		{doomed.hold(doomed.begin("lost")+"/parts/2", 2*large, block), "lost", "user olive", "", "not_found", 2 * large, 2.0, 0.0},
+	}
+	foreign := stranger.hold(stranger.file("theirs"), large, block)
+	in.eventually("six uploads are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 6 })
+	owner.want(204, "DELETE", doomed.at(""), nil)
+
+	var ids []string
+	for cursor := ""; ; {
+		r := owner.want(200, "GET", owner.within("/running-uploads?limit=2"+cursor), nil)
+		if r.value("total.uploads") != 5.0 || r.value("total.held_bytes") != 20.0*large || r.value("total.held_objects") != 2.0 {
+			t.Errorf("totals = %s", r.body)
+		}
+		for i := range r.items("data", "id") {
+			row := fmt.Sprintf("data.%d.", i)
+			want := uploads[len(ids)]
+			ids = append(ids, r.str(row+"id"))
+			sentBy, usedKey := r.str(row+"sent_by.type")+" "+r.str(row+"sent_by.name"), ""
+			if r.value(row+"used_key") != nil {
+				usedKey = fmt.Sprint(r.value(row+"used_key.name"), " ", r.value(row+"used_key.prefix"), " ", r.value(row+"used_key.owner"))
+			}
+			if r.str(row+"key") != want.key || r.value(row+"held_bytes") != float64(want.size) || r.value(row+"held_objects") != want.files || r.value(row+"part_number") != want.part ||
+				sentBy != want.sentBy || usedKey != want.usedKey || r.str(row+"project.slug") != "app" {
+				t.Errorf("upload %s = %s", want.key, r.body)
+			}
+			if deleted := r.value(row+"bucket") == nil; deleted != (want.key == "lost") || !deleted && r.str(row+"bucket.name") != "files" {
+				t.Errorf("bucket of %s = %s", want.key, r.body)
+			}
+		}
+		if strings.Contains(string(r.body), "theirs") || strings.Contains(string(r.body), "signature") {
+			t.Errorf("the list has too much: %s", r.body)
+		}
+		if r.value("next_cursor") == nil {
+			break
+		}
+		cursor = "&cursor=" + r.str("next_cursor")
+	}
+	if len(ids) != len(uploads) {
+		t.Fatalf("%d uploads are listed", len(ids))
+	}
+	theirs := stranger.running(stranger.client).str("data.0.id")
+
+	in.app.API.Objects.Pace.Report = time.Millisecond
+	end := func(who *client, tn tenant, ids ...string) response {
+		return who.send("POST", tn.within("/running-uploads/end"), object{"ids": ids})
+	}
+	for who, code := range map[*client]string{dave: "permission_denied", stranger.client: "not_found", in.keyClient(token): "session_required", in.visitor(): "unauthenticated"} {
+		if r := end(who, owner, ids...); r.str("code") != code {
+			t.Errorf("end = %s, want %s", r.body, code)
+		}
+		if r := who.send("GET", owner.within("/running-uploads"), nil); r.str("code") != code {
+			t.Errorf("list = %s, want %s", r.body, code)
+		}
+	}
+	for _, wrong := range [][]string{{}, {"a"}, slices.Repeat([]string{theirs}, 201)} {
+		if r := end(owner.client, owner, wrong...); r.str("code") != "validation_failed" {
+			t.Errorf("%d IDs = %s", len(wrong), r.body)
+		}
+	}
+
+	r := end(owner.client, owner, ids[0], theirs, strings.ToUpper(ids[0]), ids[1])
+	if ended := r.items("ended", ""); !slices.Equal(ended, ids[:2]) || !slices.Equal(r.items("not_running", ""), []string{theirs}) || r.value("total.held_bytes") != 11.0*large || r.value("total.uploads") != 2.0 {
+		t.Errorf("ended = %s", r.body)
+	}
+	if left := owner.running(owner.client); !slices.Equal(left.items("data", "id"), ids[2:]) || left.value("total.uploads") != 3.0 {
+		t.Errorf("left = %s", left.body)
+	}
+	if again := end(owner.client, owner, ids[0]); len(again.items("ended", "")) != 0 || len(again.items("not_running", "")) != 1 || again.value("total.uploads") != 0.0 {
+		t.Errorf("ended twice = %s", again.body)
+	}
+	for _, upload := range uploads[:2] {
+		if r, stopped := upload.drip(later(5 * time.Second)); !stopped || !r.stopped(upload.code) || !strings.Contains(string(r.body), "manages the quotas") {
+			t.Errorf("%s = %t %s", upload.key, stopped, r.body)
+		}
+	}
+	owner.uses(1, 9*large)
+	if n := in.count(`SELECT count(*) FROM multipart_uploads`); n != 1 {
+		t.Errorf("%d multipart uploads are left", n)
+	}
+
+	in.app.API.Objects.Pace.Report = time.Hour
+	end(owner.client, owner, ids[2:]...)
+	for _, upload := range uploads[2:] {
+		if r := upload.finish(upload.size - block); !r.stopped(upload.code) {
+			t.Errorf("%s, sent to its end = %d %s", upload.key, r.StatusCode, r.body)
+		}
+	}
+	owner.uses(1, 0)
+	if r := owner.want(200, "GET", owner.at("/objects?prefix="), nil); !slices.Equal(r.items("data", "key"), []string{"replaced"}) {
+		t.Errorf("files = %s", r.body)
+	}
+	events := owner.want(200, "GET", owner.within("/audit-events?action=upload.end"), nil)
+	names := events.items("data", "action")
+	for i := range names {
+		names[i] = events.str(fmt.Sprintf("data.%d.resource.name", i))
+	}
+	first := fmt.Sprintf("data.%d.", slices.Index(names, "video/intro.mp4"))
+	if slices.Sort(names); !slices.Equal(names, []string{"a.txt", "lost", "replaced", "s3-parts", "video/intro.mp4"}) || events.str(first+"actor.name") != "olive" ||
+		events.str(first+"metadata.bucket") != "files" || events.value(first+"metadata.held_bytes") != 6.0*large || events.str(first+"metadata.sent_by.name") != "dave" {
+		t.Errorf("events = %s", events.body)
+	}
+	if strings.Contains(string(events.body), "signature=") {
+		t.Errorf("an event has the address of a link: %s", events.body)
+	}
+	if r := foreign.finish(large - block); r.StatusCode != 201 {
+		t.Errorf("the upload of another organization = %d %s", r.StatusCode, r.body)
+	}
+	in.adds()
+}
+
+func TestRunningUploadsNameOnlyWhatTheCallerReads(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	admin.quota(owner.org, nil, 100*large)
+	secret := owner.buckets(2)
+	secret[0].hold(secret[0].file("salaries.pdf"), 2*large, block)
+	secret[1].hold(secret[1].file("merger.pdf"), large, block)
+	in.eventually("two uploads are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 2 })
+	keeper := owner.join("kim", "viewer")
+	onlyQuotas := owner.customRole("Quotas", authz.QuotaManage)
+	change := func(role string) {
+		owner.want(200, "PATCH", owner.within("/members/"+keeper.userID), object{"role_id": role})
+	}
+	sees := func(row int, project, bucket, key any) {
+		t.Helper()
+		r := owner.running(keeper)
+		got := []any{r.value(fmt.Sprintf("data.%d.project", row)), r.value(fmt.Sprintf("data.%d.bucket", row)), r.value(fmt.Sprintf("data.%d.key", row))}
+		for i, name := range []string{"slug", "name"} {
+			if place, ok := got[i].(map[string]any); ok {
+				got[i] = place[name]
+			}
+		}
+		if !slices.Equal(got, []any{project, bucket, key}) || r.value("total.uploads") != 2.0 {
+			t.Errorf("row %d = %v, want %v, %v and %v: %s", row, got, project, bucket, key, r.body)
+		}
+	}
+	change(onlyQuotas)
+	sees(0, nil, nil, nil)
+	sees(1, nil, nil, nil)
+	change(owner.customRole("Projects", authz.QuotaManage, authz.ProjectRead))
+	sees(0, "app", nil, nil)
+	change(owner.customRole("Buckets", authz.QuotaManage, authz.ProjectRead, authz.BucketRead))
+	sees(0, "app", "bucket-0", nil)
+	change(onlyQuotas)
+	secret[1].give("member", keeper.userID, owner.role("viewer"))
+	sees(0, nil, nil, nil)
+	sees(1, "other-1", "bucket-1", "merger.pdf")
+	ids := owner.running(keeper).items("data", "id")
+	if r := keeper.want(200, "POST", owner.within("/running-uploads/end"), object{"ids": ids}); len(r.items("ended", "")) != 2 || strings.Contains(string(r.body), "salaries") {
+		t.Errorf("ended = %s", r.body)
+	}
+}
+
+func TestTheOperatorEndsRunningUploadsWithoutNames(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner, neighbour := in.tenant("olive"), in.tenant("nora")
+	admin.quota(owner.org, nil, 100*large)
+	admin.quota(neighbour.org, nil, 100*large)
+	in.hurry(time.Hour, 1)
+	at := "/admin/organizations/" + owner.org + "/running-uploads"
+	nothing := object{"uploads": 0.0, "held_bytes": 0.0, "held_objects": 0.0}
+	numbers := func(r response, want object) {
+		t.Helper()
+		for name, value := range want {
+			if r.value(name) != value {
+				t.Errorf("numbers = %s, want %v", r.body, want)
+			}
+		}
+	}
+	numbers(admin.want(200, "GET", at, nil), nothing)
+	numbers(admin.want(200, "POST", at+"/end", nil), nothing)
+	if n := in.logged(owner.org, "organization.uploads_end") + in.logged(nil, "organization.uploads_end"); n != 0 {
+		t.Errorf("%d events for nothing", n)
+	}
+	place := owner.uploads()
+	browser, inS3 := place.hold(place.file("salaries.pdf"), large, block), place.s3.hold(place.signedS3(place.startS3("b")+"&partNumber=1"), large, block)
+	other := neighbour.hold(neighbour.file("a"), 2*block, block)
+	held := object{"uploads": 2.0, "held_bytes": 2.0 * large, "held_objects": 1.0}
+	in.eventually("three uploads are running", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 3 })
+	numbers(admin.want(200, "GET", at, nil), held)
+	for _, method := range []string{"GET", "POST"} {
+		target := at + map[string]string{"POST": "/end"}[method]
+		owner.refused(403, "instance_admin_required", method, target, nil)
+		in.visitor().refused(401, "unauthenticated", method, target, nil)
+		admin.refused(404, "not_found", method, strings.Replace(target, owner.org, "018f0000-0000-7000-8000-000000000000", 1), nil)
+		admin.refused(404, "not_found", method, strings.Replace(target, owner.org, "acme", 1), nil)
+	}
+	in.exec(`UPDATE sessions SET created_at = created_at - interval '61 minutes' WHERE user_id = $1`, admin.userID)
+	admin.refused(403, "recent_sign_in_required", "POST", at+"/end", nil)
+	in.exec(`UPDATE sessions SET created_at = created_at + interval '61 minutes' WHERE user_id = $1`, admin.userID)
+	numbers(admin.want(200, "POST", at+"/end", nil), held)
+	numbers(admin.want(200, "GET", at, nil), nothing)
+	for code, upload := range map[string]sending{"upload_ended_by_operator": browser, "403 S3 AccessDenied": inS3} {
+		if r, stopped := upload.drip(later(3 * time.Second)); !stopped || !r.stopped(code) || !strings.Contains(string(r.body), "The operator of this instance ended this upload") {
+			t.Errorf("an ended upload = %t %s", stopped, r.body)
+		}
+	}
+	owner.uses(0, 0)
+	event := owner.want(200, "GET", owner.within("/audit-events?action=organization.uploads_end"), nil)
+	if len(event.items("data", "id")) != 1 || event.str("data.0.actor.name") != "Instance operator" || event.value("data.0.metadata.uploads") != 2.0 || event.value("data.0.ip") != nil {
+		t.Errorf("event = %s", event.body)
+	}
+	if actor := in.text(`SELECT string_agg(actor_name, ' ') FROM audit_events WHERE action = 'organization.uploads_end' AND organization_id IS NULL AND metadata::text NOT LIKE '%salaries%'`); actor != "admin" {
+		t.Errorf("the log of the instance names %q", actor)
+	}
+	if r := other.finish(block); r.StatusCode != 201 {
+		t.Errorf("the upload of another organization = %d %s", r.StatusCode, r.body)
+	}
+	in.adds()
+}

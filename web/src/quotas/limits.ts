@@ -62,8 +62,8 @@ export function lessRoom(use: Use, kind: Kind, parents: { name: string; use: Use
 }
 export function changes(before: Limits, after: Limits) {
   return {
-    ...(before.quota_bytes !== after.quota_bytes && { quota_bytes: after.quota_bytes }),
-    ...(before.quota_objects !== after.quota_objects && { quota_objects: after.quota_objects }),
+    ...(before.quota_bytes !== after.quota_bytes && { quota_bytes: after.quota_bytes, expected_quota_bytes: before.quota_bytes }),
+    ...(before.quota_objects !== after.quota_objects && { quota_objects: after.quota_objects, expected_quota_objects: before.quota_objects }),
   };
 }
 export function parseLimit(input: string, factor = 1) {

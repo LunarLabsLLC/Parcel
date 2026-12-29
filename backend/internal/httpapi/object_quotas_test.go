@@ -112,7 +112,7 @@ func TestEmptyFilesDoNotGetAroundTheQuota(t *testing.T) {
 		message string
 		places  func(owner tenant) []tenant
 	}{
-		"bucket": {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_objects": 24}) }, "object_quota_exceeded",
+		"bucket": {func(_ *client, owner tenant) { owner.limitBucket(object{"quota_objects": 24}) }, "object_quota_exceeded",
 			"The bucket has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", func(owner tenant) []tenant { return []tenant{owner} }},
 		"project, and nothing else": {func(admin *client, owner tenant) {
 			admin.in.boot(withoutDefaults...)
@@ -186,7 +186,7 @@ func TestUploadsUnderWayCountAsFiles(t *testing.T) {
 	owner.has(2, 2)
 	refused()
 	replaces := owner.hold(owner.file("a"), 5000, 4096)
-	owner.uses(4, 5000+4997)
+	owner.uses(4, 5000+5000)
 	owner.has(2, 2)
 	owner.refused(507, "organization_object_quota_exceeded", "PUT", owner.file("a"), "x")
 	if r := replaces.finish(5000 - 4096); r.StatusCode != 200 {
@@ -260,7 +260,7 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 		{"bucket has too many bytes and room for files", limits{300, 100}, limits{}, limits{}, limits{1000, 100}, "quota_exceeded", storageMessage + "bucket." + owners},
 	} {
 		admin.limits(owner.org, allowed, limits{})
-		owner.want(200, "PATCH", owner.at(""), tc.bucket.object())
+		owner.limitBucket(tc.bucket.object())
 		owner.limitProject(tc.project.object())
 		owner.limitOwn(tc.own.object())
 		admin.limits(owner.org, limits{}, tc.allowed)
@@ -268,10 +268,12 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 		for _, way := range ways {
 			place.isRefused(way, "more", strings.Repeat("x", 10), tc.code, tc.message)
 		}
-		owner.want(200, "PUT", owner.file("a"), strings.Repeat("y", 100))
 		owner.want(200, "GET", owner.file("a"), nil)
-		if tc.name == "organization has too many files" {
-			owner.refused(507, tc.code, "PUT", owner.file("a"), strings.Repeat("y", 101))
+		if full := strings.Contains(tc.name, "full of files") || tc.name == "the owners allow as much as the operator"; full {
+			in.sweep()
+			owner.want(200, "PUT", owner.file("a"), strings.Repeat("y", 100))
+		} else {
+			owner.refused(507, tc.code, "PUT", owner.file("a"), "y")
 			owner.refused(507, tc.code, "PUT", upload+"/parts/2", "x")
 		}
 	}
@@ -279,6 +281,7 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 	for _, key := range []string{"a", "b", "c", "parts"} {
 		owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
 	}
+	in.sweep()
 	for _, way := range ways {
 		if r := place.send(way, "fits-"+fmt.Sprint(slices.Index(ways, way)), strings.Repeat("x", 10)); r.StatusCode >= 300 {
 			t.Errorf("%s below every quota = %d %s", way, r.StatusCode, r.body)

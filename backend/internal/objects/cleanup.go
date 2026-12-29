@@ -15,12 +15,21 @@ import (
 
 const cleanupBatch = 100
 
-func enqueueCleanup(ctx context.Context, tx pgx.Tx, storageKey string, storageUploadID *string, notBefore time.Time) error {
-	_, err := tx.Exec(ctx, `
-		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before) VALUES ($1, $2, $3)
-		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before,
+type leftover struct {
+	storageKey string
+	uploadID   *string
+	bytes      int64
+	notBefore  time.Time
+}
+
+func enqueueCleanup(ctx context.Context, db database.Querier, loc Location, l leftover) error {
+	_, err := db.Exec(ctx, `
+		INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id)
+		VALUES ($1, $2, $3, $4, nullif($5, '')::uuid, nullif($6, '')::uuid, nullif($7, '')::uuid)
+		ON CONFLICT (storage_key) DO UPDATE SET not_before = EXCLUDED.not_before, bytes = EXCLUDED.bytes,
+			organization_id = EXCLUDED.organization_id, project_id = EXCLUDED.project_id, bucket_id = EXCLUDED.bucket_id,
 			storage_upload_id = coalesce(EXCLUDED.storage_upload_id, storage_cleanup.storage_upload_id)`,
-		storageKey, storageUploadID, notBefore)
+		l.storageKey, l.uploadID, l.notBefore, l.bytes, loc.OrgID, loc.ProjectID, loc.BucketID)
 	if err != nil {
 		return fmt.Errorf("queue storage cleanup: %w", err)
 	}
@@ -36,14 +45,6 @@ func releaseLease(ctx context.Context, tx pgx.Tx, storageKey string) error {
 		return errors.New("upload outlived its storage lease")
 	}
 	return nil
-}
-
-func (s *Service) discard(ctx context.Context, storageKey string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-	defer cancel()
-	if _, err := s.pool.Exec(ctx, `UPDATE storage_cleanup SET not_before = now() WHERE storage_key = $1`, storageKey); err != nil {
-		s.log.WarnContext(ctx, "failed upload stays leased until its lease ends", "error", err)
-	}
 }
 
 func (s *Service) CleanUp(ctx context.Context) error {
@@ -111,12 +112,12 @@ func (s *Service) erase(ctx context.Context, storageKey string, uploadID *string
 	return s.driver.Delete(ctx, storageKey)
 }
 
-func retire(ctx context.Context, tx pgx.Tx, storageKey string) error {
-	kept, err := cases.Detach(ctx, tx, storageKey)
+func retire(ctx context.Context, tx pgx.Tx, loc Location, o Object) error {
+	kept, err := cases.Detach(ctx, tx, o.storageKey)
 	if err != nil || kept {
 		return err
 	}
-	return enqueueCleanup(ctx, tx, storageKey, nil, time.Now().Add(replaceGrace))
+	return enqueueCleanup(ctx, tx, loc, leftover{storageKey: o.storageKey, bytes: o.Size, notBefore: time.Now().Add(replaceGrace)})
 }
 
 func (s *Service) ExpireEvidence(ctx context.Context) error {
@@ -126,7 +127,7 @@ func (s *Service) ExpireEvidence(ctx context.Context) error {
 			return err
 		}
 		for _, storageKey := range expired {
-			if err := enqueueCleanup(ctx, tx, storageKey, nil, time.Now()); err != nil {
+			if err := enqueueCleanup(ctx, tx, Location{}, leftover{storageKey: storageKey, notBefore: time.Now()}); err != nil {
 				return err
 			}
 		}
@@ -135,11 +136,13 @@ func (s *Service) ExpireEvidence(ctx context.Context) error {
 }
 
 func (s *Service) ExpireMultipart(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, bucket_id::text FROM multipart_uploads WHERE expires_at <= now() ORDER BY expires_at LIMIT 1000`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.id::text, b.organization_id::text, b.project_id::text, b.id::text FROM multipart_uploads m JOIN buckets b ON b.id = m.bucket_id
+		WHERE m.expires_at <= now() ORDER BY m.expires_at LIMIT 1000`)
 	if err != nil {
 		return fmt.Errorf("find expired uploads: %w", err)
 	}
-	type expired struct{ ID, BucketID string }
+	type expired struct{ ID, OrgID, ProjectID, BucketID string }
 	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[expired])
 	if err != nil {
 		return fmt.Errorf("find expired uploads: %w", err)
@@ -153,11 +156,7 @@ func (s *Service) ExpireMultipart(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			freed, err := dropUpload(ctx, tx, upload)
-			if err != nil {
-				return err
-			}
-			return buckets.AdjustUsage(ctx, tx, e.BucketID, freed)
+			return abandon(ctx, tx, Location{OrgID: e.OrgID, ProjectID: e.ProjectID, BucketID: e.BucketID}, upload)
 		})
 		if err != nil {
 			s.log.WarnContext(ctx, "could not expire multipart upload", "upload_id", e.ID, "error", err)

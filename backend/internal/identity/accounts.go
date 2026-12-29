@@ -25,6 +25,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
@@ -90,7 +91,19 @@ func (s *Service) RegistrationMode(ctx context.Context) (string, error) {
 	if !claimed {
 		return RegistrationSetup, nil
 	}
-	return string(s.registration), nil
+	registration, _, err := s.EffectiveRegistration(ctx, s.pool)
+	return string(registration), err
+}
+
+func (s *Service) EffectiveRegistration(ctx context.Context, db database.Querier) (effective config.Registration, missing []string, err error) {
+	if s.registration != config.RegistrationOpen {
+		return s.registration, []string{}, nil
+	}
+	missing, err = quotas.MissingForOpenRegistration(ctx, db)
+	if err != nil || len(missing) > 0 {
+		return config.RegistrationInviteOnly, missing, err
+	}
+	return config.RegistrationOpen, missing, nil
 }
 
 type Registration struct {
@@ -209,7 +222,11 @@ func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, in newAccount) (Use
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users)`).Scan(&first); err != nil {
 		return User{}, fmt.Errorf("check for accounts: %w", err)
 	}
-	if !first && in.setupToken != "" && in.invitation == nil && s.registration != config.RegistrationOpen {
+	registration, _, err := s.EffectiveRegistration(ctx, tx)
+	if err != nil {
+		return User{}, err
+	}
+	if !first && in.setupToken != "" && in.invitation == nil && registration != config.RegistrationOpen {
 		return User{}, problem.Forbidden("registration_closed", "This instance was already set up.")
 	}
 	return oneUser(tx.Query(ctx, `

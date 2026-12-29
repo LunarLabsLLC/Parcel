@@ -39,6 +39,7 @@ type Driver interface {
 	CompleteMultipart(ctx context.Context, key, uploadID string, parts []Part) error
 	AbortMultipart(ctx context.Context, key, uploadID string) error
 
+	DeleteTemporary(ctx context.Context) error
 	Check(ctx context.Context) error
 }
 

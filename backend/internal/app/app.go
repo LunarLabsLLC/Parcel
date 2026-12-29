@@ -65,6 +65,7 @@ type App struct {
 	attachments *attached.Service
 	idempotency *idempotency.Store
 	keyNotices  *notices.Service
+	storage     storage.Driver
 }
 
 func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, links buckets.LinkPolicy, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
@@ -130,13 +131,14 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
-		accounts:    identity.New(pool, organizations, cfg.EffectiveRegistration(), setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
+		accounts:    identity.New(pool, organizations, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
 		attachments: attachments,
 		idempotency: idempotency.New(pool),
 		keyNotices:  notices.New(pool),
+		storage:     driver,
 	}
 	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
 	shareService := shares.New(pool, signer, policyStore, links, contentURL, cfg.SecureContent())
@@ -216,6 +218,7 @@ func (a *App) Maintain(ctx context.Context) {
 		"expire reserved space":    a.objects.ExpireReservations,
 		"expire kept evidence":     a.objects.ExpireEvidence,
 		"clean storage":            a.objects.CleanUp,
+		"delete temporary files":   a.storage.DeleteTemporary,
 		"delete expired sessions":  a.accounts.DeleteExpired,
 		"delete idempotency keys":  a.idempotency.DeleteExpired,
 		"note keys that end soon":  a.keyNotices.Give,

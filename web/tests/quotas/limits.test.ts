@@ -36,8 +36,8 @@ test("the effective quota governs the organization even after an operator lowers
   expect(lessRoom({ ...sample, quota_bytes: null }, "bytes", [{ name: "Acme", use: over }])).toBeUndefined();
 });
 test("a patch preserves an old value above the operator limit and distinguishes clearing it", () => {
-  expect(changes(sample, { ...sample, quota_objects: 100 })).toEqual({ quota_objects: 100 });
-  expect(changes(sample, { ...sample, quota_bytes: null })).toEqual({ quota_bytes: null });
+  expect(changes(sample, { ...sample, quota_objects: 100 })).toEqual({ quota_objects: 100, expected_quota_objects: 50 });
+  expect(changes(sample, { ...sample, quota_bytes: null })).toEqual({ quota_bytes: null, expected_quota_bytes: 2048 });
   expect(changes(sample, sample)).toEqual({});
 });
 test("an empty field clears the quota and storage converts to positive whole bytes", () => {

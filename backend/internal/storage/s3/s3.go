@@ -182,15 +182,19 @@ func (d *Driver) key(key string) *string {
 	return aws.String(path.Join(d.cfg.Prefix, key))
 }
 
+func (d *Driver) DeleteTemporary(context.Context) error {
+	return nil
+}
+
 func (d *Driver) spool(ctx context.Context, r io.Reader, send func(f *os.File, size int64) error) (written storage.Written, err error) {
 	f, err := os.CreateTemp(d.cfg.SpoolDir, "parcel-spool-*")
 	if err != nil {
 		return written, fmt.Errorf("create spool file: %w", err)
 	}
-	defer func() {
-		f.Close()
-		os.Remove(f.Name())
-	}()
+	defer f.Close()
+	if err = os.Remove(f.Name()); err != nil {
+		return written, fmt.Errorf("unlink spool file: %w", err)
+	}
 	if written, err = storage.CopyHashed(ctx, f, r); err != nil {
 		if errors.Is(err, syscall.ENOSPC) {
 			return written, fmt.Errorf("%w: spool directory: %w", storage.ErrNoSpace, err)

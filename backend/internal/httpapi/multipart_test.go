@@ -118,13 +118,16 @@ func TestMultipartQuotaAbortAndExpiry(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	aborted, expired := owner.begin("aborted.bin"), owner.begin("expired.bin")
 	owner.part(aborted, 1, bytes.Repeat([]byte("x"), 60))
 	owner.refused(507, "quota_exceeded", "PUT", expired+"/parts/1", strings.Repeat("x", 60))
 	owner.part(expired, 1, bytes.Repeat([]byte("x"), 40))
 	owner.want(204, "DELETE", aborted, nil)
-	owner.refused(404, "not_found", "PUT", aborted+"/parts/2", "x")
+	owner.refused(507, "quota_exceeded", "PUT", expired+"/parts/2", "x")
+	in.sweep()
+	owner.part(expired, 2, bytes.Repeat([]byte("x"), 60))
+	owner.refused(404, "not_found", "PUT", aborted+"/parts/2", "")
 
 	in.exec(`UPDATE multipart_uploads SET expires_at = now() - interval '1 second'`)
 	owner.refused(404, "not_found", "GET", expired, nil)
@@ -267,7 +270,7 @@ func TestPartsAreReservedBeforeTheyAreStored(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	upload := owner.begin("big.bin")
 	slow := owner.startPart(upload, 1, 60)
 	owner.settles(60, 1)
@@ -317,7 +320,7 @@ func TestARefusedPartLeavesTheAcceptedOne(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	upload := owner.begin("big.bin")
 	slow := owner.startPart(upload, 1, 60)
 	owner.settles(60, 1)
@@ -341,7 +344,7 @@ func TestParallelPartsStayWithinTheQuota(t *testing.T) {
 	in.firstAccount()
 	owner := in.tenant("olive")
 	const quota, size = 10 << 20, 9 << 20
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": quota})
+	owner.limitBucket(object{"quota_bytes": quota})
 	upload := owner.begin("big.bin")
 	for round := range 2 {
 		var group sync.WaitGroup
@@ -382,7 +385,7 @@ func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 	in.firstAccount()
 	owner := in.tenant("olive")
 	const rounds, size = 60, 1 << 20
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 4 * size})
+	owner.limitBucket(object{"quota_bytes": 4 * size})
 	for round := range rounds {
 		upload := owner.begin("big.bin")
 		kept := owner.part(upload, 4, []byte("x"))
@@ -519,4 +522,58 @@ func TestMultipartCompletesOnlyANewObject(t *testing.T) {
 	if got := owner.want(200, "GET", owner.at("/objects/content?key=big.bin"), nil); string(got.body) != "content" {
 		t.Errorf("object = %q", got.body)
 	}
+}
+
+func TestOnlyALonePartCanBeEmpty(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	key := owner.uploads().s3
+	upload := owner.begin("rest")
+	put := func(key s3Client, path string, number int, content string, headers ...string) response {
+		return key.sign(signing{}, "PUT", strings.Replace(path, "partNumber=1", fmt.Sprintf("partNumber=%d", number), 1), content, headers...)
+	}
+	overS3, copied := key.multipart("s3"), key.multipart("copy")
+	for name, send := range map[string]func(number int, content string) response{
+		"browser": func(number int, content string) response {
+			return owner.send("PUT", fmt.Sprintf("%s/parts/%d", upload, number), content)
+		},
+		"S3": func(number int, content string) response { return put(key, overS3, number, content) },
+		"S3 copy": func(number int, content string) response {
+			owner.send("PUT", owner.file("source"), content)
+			return put(key, copied, number, "", "X-Amz-Copy-Source: /files/source")
+		},
+	} {
+		start := in.count(`SELECT count(*) FROM multipart_parts`)
+		refused := func(number int, content string) {
+			t.Helper()
+			if r := send(number, content); (r.StatusCode != 422 && r.StatusCode != 400) || !strings.Contains(string(r.body), "must be 1 for an empty part") {
+				t.Errorf("%s: part %d with %d bytes = %d %s", name, number, len(content), r.StatusCode, r.body)
+			}
+		}
+		stored := func(want int, contents ...string) {
+			t.Helper()
+			for i, content := range contents {
+				if r := send(i+1, content); r.StatusCode != 200 {
+					t.Errorf("%s: part %d with %d bytes = %d %s", name, i+1, len(content), r.StatusCode, r.body)
+				}
+			}
+			if n := in.count(`SELECT count(*) FROM multipart_parts`) - start; n != want {
+				t.Errorf("%s: %d parts, want %d", name, n, want)
+			}
+		}
+		refused(2, "")
+		refused(10_000, "")
+		stored(0)
+		stored(1, "")
+		stored(1, "")
+		refused(2, "x")
+		stored(1)
+		stored(2, "x", "x")
+		refused(1, "")
+		refused(2, "")
+		stored(2)
+	}
+	in.adds()
 }

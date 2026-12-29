@@ -63,6 +63,15 @@ func same(a, b *int64) bool {
 type Change struct {
 	SetBytes, SetObjects bool
 	Limits
+	Expected Limits
+}
+
+func (c Change) Outdated(current Limits) bool {
+	return c.SetBytes && !same(c.Expected.Bytes, current.Bytes) || c.SetObjects && !same(c.Expected.Objects, current.Objects)
+}
+
+func Changed() *problem.Error {
+	return problem.Conflict("quota_changed", "This quota changed after you loaded it, so nothing was saved. Look at it again, then decide.")
 }
 
 func (c Change) Empty() bool {
@@ -90,6 +99,7 @@ type level struct {
 	Kind      string
 	Quota     int64
 	Counted   int64
+	Stored    int64
 	Reached   int
 	Noticed   int
 }
@@ -100,6 +110,8 @@ func (l level) place() string {
 	}
 	return l.Name
 }
+
+type Levels []level
 
 type Room struct {
 	Left     int64
@@ -121,7 +133,7 @@ func (l level) exceeded() error {
 	return problem.New(http.StatusInsufficientStorage, code, fmt.Sprintf(refusal+" Delete files, or ask %s for more.", l.place(), helper))
 }
 
-func tightest(levels []level, kind string) *Room {
+func (levels Levels) tightest(kind string) *Room {
 	var least *Room
 	for _, l := range levels {
 		if l.Kind == kind && (least == nil || l.Quota-l.Counted < least.Left) {
@@ -131,9 +143,9 @@ func tightest(levels []level, kind string) *Room {
 	return least
 }
 
-func levels(ctx context.Context, db database.Querier, bucketID string) ([]level, error) {
+func levels(ctx context.Context, db database.Querier, bucketID string) (Levels, error) {
 	rows, err := db.Query(ctx, `
-		SELECT l.level, l.subject_id::text, l.kind, l.quota, l.counted, coalesce(quota_notice(l.quota, l.counted), 0),
+		SELECT l.level, l.subject_id::text, l.kind, l.quota, l.counted, l.stored, coalesce(quota_notice(l.quota, l.stored), 0),
 			CASE WHEN n.quota IS NULL THEN -1 WHEN n.quota = l.quota THEN n.percent ELSE 0 END
 		FROM quota_levels($1) l LEFT JOIN quota_notices n ON n.subject_id = l.subject_id AND n.kind = l.kind`, bucketID)
 	if err != nil {
@@ -148,28 +160,23 @@ func levels(ctx context.Context, db database.Querier, bucketID string) ([]level,
 
 func Storage(ctx context.Context, db database.Querier, bucketID string) (room *Room, limited bool, err error) {
 	found, err := levels(ctx, db, bucketID)
-	return tightest(found, bytes), len(found) > 0, err
+	return found.tightest(bytes), len(found) > 0, err
 }
 
-func Check(ctx context.Context, tx pgx.Tx, bucketID string) error {
+func Lock(ctx context.Context, tx pgx.Tx, bucketID string) (Levels, error) {
 	if _, err := tx.Exec(ctx, `
 		SELECT 1 FROM organization_quotas q
 		JOIN buckets b ON b.organization_id = q.organization_id JOIN projects p ON p.id = b.project_id JOIN organization_limits l ON l.organization_id = q.organization_id
 		WHERE b.id = $1 AND num_nonnulls(l.limit_bytes, l.limit_objects, p.quota_bytes, p.quota_objects) > 0 FOR UPDATE OF q`, bucketID); err != nil {
-		return fmt.Errorf("lock quota: %w", err)
+		return nil, fmt.Errorf("lock quota: %w", err)
 	}
-	found, err := levels(ctx, tx, bucketID)
-	if err != nil {
-		return err
-	}
+	return levels(ctx, tx, bucketID)
+}
+
+func (levels Levels) Exceeded() error {
 	for _, kind := range []string{bytes, objects} {
-		if room := tightest(found, kind); room != nil && room.Left < 0 {
+		if room := levels.tightest(kind); room != nil && room.Left < 0 {
 			return room.Exceeded
-		}
-	}
-	for _, l := range found {
-		if err := l.notice(ctx, tx, bucketID, found); err != nil {
-			return err
 		}
 	}
 	return nil

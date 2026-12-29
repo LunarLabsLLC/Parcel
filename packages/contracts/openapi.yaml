@@ -42,8 +42,9 @@ info:
     exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
     is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
     `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again. Changing a
-    custom role works the same way, with `role_changed` and `current_role`. Setting the quota of an organization needs the
-    quota you read, `expected_quota_bytes`, and answers `quota_changed` with `current_organization`.
+    custom role works the same way, with `role_changed` and `current_role`. Every change of a quota needs the quota you
+    read, `expected_quota_bytes` or `expected_quota_objects`, and answers `quota_changed` with `current_organization`,
+    `current_usage`, `current_project` or `current_bucket`.
 
     **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
     quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
@@ -840,7 +841,8 @@ paths:
       tags: [organizations]
       summary: Create an organization owned by the caller
       description: |
-        `409` `organization_limit_reached` means that the caller owns as many organizations that they created as they can have.
+        `409` `organization_limit_reached` means that as many organizations that the caller created still exist as they can have,
+        whoever owns them now.
         Personal workspaces, and organizations that somebody else created, do not count.
       security:
         - session: []
@@ -908,8 +910,8 @@ paths:
       tags: [quotas]
       summary: Read how much an organization stores
       description: |
-        `total` covers the whole organization on every page. `data` holds its projects, the largest first. Attached buckets
-        are left out, because Parcel stores nothing for them. The numbers of each bucket are in the list of buckets. If
+        `total` covers the whole organization on every page. `data` holds the projects that the caller can read, the largest
+        first, so it can add up to less than `total`. Attached buckets are left out, because Parcel stores nothing for them. The numbers of each bucket are in the list of buckets. If
         projects change their size between two pages, a project can be missing or appear twice.
       x-parcel-permission: bucket:read
       parameters:
@@ -932,6 +934,9 @@ paths:
       description: |
         Fields left out stay as they are. A quota below the current use deletes nothing. New uploads are refused until the use
         is below it.
+
+        If a quota in the request is not the expected one any more, the answer is `409` `quota_changed` with `current_usage`,
+        and nothing is done.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -946,6 +951,62 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/StorageUse" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/running-uploads:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listRunningUploads
+      tags: [quotas]
+      summary: List the uploads that hold room
+      description: |
+        A running upload is one request that is arriving now: a file, a copy or one part of a multipart upload. It holds room
+        in a quota from its start. Uploads that no quota applies to hold no room and are not listed, except parts. The one
+        that holds the most comes first, and `total` covers the whole organization on every page. An upload can be missing or
+        appear twice if it grows between two pages.
+
+        `project`, `bucket` and `key` are null where the caller cannot read the project, read its buckets or list its files.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The totals and one page of uploads.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunningUploadList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/running-uploads/end:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    post:
+      operationId: endRunningUploads
+      tags: [quotas]
+      summary: End running uploads
+      description: |
+        The uploads leave the list at once. Each request is stopped within seconds, or within a minute if its sender sends
+        nothing, and its room is free then. The sender gets `403` `upload_ended`. A multipart upload keeps its finished
+        parts. The sender can start again, so revoke the key first to keep an upload away.
+
+        Uploads that ended by themselves are no error. They are in `not_running`. Each ended upload is written to the audit log
+        as `upload.end`.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EndRunningUploadsRequest" }
+      responses:
+        "200":
+          description: What was ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EndedUploads" }
         default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/roles:
     parameters:
@@ -2173,8 +2234,8 @@ paths:
       tags: [quotas]
       summary: Limit a project
       description: |
-        Works as `updateOwnQuota`. The quota may be larger than the one that the owners set for the organization. The lower one
-        applies.
+        Works as `updateOwnQuota`, with `current_project` instead of `current_usage`. The quota may be larger than the one that
+        the owners set for the organization. The lower one applies.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -2661,6 +2722,8 @@ paths:
       summary: Change visibility or quota
       description: |
         Changing the quota needs `quota:manage` too. Without it, the values that the bucket already has are accepted.
+        If a quota in the request is not the expected one any more, the answer is `409` `quota_changed` with `current_bucket`,
+        and nothing is done.
       x-parcel-permission: bucket:update
       requestBody:
         required: true
@@ -2847,6 +2910,12 @@ paths:
       description: |
         The body is the raw file. An existing object with the same key is replaced atomically unless `If-None-Match: *`
         is sent. Files larger than the instance limit need a multipart upload.
+
+        While a quota applies, the upload holds room for its whole size and has to go on: it ends with `408`
+        `upload_timeout` if less than 1 MiB arrives in 5 minutes and that is not the rest of it, if nothing arrives
+        for a minute, or after 24 hours. It also ends when the key or session that sent it stops working. `403`
+        `upload_ended` means that somebody who manages the quotas of the organization ended it, and `403`
+        `upload_ended_by_operator` that the operator did.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"
@@ -2888,6 +2957,8 @@ paths:
         A URL made with an API key ends with this key: `expires_at` is never later than the end of the key, or of the
         previous secret when that made it. Using the URL answers `403` `signature_revoked` after the key was revoked or
         its owner was disabled, deleted or lost the permission. A URL made with a session works until it expires.
+
+        While a quota applies, one `PUT` URL can receive 3 uploads at the same time. More answer `429` `too_many_uploads`.
 
         A signed URL cannot be revoked alone, so it is not a share link, but the sharing settings limit both methods. A
         lifetime longer than a share link may have answers `422` `share_policy_violation`. With `require_revocable_links`,
@@ -3208,7 +3279,10 @@ paths:
       summary: Upload or replace one part
       description: |
         Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
-        least 5 MiB.
+        least 5 MiB. Only part 1 can be empty, and then the upload has no other part.
+
+        A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
+        `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"
@@ -3548,6 +3622,46 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrganizationRecount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/running-uploads:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    get:
+      operationId: countRunningUploads
+      tags: [quotas]
+      summary: Count the running uploads of an organization
+      description: Only numbers. Who uploads what is not shown to an administrator of the instance.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: How many uploads are running and what they hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeldByUploads" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/running-uploads/end:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    post:
+      operationId: endAllRunningUploads
+      tags: [quotas]
+      summary: End all running uploads of an organization
+      description: |
+        Each request is stopped within seconds, or within a minute if its sender sends nothing, and its room is free then. The
+        sender gets `403` `upload_ended_by_operator`. Multipart uploads keep their finished parts. The audit log of the
+        organization gets one event, `organization.uploads_end`, by "Instance operator". If nothing is running, there is no
+        event and every number is 0.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What was ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeldByUploads" }
         default: { $ref: "#/components/responses/Problem" }
   /admin/moderation/summary:
     get:
@@ -4000,9 +4114,21 @@ components:
           allOf:
             - $ref: "#/components/schemas/Role"
         current_organization:
-          description: The organization as it is now. Only with `quota_changed`.
+          description: The organization as it is now. Only with `quota_changed`, for an administrator of the instance.
           allOf:
             - $ref: "#/components/schemas/InstanceOrganization"
+        current_usage:
+          description: What the organization uses and allows now. Only with `quota_changed`, for its own quotas.
+          allOf:
+            - $ref: "#/components/schemas/StorageUse"
+        current_project:
+          description: What the project uses and allows now. Only with `quota_changed`, for the quotas of a project.
+          allOf:
+            - $ref: "#/components/schemas/ProjectUse"
+        current_bucket:
+          description: The bucket as it is now. Only with `quota_changed`, for the quotas of a bucket.
+          allOf:
+            - $ref: "#/components/schemas/Bucket"
         current_suspension:
           description: The suspension as it is now. Only with `suspension_changed`.
           allOf:
@@ -4569,7 +4695,7 @@ components:
         created_at: { type: string, format: date-time }
         organizations_created:
           type: integer
-          description: The organizations that this person created and still owns. A personal workspace does not count.
+          description: The organizations that this person created and that still exist, whoever owns them now. A personal workspace does not count.
         organization_limit:
           type: integer
           description: The limit that applies to this person.
@@ -4705,7 +4831,7 @@ components:
             fill the storage with new accounts. Without them the server runs as with `invite_only`.
           properties:
             configured: { type: string, enum: [open, invite_only], description: "`PARCEL_REGISTRATION` in the configuration of the server." }
-            effective: { type: string, enum: [open, invite_only], description: What applies since the server started. }
+            effective: { type: string, enum: [open, invite_only], description: What applies now. }
             missing:
               type: array
               items: { type: string }
@@ -4804,7 +4930,7 @@ components:
           properties:
             created:
               type: integer
-              description: The organizations that the caller created and still owns. The personal workspace does not count.
+              description: The organizations that the caller created and that still exist, whoever owns them now. The personal workspace does not count.
             limit: { type: integer }
         organizations:
           type: array
@@ -4906,7 +5032,7 @@ components:
       additionalProperties: false
       required:
         [quota_bytes, quota_objects, instance_quota_bytes, instance_quota_objects, limit_bytes, limit_objects, used_bytes,
-         reserved_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent]
+         reserved_bytes, deleting_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent]
       properties:
         quota_bytes: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
         quota_objects: { type: [integer, "null"], format: int64, description: What the organization set for itself. Null means nothing. }
@@ -4916,6 +5042,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: The lower one of the two. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -4926,7 +5053,7 @@ components:
       additionalProperties: false
       description: The state and the notices are about the quota of the project alone.
       required:
-        [id, slug, name, bucket_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
+        [id, slug, name, bucket_count, quota_bytes, quota_objects, used_bytes, reserved_bytes, deleting_bytes, object_count, reserved_objects,
          quota_state, bytes_notice_percent, objects_notice_percent]
       properties:
         id: { type: string, format: uuid }
@@ -4937,6 +5064,7 @@ components:
         quota_objects: { type: [integer, "null"], format: int64, description: Null means no limit. }
         used_bytes: { type: integer, format: int64 }
         reserved_bytes: { type: integer, format: int64 }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64 }
         reserved_objects: { type: integer, format: int64 }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -4945,9 +5073,10 @@ components:
     OrganizationUsage:
       type: object
       additionalProperties: false
-      required: [total, notice_percents, data, next_cursor]
+      required: [total, project_count, notice_percents, data, next_cursor]
       properties:
         total: { $ref: "#/components/schemas/StorageUse" }
+        project_count: { type: integer, format: int64, description: Projects that the caller can read. }
         notice_percents: { $ref: "#/components/schemas/NoticePercents" }
         data: { type: array, items: { $ref: "#/components/schemas/ProjectUse" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
@@ -4957,7 +5086,7 @@ components:
       description: What an organization limits for itself is not shown, and `quota_state` does not depend on it.
       required:
         [id, slug, name, kind, owners, suspended, project_count, quota_bytes, quota_objects, limit_bytes, limit_objects, used_bytes,
-         reserved_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent, created_at]
+         reserved_bytes, deleting_bytes, object_count, reserved_objects, quota_state, bytes_notice_percent, objects_notice_percent, created_at]
       properties:
         id: { type: string, format: uuid }
         slug: { type: string }
@@ -4981,6 +5110,7 @@ components:
         limit_objects: { type: [integer, "null"], format: int64, description: What the instance allows. Null means no limit. }
         used_bytes: { type: integer, format: int64, description: Size of finished objects. }
         reserved_bytes: { type: integer, format: int64, description: Room for unfinished uploads. Counts toward the quota. }
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects: { type: integer, format: int64, description: Unfinished uploads. Counts toward the quota. }
         quota_state: { $ref: "#/components/schemas/QuotaState" }
@@ -5022,6 +5152,14 @@ components:
       properties:
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
         quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        expected_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_bytes` that you read. Required with `quota_bytes`.
+        expected_quota_objects:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_objects` that you read. Required with `quota_objects`.
     SetOrganizationQuotaRequest:
       type: object
       additionalProperties: false
@@ -5037,6 +5175,93 @@ components:
           type: [integer, "null"]
           format: int64
           description: The `quota_objects` of the organization that you read.
+    HeldByUploads:
+      type: object
+      additionalProperties: false
+      required: [uploads, held_bytes, held_objects]
+      properties:
+        uploads: { type: integer, format: int64 }
+        held_bytes: { type: integer, format: int64 }
+        held_objects: { type: integer, format: int64 }
+    RunningUpload:
+      type: object
+      additionalProperties: false
+      required:
+        [id, project, bucket, key, part_number, held_bytes, held_objects, received_bytes, started_at, last_progress_at, sent_by, used_key]
+      properties:
+        id: { type: string, format: uuid }
+        project:
+          description: Null if the caller cannot read the project.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, slug, name]
+              properties:
+                id: { type: string, format: uuid }
+                slug: { type: string }
+                name: { type: string }
+        bucket:
+          description: Null if the bucket was deleted while the upload was arriving, or if the caller cannot read it.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+        key: { type: [string, "null"], description: Null if the caller cannot list the files of the bucket. }
+        part_number: { type: [integer, "null"], description: Set for one part of a multipart upload. }
+        held_bytes:
+          type: integer
+          format: int64
+          description: The announced size. Without one, a little more than what has arrived.
+        held_objects:
+          type: integer
+          format: int64
+          description: 1 for a new file. 0 for a part, because its multipart upload holds the place, and for a file that replaces another one.
+        received_bytes: { type: integer, format: int64, description: Can be a few seconds old. }
+        started_at: { type: string, format: date-time }
+        last_progress_at: { type: string, format: date-time, description: When data arrived last. Can be a few seconds old. }
+        sent_by: { $ref: "#/components/schemas/AuditActor" }
+        used_key:
+          description: The API key or S3 access key that sent the upload or made its signed URL. Null for a session.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, name, prefix, owner]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+                prefix: { type: string, description: "The public start of the API key, or the ID of the S3 access key." }
+                owner: { type: [string, "null"], description: Name of the person or service account. Null for a signed URL. }
+    RunningUploadList:
+      type: object
+      additionalProperties: false
+      required: [total, data, next_cursor]
+      properties:
+        total: { $ref: "#/components/schemas/HeldByUploads" }
+        data: { type: array, items: { $ref: "#/components/schemas/RunningUpload" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    EndRunningUploadsRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+    EndedUploads:
+      type: object
+      additionalProperties: false
+      required: [ended, not_running, total]
+      properties:
+        ended: { type: array, items: { type: string, format: uuid } }
+        not_running:
+          type: array
+          description: Uploads that had ended already or are not in this organization.
+          items: { type: string, format: uuid }
+        total: { $ref: "#/components/schemas/HeldByUploads" }
     OrganizationRecount:
       type: object
       additionalProperties: false
@@ -5831,6 +6056,14 @@ components:
         visibility: { $ref: "#/components/schemas/Visibility" }
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
         quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        expected_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_bytes` that you read. Required with `quota_bytes`.
+        expected_quota_objects:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_objects` that you read. Required with `quota_objects`.
     StorageCredentials:
       type: object
       additionalProperties: false
@@ -5957,7 +6190,7 @@ components:
       type: object
       additionalProperties: false
       required:
-        [id, project_id, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
+        [id, project_id, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, deleting_bytes, object_count, reserved_objects,
          quota_state, bytes_notice_percent, objects_notice_percent,
          public_base_url, attachment, created_at, updated_at]
       properties:
@@ -5972,6 +6205,7 @@ components:
           type: integer
           format: int64
           description: Parts of unfinished multipart uploads, and room for uploads that are under way. Counts toward the quota.
+        deleting_bytes: { type: integer, format: int64, description: "Files that were deleted or replaced and are still on the disk, usually for about five minutes, or until the operator has reviewed them. Counts toward the quota." }
         object_count: { type: integer, format: int64, description: Finished objects. }
         reserved_objects:
           type: integer
@@ -6513,7 +6747,8 @@ components:
           additionalProperties: true
           description: |
             Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
-            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. No secret is ever in here.
+            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
+            `sent_with` name who sent the upload and the key they used. No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

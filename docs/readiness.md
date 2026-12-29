@@ -51,7 +51,8 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Feature | Implemented | Tested | Security-reviewed | Production-ready | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Buckets, visibility, quotas for size and files | ✅ | ✅ | – | – | |
-| Quotas for organizations and projects, for size and number of files, with room reserved for every upload | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. The operator sets defaults for organizations and for personal workspaces, and a quota for one of them. Owners and admins set lower ones inside. See [ADR 0011](adr/0011-organization-quotas.md) |
+| Quotas for organizations and projects, for size and number of files, with room reserved for every upload | ◐ | ✅ | – | – | Server and API. The web app has no pages for it yet. The operator sets defaults for organizations and for personal workspaces, and a quota for one of them. Owners and admins set lower ones inside. Deleted files count until they are gone. [Security review 1](design/reviews/opus-quotas-review-1.md) said no; its findings are fixed and wait for the second check. See [ADR 0011](adr/0011-organization-quotas.md) |
+| Uploads that stall end by themselves, and owners and the operator can end them | ◐ | ✅ | – | – | Server and API. The web app has no page for it yet |
 | Notices at 75%, 90% and 100% of a quota, configurable | ◐ | ✅ | – | – | In the API and the audit log. The web app does not show them yet. No email |
 | Limit of organizations that a person can create | ◐ | ✅ | – | – | Five, configurable, with another number for one person through the API. The web app does not show it yet. Someone with several accounts has it several times |
 | Upload, download, ranges, metadata, listing | ✅ | ✅ | – | – | |
@@ -144,6 +145,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 7 rules of the fixes after the review of the last batch | A test failed each time |
 | The same for 58 rules of organization quotas, reservations, the recount and their migration | A test failed each time |
 | The same for 72 rules of quotas for files, projects and owners, the defaults, the notices, the guard of registration and the limit of organizations for each person | A test failed for 70. The other two are a second safeguard: with both checks removed, a test fails |
+| The same for 62 rules of the fixes after the security review 1 of quotas: arriving bytes, deleted and kept files, uploads that only hold room, ending them, names in lists, temporary files and outdated changes | A test failed for 61. The other one changes nothing: it counts uploads of the same link also for requests without a link, and those have none |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |

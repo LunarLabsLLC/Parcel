@@ -360,7 +360,8 @@ func (s *Server) sentFile(rq *transport.Request) (objects.Upload, error) {
 	if err != nil {
 		return objects.Upload{}, err
 	}
-	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), Condition: objects.Condition{CreateOnly: true}, SHA256: sha}
+	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), Condition: objects.Condition{CreateOnly: true}, SHA256: sha,
+		Sender: objects.Sender{StillAllowed: rq.StillAllowed}}
 	name := rq.URL.Query().Get("filename")
 	mediaType, _, _ := mime.ParseMediaType(upload.ContentType)
 	if mediaType == "multipart/form-data" {
