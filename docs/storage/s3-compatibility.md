@@ -19,6 +19,8 @@ S3 appears in Parcel in three places. Do not mix them up:
 | `DeleteObject` | Cleanup |
 | `CreateMultipartUpload`, `UploadPart`, `ListParts`, `CompleteMultipartUpload`, `AbortMultipartUpload` | Large files. `ListParts` finds parts that the client left out, and Parcel overwrites them with a single byte |
 
+One download gets at most 8 MiB for each answer time of the storage: 219 MiB/s were measured when it answers after 20 ms, and 102 MiB/s after 60 ms. That matters only for a fast line to distant storage.
+
 The credentials need these rights on one bucket and nothing else. On AWS that is `s3:ListBucket` for `HeadBucket`, and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts` on its objects.
 
 ### Tested servers
