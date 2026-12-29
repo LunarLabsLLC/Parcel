@@ -15,33 +15,15 @@
     align-items: start;
   }
 }
-.usage {
-  display: flex;
-  flex-direction: row-reverse;
-  align-items: center;
-  gap: var(--pc-space-2);
-  white-space: nowrap;
-}
-.usage [role="progressbar"] {
-  flex: 1;
-  max-width: 6rem;
-}
 .name {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
 }
-.name small {
+.name > div {
   grid-column: 1 / -1;
 }
 @media (max-width: 47.9375rem) {
-  .usage {
-    gap: var(--pc-space-1);
-  }
-  .usage [role="progressbar"] {
-    width: 1.5rem;
-    flex: none;
-  }
   .name a {
     padding-block: var(--pc-space-1);
   }

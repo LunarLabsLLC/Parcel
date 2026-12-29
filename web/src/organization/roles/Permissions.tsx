@@ -10,6 +10,7 @@ const groups: Record<string, Permission[]> = {
   "Service accounts": ["service_account:manage"],
   "API keys": ["api_key:read", "api_key:create", "api_key:revoke"],
   "Audit log": ["audit:read"],
+  Quotas: ["quota:manage"],
   Projects: ["project:read", "project:create", "project:update", "project:delete", "project:grant"],
   Buckets: ["bucket:read", "bucket:create", "bucket:update", "bucket:delete"],
   Objects: ["object:read", "object:write", "object:delete"],

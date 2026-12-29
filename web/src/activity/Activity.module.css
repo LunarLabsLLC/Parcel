@@ -66,6 +66,10 @@
   background: var(--pc-accent-subtle);
   color: var(--pc-accent-text);
 }
+.sentence {
+  grid-column: span 2;
+  overflow-wrap: anywhere;
+}
 .event time {
   font: var(--pc-text-caption);
   color: var(--pc-text-secondary);

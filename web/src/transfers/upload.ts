@@ -6,6 +6,8 @@ export type Destination = {
   buckets: string;
   path: { org: string; project: string; bucket: string };
   bucket: string;
+  project?: string;
+  organization?: string;
   prefix: string;
   maxBody: number;
   shareScope?: "own" | "all";

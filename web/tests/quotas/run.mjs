@@ -1,0 +1,465 @@
+import { randomUUID } from "node:crypto";
+import { fixture } from "./fixtures.mjs";
+import assert from "node:assert/strict";
+import { chromium, firefox, webkit } from "playwright-core";
+import { register, api, dialog, field, owner } from "../auth/steps/fixture.mjs";
+import { auditPage } from "../browser/audit.mjs";
+import { button, role, text } from "../sharing/fixture.mjs";
+
+const engine = { chromium, firefox, webkit }[process.env.ENGINE ?? "chromium"];
+const baseURL = process.env.PARCEL_TEST_URL;
+assert.equal(new URL(baseURL).hostname, "localhost");
+const captures =
+  process.env.PARCEL_SCREENSHOTS && engine === chromium && (await import("../sharing/captures/capture.mjs"));
+const browser = await engine.launch({
+  executablePath: process.env[engine.name().toUpperCase() + "_PATH"],
+  ...(captures && { headless: false, args: ["--hide-scrollbars"] }),
+});
+const problems = [];
+const page = async () => {
+  const p = await browser.newPage({
+    baseURL,
+    reducedMotion: "reduce",
+    viewport: { width: 1440, height: 960 },
+  });
+  p.setDefaultTimeout(8000);
+  p.on("pageerror", (err) => problems.push(err.name));
+  return p;
+};
+let p = await page();
+const wait = async (value) => p.getByText(value).filter({ visible: true }).first().waitFor();
+const go = async (path, value) => {
+  await p.goto(path);
+  if (value) await wait(value);
+};
+const snap = async (label, inspect = false, prepare) => {
+  console.log(label);
+  if (inspect && engine === chromium) await auditPage(p, label, problems);
+  if (captures && (!process.env.CAPTURE || new RegExp(process.env.CAPTURE).test(label)))
+    await captures.capture(p, label, prepare, undefined, [
+      ...captures.sizes,
+      captures.variants[0],
+      captures.variants[2],
+    ]);
+};
+const menu = async (name, action) => {
+  await button(p, "Actions for " + name).click();
+  await role(p, "menuitem", action).click();
+};
+const change = async (name) => {
+  if (name) await menu(name, "Change quotas");
+  else await button(p, "Change quotas").first().click();
+  await dialog(p).waitFor();
+};
+const submit = async (label = "Change quotas") => {
+  await button(dialog(p), label).click();
+  await dialog(p).waitFor({ state: "hidden" });
+};
+const countResult = async () => {
+  if (await p.getByText(/^Counted again\./).isVisible()) return;
+  await menu("Acme", "Count again");
+  await submit("Count again");
+  await wait("Counted again.");
+};
+const usage = "/acme/-/usage";
+const admin = "/admin/organizations";
+const root = "/acme/web-assets";
+const storage = root + "/storage";
+const bucketName = "release-artifacts";
+const projectName = "Web assets";
+const quota = (k) => dialog(p).locator('[name="quota_' + k + '"]');
+try {
+  const { user } = await register(p, process.env.PARCEL_TEST_SETUP);
+  const org = await api(p, "/orgs", { name: "Acme", slug: "acme" });
+  const base = "/orgs/" + org.id;
+  const project = await api(p, base + "/projects", {
+    name: projectName,
+    slug: "web-assets",
+    description: "",
+  });
+  const projectPath = base + "/projects/" + project.id;
+  const bucket = await api(p, projectPath + "/buckets", { name: bucketName, visibility: "private" });
+  const bucketPath = projectPath + "/buckets/" + bucket.id;
+  await api(p, projectPath + "/share-settings", { default_bucket_id: bucket.id }, "PATCH");
+  if (!process.env.STATES && !process.env.EXTRA) {
+    await go(usage, "Quotas of Acme");
+    await snap("usage-below", true);
+    await change();
+    await snap("organization-empty", true);
+    await quota("bytes").fill("501");
+    await wait("At most 500 GiB");
+    await snap("organization-above");
+    await quota("bytes").fill("400");
+    await submit();
+    assert.equal((await api(p, base + "/usage")).total.quota_bytes, 400 * 1024 ** 3);
+    await change(projectName);
+    await snap("project-empty");
+    await quota("bytes").fill("501");
+    await snap("project-above");
+    await quota("bytes").fill("300");
+    await quota("objects").fill("120000");
+    await submit();
+    await button(p, "Expand " + projectName).click();
+    await change(bucketName);
+    await snap("bucket-empty");
+    await quota("bytes").fill("501");
+    await snap("bucket-above");
+    await quota("bytes").fill("125");
+    await quota("objects").fill("50000");
+    await submit();
+    assert.equal((await api(p, projectPath + "/usage")).quota_objects, 120000);
+    assert.equal((await api(p, bucketPath)).quota_objects, 50000);
+    await go(root, "Needs attention");
+    await snap("overview", true);
+    await go(storage + "?create=1", "Bucket name");
+    await quota("bytes").fill("400");
+    await quota("objects").fill("600");
+    await snap("bucket-create", true);
+    await go(storage, bucketName);
+    await menu(bucketName, "Edit bucket");
+    await quota("objects").fill("60000");
+    await submit("Save changes");
+    assert.equal((await api(p, bucketPath)).quota_objects, 60000);
+    await go(admin, "Organizations get");
+    await snap("organizations", true);
+    await change("Acme");
+    await snap("operator-default", true);
+    await text(dialog(p), "Set storage quota").click();
+    await quota("bytes").fill("450");
+    await snap("operator-values");
+    await submit();
+    assert.equal((await api(p, base + "/usage")).total.instance_quota_bytes, 450 * 1024 ** 3);
+    await menu("Acme", "Count again");
+    await snap("count-again", true);
+    await submit("Count again");
+    await wait("Counted again.");
+    await snap("count-correct", false, countResult);
+    await go("/admin/authentication", "Registration");
+    await snap("registration-open", true);
+    await go("/admin/people", "Find an account");
+    await field(p, "Email address").fill(owner);
+    await button(p, "Find account").click();
+    await wait("Created 1 of");
+    await snap("people", true);
+    await button(p, "Change organization limit").click();
+    await text(dialog(p), "Set organization limit").click();
+    await dialog(p).locator('[name="organization_limit"]').fill("0");
+    await snap("people-below", true);
+    await submit("Change limit");
+    await wait("Set for this account");
+    await snap("people-override");
+    await go("/orgs", "To create another");
+    assert.ok(await button(p, "Create organization").isDisabled());
+    await snap("creation-disabled", true);
+    await api(p, "/admin/accounts/" + user.id + "/organization-limit", { organization_limit: null }, "PUT");
+  }
+  if (!process.env.LIVE && !process.env.EXTRA) {
+    const configure = await fixture(p);
+    const show = async (values, label) => {
+      configure(values);
+      await go(usage, "Quotas of Acme");
+      await snap(label);
+    };
+    await show({ allowed: null, capacity: null }, "usage-none");
+    await show({ own: 400, allowed: null, used: 212 }, "usage-own-only");
+    await show({ used: 181, own: 400 }, "usage-own");
+    await show({ own: 500 }, "usage-tie");
+    await show({}, "usage-first-mark");
+    await show({ used: 462 }, "usage-last-mark");
+    await show({ used: 462, reader: true }, "usage-last-reader");
+    assert.equal(await button(p, "Change quotas").count(), 0);
+    await show({ used: 500 }, "usage-storage");
+    await show({ objects: 2000000 }, "usage-objects");
+    await show({ own: 400, allowed: 300, used: 265 }, "usage-lowered");
+    await show({ own: 400, old: true, allowed: 450, used: 412.6 }, "usage-over");
+    await wait("103%");
+    for (const name of [null, projectName, bucketName]) {
+      const tag = name === null ? "organization" : name === projectName ? "project" : "bucket";
+      configure({ own: 600, old: true, used: 412.6 });
+      await go(usage, "Quotas of Acme");
+      if (name === bucketName) await button(p, "Expand " + projectName).click();
+      await change(name);
+      await wait("Set when the operator allowed more");
+      await snap(tag + "-old");
+      await quota("bytes").fill("30");
+      await wait("New uploads are refused at once");
+      await snap(tag + "-below");
+      await quota("bytes").fill("350");
+      await p.route(
+        "**/api/v1/**/{quota,release-artifacts," + bucket.id + "}",
+        async (route) => {
+          if (route.request().method() !== "PATCH") return route.fallback();
+          configure({ allowed: 325, own: 600, old: true });
+          await route.fulfill({
+            status: 422,
+            json: {
+              status: 422,
+              title: "Invalid",
+              detail: "must be at most 348966092800",
+              code: "quota_above_instance_limit",
+              errors: [{ field: "quota_bytes", detail: "must be at most 348966092800" }],
+            },
+          });
+        },
+        { times: 1 },
+      );
+      await button(dialog(p), "Change quotas").click();
+      await wait("At most 325 GiB");
+      assert.equal(await p.getByText(/must be at most/).count(), 0);
+      await snap(tag + "-changed");
+    }
+    configure({ attached: true, used: 499 });
+    await go(usage, "Quotas of Acme");
+    await button(p, "Expand " + projectName).click();
+    await wait("Not counted");
+    await snap("usage-buckets", true, async (page) =>
+      page
+        .getByText("Not counted")
+        .first()
+        .evaluate((node) => node.scrollIntoView({ block: "center" })),
+    );
+    await show({ empty: true }, "usage-empty");
+    configure({ failed: true });
+    await go(usage, "Quotas of Acme");
+    await button(p, "Expand " + projectName).click();
+    await p
+      .getByRole("button", { name: /Try again|Retry/ })
+      .first()
+      .waitFor();
+    await snap("usage-buckets-error");
+    configure({});
+    const personal = (await api(p, "/me")).organizations.find((m) => m.organization.kind === "personal");
+    await go("/" + personal.organization.slug + "/-/usage", "Quotas of");
+    await snap("usage-personal");
+    configure({ activity: true });
+    await go(root + "/activity?scope=org", "Default quotas of");
+    await wait("Acme passed 75%");
+    await snap("activity", true);
+    await p.getByText("Default quotas of").first().click();
+    await wait("Storage quota");
+    await snap("activity-default");
+    configure({ used: 468 });
+    await go(root, "Needs attention");
+    await wait("93% of storage quota");
+    await snap("overview-notices");
+    await p.unrouteAll({ behavior: "wait" });
+  }
+  if (!process.env.LIVE && !process.env.STATES) {
+    const viewer = p;
+    const configure = await fixture(p);
+    if (!process.env.NOTICES) {
+      const settings = "/admin/accounts/" + user.id + "/organization-limit";
+      await go("/orgs", "Create organization");
+      await button(p, "Create organization").click();
+      await field(p, "Organization name").fill("Woodland");
+      await field(p, "Organization slug").fill("woodland");
+      await api(p, settings, { organization_limit: 1 }, "PUT");
+      await button(dialog(p), "Create organization").click();
+      await wait("Not created.");
+      await snap("creation-limit", true);
+      await api(p, settings, { organization_limit: null }, "PUT");
+
+      await go(admin, "Organizations get");
+      await change("Acme");
+      await api(
+        p,
+        "/admin/organizations/" + org.id + "/quota",
+        {
+          quota_bytes: 350 * 1024 ** 3,
+          quota_objects: null,
+          expected_quota_bytes: process.env.EXTRA ? null : 450 * 1024 ** 3,
+          expected_quota_objects: null,
+        },
+        "PUT",
+      );
+      if (!(await quota("bytes").isVisible())) await text(dialog(p), "Set storage quota").click();
+      await quota("bytes").fill("425");
+      await button(dialog(p), "Change quotas").click();
+      await wait("while this dialog was open");
+      assert.equal(await quota("bytes").inputValue(), "425");
+      await snap("operator-changed", true, async (page) =>
+        page
+          .getByText(/while this dialog was open/)
+          .first()
+          .evaluate((node) => node.scrollIntoView({ block: "center" })),
+      );
+      await submit();
+      await go(admin + "?q=absent", "No organizations match");
+      await snap("organizations-search");
+
+      configure({ used: 441 });
+      await go(admin, "Eastwind");
+      await snap("organizations-states", true);
+      await change("Acme");
+      await quota("bytes").fill("200");
+      await wait("New uploads are refused at once");
+      await snap("operator-below");
+      await go(admin, "Eastwind");
+      await p.route("**/recount", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), buckets_counted: 14, buckets_corrected: 2 },
+        });
+      });
+      await menu("Acme", "Count again");
+      await submit("Count again");
+      await wait("Counted again.");
+      await snap("count-corrected", false, countResult);
+      configure({ held: true });
+      await go(admin, "Missing:");
+      await snap("organizations-missing", true);
+      await go("/admin/authentication", "Closed until quotas are set");
+      await snap("registration-closed", true);
+      configure({ invite: true });
+      await go("/admin/authentication", "By invitation only");
+      await snap("registration-invite");
+      p = await page();
+      const signedOut = await fixture(p);
+      signedOut({ held: true });
+      await go("/login", "New accounts need an invitation");
+      await snap("login-invitation", true);
+      await p.close();
+      p = viewer;
+    }
+    const roles = (await api(p, base + "/roles")).data;
+    const id = (key) => roles.find((r) => r.key === key).id;
+    const invite = await api(p, base + "/invitations", {
+      email: "jon@example.org",
+      role_id: id("project-member"),
+    });
+    const member = await page();
+    await member.goto("/login");
+    const account = await api(member, "/auth/register", {
+      name: "Jon Abel",
+      email: "jon@example.org",
+      password: randomUUID(),
+      invitation_token: invite.token,
+    });
+    await api(p, projectPath + "/access", {
+      holder: { type: "member", id: account.user.id },
+      role_id: id("developer"),
+    });
+    const restricted = await fixture(member);
+    p = member;
+    let totals = 0;
+    p.on("request", (req) => {
+      if (new URL(req.url()).pathname.endsWith(base + "/usage")) totals++;
+    });
+    await go(usage, "bucket:read");
+    await snap("usage-denied", true);
+    await go(root, "Needs attention");
+    await wait("288.8");
+    assert.equal(await p.getByText(/Acme uses/).count(), 0);
+    await snap("overview-member", true);
+    await go(storage, bucketName);
+    await menu(bucketName, "Edit bucket");
+    await wait("Owners and admins of Acme change quotas.");
+    assert.ok(await quota("bytes").evaluate((input) => input.readOnly));
+    await snap("edit-readonly", true);
+    await go(storage + "?create=1", "Bucket name");
+    assert.equal(await quota("bytes").count(), 0);
+    await snap("create-no-quotas", true);
+    for (const [who, session, apply] of [
+      ["member", member, restricted],
+      ["owner", viewer, configure],
+    ]) {
+      p = session;
+      for (const [level, kind, title] of [
+        ["organization", "bytes", "Acme"],
+        ["project", "bytes", projectName],
+        ["bucket", "bytes", bucketName],
+        ["organization", "objects", "Acme"],
+        ["all", "both", "Acme"],
+      ]) {
+        const reason =
+          "The " + (kind === "objects" ? "object" : "storage") + " quota of " + title + " is reached.";
+        const suffix = [who, level, kind].join("-");
+        apply({ full: level, kind });
+        if (level === "organization" && kind === "bytes") {
+          await go(storage, reason);
+          await snap("list-" + suffix);
+        }
+        await go(storage + "/" + bucketName, reason);
+        assert.ok(await p.locator("[data-upload]").first().isDisabled());
+        if (who === "member") await wait("Ask an owner or an admin of Acme.");
+        await snap("browser-" + suffix, level === "bucket" && who === "owner");
+        await go(root + "/sharing?create=snippet", reason);
+        assert.ok(await dialog(p).locator('button[type="submit"]').isDisabled());
+        await snap("quick-" + suffix, level === "bucket" && who === "owner", async (page) =>
+          page
+            .getByText(reason)
+            .first()
+            .evaluate((node) => node.scrollIntoView({ block: "center" })),
+        );
+      }
+    }
+    assert.equal(totals, 0);
+    await member.close();
+    configure({});
+    await go(storage + "/" + bucketName, "Upload");
+    const codes = [
+      "quota_exceeded",
+      "project_quota_exceeded",
+      "organization_quota_exceeded",
+      "object_quota_exceeded",
+      "project_object_quota_exceeded",
+      "organization_object_quota_exceeded",
+      "storage_full",
+    ];
+    const refuse = (route, code) =>
+      route.fulfill({
+        status: 507,
+        contentType: "application/problem+json",
+        json: {
+          status: 507,
+          title: "Refused",
+          code,
+          detail:
+            code === "storage_full"
+              ? "The storage of the instance is full."
+              : "This upload does not fit in the bucket quota.",
+        },
+      });
+    const files = ["design", "website", "fonts", "report", "releases", "badges", "nightly"];
+    await p.route("**/objects/content?*", (route) =>
+      refuse(
+        route,
+        codes[files.indexOf(new URL(route.request().url()).searchParams.get("key").split(".")[0])],
+      ),
+    );
+    const upload = p.locator('input[type="file"]').first();
+    await upload.setInputFiles(
+      files.map((key) => ({
+        name: key + ".zip",
+        mimeType: "application/zip",
+        buffer: Buffer.from("sample"),
+      })),
+    );
+    await button(p, "Retry").nth(6).waitFor();
+    for (const name of [bucketName, projectName, "Acme"]) await wait(name + " has reached its object quota.");
+    for (const name of [projectName, "Acme"]) await wait("does not fit in the storage quota of " + name);
+    await snap("transfers-refused", true);
+    await p.unroute("**/objects/content?*");
+    await button(p, "Retry").first().click();
+    await wait("Done");
+    await go(storage + "/" + bucketName, "Upload");
+    await p.route("**/parts/2", (route) => refuse(route, "organization_quota_exceeded"));
+    await upload.setInputFiles({
+      name: "textures.tar",
+      mimeType: "application/x-tar",
+      buffer: Buffer.alloc(17 * 1024 ** 2),
+    });
+    await wait("The parts that were sent still count");
+    await snap("transfers-multipart", true);
+    await button(p, "Cancel").last().click();
+    await wait("Cancelled");
+    assert.equal((await api(p, bucketPath)).reserved_bytes, 0);
+  }
+  assert.deepEqual(problems, []);
+} catch (e) {
+  console.error(p.url().split("?")[0], (await p.locator("body").innerText()).slice(-410));
+  throw e;
+} finally {
+  await browser.close();
+}

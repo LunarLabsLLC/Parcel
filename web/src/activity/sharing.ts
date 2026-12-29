@@ -1,3 +1,4 @@
+import { format } from "../quotas/limits";
 import { date } from "@parcel/ui/core";
 import type { Schema } from "../api/client";
 import { display, labels, type Rule, type Value } from "../sharing/settings/model";
@@ -5,13 +6,29 @@ import { display, labels, type Rule, type Value } from "../sharing/settings/mode
 type Event = Schema["AuditEvent"];
 export function sharingChanges({ action, metadata, resource }: Event) {
   const fields: Record<string, string> = {};
-  const before = (metadata.before ?? {}) as Event["metadata"];
-  const after = (metadata.after ?? {}) as Event["metadata"];
+  const before = (metadata.before ?? metadata.from ?? {}) as Event["metadata"];
+  const after = (metadata.after ?? metadata.to ?? {}) as Event["metadata"];
   const change = (key: string, label: string, format: (v: unknown) => string) => {
     if (before[key] === after[key]) return;
     fields[label] = (key in before ? format(before[key]) + " → " : "") + format(after[key]);
   };
-  if (action === "share_settings.update") {
+  if (action.endsWith("quota_update")) {
+    if (action === "instance.quota_update")
+      fields.For = metadata.kind === "personal" ? "Personal organizations" : "Organizations";
+    const empty = action === "organization.quota_update" ? "Instance default" : "No limit";
+    change("quota_bytes", "Storage quota", (v) => (v == null ? empty : format("bytes", Number(v))));
+    change("quota_objects", "Object quota", (v) => (v == null ? empty : format("objects", Number(v))));
+  } else if (action === "bucket.recount") {
+    change("used_bytes", "Storage", (v) => format("bytes", Number(v)));
+    change("reserved_bytes", "Storage held by uploads", (v) => format("bytes", Number(v)));
+    change("object_count", "Objects", (v) => format("objects", Number(v)));
+    change("reserved_objects", "Objects held by uploads", (v) => format("objects", Number(v)));
+  } else if (action.endsWith(".quota_notice")) {
+    const k = metadata.kind === "bytes" ? "bytes" : "objects";
+    fields.Quota = format(k, Number(metadata.quota));
+    fields.Counted = format(k, Number(metadata.counted));
+    fields.Mark = metadata.percent + "%";
+  } else if (action === "share_settings.update") {
     for (const key of Object.keys(labels) as Rule[])
       change(key, labels[key], (v) => display(key, v as Value));
   } else if (action === "api_key.update") {

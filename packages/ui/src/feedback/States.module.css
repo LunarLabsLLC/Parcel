@@ -104,7 +104,7 @@
 .loading[data-layout="form"] div:nth-child(odd) {
   inline-size: 35%;
 }
-.loading:is([data-layout="table"], [data-layout="rules"]) {
+.loading:is([data-layout="table"], [data-layout="rules"], [data-layout="usage"]) {
   gap: 0;
   padding: 0;
   &::before {
@@ -137,6 +137,15 @@
       display: none;
     }
   }
+}
+.loading[data-layout="usage"]::before {
+  height: var(--pc-space-8);
+  margin: var(--pc-gutter);
+  margin-block-end: calc(3 * var(--pc-space-8));
+  background: var(--pc-bg-hover);
+  box-shadow:
+    0 calc(var(--pc-space-8) + var(--pc-space-4)) var(--pc-bg-hover),
+    0 calc(2 * (var(--pc-space-8) + var(--pc-space-4))) var(--pc-bg-hover);
 }
 .loading[data-layout="rules"] {
   div:nth-child(n) {
@@ -177,6 +186,12 @@
 .meter span + span {
   background: var(--pc-accent-solid);
   opacity: 0.48;
+}
+.meter[data-tone="caution"] span {
+  background: var(--pc-caution-text);
+}
+.meter[data-tone="danger"] span {
+  background: var(--pc-danger-text);
 }
 @keyframes fade {
   from {

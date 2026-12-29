@@ -53,7 +53,7 @@ export function Deletion({
       }
       report((previous) => ({ ...previous, [t.id]: message }));
     }
-    await refresh(w.base + "/buckets", w.base + "/shares");
+    await refresh("/me", "/orgs/" + w.org + "/");
     set(false);
     done();
     if (!many && success) close();

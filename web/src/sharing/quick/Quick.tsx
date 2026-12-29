@@ -1,3 +1,4 @@
+import { useReached } from "../../quotas/Reached";
 import { Button, Copy, Field, Form, Name, Notice, Panel, bytes, useMedia } from "@parcel/ui";
 import { Link, useBlocker } from "@tanstack/react-router";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -123,6 +124,7 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
   const max = config.data?.max_upload_bytes ?? 16 * MiB;
   const total = snippet ? new Blob([text]).size : files.reduce((sum, f) => sum + f.size, 0);
   const wrongBucket = !createLink && bucket?.visibility === "public";
+  const quota = useReached(w, bucket);
   const over = bucket?.quota_bytes
     ? bucket.used_bytes + bucket.reserved_bytes + total > bucket.quota_bytes
     : false;
@@ -186,6 +188,8 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
         {
           path: { ...projectPath(w), bucket: bucket.id },
           bucket: bucket.name,
+          organization: w.member.organization.name,
+          project: w.project.name,
           base: w.base + "/buckets/" + bucket.id,
           buckets: w.base + "/buckets",
           prefix: prefix ? prefix + "/" : "",
@@ -276,15 +280,16 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
         className={"stack " + s.form}
         onSubmit={(e) => {
           e.preventDefault();
-          if (bucket) submit(bucket);
+          if (bucket && !quota && !over) submit(bucket);
         }}
       >
+        {quota?.notice}
         {snippet ? (
           <>
             <Field
               label="Text"
               rows={16}
-              autoFocus={!refusal?.password}
+              autoFocus={!quota && !refusal?.password}
               isRequired
               value={text}
               onChange={write}
@@ -374,7 +379,7 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
             Everyone can open the files of a public bucket. Choose a private bucket for a private upload.
           </Notice>
         )}
-        {over && bucket?.quota_bytes && (
+        {!quota && over && bucket?.quota_bytes && (
           <Notice>
             Bucket quota exceeded. {bytes(bucket.used_bytes + bucket.reserved_bytes)} of{" "}
             {bytes(bucket.quota_bytes)} used or reserved. This upload needs {bytes(total)}.
@@ -384,7 +389,17 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
         <Submit
           action={(snippet ? "Save" : "Upload") + (createLink ? " and create link" : "")}
           close={dismiss}
-          disabled={!bucket || wrongBucket || !online || tooLong || over || invalidTime || (snippet && !text)}
+          tip={quota?.reason}
+          disabled={
+            !!quota ||
+            !bucket ||
+            wrongBucket ||
+            !online ||
+            tooLong ||
+            over ||
+            invalidTime ||
+            (snippet && !text)
+          }
         />
       </Form>
     </Panel>

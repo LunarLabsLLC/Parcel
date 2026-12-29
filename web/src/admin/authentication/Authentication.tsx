@@ -7,6 +7,7 @@ import { Header } from "../../shell/Header";
 import { usePage } from "../../shell/location";
 import { authentication } from "../access";
 import { ScopedPanel } from "../Scope";
+import { Registration } from "../organizations/Registration";
 import { ProviderForm } from "./ProviderForm";
 import s from "../../auth/providers/Methods.module.css";
 
@@ -73,6 +74,7 @@ function Methods({ data }: { data: Schema["Authentication"] }) {
           Add provider
         </Button>
       </Header>
+      <Registration data={data.registration} />
       <section className="stack">
         <h2>Sign-in methods</h2>
         {!confirm && <Failure error={change.error} />}

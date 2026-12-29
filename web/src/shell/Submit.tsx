@@ -5,18 +5,20 @@ export function Submit({
   action,
   pending,
   disabled,
+  tip,
 }: {
   close: () => void;
   action: string;
   pending?: boolean;
   disabled?: boolean;
+  tip?: string;
 }) {
   return (
     <div className="actions">
       <Button isDisabled={pending} onPress={close}>
         Cancel
       </Button>
-      <Button type="submit" variant="primary" pending={pending} isDisabled={disabled}>
+      <Button type="submit" variant="primary" pending={pending} tip={tip} isDisabled={disabled}>
         {action}
       </Button>
     </div>

@@ -1,3 +1,5 @@
+const drive = <path d="M19.3 2H4.7C3.2 2 2 3.2 2 4.7V7.3C2 8.8 3.2 10 4.7 10H19.3C20.8 10 22 8.8 22 7.3V4.7C22 3.2 20.8 2 19.3 2ZM6.8 7C6.8 7.4 6.4 7.8 6 7.8C5.6 7.8 5.3 7.4 5.3 7V5C5.3 4.6 5.6 4.3 6 4.3C6.4 4.3 6.8 4.6 6.8 5V7ZM10.8 7C10.8 7.4 10.4 7.8 10 7.8C9.6 7.8 9.3 7.4 9.3 7V5C9.3 4.6 9.6 4.3 10 4.3C10.4 4.3 10.8 4.6 10.8 5V7ZM18 6.8H14C13.6 6.8 13.3 6.4 13.3 6C13.3 5.6 13.6 5.3 14 5.3H18C18.4 5.3 18.8 5.6 18.8 6C18.8 6.4 18.4 6.8 18 6.8Z" fill="currentColor"/>;
+
 export const glyphs = {
   "user-tag": {
     linear: <><path d="M18 18.8597H17.24C16.44 18.8597 15.68 19.1697 15.12 19.7297L13.41 21.4197C12.63 22.1897 11.36 22.1897 10.58 21.4197L8.87 19.7297C8.31 19.1697 7.54 18.8597 6.75 18.8597H6C4.34 18.8597 3 17.5298 3 15.8898V4.97974C3 3.33974 4.34 2.00977 6 2.00977H18C19.66 2.00977 21 3.33974 21 4.97974V15.8898C21 17.5198 19.66 18.8597 18 18.8597Z" stroke="currentColor" strokeWidth="1.5" strokeMiterlimit="10" strokeLinecap="round" strokeLinejoin="round"/><path d="M11.9999 9.99982C13.2868 9.99982 14.33 8.95662 14.33 7.6698C14.33 6.38298 13.2868 5.33984 11.9999 5.33984C10.7131 5.33984 9.66992 6.38298 9.66992 7.6698C9.66992 8.95662 10.7131 9.99982 11.9999 9.99982Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/><path d="M16 15.6594C16 13.8594 14.21 12.3994 12 12.3994C9.79 12.3994 8 13.8594 8 15.6594" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></>,
@@ -111,5 +113,13 @@ export const glyphs = {
   },
   "sort": {
     linear: <><path d="M3 7H21" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><path d="M6 12H18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /><path d="M10 17H14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></>,
+  },
+  "driver": {
+    linear: <><path d="M19.3 10H4.7C3.2 10 2 8.8 2 7.3V4.7C2 3.2 3.2 2 4.7 2H19.3C20.8 2 22 3.2 22 4.7V7.3C22 8.8 20.8 10 19.3 10ZM19.3 22H4.7C3.2 22 2 20.8 2 19.3V16.7C2 15.2 3.2 14 4.7 14H19.3C20.8 14 22 15.2 22 16.7V19.3C22 20.8 20.8 22 19.3 22ZM6 5V7M10 5V7M6 17V19M10 17V19M14 6H18M14 18H18" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></>,
+    bold: <>{drive}<g transform="translate(0 12)">{drive}</g></>,
+  },
+  "buildings": {
+    linear: <><path d="M14 8V13M18 8V13M6 13V17M13 22H5C3 22 2 21 2 19V11C2 9 3 8 5 8H10V19C10 21 11 22 13 22ZM10.1 4C10 4.3 10 4.6 10 5V8H5V6C5 4.9 5.9 4 7 4H10.1ZM17 17H15C14.5 17 14 17.5 14 18V22H18V18C18 17.5 17.6 17 17 17ZM10 19V5C10 3 11 2 13 2H19C21 2 22 3 22 5V19C22 21 21 22 19 22H13C11 22 10 21 10 19Z" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></>,
+    bold: <><path d="M5 8C3.3 8 2 9.3 2 11V19C2 20.7 3.3 22 5 22H6.5C7.6 22 8.5 21.1 8.5 20V10C8.5 8.9 7.6 8 6.5 8H5ZM6 17C6 17.4 5.7 17.8 5.3 17.8C4.8 17.8 4.5 17.4 4.5 17V13C4.5 12.6 4.8 12.3 5.3 12.3C5.7 12.3 6 12.6 6 13V17ZM19 2H13C11.3 2 10 3.3 10 5V19C10 20.7 11.3 22 13 22H13.5C13.8 22 14 21.8 14 21.5V18C14 17.5 14.5 17 15 17H17C17.6 17 18 17.5 18 18V21.5C18 21.8 18.2 22 18.5 22H19C20.7 22 22 20.7 22 19V5C22 3.3 20.7 2 19 2ZM14.8 13C14.8 13.4 14.4 13.8 14 13.8C13.6 13.8 13.3 13.4 13.3 13V8C13.3 7.6 13.6 7.3 14 7.3C14.4 7.3 14.8 7.6 14.8 8V13ZM18.8 13C18.8 13.4 18.4 13.8 18 13.8C17.6 13.8 17.3 13.4 17.3 13V8C17.3 7.6 17.6 7.3 18 7.3C18.4 7.3 18.8 7.6 18.8 8V13Z" fill="currentColor"/></>,
   },
 };

@@ -1,4 +1,13 @@
 export const actions: Record<string, string> = {
+  "organization.quota_update": "Changed quotas allowed for an organization",
+  "organization.own_quota_update": "Changed organization quotas",
+  "project.quota_update": "Changed project quotas",
+  "bucket.quota_update": "Changed bucket quotas",
+  "instance.quota_update": "Changed default quotas",
+  "organization.quota_notice": "Organization quota notice",
+  "project.quota_notice": "Project quota notice",
+  "bucket.quota_notice": "Bucket quota notice",
+  "bucket.recount": "Bucket counted again",
   "share_settings.update": "Changed sharing settings",
   "share.create": "Created share link",
   "share.update": "Edited share link",
@@ -66,8 +75,25 @@ export const actions: Record<string, string> = {
 };
 export function actionLabel(
   action: string,
-  event?: { resource: { type: string }; metadata: Record<string, unknown> },
+  event?: { resource: { type: string; name?: string | null }; metadata: Record<string, unknown> },
 ) {
+  if (event && action.endsWith("quota_update")) {
+    if (action === "instance.quota_update") return "Default quotas of " + location.host + " changed";
+    return (
+      (action === "organization.quota_update" ? "Quotas allowed for " : "Quotas of ") +
+      (event.resource.name || event.resource.type) +
+      " changed"
+    );
+  }
+  if (event && action.endsWith(".quota_notice")) {
+    const { kind, percent } = event.metadata;
+    return (
+      (event.resource.name || event.resource.type) +
+      (percent === 100 ? " reached its " : " passed " + percent + "% of its ") +
+      (kind === "bytes" ? "storage" : "object") +
+      " quota"
+    );
+  }
   if (action === "share_settings.update") {
     if (event?.resource.type === "organization") return "Changed sharing policy";
     if (event?.resource.type === "bucket") return "Changed sharing of attached files";

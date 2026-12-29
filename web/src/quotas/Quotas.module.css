@@ -1,0 +1,67 @@
+.figure {
+  display: grid;
+  gap: var(--pc-space-1);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.figure span[data-tone] {
+  min-inline-size: 0;
+  white-space: normal;
+}
+.figure small {
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+}
+.rows :is(td, th) {
+  padding-block: var(--pc-space-2);
+}
+.rows {
+  flex: none;
+}
+.details {
+  display: none;
+}
+@container table (max-width: 42.5rem) {
+  .details {
+    display: grid;
+    gap: var(--pc-space-1);
+    margin-block-start: var(--pc-space-1);
+    font: var(--pc-text-caption);
+    color: var(--pc-text-secondary);
+  }
+}
+.matrix {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  align-items: center;
+  column-gap: var(--pc-space-4);
+  row-gap: var(--pc-space-3);
+  font: var(--pc-text-small);
+  font-variant-numeric: tabular-nums;
+  border-block-end: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  padding-block-end: var(--pc-space-6);
+}
+.matrix > div {
+  display: contents;
+}
+.nested {
+  padding-inline-start: var(--pc-space-6);
+}
+@media (max-width: 42rem) {
+  .summary.summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--pc-space-4);
+  }
+  .matrix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--pc-space-2);
+  }
+  .matrix > div > :first-child {
+    grid-column: 1 / -1;
+  }
+  .nested {
+    padding-inline-start: var(--pc-space-3);
+  }
+}

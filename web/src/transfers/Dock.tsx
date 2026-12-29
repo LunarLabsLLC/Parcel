@@ -221,7 +221,7 @@ export function JobRow({ j, policy }: { j: Job; policy?: Record<string, string> 
               {j.state === "Paused" ? "Resume" : "Retry"}
             </Button>
           )}
-          {j.state === "Failed" ? (
+          {j.state === "Failed" && !j.upload ? (
             <Button size="sm" variant="quiet" onPress={() => changed(jobs.filter((item) => item !== j))}>
               Remove
             </Button>

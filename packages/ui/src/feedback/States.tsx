@@ -91,14 +91,14 @@ export function Empty({
     </div>
   );
 }
-export function Loading({ layout }: { layout?: "case" | "form" | "table" | "rules" | "methods" }) {
+export function Loading({ layout }: { layout?: "case" | "form" | "table" | "rules" | "methods" | "usage" }) {
   return (
     <div role="status" aria-label="Loading" className={s.loading} data-layout={layout}>
       {["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
         .slice(0, layout === "rules" ? 10 : layout === "methods" ? 6 : 8)
         .map((line) => (
           <div key={line}>
-            {(layout === "table" || layout === "rules") && (
+            {(layout === "table" || layout === "rules" || layout === "usage") && (
               <>
                 <span />
                 <span />
@@ -116,11 +116,13 @@ export function Meter({
   value,
   max,
   held = 0,
+  tone,
   label,
 }: {
   value: number;
   max: number;
   held?: number;
+  tone?: "caution" | "danger";
   label: string;
 }) {
   const pct = (n: number) =>
@@ -128,6 +130,7 @@ export function Meter({
   return (
     <div
       className={s.meter}
+      data-tone={tone}
       role="progressbar"
       aria-label={label}
       aria-valuenow={Math.min(value + held, max)}

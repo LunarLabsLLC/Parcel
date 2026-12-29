@@ -25,6 +25,8 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
   const { go } = usePage();
   const [creating, create] = useState(false);
   const [filter, set] = useState("");
+  const allowance = me.organization_limit;
+  const full = !!allowance && allowance.created >= allowance.limit;
   const members = me.organizations
     .filter((m) =>
       (m.organization.name + " " + m.organization.slug).toLowerCase().includes(filter.toLowerCase()),
@@ -61,9 +63,21 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
           </ListBoxItem>
         )}
       </ListBox>
-      <Button icon="add" onPress={() => create(true)}>
+      <Button
+        icon="add"
+        isDisabled={full}
+        aria-describedby={full ? "creation-limit" : undefined}
+        onPress={() => create(true)}
+      >
         Create organization
       </Button>
+      {full && (
+        <small id="creation-limit">
+          You own {allowance.created} {allowance.created === 1 ? "organization" : "organizations"} that you
+          created, and your limit is {allowance.limit}. To create another, delete one or ask the operator of{" "}
+          {location.host}.
+        </small>
+      )}
       {creating && (
         <Panel title="Create organization" close={() => create(false)}>
           <ProjectForm close={() => create(false)} />
