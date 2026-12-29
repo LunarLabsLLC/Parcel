@@ -9,6 +9,15 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
+type quotaChange struct {
+	Bytes   transport.Optional[int64] `json:"quota_bytes"`
+	Objects transport.Optional[int64] `json:"quota_objects"`
+}
+
+func (c quotaChange) change() quotas.Change {
+	return quotas.Change{SetBytes: c.Bytes.Set, SetObjects: c.Objects.Set, Limits: quotas.Limits{Bytes: c.Bytes.Value, Objects: c.Objects.Value}}
+}
+
 func (s *Server) getOrganizationUsage(rq *transport.Request) error {
 	page, err := rq.Page()
 	if err != nil {
@@ -36,23 +45,32 @@ func (s *Server) listOrganizationQuotas(rq *transport.Request) error {
 
 func (s *Server) setOrganizationQuota(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
-		QuotaBytes transport.Optional[int64] `json:"quota_bytes"`
-		Expected   transport.Optional[int64] `json:"expected_quota_bytes"`
+		quotaChange
+		ExpectedBytes   transport.Optional[int64] `json:"expected_quota_bytes"`
+		ExpectedObjects transport.Optional[int64] `json:"expected_quota_objects"`
 	}](rq)
 	if err != nil {
 		return err
 	}
 	var fields validate.Fields
-	if !in.QuotaBytes.Set {
-		fields.Add("quota_bytes", "is required; null means no quota")
-	}
-	if !in.Expected.Set {
-		fields.Add("expected_quota_bytes", "is required; send the quota_bytes that you saw")
+	for _, field := range []struct {
+		name, hint string
+		set        bool
+	}{
+		{"quota_bytes", "null means no quota", in.Bytes.Set},
+		{"quota_objects", "null means no quota", in.Objects.Set},
+		{"expected_quota_bytes", "send the quota_bytes that you saw", in.ExpectedBytes.Set},
+		{"expected_quota_objects", "send the quota_objects that you saw", in.ExpectedObjects.Set},
+	} {
+		if !field.set {
+			fields.Add(field.name, "is required; "+field.hint)
+		}
 	}
 	if err := fields.Err(); err != nil {
 		return err
 	}
-	organization, err := s.Quotas.Set(rq.Context(), rq.PathValue("organization_id"), in.QuotaBytes.Value, in.Expected.Value)
+	organization, err := s.Quotas.Set(rq.Context(), rq.PathValue("organization_id"), in.change().Limits,
+		quotas.Limits{Bytes: in.ExpectedBytes.Value, Objects: in.ExpectedObjects.Value})
 	if err != nil {
 		return err
 	}

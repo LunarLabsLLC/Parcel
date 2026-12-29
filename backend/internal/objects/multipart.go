@@ -133,11 +133,20 @@ func (s *Service) CreateMultipart(ctx context.Context, loc Location, in NewMulti
 	if err != nil {
 		return MultipartUpload{}, uploadFailure(err)
 	}
-	upload, err := oneUpload(s.pool.Query(ctx, `
-		INSERT INTO multipart_uploads AS m (organization_id, bucket_id, key, content_type, cache_control, metadata, storage_key, storage_upload_id, expires_at, checksum_algorithm, checksum_type)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, ''), nullif($11, '')) RETURNING `+uploadColumns,
-		loc.OrgID, loc.BucketID, in.Key, contentType, in.CacheControl, in.Metadata, storageKey, storageUploadID, time.Now().Add(multipartLifetime),
-		in.ChecksumAlgorithm, in.ChecksumType))
+	var upload MultipartUpload
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
+			return err
+		}
+		if upload, err = oneUpload(tx.Query(ctx, `
+			INSERT INTO multipart_uploads AS m (organization_id, bucket_id, key, content_type, cache_control, metadata, storage_key, storage_upload_id, expires_at, checksum_algorithm, checksum_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, nullif($10, ''), nullif($11, '')) RETURNING `+uploadColumns,
+			loc.OrgID, loc.BucketID, in.Key, contentType, in.CacheControl, in.Metadata, storageKey, storageUploadID, time.Now().Add(multipartLifetime),
+			in.ChecksumAlgorithm, in.ChecksumType)); err != nil {
+			return err
+		}
+		return buckets.AdjustUsage(ctx, tx, loc.BucketID, buckets.Usage{ReservedObjects: 1})
+	})
 	if err != nil {
 		return MultipartUpload{}, errors.Join(err, s.driver.AbortMultipart(context.WithoutCancel(ctx), storageKey, storageUploadID))
 	}
@@ -448,7 +457,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
 		condition: condition, storageKey: upload.storageKey, size: size, checksum: composite.Sum(nil), checksumType: checksumComposite,
 		etag: fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)), clientChecksum: clientChecksum, completedFrom: receipt(upload.ID, listed),
-		settle: func(ctx context.Context, tx pgx.Tx) (int64, error) { return endUpload(ctx, tx, loc, uploadID) },
+		settle: func(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) { return endUpload(ctx, tx, loc, uploadID) },
 	})
 	return object, err
 }
@@ -519,21 +528,22 @@ func selectParts(available []UploadedPart, refs []PartRef) ([]UploadedPart, erro
 	return selected, nil
 }
 
-func endUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (freed int64, err error) {
+func endUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (buckets.Usage, error) {
 	upload, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE")
 	if err != nil {
-		return 0, err
+		return buckets.Usage{}, err
 	}
 	return dropUpload(ctx, tx, upload)
 }
 
-func dropUpload(ctx context.Context, tx pgx.Tx, upload MultipartUpload) (freed int64, err error) {
+func dropUpload(ctx context.Context, tx pgx.Tx, upload MultipartUpload) (buckets.Usage, error) {
+	freed := buckets.Usage{ReservedObjects: -1}
 	if err := tx.QueryRow(ctx, `
-		SELECT pending_bytes + (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1) FROM multipart_uploads WHERE id = $1`, upload.ID).Scan(&freed); err != nil {
-		return 0, fmt.Errorf("sum parts: %w", err)
+		SELECT -pending_bytes - (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id = $1) FROM multipart_uploads WHERE id = $1`, upload.ID).Scan(&freed.Reserved); err != nil {
+		return freed, fmt.Errorf("sum parts: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, upload.ID); err != nil {
-		return 0, fmt.Errorf("delete upload: %w", err)
+		return freed, fmt.Errorf("delete upload: %w", err)
 	}
 	return freed, enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
 }
@@ -547,6 +557,6 @@ func (s *Service) AbortMultipart(ctx context.Context, loc Location, uploadID str
 		if err != nil {
 			return err
 		}
-		return buckets.AdjustUsage(ctx, tx, loc.BucketID, buckets.Usage{Reserved: -freed})
+		return buckets.AdjustUsage(ctx, tx, loc.BucketID, freed)
 	})
 }

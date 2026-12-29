@@ -55,13 +55,17 @@ func (r *reservation) cover(ctx context.Context, size int64) error {
 		}
 		more := max(0, size-covered)
 		covered += more
+		var files int64
+		if r.renewed.IsZero() && replaces == nil {
+			files = 1
+		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, replaces, bytes, expires_at) VALUES ($1, $2, $3, $4, $5, now() + $6::interval)
+			INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, replaces, bytes, objects, expires_at) VALUES ($1, $2, $3, $4, $5, $6, now() + $7::interval)
 			ON CONFLICT (storage_key) DO UPDATE SET bytes = upload_reservations.bytes + EXCLUDED.bytes, expires_at = EXCLUDED.expires_at`,
-			r.storageKey, r.loc.OrgID, r.loc.BucketID, replaces, more, reservationLease); err != nil {
+			r.storageKey, r.loc.OrgID, r.loc.BucketID, replaces, more, files, reservationLease); err != nil {
 			return fmt.Errorf("reserve space for an upload: %w", err)
 		}
-		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, buckets.Usage{Reserved: more})
+		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, buckets.Usage{Reserved: more, ReservedObjects: files})
 	})
 	if err == nil {
 		r.covered, r.renewed = covered, time.Now()
@@ -80,17 +84,17 @@ func (r *reservation) release(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, buckets.Usage{Reserved: -freed})
+		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, freed)
 	})
 	if err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 		r.service.log.WarnContext(ctx, "the space of a failed upload stays reserved until its lease ends", "error", err)
 	}
 }
 
-func takeReservation(ctx context.Context, tx pgx.Tx, storageKey string) (freed int64, err error) {
-	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE storage_key = $1 RETURNING bytes`, storageKey).Scan(&freed)
+func takeReservation(ctx context.Context, tx pgx.Tx, storageKey string) (freed buckets.Usage, err error) {
+	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE storage_key = $1 RETURNING -bytes, -objects`, storageKey).Scan(&freed.Reserved, &freed.ReservedObjects)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, fmt.Errorf("take reservation: %w", err)
+		return freed, fmt.Errorf("take reservation: %w", err)
 	}
 	return freed, nil
 }
@@ -109,13 +113,13 @@ func (s *Service) ExpireReservations(ctx context.Context) error {
 			if err := buckets.Lock(ctx, tx, bucketID); err != nil {
 				return err
 			}
-			var freed int64
+			var freed buckets.Usage
 			if err := tx.QueryRow(ctx, `
-				WITH gone AS (DELETE FROM upload_reservations WHERE bucket_id = $1 AND expires_at <= now() RETURNING bytes)
-				SELECT coalesce(sum(bytes), 0)::bigint FROM gone`, bucketID).Scan(&freed); err != nil {
+				WITH gone AS (DELETE FROM upload_reservations WHERE bucket_id = $1 AND expires_at <= now() RETURNING bytes, objects)
+				SELECT -coalesce(sum(bytes), 0)::bigint, -coalesce(sum(objects), 0)::bigint FROM gone`, bucketID).Scan(&freed.Reserved, &freed.ReservedObjects); err != nil {
 				return fmt.Errorf("drop expired reservations: %w", err)
 			}
-			return buckets.AdjustUsage(ctx, tx, bucketID, buckets.Usage{Reserved: -freed})
+			return buckets.AdjustUsage(ctx, tx, bucketID, freed)
 		})
 		if err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 			return err

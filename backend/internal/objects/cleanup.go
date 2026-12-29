@@ -157,7 +157,7 @@ func (s *Service) ExpireMultipart(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			return buckets.AdjustUsage(ctx, tx, e.BucketID, buckets.Usage{Reserved: -freed})
+			return buckets.AdjustUsage(ctx, tx, e.BucketID, freed)
 		})
 		if err != nil {
 			s.log.WarnContext(ctx, "could not expire multipart upload", "upload_id", e.ID, "error", err)

@@ -70,7 +70,9 @@ func (s *Service) PerAccount() int {
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
-	EXISTS (SELECT 1 FROM organization_quotas q WHERE q.organization_id = o.id AND quota_state(q.quota_bytes, organization_counted_bytes(o.id)) = 'reached')`
+	EXISTS (SELECT 1 FROM organization_quotas q WHERE q.organization_id = o.id AND quota_state(q.quota_bytes,
+		(SELECT sum(c.used_bytes + c.reserved_bytes)::bigint FROM counted_buckets c WHERE c.organization_id = o.id), q.quota_objects,
+		(SELECT sum(c.object_count + c.reserved_objects)::bigint FROM counted_buckets c WHERE c.organization_id = o.id)) = 'reached')`
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
 	var o Organization

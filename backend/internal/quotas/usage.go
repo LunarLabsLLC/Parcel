@@ -10,22 +10,25 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 )
 
+type Counted struct {
+	UsedBytes       int64 `json:"used_bytes"`
+	ReservedBytes   int64 `json:"reserved_bytes"`
+	ObjectCount     int64 `json:"object_count"`
+	ReservedObjects int64 `json:"reserved_objects"`
+}
+
 type Total struct {
-	QuotaBytes    *int64 `json:"quota_bytes"`
-	UsedBytes     int64  `json:"used_bytes"`
-	ReservedBytes int64  `json:"reserved_bytes"`
-	ObjectCount   int64  `json:"object_count"`
-	State         State  `json:"state"`
+	Limits
+	Counted
+	State State `json:"state"`
 }
 
 type Project struct {
-	ID            string `json:"id"`
-	Slug          string `json:"slug"`
-	Name          string `json:"name"`
-	BucketCount   int64  `json:"bucket_count"`
-	UsedBytes     int64  `json:"used_bytes"`
-	ReservedBytes int64  `json:"reserved_bytes"`
-	ObjectCount   int64  `json:"object_count"`
+	ID          string `json:"id"`
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	BucketCount int64  `json:"bucket_count"`
+	Counted
 }
 
 type Usage struct {
@@ -33,7 +36,13 @@ type Usage struct {
 	Total Total `json:"total"`
 }
 
-const sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved, coalesce(sum(c.object_count), 0)::bigint AS files`
+const (
+	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved,
+		coalesce(sum(c.object_count), 0)::bigint AS files, coalesce(sum(c.reserved_objects), 0)::bigint AS uploads`
+	limits  = `q.quota_bytes, q.quota_objects`
+	counted = `u.used, u.reserved, u.files, u.uploads`
+	state   = `quota_state(q.quota_bytes, u.used + u.reserved, q.quota_objects, u.files + u.uploads)`
+)
 
 type sizeCursor struct {
 	Bytes int64  `json:"b"`
@@ -56,15 +65,18 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 	var out Usage
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `
-			SELECT q.quota_bytes, u.used, u.reserved, u.files, quota_state(q.quota_bytes, u.used + u.reserved)
-			FROM (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = $1) u
-			LEFT JOIN organization_quotas q ON q.organization_id = $1`, orgID).
-			Scan(&out.Total.QuotaBytes, &out.Total.UsedBytes, &out.Total.ReservedBytes, &out.Total.ObjectCount, &out.Total.State); err != nil {
+		rows, err := tx.Query(ctx, `
+			SELECT `+limits+`, `+counted+`, `+state+`
+			FROM organization_quotas q CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = q.organization_id) u
+			WHERE q.organization_id = $1`, orgID)
+		if err != nil {
 			return fmt.Errorf("add up organization: %w", err)
 		}
-		rows, err := tx.Query(ctx, `
-			SELECT p.id::text, p.slug, p.name, u.buckets, u.used, u.reserved, u.files
+		if out.Total, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Total]); err != nil {
+			return fmt.Errorf("add up organization: %w", err)
+		}
+		rows, err = tx.Query(ctx, `
+			SELECT p.id::text, p.slug, p.name, u.buckets, `+counted+`
 			FROM projects p CROSS JOIN LATERAL (SELECT count(*) AS buckets, `+sums+` FROM counted_buckets c WHERE c.project_id = p.id) u
 			WHERE p.organization_id = $1 AND ($2::bigint IS NULL OR (u.used + u.reserved, p.id) < ($2, $3::uuid))
 			ORDER BY u.used + u.reserved DESC, p.id DESC LIMIT $4`, orgID, after, id, page.Limit+1)

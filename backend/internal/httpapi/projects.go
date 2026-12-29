@@ -6,6 +6,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 func (s *Server) listProjects(rq *transport.Request) error {
@@ -82,12 +83,12 @@ func (s *Server) createBucket(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
 		Name       string             `json:"name"`
 		Visibility buckets.Visibility `json:"visibility"`
-		QuotaBytes *int64             `json:"quota_bytes"`
+		quotas.Limits
 	}](rq)
 	if err != nil {
 		return err
 	}
-	bucket, err := s.Buckets.Create(rq.Context(), rq.Grant, rq.Principal.UserID, in.Name, in.Visibility, in.QuotaBytes)
+	bucket, err := s.Buckets.Create(rq.Context(), rq.Grant, rq.Principal.UserID, in.Name, in.Visibility, in.Limits)
 	if err != nil {
 		return err
 	}
@@ -112,14 +113,13 @@ func (s *Server) getBucketDependents(rq *transport.Request) error {
 
 func (s *Server) updateBucket(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
-		Visibility *buckets.Visibility       `json:"visibility"`
-		QuotaBytes transport.Optional[int64] `json:"quota_bytes"`
+		Visibility *buckets.Visibility `json:"visibility"`
+		quotaChange
 	}](rq)
 	if err != nil {
 		return err
 	}
-	bucket, err := s.Buckets.Update(rq.Context(), rq.Grant,
-		buckets.Change{Visibility: in.Visibility, SetQuota: in.QuotaBytes.Set, QuotaBytes: in.QuotaBytes.Value})
+	bucket, err := s.Buckets.Update(rq.Context(), rq.Grant, buckets.Change{Visibility: in.Visibility, Quota: in.change()})
 	if err != nil {
 		return err
 	}

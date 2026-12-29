@@ -12,9 +12,20 @@ import (
 
 const outOfRoom = "This upload does not fit in the storage quota of the organization. Delete files, or ask the operator of this instance for more."
 
+func quotaChange(from, to limits) object {
+	return object{"quota_bytes": to.bytes, "quota_objects": to.files, "expected_quota_bytes": from.bytes, "expected_quota_objects": from.files}
+}
+
+type limits struct{ bytes, files any }
+
+func (c *client) limits(org string, from, to limits) response {
+	c.in.t.Helper()
+	return c.want(200, "PUT", "/admin/organizations/"+org+"/quota", quotaChange(from, to))
+}
+
 func (c *client) quota(org string, from, to any) response {
 	c.in.t.Helper()
-	return c.want(200, "PUT", "/admin/organizations/"+org+"/quota", object{"quota_bytes": to, "expected_quota_bytes": from})
+	return c.limits(org, limits{bytes: from}, limits{bytes: to})
 }
 
 func (tn tenant) file(key string) string { return tn.at("/objects/content?key=" + key) }
@@ -43,12 +54,14 @@ func (tn tenant) uses(used, reserved float64) {
 func (in *instance) adds() {
 	in.t.Helper()
 	if wrong := in.text(`
-		SELECT coalesce(string_agg(format('%s: %s used, %s reserved, %s objects', b.name, b.used_bytes, b.reserved_bytes, b.object_count), '; '), '') FROM buckets b
+		SELECT coalesce(string_agg(format('%s: %s used, %s reserved, %s objects, %s uploads', b.name, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects), '; '), '') FROM buckets b
 		WHERE b.used_bytes <> (SELECT coalesce(sum(size), 0) FROM objects WHERE bucket_id = b.id)
 			OR b.object_count <> (SELECT count(*) FROM objects WHERE bucket_id = b.id)
 			OR b.reserved_bytes <> (SELECT coalesce(sum(pending_bytes), 0) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
-				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
+				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id)
+			OR b.reserved_objects <> (SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
+				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
 		in.t.Errorf("wrong numbers: %s", wrong)
 	}
 	if strings.Contains(in.logs.String(), `"level":"ERROR"`) {
@@ -278,9 +291,9 @@ func TestARefusalNamesTheQuotaWithLessRoom(t *testing.T) {
 	}{
 		{nil, 100, "organization_quota_exceeded", outOfRoom},
 		{200, 100, "organization_quota_exceeded", outOfRoom},
-		{100, 100, "quota_exceeded", "This upload does not fit in the bucket quota."},
-		{100, 200, "quota_exceeded", "This upload does not fit in the bucket quota."},
-		{100, nil, "quota_exceeded", "This upload does not fit in the bucket quota."},
+		{100, 100, "quota_exceeded", "This upload does not fit in the storage quota of the bucket. Delete files, or ask an owner of the organization for more."},
+		{100, 200, "quota_exceeded", "This upload does not fit in the storage quota of the bucket. Delete files, or ask an owner of the organization for more."},
+		{100, nil, "quota_exceeded", "This upload does not fit in the storage quota of the bucket. Delete files, or ask an owner of the organization for more."},
 	} {
 		owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": tc.bucket})
 		admin.quota(owner.org, organization, tc.organization)

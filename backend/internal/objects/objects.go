@@ -29,6 +29,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
@@ -490,9 +491,9 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		key: u.Key, contentType: contentType, cacheControl: u.CacheControl, metadata: u.Metadata, condition: u.Condition, storageKey: storageKey,
 		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + hex.EncodeToString(digest.Sum(nil)) + `"`,
 		clientChecksum: clientChecksum,
-		settle: func(ctx context.Context, tx pgx.Tx) (int64, error) {
+		settle: func(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) {
 			if err := releaseLease(ctx, tx, storageKey); err != nil {
-				return 0, err
+				return buckets.Usage{}, err
 			}
 			return takeReservation(ctx, tx, storageKey)
 		},
@@ -507,7 +508,7 @@ type commit struct {
 	checksum, completedFrom                          []byte
 	clientChecksum                                   *ClientChecksum
 	condition                                        Condition
-	settle                                           func(context.Context, pgx.Tx) (freed int64, err error)
+	settle                                           func(context.Context, pgx.Tx) (freed buckets.Usage, err error)
 }
 
 func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Object, created bool, err error) {
@@ -525,7 +526,7 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := errors.Join(p.CheckDeclaredType(c.contentType), p.CheckSize(c.size)); err != nil {
 			return err
 		}
-		freed, err := c.settle(ctx, tx)
+		usage, err := c.settle(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -537,7 +538,7 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage := buckets.Usage{Used: c.size - previous.Size, Reserved: -freed}
+		usage.Used = c.size - previous.Size
 		if created {
 			usage.Objects = 1
 		} else {
@@ -713,16 +714,14 @@ func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, f
 	if p.MaxObjectBytes != nil && *p.MaxObjectBytes < limit.bytes {
 		limit = byteLimit{bytes: *p.MaxObjectBytes, exceeded: p.CheckSize(*p.MaxObjectBytes + 1)}
 	}
-	rooms, err := s.buckets.Rooms(ctx, loc.BucketID)
+	room, limited, err := quotas.Storage(ctx, s.pool, loc.BucketID)
 	if err != nil {
 		return byteLimit{}, err
 	}
-	for _, room := range rooms {
-		if room.Bytes+freed < limit.bytes {
-			limit = byteLimit{bytes: room.Bytes + freed, exceeded: room.Exceeded}
-		}
+	if room != nil && max(0, room.Left)+freed < limit.bytes {
+		limit = byteLimit{bytes: max(0, room.Left) + freed, exceeded: room.Exceeded}
 	}
-	limit.reserved = len(rooms) > 0
+	limit.reserved = limited
 	return limit, nil
 }
 

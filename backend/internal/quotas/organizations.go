@@ -24,19 +24,17 @@ type Owner struct {
 }
 
 type Organization struct {
-	ID            string    `json:"id"`
-	Slug          string    `json:"slug"`
-	Name          string    `json:"name"`
-	Kind          string    `json:"kind"`
-	Owners        []Owner   `json:"owners"`
-	Suspended     bool      `json:"suspended"`
-	ProjectCount  int64     `json:"project_count"`
-	QuotaBytes    *int64    `json:"quota_bytes"`
-	UsedBytes     int64     `json:"used_bytes"`
-	ReservedBytes int64     `json:"reserved_bytes"`
-	ObjectCount   int64     `json:"object_count"`
-	State         State     `json:"state"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID           string  `json:"id"`
+	Slug         string  `json:"slug"`
+	Name         string  `json:"name"`
+	Kind         string  `json:"kind"`
+	Owners       []Owner `json:"owners"`
+	Suspended    bool    `json:"suspended"`
+	ProjectCount int64   `json:"project_count"`
+	Limits
+	Counted
+	State     State     `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type Organizations struct {
@@ -56,8 +54,8 @@ const organizations = `
 			WHERE m.organization_id = o.id AND r.organization_id IS NULL AND r.key = '` + authz.RoleOwner + `'),
 		EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
 		(SELECT count(*) FROM projects p WHERE p.organization_id = o.id),
-		q.quota_bytes, u.used, u.reserved, u.files, quota_state(q.quota_bytes, u.used + u.reserved), o.created_at
-	FROM organizations o LEFT JOIN organization_quotas q ON q.organization_id = o.id
+		` + limits + `, ` + counted + `, ` + state + `, o.created_at
+	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id
 	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u `
 
 func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page) (Organizations, error) {
@@ -73,7 +71,7 @@ func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page)
 	}
 	rows, err := s.pool.Query(ctx, organizations+`
 		WHERE (position(lower($1) IN lower(o.name)) > 0 OR position(lower($1) IN o.slug) > 0)
-			AND ($2 = '' OR quota_state(q.quota_bytes, u.used + u.reserved) = $2)
+			AND ($2 = '' OR `+state+` = $2)
 			AND ($3::timestamptz IS NULL OR (o.created_at, o.id) < ($3, $4::uuid))
 		ORDER BY o.created_at DESC, o.id DESC LIMIT $5`, f.Search, f.State, at, id, page.Limit+1)
 	if err != nil {
@@ -107,36 +105,32 @@ func find(ctx context.Context, db database.Querier, orgID string) (Organization,
 	return o, err
 }
 
-func (s *Service) Set(ctx context.Context, orgID string, quota, expected *int64) (Organization, error) {
+func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits) (Organization, error) {
 	if !validate.UUID(orgID) {
 		return Organization{}, problem.NotFound("organization")
 	}
-	if quota != nil && *quota < 1 {
-		return Organization{}, problem.InvalidField("quota_bytes", "must be a positive number or null")
+	var fields validate.Fields
+	quota.Validate(&fields)
+	if err := fields.Err(); err != nil {
+		return Organization{}, err
 	}
 	var after Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, orgID); err != nil {
-			return fmt.Errorf("lock organization: %w", err)
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM organization_quotas WHERE organization_id = $1 FOR UPDATE`, orgID); err != nil {
+			return fmt.Errorf("lock quota: %w", err)
 		}
 		before, err := find(ctx, tx, orgID)
 		if err != nil {
 			return err
 		}
-		if !same(before.QuotaBytes, expected) {
+		if !before.equal(expected) {
 			conflict := problem.Conflict("quota_changed", "This quota changed after you loaded it, so nothing was saved. Look at it again, then decide.")
 			conflict.Current.Organization = before
 			return conflict
 		}
-		if quota == nil {
-			_, err = tx.Exec(ctx, `DELETE FROM organization_quotas WHERE organization_id = $1`, orgID)
-		} else {
-			_, err = tx.Exec(ctx, `
-				INSERT INTO organization_quotas (organization_id, quota_bytes, noticed_state) VALUES ($1, $2, quota_state($2, $3))
-				ON CONFLICT (organization_id) DO UPDATE SET quota_bytes = EXCLUDED.quota_bytes, noticed_state = EXCLUDED.noticed_state`,
-				orgID, *quota, before.UsedBytes+before.ReservedBytes)
-		}
-		if err != nil {
+		if _, err := tx.Exec(ctx, `
+			UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3, noticed_state = coalesce(nullif(quota_state($2, $4, $3, $5), 'no_limit'), 'ok')
+			WHERE organization_id = $1`, orgID, quota.Bytes, quota.Objects, before.UsedBytes+before.ReservedBytes, before.ObjectCount+before.ReservedObjects); err != nil {
 			return fmt.Errorf("set quota: %w", err)
 		}
 		if after, err = find(ctx, tx, orgID); err != nil {
@@ -144,7 +138,7 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected *int64)
 		}
 		change := audit.Entry{
 			Action: "organization.quota_update", Resource: audit.Resource{Type: "organization", ID: &orgID, Name: before.Name},
-			Metadata: map[string]any{"from": before.QuotaBytes, "to": quota, "used_bytes": after.UsedBytes, "reserved_bytes": after.ReservedBytes},
+			Metadata: map[string]any{"from": before.Limits, "to": quota, "counted": after.Counted},
 		}
 		if err := audit.Record(ctx, tx, change); err != nil {
 			return err
@@ -152,8 +146,4 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected *int64)
 		return audit.TellOwner(ctx, tx, change.Action, orgID, "", change.Resource, change.Metadata)
 	})
 	return after, err
-}
-
-func same(a, b *int64) bool {
-	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }

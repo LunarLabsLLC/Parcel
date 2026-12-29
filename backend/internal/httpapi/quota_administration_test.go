@@ -27,23 +27,30 @@ func TestOnlyTheOperatorSetsTheQuotaOfAnOrganization(t *testing.T) {
 	upload := owner.begin("parts")
 	owner.part(upload, 1, []byte(strings.Repeat("x", 100)))
 
-	owner.refused(403, "instance_admin_required", "PUT", target, object{"quota_bytes": nil, "expected_quota_bytes": nil})
-	for _, body := range []object{{}, {"quota_bytes": 1}, {"expected_quota_bytes": nil}, {"quota_bytes": 0, "expected_quota_bytes": nil}, {"quota_bytes": -5, "expected_quota_bytes": nil}} {
+	owner.refused(403, "instance_admin_required", "PUT", target, quotaChange(limits{}, limits{}))
+	incomplete := []object{{}}
+	for name := range quotaChange(limits{}, limits{}) {
+		body := quotaChange(limits{}, limits{1, 1})
+		delete(body, name)
+		incomplete = append(incomplete, body)
+	}
+	for _, body := range append(incomplete, quotaChange(limits{}, limits{bytes: 0}), quotaChange(limits{}, limits{bytes: -5}), quotaChange(limits{}, limits{files: 0}), quotaChange(limits{}, limits{files: -5})) {
 		admin.refused(422, "validation_failed", "PUT", target, body)
 	}
 	for _, unknown := range []string{admin.userID, "olive-org"} {
-		admin.refused(404, "not_found", "PUT", instanceOrganizations+"/"+unknown+"/quota", object{"quota_bytes": 5, "expected_quota_bytes": nil})
+		admin.refused(404, "not_found", "PUT", instanceOrganizations+"/"+unknown+"/quota", quotaChange(limits{}, limits{bytes: 5}))
 		admin.refused(404, "not_found", "POST", instanceOrganizations+"/"+unknown+"/recount", nil)
 	}
-	conflict := func(expected, current any) {
+	conflict := func(expected limits, current any) {
 		t.Helper()
-		r := admin.refused(409, "quota_changed", "PUT", target, object{"quota_bytes": 5, "expected_quota_bytes": expected})
+		r := admin.refused(409, "quota_changed", "PUT", target, quotaChange(expected, limits{5, 5}))
 		if r.value("current_organization.quota_bytes") != current || r.str("current_organization.id") != owner.org {
 			t.Errorf("conflict = %s", r.body)
 		}
 	}
-	conflict(1000, nil)
-	if n := in.count(`SELECT count(*) FROM organization_quotas`) + in.logged(nil, "organization.quota_update"); n != 0 {
+	conflict(limits{bytes: 1000}, nil)
+	conflict(limits{files: 1000}, nil)
+	if n := in.count(`SELECT count(quota_bytes) + count(quota_objects) FROM organization_quotas`) + in.logged(nil, "organization.quota_update"); n != 0 {
 		t.Errorf("refused changes left %d traces", n)
 	}
 
@@ -51,8 +58,9 @@ func TestOnlyTheOperatorSetsTheQuotaOfAnOrganization(t *testing.T) {
 	if r.value("quota_bytes") != 1000.0 || r.value("used_bytes") != 700.0 || r.value("reserved_bytes") != 100.0 || r.value("state") != "near_limit" || r.str("owners.0.name") != "olive" {
 		t.Errorf("organization = %s", r.body)
 	}
-	conflict(nil, 1000.0)
-	conflict(999, 1000.0)
+	conflict(limits{}, 1000.0)
+	conflict(limits{bytes: 999}, 1000.0)
+	conflict(limits{1000, 1}, 1000.0)
 	if r := admin.quota(owner.org, 1000, 800); r.value("state") != "reached" {
 		t.Errorf("organization = %s", r.body)
 	}
@@ -75,8 +83,8 @@ func TestOnlyTheOperatorSetsTheQuotaOfAnOrganization(t *testing.T) {
 	if in.logged(nil, "organization.quota_update") != 3 || in.logged(owner.org, "organization.quota_update") != 3 {
 		t.Error("three changes are not three events in both logs")
 	}
-	if n := in.count(`SELECT count(*) FROM audit_events WHERE action = 'organization.quota_update' AND organization_id IS NULL AND actor_id = $1 AND metadata->>'from' = '1000' AND metadata->>'to' = '800'
-		AND metadata->>'used_bytes' = '700' AND metadata->>'reserved_bytes' = '100'`, admin.userID); n != 1 {
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE action = 'organization.quota_update' AND organization_id IS NULL AND actor_id = $1 AND metadata->'from'->>'quota_bytes' = '1000' AND metadata->'to'->>'quota_bytes' = '800'
+		AND metadata->'counted'->>'used_bytes' = '700' AND metadata->'counted'->>'reserved_bytes' = '100'`, admin.userID); n != 1 {
 		t.Error("the instance log does not say who changed the quota and from what")
 	}
 	log := owner.want(200, "GET", owner.within("/audit-events?action=organization.quota_update"), nil)
@@ -92,13 +100,13 @@ func TestSimultaneousQuotaChangesDoNotOverwriteEachOther(t *testing.T) {
 	owner := in.tenant("olive")
 	change := func(from, to any) func() response {
 		return func() response {
-			return admin.send("PUT", instanceOrganizations+"/"+owner.org+"/quota", object{"quota_bytes": to, "expected_quota_bytes": from})
+			return admin.send("PUT", instanceOrganizations+"/"+owner.org+"/quota", quotaChange(limits{bytes: from}, limits{bytes: to}))
 		}
 	}
-	if got := statuses(owner.together(change(nil, 1000), change(nil, 1000), change(nil, 1000))); got != "200 quota_changed quota_changed" {
+	if got := statuses(in.inTurn(`organization_quotas WHERE organization_id = $1`, owner.org, change(nil, 1000), change(nil, 1000), change(nil, 1000))); got != "200 quota_changed quota_changed" {
 		t.Errorf("three first quotas = %s", got)
 	}
-	if got := statuses(owner.together(change(1000, 2000), change(1000, 3000), change(1000, nil))); got != "200 quota_changed quota_changed" {
+	if got := statuses(in.inTurn(`organization_quotas WHERE organization_id = $1`, owner.org, change(1000, 2000), change(1000, 3000), change(1000, nil))); got != "200 quota_changed quota_changed" {
 		t.Errorf("three changes of one version = %s", got)
 	}
 	if n := in.logged(nil, "organization.quota_update"); n != 2 {
@@ -111,7 +119,7 @@ func TestNewOrganizationsGetTheQuotaOfTheConfiguration(t *testing.T) {
 	in := start(t)
 	admin := in.firstAccount()
 	before := in.tenant("before")
-	if r := admin.want(200, "GET", instanceOrganizations, nil); r.value("new_organization_quota_bytes") != nil || in.count(`SELECT count(*) FROM organization_quotas`) != 0 {
+	if r := admin.want(200, "GET", instanceOrganizations, nil); r.value("new_organization_quota_bytes") != nil || in.count(`SELECT count(quota_bytes) FROM organization_quotas`) != 0 {
 		t.Errorf("organizations have a quota without a configuration: %s", r.body)
 	}
 	in.boot("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES=5000")

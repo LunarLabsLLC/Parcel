@@ -2440,9 +2440,11 @@ export interface components {
         QuotaState: "no_limit" | "ok" | "near_limit" | "reached";
         StorageUse: {
             quota_bytes: number | null;
+            quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
+            reserved_objects: number;
             state: components["schemas"]["QuotaState"];
         };
         ProjectUse: {
@@ -2453,6 +2455,7 @@ export interface components {
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
+            reserved_objects: number;
         };
         OrganizationUsage: {
             total: components["schemas"]["StorageUse"];
@@ -2471,9 +2474,11 @@ export interface components {
             suspended: boolean;
             project_count: number;
             quota_bytes: number | null;
+            quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
+            reserved_objects: number;
             state: components["schemas"]["QuotaState"];
             created_at: string;
         };
@@ -2484,7 +2489,9 @@ export interface components {
         };
         SetOrganizationQuotaRequest: {
             quota_bytes: number | null;
+            quota_objects: number | null;
             expected_quota_bytes: number | null;
+            expected_quota_objects: number | null;
         };
         OrganizationRecount: {
             organization: components["schemas"]["InstanceOrganization"];
@@ -2902,10 +2909,12 @@ export interface components {
             name: components["schemas"]["BucketName"];
             visibility: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
+            quota_objects?: number | null;
         };
         UpdateBucketRequest: {
             visibility?: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
+            quota_objects?: number | null;
         };
         StorageCredentials: {
             access_key_id: string;
@@ -2957,9 +2966,11 @@ export interface components {
             name: string;
             visibility: components["schemas"]["Visibility"];
             quota_bytes: number | null;
+            quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
             object_count: number;
+            reserved_objects: number;
             public_base_url: string | null;
             attachment: components["schemas"]["BucketAttachment"] | null;
             created_at: string;

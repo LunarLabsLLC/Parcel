@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,17 +27,15 @@ const (
 )
 
 type Bucket struct {
-	ID            string     `json:"id"`
-	ProjectID     string     `json:"project_id"`
-	Name          string     `json:"name"`
-	Visibility    Visibility `json:"visibility"`
-	QuotaBytes    *int64     `json:"quota_bytes"`
-	UsedBytes     int64      `json:"used_bytes"`
-	ReservedBytes int64      `json:"reserved_bytes"`
-	ObjectCount   int64      `json:"object_count"`
-	PublicBaseURL *string    `json:"public_base_url"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	ID         string     `json:"id"`
+	ProjectID  string     `json:"project_id"`
+	Name       string     `json:"name"`
+	Visibility Visibility `json:"visibility"`
+	quotas.Limits
+	quotas.Counted
+	PublicBaseURL *string   `json:"public_base_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 
 	Attachment *Attachment `json:"attachment"`
 }
@@ -60,7 +57,7 @@ type Attachment struct {
 	SkippedObjects int64      `json:"skipped_objects"`
 }
 
-const columns = `id::text, project_id::text, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count, created_at, updated_at, (
+const columns = `id::text, project_id::text, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects, created_at, updated_at, (
 	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
 		'access_key_hint', a.access_key_hint, 'trusted', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
 		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
@@ -87,7 +84,7 @@ func PublicBaseURL(contentURL, bucketID string) string {
 
 func scan(row pgx.CollectableRow) (Bucket, error) {
 	var b Bucket
-	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.QuotaBytes, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.Bytes, &b.Objects, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.ReservedObjects, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
 	return b, err
 }
 
@@ -212,22 +209,22 @@ func (s *Service) Dependents(ctx context.Context, grant authz.Grant) (Dependents
 	return d, nil
 }
 
-func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64) (Bucket, error) {
+func (s *Service) Create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota quotas.Limits) (Bucket, error) {
 	return s.create(ctx, grant, userID, name, visibility, quota, nil)
 }
 
 func (s *Service) CreateAttached(ctx context.Context, grant authz.Grant, userID, name string, attach func(ctx context.Context, tx pgx.Tx, bucketID string) error) (Bucket, error) {
-	return s.create(ctx, grant, userID, name, Private, nil, attach)
+	return s.create(ctx, grant, userID, name, Private, quotas.Limits{}, attach)
 }
 
-func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota *int64, attach func(context.Context, pgx.Tx, string) error) (Bucket, error) {
+func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name string, visibility Visibility, quota quotas.Limits, attach func(context.Context, pgx.Tx, string) error) (Bucket, error) {
 	if visibility == "" {
 		visibility = Private
 	}
 	var fields validate.Fields
 	name = fields.Slug("name", name, 3, 63)
 	checkVisibility(&fields, visibility)
-	checkQuota(&fields, quota)
+	quota.Validate(&fields)
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
@@ -245,8 +242,8 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 			return policy.ExposureBlocked()
 		}
 		bucket, err = one(tx.Query(ctx, `
-			INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, created_by)
-			VALUES ($1, $2, $3, $4, $5, nullif($6, '')::uuid) RETURNING `+columns, grant.OrgID, grant.ProjectID, name, visibility, quota, userID))
+			INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, quota_objects, created_by)
+			VALUES ($1, $2, $3, $4, $5, $6, nullif($7, '')::uuid) RETURNING `+columns, grant.OrgID, grant.ProjectID, name, visibility, quota.Bytes, quota.Objects, userID))
 		if err != nil {
 			return err
 		}
@@ -271,19 +268,18 @@ func (s *Service) create(ctx context.Context, grant authz.Grant, userID, name st
 
 type Change struct {
 	Visibility *Visibility
-	SetQuota   bool
-	QuotaBytes *int64
+	Quota      quotas.Change
 }
 
 func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) (Bucket, error) {
 	var fields validate.Fields
-	if change.Visibility == nil && !change.SetQuota {
+	if change.Visibility == nil && change.Quota.Empty() {
 		fields.Add("body", "must change at least one field")
 	}
 	if change.Visibility != nil {
 		checkVisibility(&fields, *change.Visibility)
 	}
-	checkQuota(&fields, change.QuotaBytes)
+	change.Quota.Validate(&fields)
 	if err := fields.Err(); err != nil {
 		return Bucket{}, err
 	}
@@ -297,8 +293,13 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		if err != nil {
 			return err
 		}
-		if before.Attachment != nil && change.QuotaBytes != nil {
-			return problem.InvalidField("quota_bytes", "does not apply to an attached bucket")
+		quota := change.Quota.Apply(before.Limits)
+		if before.Attachment != nil && quota != (quotas.Limits{}) {
+			field := "quota_bytes"
+			if quota.Bytes == nil {
+				field = "quota_objects"
+			}
+			return problem.InvalidField(field, "does not apply to an attached bucket")
 		}
 		if before.Attachment != nil && change.Visibility != nil && *change.Visibility == Public {
 			if err := rules.CheckAttached(before.Attachment.Trusted); err != nil {
@@ -313,9 +314,9 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 			return policy.ExposureBlocked()
 		}
 		bucket, err = one(tx.Query(ctx, `
-			UPDATE buckets SET visibility = coalesce($3, visibility), quota_bytes = CASE WHEN $4 THEN $5 ELSE quota_bytes END, updated_at = now()
+			UPDATE buckets SET visibility = coalesce($3, visibility), quota_bytes = $4, quota_objects = $5, updated_at = now()
 			WHERE organization_id = $1 AND id = $2 RETURNING `+columns,
-			grant.OrgID, grant.BucketID, change.Visibility, change.SetQuota, change.QuotaBytes))
+			grant.OrgID, grant.BucketID, change.Visibility, quota.Bytes, quota.Objects))
 		if err != nil {
 			return err
 		}
@@ -367,28 +368,22 @@ func (s *Service) Delete(ctx context.Context, grant authz.Grant, detach func(ctx
 }
 
 type Usage struct {
-	Used     int64
-	Reserved int64
-	Objects  int64
+	Used            int64
+	Reserved        int64
+	Objects         int64
+	ReservedObjects int64
 }
 
 func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) error {
-	var orgID string
-	err := tx.QueryRow(ctx, `
-		UPDATE buckets SET used_bytes = used_bytes + $2, reserved_bytes = reserved_bytes + $3, object_count = object_count + $4
-		WHERE id = $1 AND ($2::bigint + $3::bigint <= 0 OR quota_bytes IS NULL OR used_bytes + reserved_bytes + $2 + $3 <= quota_bytes)
-		RETURNING organization_id::text`,
-		bucketID, delta.Used, delta.Reserved, delta.Objects).Scan(&orgID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return QuotaExceeded()
-	}
-	if err != nil {
+	if _, err := tx.Exec(ctx, `
+		UPDATE buckets SET used_bytes = used_bytes + $2, reserved_bytes = reserved_bytes + $3, object_count = object_count + $4, reserved_objects = reserved_objects + $5
+		WHERE id = $1`, bucketID, delta.Used, delta.Reserved, delta.Objects, delta.ReservedObjects); err != nil {
 		return fmt.Errorf("adjust bucket usage: %w", err)
 	}
-	if delta.Used+delta.Reserved <= 0 {
+	if delta.Used+delta.Reserved <= 0 && delta.Objects+delta.ReservedObjects <= 0 {
 		return nil
 	}
-	return quotas.Check(ctx, tx, orgID)
+	return quotas.Check(ctx, tx, bucketID)
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
@@ -403,51 +398,14 @@ func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
 	return nil
 }
 
-type Room struct {
-	Bytes    int64
-	Exceeded error
-}
-
-func (s *Service) Rooms(ctx context.Context, bucketID string) ([]Room, error) {
-	var bucket, organization *int64
-	err := s.pool.QueryRow(ctx, `
-		SELECT b.quota_bytes - b.used_bytes - b.reserved_bytes,
-			CASE WHEN q.quota_bytes IS NOT NULL THEN q.quota_bytes - organization_counted_bytes(b.organization_id) END
-		FROM buckets b LEFT JOIN organization_quotas q ON q.organization_id = b.organization_id WHERE b.id = $1`, bucketID).Scan(&bucket, &organization)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, problem.NotFound("bucket")
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read quotas: %w", err)
-	}
-	var rooms []Room
-	if bucket != nil {
-		rooms = append(rooms, Room{Bytes: max(0, *bucket), Exceeded: QuotaExceeded()})
-	}
-	if organization != nil {
-		rooms = append(rooms, Room{Bytes: max(0, *organization), Exceeded: quotas.Exceeded()})
-	}
-	return rooms, nil
-}
-
-func QuotaExceeded() error {
-	return problem.New(http.StatusInsufficientStorage, "quota_exceeded", "This upload does not fit in the bucket quota.")
-}
-
 func checkVisibility(fields *validate.Fields, v Visibility) {
 	if v != Private && v != Public {
 		fields.Add("visibility", "must be private or public")
 	}
 }
 
-func checkQuota(fields *validate.Fields, quota *int64) {
-	if quota != nil && *quota < 1 {
-		fields.Add("quota_bytes", "must be a positive number or null")
-	}
-}
-
 func record(ctx context.Context, tx pgx.Tx, action string, grant authz.Grant, bucket Bucket) error {
-	metadata := map[string]any{"visibility": bucket.Visibility, "quota_bytes": bucket.QuotaBytes}
+	metadata := map[string]any{"visibility": bucket.Visibility, "quota_bytes": bucket.Bytes, "quota_objects": bucket.Objects}
 	if a := bucket.Attachment; a != nil {
 		metadata = map[string]any{"visibility": bucket.Visibility, "endpoint": a.Endpoint, "remote_bucket": a.Bucket, "prefix": a.Prefix}
 	}
