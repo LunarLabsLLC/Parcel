@@ -5,7 +5,7 @@ import { client, submission, useSingleMutation, useSubmission, type Schema } fro
 import { submitDecision } from "../../src/admin/cases/decisions";
 import { runReview as reviewWithKey, type Snapshot } from "../../src/admin/policy/review";
 import type { DryRun, Policy } from "../../src/admin/policy/model";
-import { visibleName } from "../../../packages/ui/src/format";
+import { titleName, visibleName } from "../../../packages/ui/src/format";
 
 const runReview = reviewWithKey.bind(null, submission<Schema["UpdateModerationPolicyRequest"]>());
 const original = fetch;
@@ -195,4 +195,10 @@ test("invisible formatting is marked by code point except within emoji", () => {
     "a[U+200B]b[U+202E][U+E0001][U+200D][U+FE0F]",
   );
   expect(visibleName("👩🏽‍💻 ❤️")).toBe("👩🏽‍💻 ❤️");
+});
+test("dialog titles keep both ends of a long key within 48 characters", () => {
+  const start = "x".repeat(22) + "🚀";
+  const end = "y".repeat(20) + ".zip";
+  expect(titleName(start + "/" + end)).toBe(start + "/" + end);
+  expect(titleName(start + "/builds/" + end)).toBe(start + "…" + end);
 });

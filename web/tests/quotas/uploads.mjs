@@ -284,7 +284,10 @@ export async function runningStates(
   await snap("running-many", true);
   await fail(p, stop, 503, "unavailable");
   await submit("End uploads");
-  await p.getByText("Parcel could not finish this request.").first().waitFor();
+  const failure = p.getByText("Parcel could not finish this request.");
+  await failure.waitFor();
+  assert.equal(await grid.getByRole("alert").count(), 0);
+  assert.equal(await grid.locator("tbody tr[data-selected]").count(), 3);
   await check(p, "running-failure");
   await p.route(
     "**/api/v1" + stop,
@@ -313,8 +316,34 @@ export async function runningStates(
     "running-pending",
   );
   await p.getByText("2 uploads ended. 1 had ended already.").waitFor();
+  await failure.waitFor({ state: "hidden" });
   await first.waitFor({ state: "hidden" });
   await check(p, "running-already");
+  await button(p, "Actions for Upload").first().click();
+  await role(p, "menuitem", "End upload").click();
+  await fail(p, stop, 503, "unavailable");
+  await submit("End upload");
+  const alert = grid.getByRole("alert");
+  await alert.waitFor();
+  assert.ok((await alert.boundingBox()).width >= (await grid.boundingBox()).width - 64);
+  await snap("running-row-failure", true);
+  const long = "release-archives/linux-2026-12-29/production-" + "a".repeat(45) + "-linux-x64.tar.gz";
+  show = [{ ...rows[0], key: long }];
+  const viewport = p.viewportSize();
+  await p.setViewportSize({ width: 320, height: 780 });
+  await button(p, "Refresh").click();
+  const expand = button(p, "Expand " + long);
+  await expand.waitFor();
+  const names = grid.locator(".filename");
+  assert.equal((await names.allTextContents()).join(""), long);
+  const height = await names.evaluateAll((nodes) => nodes.reduce((sum, el) => sum + el.clientHeight, 0));
+  const line = await names.first().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  assert.ok(height <= 2 * line);
+  assert.ok(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await expand.click();
+  assert.ok(await names.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth)));
+  assert.ok((await names.last().boundingBox()).height > height);
+  await p.setViewportSize(viewport);
   await p.unroute(list);
   await go(path, "What uploads still hold");
   await snap("running-empty-held", true);

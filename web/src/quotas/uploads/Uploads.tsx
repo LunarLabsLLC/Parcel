@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button, Name, Panel, Tag, bytes, visibleName } from "@parcel/ui";
+import { Button, Name, Panel, Tag, bytes, titleName, visibleName } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
 import {
   api,
@@ -25,6 +25,16 @@ const held = (rows: Upload[]) => bytes(rows.reduce((n, u) => n + u.held_bytes, 0
 const clock = (value: number | string) =>
   new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const title = (u: Upload) => (u.key ? visibleName(u.key) : "Upload");
+function UploadKey({ value }: { value: string }) {
+  const split = value.lastIndexOf("/") + 1;
+  if (!split || split === value.length) return <Name code value={value} />;
+  return (
+    <span className={s.path}>
+      <Name code value={value.slice(0, split)} />
+      <Name code value={value.slice(split)} />
+    </span>
+  );
+}
 function sender({ sent_by, used_key }: Upload) {
   if (!used_key) return sent_by.type === "signed_url" ? "Signed URL" : visibleName(sent_by.name);
   const name = '"' + visibleName(used_key.name) + '"';
@@ -52,7 +62,7 @@ function End({ rows, close, run }: { rows: Upload[]; close: () => void; run: () 
       title={
         single
           ? single.key
-            ? 'End the upload of "' + title(single) + '"?'
+            ? 'End the upload of "' + titleName(single.key) + '"?'
             : single.bucket
               ? 'End the upload to "' + single.bucket.name + '"?'
               : "End this upload?"
@@ -110,10 +120,10 @@ export default function Uploads({ member }: { member: Membership }) {
   );
   const usage = useUsage(member, manage && query.data?.pages[0].total.uploads === 0);
   const [selected, select] = useState(new Set<string>());
-  const [target, confirm] = useState<Upload[]>();
+  const [target, confirm] = useState<{ rows: Upload[]; bulk: boolean }>();
   const [detail, toggle] = useState<string>();
   const job = useSingleMutation({
-    mutationFn: async (ids: string[]) => {
+    mutationFn: async ({ ids }: { ids: string[]; bulk: boolean }) => {
       const result: Schema["EndedUploads"] = {
         ended: [],
         not_running: [],
@@ -139,6 +149,10 @@ export default function Uploads({ member }: { member: Membership }) {
       }
     },
   });
+  function choose(ids: Set<string>) {
+    if (job.isError && job.variables.bulk) job.reset();
+    select(ids);
+  }
   if (!manage) return <Denied permission="quota:manage" />;
   const offline = online ? undefined : "Connection lost.";
   return (
@@ -183,21 +197,28 @@ export default function Uploads({ member }: { member: Membership }) {
                 </span>
               </div>
               {!!chosen.length && (
-                <div className={"toolbar " + s.bulk}>
-                  <span>
-                    {chosen.length} selected · {held(chosen)}
-                  </span>
-                  <Button
-                    size="sm"
-                    onPress={() => confirm(chosen)}
-                    isDisabled={!online || job.isPending}
-                    tip={offline}
-                  >
-                    End uploads
-                  </Button>
-                  <Button size="sm" variant="quiet" onPress={() => select(new Set())}>
-                    Clear selection
-                  </Button>
+                <div className={s.selection}>
+                  <div className={"toolbar " + s.bulk}>
+                    <span>
+                      {chosen.length} selected · {held(chosen)}
+                    </span>
+                    <Button
+                      size="sm"
+                      onPress={() => confirm({ rows: chosen, bulk: true })}
+                      isDisabled={!online || job.isPending}
+                      tip={offline}
+                    >
+                      End uploads
+                    </Button>
+                    <Button size="sm" variant="quiet" onPress={() => choose(new Set())}>
+                      Clear selection
+                    </Button>
+                  </div>
+                  {job.isError && job.variables.bulk && (
+                    <div className="toolbar">
+                      <Failure error={job.error} permission="quota:manage" />
+                    </div>
+                  )}
                 </div>
               )}
               <div className={"table-scroll " + s.list}>
@@ -207,13 +228,13 @@ export default function Uploads({ member }: { member: Membership }) {
                   id={(u) => u.id}
                   rowName={title}
                   selection={selected}
-                  select={select}
-                  pending={(u) => job.isPending && job.variables.includes(u.id)}
+                  select={choose}
+                  pending={(u) => job.isPending && job.variables.ids.includes(u.id)}
                   columns={[
                     {
                       label: "Upload",
                       render: (u) => (
-                        <div className="stack tight">
+                        <>
                           <div className={s.upload}>
                             <Button
                               size="sm"
@@ -224,53 +245,52 @@ export default function Uploads({ member }: { member: Membership }) {
                               icon={detail === u.id ? "arrow-down4" : "arrow-right4"}
                               onPress={() => toggle(detail === u.id ? undefined : u.id)}
                             />
-                            {u.key ? <Name code value={u.key} /> : <span>{title(u)}</span>}
+                            {u.key ? <UploadKey value={u.key} /> : <span>{title(u)}</span>}
                             {u.part_number && <Tag>Part {u.part_number}</Tag>}
+                            <small>
+                              {u.project || u.bucket
+                                ? (u.project?.name ?? "Not shown") + " / " + (u.bucket?.name ?? "Not shown")
+                                : "Not shown"}
+                            </small>
+                            {detail === u.id && (
+                              <div className={s.detail}>
+                                <small className={s.phone}>Received · {bytes(u.received_bytes)}</small>
+                                <small className={s.phone}>Started · {clock(u.started_at)}</small>
+                                <small>Sent with · {sender(u)}</small>
+                              </div>
+                            )}
                           </div>
-                          <small>
-                            {u.project || u.bucket
-                              ? (u.project?.name ?? "Not shown") + " / " + (u.bucket?.name ?? "Not shown")
-                              : "Not shown"}
-                          </small>
-                          {detail === u.id && (
-                            <div className={s.detail}>
-                              <small>Received · {bytes(u.received_bytes)}</small>
-                              <small>Started · {clock(u.started_at)}</small>
-                              <small>Sent with · {sender(u)}</small>
+                          {job.isError && !job.variables.bulk && job.variables.ids[0] === u.id && (
+                            <div className={s.failure}>
+                              <Failure error={job.error} permission="quota:manage" />
                             </div>
                           )}
-                          {job.error && job.variables?.includes(u.id) && (
-                            <Failure error={job.error} permission="quota:manage" />
-                          )}
-                        </div>
+                        </>
                       ),
                     },
                     {
                       label: "Holds",
-                      width: "clamp(4rem,12%,10rem)",
                       numeric: true,
                       render: (u) => bytes(u.held_bytes),
                     },
                     {
                       label: "Received",
                       hide: "phone",
-                      width: "14%",
                       numeric: true,
                       render: (u) => bytes(u.received_bytes),
                     },
                     {
                       label: "Started",
                       hide: "phone",
-                      width: "12%",
                       render: (u) => <time title={u.started_at}>{clock(u.started_at)}</time>,
                     },
-                    { label: "Sent with", hide: "tablet", width: "26%", render: sender },
+                    { label: "Sent with", hide: "tablet", render: sender },
                   ]}
                   actions={(u) => [
                     {
                       label: "End upload",
                       icon: "minus-circle",
-                      run: () => confirm([u]),
+                      run: () => confirm({ rows: [u], bulk: false }),
                       disabled: !online || job.isPending,
                       reason: offline,
                     },
@@ -286,11 +306,11 @@ export default function Uploads({ member }: { member: Membership }) {
               <ListStatus query={query} count={rows.length} />
               {target && (
                 <End
-                  rows={target}
+                  rows={target.rows}
                   close={() => confirm(undefined)}
                   run={() => {
                     confirm(undefined);
-                    job.mutate(target.map((u) => u.id));
+                    job.mutate({ ids: target.rows.map((u) => u.id), bulk: target.bulk });
                   }}
                 />
               )}

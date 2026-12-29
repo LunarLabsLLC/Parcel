@@ -159,7 +159,7 @@
 @media (max-width: 47.9375rem) {
   .table[aria-label="Buckets"] {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 38% max-content;
+    grid-template-columns: minmax(0, 1fr) 35% max-content;
   }
   .table[aria-label="Buckets"] :is(thead, tbody, tr) {
     grid-column: 1 / -1;
@@ -182,6 +182,12 @@
   }
   .table[aria-label="Buckets"] [data-hide] {
     display: none;
+  }
+  .table[aria-label="Buckets"] :is(td, th):first-child {
+    padding-inline-end: 0;
+  }
+  .table[aria-label="Buckets"] :is(td, th):last-child {
+    padding-inline-start: 0;
   }
   .table[aria-label="Buckets"] :is(td, th):first-child > * {
     width: 100%;

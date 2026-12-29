@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Actions, Button, Check, Field, Form, date, visibleName } from "@parcel/ui";
+import { Actions, Button, Check, Field, Form, date, titleName, visibleName } from "@parcel/ui";
 import {
   useSingleMutation,
   ApiError,
@@ -30,9 +30,7 @@ import s from "./Case.module.css";
 const wasBlocked = (c: Case) => c.file?.state === "flagged" || c.file?.state === "quarantined";
 function questions(c: Case, days?: number) {
   const ref = <code className="mono">{c.id.slice(0, 8)}</code>;
-  const key = Array.from(visibleName(c.key.split("/").at(-1) || c.key));
-  const name =
-    "“" + (key.length > 48 ? key.slice(0, 23).join("") + "…" + key.slice(-24).join("") : key.join("")) + "”";
+  const name = "“" + titleName(c.key.split("/").at(-1) || c.key) + "”";
   const confirmed = c.file?.state === "quarantined";
   const kept = c.content === "retained";
   const retention = days

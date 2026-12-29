@@ -219,7 +219,7 @@ async function interrupted(p, { base, storage, go, wait, snap }) {
       const result = await response;
       assert.equal((await result.json()).code, code);
       await wait(message);
-      await snap("dock-" + name, true);
+      await snap(name === "slow" ? "dock-timeout" : "dock-" + name, true);
     }
   } finally {
     await cdp.detach();

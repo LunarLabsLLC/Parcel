@@ -60,6 +60,10 @@ export function visibleName(value: string) {
     return "[U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "]";
   });
 }
+export function titleName(value: string) {
+  const key = Array.from(visibleName(value));
+  return key.length > 48 ? key.slice(0, 23).join("") + "…" + key.slice(-24).join("") : key.join("");
+}
 export function initials(name: string) {
   const [first, second] = name.trim().split(/\s+/);
   return (second ? first[0] + second[0] : first.slice(0, 2)).toUpperCase();

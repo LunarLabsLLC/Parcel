@@ -473,6 +473,7 @@ try {
       await api(p, "/orgs", { name: slug === "woodland" ? "Woodland" : "Northwind", slug });
       await api(viewer, limits, { organization_limit: limit }, "PUT");
       await go("/orgs", "You created");
+      await wait(label === "at" ? "delete it or ask" : "delete 2 of them or ask");
       assert.ok(await button(p, "Create organization").isDisabled());
       await snap("creation-" + label, true);
       await api(viewer, limits, { organization_limit: null }, "PUT");
@@ -693,7 +694,7 @@ try {
     await wait("Ask them before you send it again.");
     await wait("A deleted object frees its room after about five minutes.");
     assert.equal(await p.getByText(/Delete files, or ask|storage backend/).count(), 0);
-    await snap("dock-timeout", true, (page) =>
+    await snap("dock-timeout-fixture", true, (page) =>
       page
         .getByText("Too little data arrived, so Parcel ended this upload.")
         .evaluate((el) => el.scrollIntoView({ block: "center" })),
@@ -753,6 +754,7 @@ try {
       snap,
       check: (_, label, prepare) => snap(label, false, prepare),
     });
+    await p.unrouteAll({ behavior: "wait" });
   }
   assert.deepEqual(problems, []);
 } catch (e) {
