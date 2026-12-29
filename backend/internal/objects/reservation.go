@@ -2,41 +2,109 @@ package objects
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
-	reservationLease   = 15 * time.Minute
-	reservationRenewal = 5 * time.Minute
-	reservationStep    = 16 << 20
+	reservationLease = 15 * time.Minute
+	reservationStep  = 16 << 20
+
+	uploadsPerLink = 3
 )
 
+type Pace struct {
+	Report   time.Duration
+	Renewal  time.Duration
+	Lease    time.Duration
+	Progress int64
+}
+
+type Sender struct {
+	Link         string
+	StillAllowed func() error
+}
+
 type reservation struct {
-	service *Service
-	loc     Location
-	key     string
-	id      string
-	most    int64
-	covered int64
-	renewed time.Time
+	service  *Service
+	loc      Location
+	key      string
+	part     *int
+	sender   Sender
+	most     int64
+	id       string
+	covered  int64
+	arrived  int64
+	started  time.Time
+	renewed  time.Time
+	reported time.Time
+}
+
+func (s *Service) reserve(loc Location, key string, part *int, most int64, sender Sender) *reservation {
+	now := time.Now()
+	return &reservation{service: s, loc: loc, key: key, part: part, most: most, sender: sender, started: now, renewed: now, reported: now}
 }
 
 func (r *reservation) follow(ctx context.Context, read int64) error {
-	if read <= r.covered && time.Since(r.renewed) < reservationRenewal {
-		return nil
+	if time.Since(r.reported) >= r.service.Pace.Report {
+		if err := r.report(ctx, read); err != nil {
+			return err
+		}
 	}
-	if read > r.covered && r.cover(ctx, min(2*read, read+reservationStep, r.most)) == nil {
+	if time.Since(r.renewed) >= r.service.Pace.Renewal {
+		if err := r.renew(ctx, read); err != nil {
+			return err
+		}
+	}
+	if read <= r.covered || r.cover(ctx, min(2*read, read+reservationStep, r.most)) == nil {
 		return nil
 	}
 	return r.cover(ctx, read)
+}
+
+func (r *reservation) report(ctx context.Context, read int64) error {
+	var endedBy string
+	err := r.service.pool.QueryRow(ctx, `
+		UPDATE upload_reservations SET received_bytes = $2, progress_at = now() WHERE id = nullif($1, '')::uuid RETURNING coalesce(ended_by, '')`,
+		r.id, read).Scan(&endedBy)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("report the progress of an upload: %w", err)
+	}
+	r.reported = time.Now()
+	return ended(endedBy)
+}
+
+func (r *reservation) renew(ctx context.Context, read int64) error {
+	pace := r.service.Pace
+	if time.Since(r.started) >= pace.Lease {
+		return problem.New(http.StatusRequestTimeout, "upload_timeout",
+			fmt.Sprintf("One request can take at most %.0f hours. Use a multipart upload for a large file.", pace.Lease.Hours()))
+	}
+	if read-r.arrived < min(pace.Progress, r.most-r.arrived) {
+		return problem.New(http.StatusRequestTimeout, "upload_timeout",
+			fmt.Sprintf("This upload was too slow. At least %d bytes have to arrive every %.0f minutes.", pace.Progress, pace.Renewal.Minutes()))
+	}
+	if r.sender.StillAllowed != nil {
+		if err := r.sender.StillAllowed(); err != nil {
+			return err
+		}
+	}
+	if err := r.cover(ctx, read); err != nil {
+		return err
+	}
+	r.arrived, r.renewed = read, time.Now()
+	return nil
 }
 
 func (r *reservation) cover(ctx context.Context, size int64) error {
@@ -45,37 +113,71 @@ func (r *reservation) cover(ctx context.Context, size int64) error {
 		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil {
 			return err
 		}
+		link := sha256.Sum256([]byte(r.sender.Link))
+		if r.id == "" && r.sender.Link != "" {
+			var running int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM upload_reservations WHERE link_hash = $1`, link[:]).Scan(&running); err != nil {
+				return fmt.Errorf("count the uploads of a link: %w", err)
+			}
+			if running >= uploadsPerLink {
+				return problem.New(http.StatusTooManyRequests, "too_many_uploads",
+					fmt.Sprintf("This link is receiving %d uploads already. Try again when one of them has ended.", running))
+			}
+		}
 		var before, after buckets.Usage
 		err := tx.QueryRow(ctx, `SELECT bytes, objects FROM upload_reservations WHERE id = nullif($1, '')::uuid`, r.id).Scan(&before.Reserved, &before.ReservedObjects)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read reservation: %w", err)
 		}
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO upload_reservations (id, organization_id, project_id, bucket_id, replaces, bytes, objects, expires_at)
+			INSERT INTO upload_reservations (id, organization_id, project_id, bucket_id, replaces, bytes, objects, expires_at,
+				object_key, part_number, sent_by, used_key, link_hash)
 			SELECT coalesce(nullif($1, '')::uuid, gen_random_uuid()), b.organization_id, b.project_id, b.id, o.id, $4,
-				CASE WHEN $3 = '' OR o.id IS NOT NULL THEN 0 ELSE 1 END, now() + $5::interval
-			FROM buckets b LEFT JOIN objects o ON o.bucket_id = b.id AND o.key = $3 AND NOT EXISTS (SELECT 1 FROM upload_reservations u WHERE u.replaces = o.id)
+				CASE WHEN $6::integer IS NULL AND o.id IS NULL THEN 1 ELSE 0 END, now() + $5::interval, $3, $6, $7, $8, CASE WHEN $9 THEN $10::bytea END
+			FROM buckets b LEFT JOIN objects o ON $6::integer IS NULL AND o.bucket_id = b.id AND o.key = $3
+				AND NOT EXISTS (SELECT 1 FROM upload_reservations u WHERE u.replaces = o.id)
 			WHERE b.id = $2
 			ON CONFLICT (id) DO UPDATE SET bytes = EXCLUDED.bytes, expires_at = EXCLUDED.expires_at
 			RETURNING id::text, bytes, objects`,
-			r.id, r.loc.BucketID, r.key, size, reservationLease).Scan(&r.id, &after.Reserved, &after.ReservedObjects); err != nil {
+			r.id, r.loc.BucketID, r.key, size, reservationLease, r.part, audit.ActorFrom(ctx), audit.KeyFrom(ctx), r.sender.Link != "", link[:]).
+			Scan(&r.id, &after.Reserved, &after.ReservedObjects); err != nil {
 			return fmt.Errorf("reserve space for an upload: %w", err)
 		}
 		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID,
 			buckets.Usage{Reserved: after.Reserved - before.Reserved, ReservedObjects: after.ReservedObjects - before.ReservedObjects})
 	})
 	if err == nil {
-		r.covered, r.renewed = size, time.Now()
+		r.covered = size
 	}
 	return err
 }
 
-func (r *reservation) take(ctx context.Context, tx pgx.Tx) (freed buckets.Usage, err error) {
-	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE id = nullif($1, '')::uuid RETURNING -bytes, -objects`, r.id).Scan(&freed.Reserved, &freed.ReservedObjects)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return freed, fmt.Errorf("take reservation: %w", err)
+func (r *reservation) take(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) {
+	freed, endedBy, err := r.drop(ctx, tx)
+	if err == nil {
+		err = ended(endedBy)
 	}
-	return freed, nil
+	return freed, err
+}
+
+func (r *reservation) drop(ctx context.Context, tx pgx.Tx) (freed buckets.Usage, endedBy string, err error) {
+	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE id = nullif($1, '')::uuid RETURNING -bytes, -objects, coalesce(ended_by, '')`, r.id).
+		Scan(&freed.Reserved, &freed.ReservedObjects, &endedBy)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return freed, "", fmt.Errorf("take reservation: %w", err)
+	}
+	return freed, endedBy, nil
+}
+
+func ended(by string) error {
+	switch by {
+	case "":
+		return nil
+	case quotas.EndedByInstance:
+		return problem.Forbidden("upload_ended_by_operator", "The operator of this instance ended this upload. Ask them before you send the file again.")
+	default:
+		return problem.Forbidden("upload_ended", "Someone who manages the quotas of the organization ended this upload. Ask an owner before you send the file again.")
+	}
 }
 
 func (r *reservation) release(ctx context.Context, failed ...leftover) {
@@ -85,7 +187,7 @@ func (r *reservation) release(ctx context.Context, failed ...leftover) {
 		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
 			return err
 		}
-		freed, err := r.take(ctx, tx)
+		freed, _, err := r.drop(ctx, tx)
 		if err != nil {
 			return err
 		}

@@ -952,6 +952,62 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/StorageUse" }
         default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/running-uploads:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    get:
+      operationId: listRunningUploads
+      tags: [quotas]
+      summary: List the uploads that hold room
+      description: |
+        A running upload is one request that is arriving now: a file, a copy or one part of a multipart upload. It holds room
+        in a quota from its start. Uploads that no quota applies to hold no room and are not listed, except parts. The one
+        that holds the most comes first, and `total` covers the whole organization on every page. An upload can be missing or
+        appear twice if it grows between two pages.
+
+        `project`, `bucket` and `key` are null where the caller cannot read the project, read its buckets or list its files.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: The totals and one page of uploads.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunningUploadList" }
+        default: { $ref: "#/components/responses/Problem" }
+  /orgs/{org}/running-uploads/end:
+    parameters:
+      - $ref: "#/components/parameters/Org"
+    post:
+      operationId: endRunningUploads
+      tags: [quotas]
+      summary: End running uploads
+      description: |
+        The uploads leave the list at once. Each request is stopped within seconds, or within a minute if its sender sends
+        nothing, and its room is free then. The sender gets `403` `upload_ended`. A multipart upload keeps its finished
+        parts. The sender can start again, so revoke the key first to keep an upload away.
+
+        Uploads that ended by themselves are no error. They are in `not_running`. Each ended upload is written to the audit log
+        as `upload.end`.
+      x-parcel-permission: quota:manage
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EndRunningUploadsRequest" }
+      responses:
+        "200":
+          description: What was ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EndedUploads" }
+        default: { $ref: "#/components/responses/Problem" }
   /orgs/{org}/roles:
     parameters:
       - $ref: "#/components/parameters/Org"
@@ -2854,6 +2910,12 @@ paths:
       description: |
         The body is the raw file. An existing object with the same key is replaced atomically unless `If-None-Match: *`
         is sent. Files larger than the instance limit need a multipart upload.
+
+        While a quota applies, the upload holds room for its whole size and has to go on: it ends with `408`
+        `upload_timeout` if less than 1 MiB arrives in 5 minutes and that is not the rest of it, if nothing arrives
+        for a minute, or after 24 hours. It also ends when the key or session that sent it stops working. `403`
+        `upload_ended` means that somebody who manages the quotas of the organization ended it, and `403`
+        `upload_ended_by_operator` that the operator did.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ObjectKey"
@@ -2895,6 +2957,8 @@ paths:
         A URL made with an API key ends with this key: `expires_at` is never later than the end of the key, or of the
         previous secret when that made it. Using the URL answers `403` `signature_revoked` after the key was revoked or
         its owner was disabled, deleted or lost the permission. A URL made with a session works until it expires.
+
+        While a quota applies, one `PUT` URL can receive 3 uploads at the same time. More answer `429` `too_many_uploads`.
 
         A signed URL cannot be revoked alone, so it is not a share link, but the sharing settings limit both methods. A
         lifetime longer than a share link may have answers `422` `share_policy_violation`. With `require_revocable_links`,
@@ -3216,6 +3280,9 @@ paths:
       description: |
         Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
         least 5 MiB. Only part 1 can be empty, and then the upload has no other part.
+
+        A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
+        `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
       x-parcel-permission: object:write
       parameters:
         - $ref: "#/components/parameters/ChecksumSha256"
@@ -3555,6 +3622,46 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OrganizationRecount" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/running-uploads:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    get:
+      operationId: countRunningUploads
+      tags: [quotas]
+      summary: Count the running uploads of an organization
+      description: Only numbers. Who uploads what is not shown to an administrator of the instance.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: How many uploads are running and what they hold.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeldByUploads" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/organizations/{organization_id}/running-uploads/end:
+    parameters:
+      - $ref: "#/components/parameters/OrganizationId"
+    post:
+      operationId: endAllRunningUploads
+      tags: [quotas]
+      summary: End all running uploads of an organization
+      description: |
+        Each request is stopped within seconds, or within a minute if its sender sends nothing, and its room is free then. The
+        sender gets `403` `upload_ended_by_operator`. Multipart uploads keep their finished parts. The audit log of the
+        organization gets one event, `organization.uploads_end`, by "Instance operator". If nothing is running, there is no
+        event and every number is 0.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: What was ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HeldByUploads" }
         default: { $ref: "#/components/responses/Problem" }
   /admin/moderation/summary:
     get:
@@ -5068,6 +5175,93 @@ components:
           type: [integer, "null"]
           format: int64
           description: The `quota_objects` of the organization that you read.
+    HeldByUploads:
+      type: object
+      additionalProperties: false
+      required: [uploads, held_bytes, held_objects]
+      properties:
+        uploads: { type: integer, format: int64 }
+        held_bytes: { type: integer, format: int64 }
+        held_objects: { type: integer, format: int64 }
+    RunningUpload:
+      type: object
+      additionalProperties: false
+      required:
+        [id, project, bucket, key, part_number, held_bytes, held_objects, received_bytes, started_at, last_progress_at, sent_by, used_key]
+      properties:
+        id: { type: string, format: uuid }
+        project:
+          description: Null if the caller cannot read the project.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, slug, name]
+              properties:
+                id: { type: string, format: uuid }
+                slug: { type: string }
+                name: { type: string }
+        bucket:
+          description: Null if the bucket was deleted while the upload was arriving, or if the caller cannot read it.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+        key: { type: [string, "null"], description: Null if the caller cannot list the files of the bucket. }
+        part_number: { type: [integer, "null"], description: Set for one part of a multipart upload. }
+        held_bytes:
+          type: integer
+          format: int64
+          description: The announced size. Without one, a little more than what has arrived.
+        held_objects:
+          type: integer
+          format: int64
+          description: 1 for a new file. 0 for a part, because its multipart upload holds the place, and for a file that replaces another one.
+        received_bytes: { type: integer, format: int64, description: Can be a few seconds old. }
+        started_at: { type: string, format: date-time }
+        last_progress_at: { type: string, format: date-time, description: When data arrived last. Can be a few seconds old. }
+        sent_by: { $ref: "#/components/schemas/AuditActor" }
+        used_key:
+          description: The API key or S3 access key that sent the upload or made its signed URL. Null for a session.
+          oneOf:
+            - type: "null"
+            - type: object
+              additionalProperties: false
+              required: [id, name, prefix, owner]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+                prefix: { type: string, description: "The public start of the API key, or the ID of the S3 access key." }
+                owner: { type: [string, "null"], description: Name of the person or service account. Null for a signed URL. }
+    RunningUploadList:
+      type: object
+      additionalProperties: false
+      required: [total, data, next_cursor]
+      properties:
+        total: { $ref: "#/components/schemas/HeldByUploads" }
+        data: { type: array, items: { $ref: "#/components/schemas/RunningUpload" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    EndRunningUploadsRequest:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 200, items: { type: string, format: uuid } }
+    EndedUploads:
+      type: object
+      additionalProperties: false
+      required: [ended, not_running, total]
+      properties:
+        ended: { type: array, items: { type: string, format: uuid } }
+        not_running:
+          type: array
+          description: Uploads that had ended already or are not in this organization.
+          items: { type: string, format: uuid }
+        total: { $ref: "#/components/schemas/HeldByUploads" }
     OrganizationRecount:
       type: object
       additionalProperties: false
@@ -6553,7 +6747,8 @@ components:
           additionalProperties: true
           description: |
             Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
-            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. No secret is ever in here.
+            signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
+            `sent_with` name who sent the upload and the key they used. No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

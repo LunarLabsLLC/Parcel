@@ -237,6 +237,7 @@ type Part struct {
 	Length   int64
 	SHA256   []byte
 	Checksum hash.Hash
+	Sender
 }
 
 func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in Part) (part UploadedPart, err error) {
@@ -266,7 +267,7 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 	if in.Length == 0 && number > 1 {
 		return UploadedPart{}, emptyPartNotAlone()
 	}
-	room := &reservation{service: s, loc: loc, most: in.Length}
+	room := s.reserve(loc, upload.Key, &number, in.Length, in.Sender)
 	if err := room.cover(ctx, in.Length); err != nil {
 		return UploadedPart{}, err
 	}

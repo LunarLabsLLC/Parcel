@@ -84,6 +84,48 @@ func (s *Server) setProjectQuota(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, project)
 }
 
+func (s *Server) listRunningUploads(rq *transport.Request) error {
+	page, err := rq.Page()
+	if err != nil {
+		return err
+	}
+	running, err := s.Quotas.Running(rq.Context(), rq.Grant, page)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, running)
+}
+
+func (s *Server) endRunningUploads(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		IDs []string `json:"ids"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	result, err := s.Quotas.EndRunning(rq.Context(), rq.Grant, in.IDs)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, result)
+}
+
+func (s *Server) countRunningUploads(rq *transport.Request) error {
+	held, err := s.Quotas.RunningIn(rq.Context(), rq.PathValue("organization_id"))
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, held)
+}
+
+func (s *Server) endAllRunningUploads(rq *transport.Request) error {
+	held, err := s.Quotas.EndAllRunning(rq.Context(), rq.PathValue("organization_id"))
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, held)
+}
+
 func (s *Server) listOrganizationQuotas(rq *transport.Request) error {
 	page, err := rq.Page()
 	if err != nil {

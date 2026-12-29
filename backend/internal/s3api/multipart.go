@@ -94,7 +94,7 @@ func uploadPart(c *call) error {
 	if err != nil {
 		return err
 	}
-	part := objects.Part{Number: number, Body: body, Length: body.length}
+	part := objects.Part{Number: number, Body: body, Length: body.length, Sender: c.sender()}
 	if algorithm := checksum.Algorithm(detail.Upload.ChecksumAlgorithm); algorithm != "" {
 		if body.algorithm != "" && body.algorithm != algorithm {
 			return fault.BadRequest("Checksum Type mismatch occurred, expected checksum Type: " + string(algorithm) + ", actual checksum Type: " + string(body.algorithm))
@@ -147,7 +147,7 @@ func uploadPartCopy(c *call) error {
 	if _, err := body.Seek(from, io.SeekStart); err != nil {
 		return err
 	}
-	part := objects.Part{Number: number, Body: io.LimitReader(body, length), Length: length}
+	part := objects.Part{Number: number, Body: io.LimitReader(body, length), Length: length, Sender: c.sender()}
 	if algorithm := checksum.Algorithm(detail.Upload.ChecksumAlgorithm); algorithm != "" {
 		part.Checksum = algorithm.New()
 	}

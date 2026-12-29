@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
@@ -110,33 +109,19 @@ func project(ctx context.Context, db database.Querier, grant authz.Grant) (Proje
 	return p, err
 }
 
-type sizeCursor struct {
-	Bytes int64  `json:"b"`
-	ID    string `json:"i"`
-}
-
 func (s *Service) Project(ctx context.Context, grant authz.Grant) (Project, error) {
 	return project(ctx, s.pool, grant)
 }
 
 func (s *Service) Usage(ctx context.Context, grant authz.Grant, page paging.Page) (Usage, error) {
-	var after pgtype.Int8
-	var id pgtype.UUID
-	if page.Cursor != "" {
-		var c sizeCursor
-		if err := paging.Decode(page.Cursor, &c); err != nil {
-			return Usage{}, err
-		}
-		if id.Scan(c.ID) != nil {
-			return Usage{}, paging.Malformed()
-		}
-		after = pgtype.Int8{Int64: c.Bytes, Valid: true}
+	after, id, err := afterSize(page)
+	if err != nil {
+		return Usage{}, err
 	}
 	every, onlyOf := grant.ReadsProjects()
 	out := Usage{NoticePercents: s.notices}
 	snapshot := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
-	err := pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
-		var err error
+	err = pgx.BeginTxFunc(ctx, s.pool, snapshot, func(tx pgx.Tx) error {
 		if out.Total, err = total(ctx, tx, grant.OrgID); err != nil {
 			return err
 		}

@@ -135,10 +135,13 @@ type Service struct {
 	contentURL string
 	maxUpload  int64
 	log        *slog.Logger
+
+	Pace Pace
 }
 
 func New(pool *pgxpool.Pool, bucketService *buckets.Service, policyStore *policy.Store, driver storage.Driver, contentURL string, maxUpload int64, log *slog.Logger) *Service {
-	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log}
+	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log,
+		Pace: Pace{Report: 5 * time.Second, Renewal: 5 * time.Minute, Lease: uploadLease, Progress: 1 << 20}}
 }
 
 const columns = `o.id::text, o.key, o.size, o.content_type, o.etag, encode(o.checksum_sha256, 'hex'), o.checksum_type,
@@ -397,6 +400,7 @@ type Upload struct {
 	SHA256       []byte
 	MaxSize      int64
 	Condition
+	Sender
 	ClientChecksum func() *ClientChecksum
 }
 
@@ -452,7 +456,11 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err := p.CheckContent(head); err != nil {
 		return Object{}, false, err
 	}
-	room := &reservation{service: s, loc: loc, key: u.Key, most: limit.bytes}
+	most := limit.bytes
+	if u.Length >= 0 {
+		most = u.Length
+	}
+	room := s.reserve(loc, u.Key, nil, most, u.Sender)
 	if limit.reserved {
 		if u.Length >= 0 {
 			err = room.cover(ctx, u.Length)

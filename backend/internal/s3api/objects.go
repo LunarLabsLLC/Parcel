@@ -137,7 +137,7 @@ func putObject(c *call) error {
 	a := c.attributes()
 	object, _, err := c.api.Objects.Put(c.Context(), c.loc, objects.Upload{
 		Key: c.key, Body: body, Length: body.length, ContentType: a.contentType, CacheControl: a.cacheControl, Metadata: a.metadata, Condition: condition,
-		ClientChecksum: body.checksum,
+		ClientChecksum: body.checksum, Sender: c.sender(),
 	})
 	if errors.Is(err, problem.NotFound("object")) && condition.Match == "" {
 		return noSuchBucket(err)
@@ -237,7 +237,7 @@ func copyObject(c *call) error {
 	return c.replyWhenDone(func() (any, error) {
 		copied, _, err := c.api.Objects.Put(c.Context(), c.loc, objects.Upload{
 			Key: c.key, Body: body, Length: source.Size, ContentType: a.contentType, CacheControl: a.cacheControl, Metadata: a.metadata,
-			SHA256: source.RawChecksum(), Condition: condition,
+			SHA256: source.RawChecksum(), Condition: condition, Sender: c.sender(),
 		})
 		return result(copied, err)
 	})

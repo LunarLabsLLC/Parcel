@@ -22,7 +22,8 @@ func TestAReservationIsRenewedWhileBytesArrive(t *testing.T) {
 		RETURNING id::text, organization_id::text`).Scan(&loc.BucketID, &loc.OrgID); err != nil {
 		t.Fatal(err)
 	}
-	room := &reservation{service: &Service{pool: pool}, loc: loc, key: "a", most: 5000}
+	service := &Service{pool: pool, Pace: Pace{Report: time.Hour, Renewal: 5 * time.Minute, Lease: uploadLease}}
+	room := service.reserve(loc, "a", nil, 5000, Sender{})
 	holds := func(want int64, ends time.Duration) {
 		t.Helper()
 		var bytes, reserved int64
@@ -47,7 +48,7 @@ func TestAReservationIsRenewedWhileBytesArrive(t *testing.T) {
 	}
 	follow(200)
 	holds(200, 9*time.Minute)
-	room.renewed = time.Now().Add(-reservationRenewal)
+	room.renewed = time.Now().Add(-service.Pace.Renewal)
 	follow(200)
 	holds(200, reservationLease)
 	follow(700)
