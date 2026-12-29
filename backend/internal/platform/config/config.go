@@ -60,7 +60,8 @@ type Config struct {
 	Attachments       Attachments
 	OIDCPrivate       []string
 
-	NewOrganizationQuota int64
+	NewOrganizationQuota    int64
+	OrganizationsPerAccount int
 }
 
 type Attachments struct {
@@ -141,7 +142,8 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		LogLevel:          l.level("PARCEL_LOG_LEVEL"),
 		LogFormat:         l.oneOf("PARCEL_LOG_FORMAT", "json", "text"),
 
-		NewOrganizationQuota: l.integer("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES", 0, 1, math.MaxInt64),
+		NewOrganizationQuota:    l.integer("PARCEL_NEW_ORGANIZATION_QUOTA_BYTES", 0, 1, math.MaxInt64),
+		OrganizationsPerAccount: int(l.integer("PARCEL_ORGANIZATIONS_PER_ACCOUNT", 5, 0, 10_000)),
 	}
 	c.ContentURL = c.PublicURL
 	if l.str("PARCEL_CONTENT_URL", "") != "" {

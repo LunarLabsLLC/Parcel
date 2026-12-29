@@ -283,3 +283,35 @@ func TestOrganizationsKeepTheirRoomWithTheQuotasMigration(t *testing.T) {
 		t.Errorf("after the upgrade: %s, want %s", got, want)
 	}
 }
+
+func TestTheAuditLogTellsWhoCreatedAnOrganization(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0018")
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO roles (key, name, permissions) VALUES ('owner', 'Owner', '{org:read}'), ('admin', 'Admin', '{org:read}');
+		WITH person AS (INSERT INTO users (email, name) VALUES ('olive@example.test', 'Olive'), ('nora@example.test', 'Nora') RETURNING id, name),
+			org AS (INSERT INTO organizations (slug, name, kind, personal_user_id)
+				SELECT v.slug, v.creator, v.kind, CASE WHEN v.kind = 'personal' THEN p.id END
+				FROM (VALUES ('own', 'Olive', 'team'), ('handed', 'Olive', 'team'), ('unknown', 'Pia', 'team'), ('home', 'Olive', 'personal')) v (slug, creator, kind)
+				LEFT JOIN person p ON p.name = v.creator RETURNING id, slug, name),
+			member AS (INSERT INTO memberships (organization_id, user_id, role_id)
+				SELECT o.id, p.id, r.id FROM org o CROSS JOIN person p JOIN roles r ON r.organization_id IS NULL
+					AND r.key = CASE WHEN o.slug = 'handed' AND p.name = 'Olive' THEN 'admin' ELSE 'owner' END)
+		INSERT INTO audit_events (organization_id, actor_type, actor_id, actor_name, action, resource_type, resource_name)
+		SELECT o.id, 'user', p.id, p.name, 'organization.create', 'organization', o.name FROM org o JOIN person p ON p.name = o.name`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', o.slug, coalesce(u.name, 'nobody')), ', ' ORDER BY o.slug)
+			|| (SELECT string_agg(concat_ws(' ', '', name, organizations_created(id)), '' ORDER BY name) FROM users)
+		FROM organizations o LEFT JOIN users u ON u.id = o.created_by`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "handed Olive, home Olive, own Olive, unknown nobody Nora 0 Olive 1"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}

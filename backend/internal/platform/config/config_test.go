@@ -59,6 +59,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_OIDC_PRIVATE_ORIGINS":     "https://id.example.com/realms/main",
 
 		"PARCEL_NEW_ORGANIZATION_QUOTA_BYTES": "0",
+		"PARCEL_ORGANIZATIONS_PER_ACCOUNT":    "10001",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
@@ -69,6 +70,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_CLAMAV_ADDR", "PARCEL_HASH_PROVIDER", "PARCEL_PUBLIC_EXPOSURE", "PARCEL_CLOUDFLARE_ATTESTATION",
 		"PARCEL_ATTACH_ENDPOINTS", "PARCEL_ATTACH_TRUSTED_ENDPOINTS has an entry, number 2,",
 		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,", "PARCEL_NEW_ORGANIZATION_QUOTA_BYTES",
+		"PARCEL_ORGANIZATIONS_PER_ACCOUNT",
 	} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s:\n%v", name, err)

@@ -836,6 +836,9 @@ paths:
       operationId: createOrganization
       tags: [organizations]
       summary: Create an organization owned by the caller
+      description: |
+        `409` `organization_limit_reached` means that the caller owns as many organizations that they created as they can have.
+        Personal workspaces, and organizations that somebody else created, do not count.
       security:
         - session: []
       parameters:
@@ -3232,6 +3235,31 @@ paths:
       responses:
         "204": { description: Reset. }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/organization-limit:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    put:
+      operationId: setAccountOrganizationLimit
+      tags: [authentication]
+      summary: Set how many organizations a person can create
+      description: |
+        `null` returns the person to the default of the instance. A limit below the number of organizations that the person has
+        changes nothing about them: the person cannot create another one. Each change is in the audit log of the instance.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetOrganizationLimitRequest" }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/authentication:
     get:
       operationId: getAuthentication
@@ -4448,7 +4476,7 @@ components:
     Account:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, disabled, two_step, created_at]
+      required: [id, email, name, instance_admin, disabled, two_step, created_at, organizations_created, organization_limit, organization_limit_override]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
@@ -4457,6 +4485,21 @@ components:
         disabled: { type: boolean }
         two_step: { type: boolean }
         created_at: { type: string, format: date-time }
+        organizations_created:
+          type: integer
+          description: The organizations that this person created and still owns. A personal workspace does not count.
+        organization_limit:
+          type: integer
+          description: The limit that applies to this person.
+        organization_limit_override:
+          type: [integer, "null"]
+          description: The limit that an administrator set for this person. `null` means that the default of the instance applies.
+    SetOrganizationLimitRequest:
+      type: object
+      additionalProperties: false
+      required: [organization_limit]
+      properties:
+        organization_limit: { type: [integer, "null"], minimum: 0, maximum: 10000 }
     AccountList:
       type: object
       additionalProperties: false

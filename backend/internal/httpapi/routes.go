@@ -405,6 +405,7 @@ func (s *Server) register() {
 
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
 	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
+	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
 
 	const organizations = "/admin/organizations"
 	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)

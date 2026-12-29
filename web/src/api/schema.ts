@@ -1785,6 +1785,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/accounts/{account_id}/organization-limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setAccountOrganizationLimit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/authentication": {
         parameters: {
             query?: never;
@@ -2275,6 +2293,12 @@ export interface components {
             disabled: boolean;
             two_step: boolean;
             created_at: string;
+            organizations_created: number;
+            organization_limit: number;
+            organization_limit_override: number | null;
+        };
+        SetOrganizationLimitRequest: {
+            organization_limit: number | null;
         };
         AccountList: {
             data: components["schemas"]["Account"][];
@@ -7159,6 +7183,32 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setAccountOrganizationLimit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOrganizationLimitRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
             };
             default: components["responses"]["Problem"];
         };

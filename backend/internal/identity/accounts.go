@@ -237,7 +237,14 @@ type Account struct {
 	Disabled      bool      `json:"disabled"`
 	TwoStep       bool      `json:"two_step"`
 	CreatedAt     time.Time `json:"created_at"`
+
+	OrganizationsCreated      int  `json:"organizations_created"`
+	OrganizationLimit         int  `json:"organization_limit"`
+	OrganizationLimitOverride *int `json:"organization_limit_override"`
 }
+
+const accountColumns = `id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at,
+	organizations_created(id), coalesce(organization_limit, $1), organization_limit`
 
 func (s *Service) WithEmail(ctx context.Context, email string) (found []Account, err error) {
 	var fields validate.Fields
@@ -246,8 +253,7 @@ func (s *Service) WithEmail(ctx context.Context, email string) (found []Account,
 		return nil, err
 	}
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at FROM users WHERE email = $1`, email)
+		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM users WHERE email = $2`, s.organizations.PerAccount(), email)
 		if err != nil {
 			return fmt.Errorf("find account: %w", err)
 		}
@@ -261,6 +267,37 @@ func (s *Service) WithEmail(ctx context.Context, email string) (found []Account,
 		return audit.Record(ctx, tx, looked)
 	})
 	return found, err
+}
+
+func (s *Service) SetOrganizationLimit(ctx context.Context, accountID string, limit *int) (account Account, err error) {
+	if !validate.UUID(accountID) {
+		return Account{}, problem.NotFound("account")
+	}
+	if limit != nil && (*limit < 0 || *limit > 10_000) {
+		return Account{}, problem.InvalidField("organization_limit", "must be a whole number from 0 to 10000, or null for the default")
+	}
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var before *int
+		err := tx.QueryRow(ctx, `SELECT organization_limit FROM users WHERE id = $1 FOR NO KEY UPDATE`, accountID).Scan(&before)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return problem.NotFound("account")
+		}
+		if err != nil {
+			return fmt.Errorf("read organization limit: %w", err)
+		}
+		rows, err := tx.Query(ctx, `UPDATE users SET organization_limit = $3, updated_at = now() WHERE id = $2 RETURNING `+accountColumns, s.organizations.PerAccount(), accountID, limit)
+		if err != nil {
+			return fmt.Errorf("set organization limit: %w", err)
+		}
+		if account, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Account]); err != nil {
+			return fmt.Errorf("set organization limit: %w", err)
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "account.organization_limit_update", Resource: audit.Resource{Type: "account", ID: &account.ID, Name: account.Email},
+			Metadata: map[string]any{"from": before, "to": limit, "default": s.organizations.PerAccount()},
+		})
+	})
+	return account, err
 }
 
 type SignIn struct {

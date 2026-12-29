@@ -54,12 +54,17 @@ type OrganizationAccess struct {
 }
 
 type Service struct {
-	pool   *pgxpool.Pool
-	quotas *quotas.Service
+	pool       *pgxpool.Pool
+	quotas     *quotas.Service
+	perAccount int
 }
 
-func New(pool *pgxpool.Pool, quotaService *quotas.Service) *Service {
-	return &Service{pool: pool, quotas: quotaService}
+func New(pool *pgxpool.Pool, quotaService *quotas.Service, perAccount int) *Service {
+	return &Service{pool: pool, quotas: quotaService, perAccount: perAccount}
+}
+
+func (s *Service) PerAccount() int {
+	return s.perAccount
 }
 
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
@@ -166,6 +171,17 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 	}
 	var org Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var limit, created int
+		if err := tx.QueryRow(ctx, `SELECT coalesce(organization_limit, $2) FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID, s.perAccount).Scan(&limit); err != nil {
+			return fmt.Errorf("read organization limit: %w", err)
+		}
+		if err := tx.QueryRow(ctx, `SELECT organizations_created($1)`, userID).Scan(&created); err != nil {
+			return fmt.Errorf("count organizations: %w", err)
+		}
+		if created >= limit {
+			return problem.Conflict("organization_limit_reached",
+				fmt.Sprintf("You own %d organizations that you created, and your limit is %d. Delete one, or ask the operator of this instance for more.", created, limit))
+		}
 		var err error
 		if org, err = s.insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
@@ -184,8 +200,8 @@ func slugTaken() error {
 
 func (s *Service) insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
 	rows, err := tx.Query(ctx, `
-		INSERT INTO organizations AS o (slug, name, kind, personal_user_id)
-		VALUES ($1, $2, $3, CASE WHEN $3 = 'personal' THEN $4::uuid END)
+		INSERT INTO organizations AS o (slug, name, kind, created_by, personal_user_id)
+		VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'personal' THEN $4::uuid END)
 		RETURNING `+orgColumns, slug, name, kind, ownerID)
 	if err != nil {
 		return Organization{}, fmt.Errorf("create organization: %w", err)

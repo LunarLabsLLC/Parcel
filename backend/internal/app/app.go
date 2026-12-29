@@ -121,7 +121,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		return nil, err
 	}
 	quotaService := quotas.New(pool, cfg.NewOrganizationQuota)
-	organizations := tenancy.New(pool, quotaService)
+	organizations := tenancy.New(pool, quotaService, cfg.OrganizationsPerAccount)
 	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL), log)
 	a := &App{
 		SetupToken:  setupToken,
