@@ -16,7 +16,8 @@ export type Use = Pick<
   | "objects_notice_percent"
 > &
   Partial<Pick<Total, "limit_bytes" | "limit_objects">>;
-export const deletionTime = "A deleted object frees its room after about five minutes.";
+export const deletionTime =
+  "A deleted object frees its room after about five minutes, or up to an hour if someone is downloading it.";
 export const kinds = ["bytes", "objects"] as const;
 export type Kind = (typeof kinds)[number];
 export const noun = (kind: Kind) => (kind === "bytes" ? "storage" : "object");

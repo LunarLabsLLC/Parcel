@@ -185,7 +185,7 @@ export function JobRow({ j, policy }: { j: Job; policy?: Record<string, string> 
               {j.storageQuota && (
                 <small>
                   {j.replace
-                    ? "A replacement needs room for the whole new object. The old one frees its room about five minutes after it is replaced."
+                    ? "A replacement needs room for the whole new object. The old one frees its room about five minutes after it is replaced, or up to an hour if someone is downloading it."
                     : deletionTime}
                 </small>
               )}

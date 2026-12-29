@@ -51,17 +51,37 @@ async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait
     ).id;
   const limited = await roleFor("Project quotas", ["project:read"]);
   const hidden = await roleFor("Organization quotas", []);
-  const invite = await api(p, base + "/invitations", {
-    email: "lee@example.org",
-    role_id: await roleFor("Storage quotas", ["project:read", "bucket:read"]),
-  });
-  await reader.goto("/login");
-  const member = await api(reader, "/auth/register", {
-    name: "Lee Morgan",
-    email: "lee@example.org",
-    password: randomUUID(),
-    invitation_token: invite.token,
-  });
+  const join = async (name, email, role_id) => {
+    const invite = await api(p, base + "/invitations", { email, role_id });
+    await reader.context().clearCookies();
+    await reader.goto("/login");
+    const { user } = await api(reader, "/auth/register", {
+      name,
+      email,
+      password: randomUUID(),
+      invitation_token: invite.token,
+    });
+    return { id: user.id, cookies: await reader.context().cookies() };
+  };
+  const members = await join("Imani Bell", "imani@example.org", await roleFor("Members", ["member:read"]));
+  const keys = await join("Alex Kim", "alex@example.org", await roleFor("Keys", ["api_key:read"]));
+  const member = await join(
+    "Lee Morgan",
+    "lee@example.org",
+    await roleFor("Storage quotas", ["project:read", "bucket:read"]),
+  );
+  const rows = role(p, "grid", "Running uploads").locator("tbody tr");
+  const checkSenders = async (people, prefixes) => {
+    const deploy = 'The key "ci-deploy"';
+    const backup = 'The key "backup"';
+    assert.deepEqual(await rows.locator("td:nth-last-child(2)").allTextContents(), [
+      people ? 'Signed URL of the key "ci-deploy"' : deploy,
+      prefixes ? deploy + " of Mira Okafor" : deploy,
+      prefixes ? backup + " of archive" : backup,
+      people ? "Signed URL" : "Not shown",
+      people ? "Mira Okafor" : "Not shown",
+    ]);
+  };
   const requests = [];
   let beat;
   try {
@@ -77,6 +97,7 @@ async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait
     const result = await available(p, base, 5);
     await go(path, "Signed URL of the key");
     await wait('The key "backup" of archive');
+    await checkSenders(true, true);
     await snap("running-senders", true, async () => {
       const expand = button(p, "Expand builds/release.zip");
       if ((await expand.isVisible()) && (await expand.getAttribute("aria-expanded")) === "false")
@@ -99,25 +120,59 @@ async function senders(p, { base, bucketPath, usage, admin, page, go, snap, wait
     const original = await p.context().cookies();
     await p.goto("about:blank");
     await p.context().clearCookies();
-    await p.context().addCookies(await reader.context().cookies());
+    await p.context().addCookies(member.cookies);
     await reader.context().clearCookies();
     await reader.context().addCookies(original);
     try {
-      for (const [id, label] of [
-        [null, "no-key"],
-        [limited, "no-bucket"],
-        [hidden, "no-place"],
+      for (const [label, id, account] of [
+        ["no-key"],
+        ["no-bucket", limited],
+        ["no-place", hidden],
+        ["members", null, members],
+        ["keys", null, keys],
       ]) {
-        if (id) await api(reader, base + "/members/" + member.user.id, { role_id: id }, "PATCH");
+        if (id) await api(reader, base + "/members/" + member.id, { role_id: id }, "PATCH");
+        if (account) {
+          await p.goto("about:blank");
+          await p.context().clearCookies();
+          await p.context().addCookies(account.cookies);
+        }
         await go(path, "5 uploads hold");
+        await checkSenders(account === members, account === keys);
         assert.equal(await p.getByText(/release.zip/).count(), 0);
-        if (id) await wait("Not shown");
-        await snap("running-" + label, true);
+        await snap("running-" + label, true, async () => {
+          const expand = button(rows.nth(account === keys ? 1 : 0), "Expand Upload");
+          if (await expand.isVisible()) await expand.click();
+        });
         await button(p, "Actions for Upload").first().click();
-        assert.equal(await role(p, "menuitem", "Open bucket").count(), id ? 0 : 1);
+        assert.equal(await role(p, "menuitem", "Open bucket").count(), label === "no-key" ? 1 : 0);
         await role(p, "menuitem", "End upload").click();
+        await dialog(p).waitFor();
+        assert.equal(await dialog(p).locator("code").count(), account === keys ? 1 : 0);
+        if (account !== keys) assert.match(await dialog(p).innerText(), /revoke the key "ci-deploy" first\./);
+        assert.doesNotMatch(await dialog(p).innerText(), /Not shown/);
         await snap("running-" + label + "-dialog");
         await submit("Cancel");
+        if (id === hidden) {
+          await snap("running-hidden-sender", true, async () => {
+            const expand = button(rows.last(), "Expand Upload");
+            if (await expand.isVisible()) await expand.click();
+          });
+          await button(p, "Actions for Upload").last().click();
+          await role(p, "menuitem", "End upload").click();
+          assert.doesNotMatch(await dialog(p).innerText(), /Not shown|revoke/);
+          await snap("running-hidden-sender-dialog", true);
+          await submit("Cancel");
+        }
+        if (id === hidden || account === keys) {
+          for (const index of [1, 2]) await rows.nth(index).getByRole("checkbox").press("Space");
+          await button(p, "End uploads").click();
+          await dialog(p).waitFor();
+          assert.equal(await dialog(p).locator("code").count(), account === keys ? 2 : 0);
+          assert.doesNotMatch(await dialog(p).innerText(), /Not shown/);
+          await snap("running-" + label + "-many", true);
+          await submit("Cancel");
+        }
       }
     } finally {
       await p.goto("about:blank");
@@ -193,7 +248,15 @@ async function interrupted(p, { base, storage, go, wait, snap }) {
     for (const [name, code, message] of [
       ["owner", "upload_ended", "An owner or an admin of Acme ended this upload."],
       ["operator", "upload_ended_by_operator", "The operator of localhost:"],
-      ...(process.env.PARCEL_STALLED_UPLOAD ? [["slow", "upload_timeout", "Too little data arrived"]] : []),
+      ...(process.env.PARCEL_STALLED_UPLOAD
+        ? [
+            [
+              "slow",
+              "upload_timeout",
+              "This upload took too long, so Parcel ended it. Check the connection and try again.",
+            ],
+          ]
+        : []),
     ]) {
       await go(storage + "/release-artifacts", "Upload");
       const file = name + ".zip";
@@ -225,7 +288,10 @@ async function interrupted(p, { base, storage, go, wait, snap }) {
     await cdp.detach();
   }
 }
-async function storageLimit(p, { bucketPath, storage, usage, admin, go, wait, menu, snap, submit, change }) {
+async function storageLimit(
+  p,
+  { base, bucketPath, storage, usage, admin, go, wait, menu, snap, submit, change },
+) {
   const path = storage + "/release-artifacts";
   const bytes = 8192;
   const set = (body) => api(p, bucketPath, body, "PATCH");
@@ -243,20 +309,27 @@ async function storageLimit(p, { bucketPath, storage, usage, admin, go, wait, me
   const file = (name) => ({ name, mimeType: "application/zip", buffer: Buffer.alloc(bytes) });
   await upload.setInputFiles(file("archive.zip"));
   await wait("does not fit in the storage quota");
+  await wait("or up to an hour if someone is downloading it.");
   await snap("dock-storage", true);
   await upload.setInputFiles(file("release.zip"));
   await button(p, "Replace existing").click();
-  await wait("A replacement needs room");
+  await wait("after it is replaced, or up to an hour if someone is downloading it.");
   await snap("dock-replacement", true, () =>
     p.getByText("A replacement needs room").scrollIntoViewIfNeeded(),
   );
   await put("readme.txt", 4096);
   await go(path, "The storage quota of release-artifacts is reached.");
+  const delayNotice =
+    "A deleted object frees its room after about five minutes, or up to an hour if someone is downloading it.";
+  await wait(delayNotice);
+  await snap("storage-full", true);
   await menu("readme.txt", "Delete object");
   await submit("Delete object");
-  await wait("Its room is free after about five minutes.");
+  const released =
+    "Its room is free after about five minutes, or up to an hour if someone is downloading it.";
+  await wait(released);
   assert.ok(await button(p, "Upload").first().isDisabled());
-  await snap("deleted-full");
+  await snap("deleted-full", false, () => wait(released));
   await go(usage, "4 KiB of deleted objects still count.");
   await snap("usage-deleted", true);
   const bar = p.getByRole("progressbar", { name: /4 KiB deleted, still counted/ }).first();
@@ -283,6 +356,25 @@ async function storageLimit(p, { bucketPath, storage, usage, admin, go, wait, me
   assert.equal(await p.getByText(/five minutes/).count(), 0);
   await snap("object-full", true);
   await set({ quota_objects: null, expected_quota_objects: 1 });
+  await put("cover.png", 4096);
+  const limit = 3 * 4096;
+  const quota = (quota_bytes, expected_quota_bytes) =>
+    api(p, base + "/quota", { quota_bytes, expected_quota_bytes }, "PATCH");
+  await quota(limit, null);
+  await go(usage, "The storage quota of Acme is reached");
+  await wait(delayNotice);
+  await snap("usage-owner-full", true, () =>
+    p.getByText(delayNotice).evaluate((el) => el.scrollIntoView({ block: "center" })),
+  );
+  await go(path, "The storage quota of Acme is reached.");
+  await role(p, "grid", "Objects").getByRole("row").filter({ hasText: "cover.png" }).press("Control+a");
+  await wait("2 selected");
+  await button(p, "Delete").click();
+  await button(dialog(p), "Delete 2 objects").click();
+  await wait("Their room is free after about five minutes, or up to an hour if someone is downloading them.");
+  await snap("deleted-many", true);
+  await submit("Done");
+  await quota(null, limit);
 }
 async function limits(p, { user, go, snap, wait }) {
   const endpoint = "/admin/accounts/" + user.id + "/organization-limit";

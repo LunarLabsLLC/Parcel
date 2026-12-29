@@ -606,7 +606,6 @@ try {
       "upload_ended",
       "upload_ended_by_operator",
       "upload_timeout",
-      "too_many_uploads",
     ];
     const refuse = (route, code) => {
       const answers = {
@@ -619,10 +618,6 @@ try {
           "The operator of this instance ended this upload. Ask them before you send the file again.",
         ],
         upload_timeout: [408, "Nothing arrived for a minute. Check the connection and send it again."],
-        too_many_uploads: [
-          429,
-          "This link is receiving 4 uploads already. Try again when one of them has ended.",
-        ],
       };
       if (answers[code]) {
         const [status, detail] = answers[code];
@@ -665,7 +660,6 @@ try {
       "archive",
       "source",
       "samples",
-      "previews",
     ];
     await p.route("**/objects/content?*", (route) =>
       refuse(
@@ -690,16 +684,17 @@ try {
     for (const name of [bucketName, projectName, "Acme"])
       await wait("does not fit in the storage quota of " + name);
     await wait("The storage of this instance is full.");
-    await wait("Too little data arrived, so Parcel ended this upload.");
+    const timeout = "This upload took too long, so Parcel ended it. Check the connection and try again.";
+    await wait(timeout);
     await wait("Ask them before you send it again.");
-    await wait("A deleted object frees its room after about five minutes.");
+    await wait(
+      "A deleted object frees its room after about five minutes, or up to an hour if someone is downloading it.",
+    );
     assert.equal(await p.getByText(/Delete files, or ask|storage backend/).count(), 0);
     await snap("dock-timeout-fixture", true, (page) =>
-      page
-        .getByText("Too little data arrived, so Parcel ended this upload.")
-        .evaluate((el) => el.scrollIntoView({ block: "center" })),
+      page.getByText(timeout).evaluate((el) => el.scrollIntoView({ block: "center" })),
     );
-    for (const index of [0, 2, 4, 6, 8, 10]) {
+    for (const index of [0, 2, 4, 6, 8]) {
       await snap(index ? "transfers-refused-" + (index + 1) : "transfers-refused", index === 0, (page) =>
         button(page, "Retry")
           .nth(index)

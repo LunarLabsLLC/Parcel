@@ -20,7 +20,7 @@ function refusal(j: Destination, problem: Schema["Problem"]) {
   if (code === "upload_ended_by_operator")
     return "The operator of " + location.host + " ended this upload. Ask them before you send it again.";
   if (code === "upload_timeout")
-    return "Too little data arrived, so Parcel ended this upload. Check the connection and try again.";
+    return "This upload took too long, so Parcel ended it. Check the connection and try again.";
   if (code === "storage_full") return "The storage of this instance is full.";
   if (name) {
     if (storageCodes.includes(code)) return "This upload does not fit in the storage quota of " + name + ".";

@@ -208,9 +208,9 @@ export async function runningStates(
     last_progress_at: stamp(age),
     ...extra,
   });
-  const key = (name, owner) => ({ name, owner, id: randomUUID(), prefix: "build" });
+  const key = (name, owner) => ({ name, owner, id: randomUUID(), prefix: "pcl_" + randomUUID().slice(-12) });
   const rows = [
-    upload("builds/app-4.2.0.zip", GiB, 6144, "Signed URL", 720, {
+    upload("builds/app-4.2.0.zip", GiB, 24 * 1024 ** 2, "Signed URL", 12, {
       sent_by: { type: "signed_url", id: null, name: "Signed URL" },
       used_key: key("ci-deploy", null),
     }),
@@ -224,11 +224,11 @@ export async function runningStates(
     upload(null, 32768, 16384, "Jon Abel", 60),
     upload(null, 16384, 8000, "Mira Okafor", 20, { project: null, bucket: null }),
   ];
-  const total = {
-    uploads: rows.length,
-    held_bytes: rows.reduce((n, u) => n + u.held_bytes, 0),
-    held_objects: 4,
-  };
+  const total = (items) => ({
+    uploads: items.length,
+    held_bytes: items.reduce((n, u) => n + u.held_bytes, 0),
+    held_objects: items.reduce((n, u) => n + u.held_objects, 0),
+  });
   const list = "**/api/v1" + endpoint + "**";
   let show = rows;
   await p.route(list, (route) => {
@@ -236,7 +236,7 @@ export async function runningStates(
     const more = new URL(route.request().url()).searchParams.has("cursor");
     return route.fulfill({
       json: {
-        total,
+        total: total(show),
         data: more ? show.slice(2) : show.slice(0, 3),
         next_cursor: !more && show.length > 3 ? "more" : null,
       },
@@ -328,7 +328,7 @@ export async function runningStates(
   assert.ok((await alert.boundingBox()).width >= (await grid.boundingBox()).width - 64);
   await snap("running-row-failure", true);
   const long = "release-archives/linux-2026-12-29/production-" + "a".repeat(45) + "-linux-x64.tar.gz";
-  show = [{ ...rows[0], key: long }];
+  show = [{ ...rows[0], id: randomUUID(), key: long }];
   const viewport = p.viewportSize();
   await p.setViewportSize({ width: 320, height: 780 });
   await button(p, "Refresh").click();
@@ -340,10 +340,34 @@ export async function runningStates(
   const line = await names.first().evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
   assert.ok(height <= 2 * line);
   assert.ok(await grid.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await snap("running-long", true);
   await expand.click();
   assert.ok(await names.evaluateAll((nodes) => nodes.every((el) => el.scrollWidth <= el.clientWidth)));
   assert.ok((await names.last().boundingBox()).height > height);
+  await snap("running-long-open", true, undefined, [
+    [390, 844],
+    [320, 780],
+  ]);
   await p.setViewportSize(viewport);
+  await menu(long, "End upload");
+  await role(
+    p,
+    "heading",
+    'End the upload of "' + long.slice(0, 23) + "…" + long.slice(-24) + '"?',
+  ).waitFor();
+  await snap("running-long-dialog", true);
+  await submit("Cancel");
+  show = [rows[0], { ...rows[1], used_key: { ...rows[1].used_key, prefix: null, owner: null } }];
+  await go(path);
+  await first.waitFor();
+  await grid.locator("thead label").click();
+  await p.getByText(/2 selected/).waitFor();
+  await button(p, "End uploads").click();
+  await dialog(p).waitFor();
+  assert.deepEqual(await dialog(p).locator("code").allTextContents(), [rows[0].used_key.prefix]);
+  assert.match(await dialog(p).innerText(), /, "backup" first\./);
+  await snap("running-mixed-prefixes-fixture", true);
+  await submit("Cancel");
   await p.unroute(list);
   await go(path, "What uploads still hold");
   await snap("running-empty-held", true);
@@ -352,7 +376,7 @@ export async function runningStates(
   await check(p, "running-suspended");
   configure({});
   const scope = "/admin/organizations/" + base.split("/").at(-1) + "/running-uploads";
-  await p.route("**/api/v1" + scope, (route) => route.fulfill({ json: total }));
+  await p.route("**/api/v1" + scope, (route) => route.fulfill({ json: total(rows) }));
   await go(admin, "Organizations get");
   await menu("Acme", "End running uploads");
   await button(dialog(p), "End uploads").waitFor();

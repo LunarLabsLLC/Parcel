@@ -36,9 +36,12 @@ function UploadKey({ value }: { value: string }) {
   );
 }
 function sender({ sent_by, used_key }: Upload) {
-  if (!used_key) return sent_by.type === "signed_url" ? "Signed URL" : visibleName(sent_by.name);
+  if (!used_key) {
+    if (!sent_by) return <span className="muted">Not shown</span>;
+    return sent_by.type === "signed_url" ? "Signed URL" : visibleName(sent_by.name);
+  }
   const name = '"' + visibleName(used_key.name) + '"';
-  if (sent_by.type === "signed_url") return "Signed URL of the key " + name;
+  if (sent_by?.type === "signed_url") return "Signed URL of the key " + name;
   return "The key " + name + (used_key.owner ? " of " + visibleName(used_key.owner) : "");
 }
 function ended({ ended, not_running, total }: Schema["EndedUploads"]) {
@@ -90,7 +93,13 @@ function End({ rows, close, run }: { rows: Upload[]; close: () => void; run: () 
           {keys.size === 1 ? "the key" : "the keys"}{" "}
           {[...keys.values()].map((key, i) => (
             <span key={key.id}>
-              {i ? ", " : ""}"{visibleName(key.name)}" <code>{key.prefix}</code>
+              {i ? ", " : ""}"{visibleName(key.name)}"
+              {key.prefix && (
+                <>
+                  {" "}
+                  <code>{key.prefix}</code>
+                </>
+              )}
             </span>
           ))}{" "}
           first.
