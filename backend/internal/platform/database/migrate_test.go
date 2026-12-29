@@ -309,7 +309,7 @@ func TestTheAuditLogTellsWhoCreatedAnOrganization(t *testing.T) {
 		FROM organizations o LEFT JOIN users u ON u.id = o.created_by`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if want := "handed Olive, home Olive, own Olive, unknown nobody Nora 0 Olive 1"; got != want {
+	if want := "handed Olive, home Olive, own Olive, unknown nobody Nora 0 Olive 2"; got != want {
 		t.Errorf("after the upgrade: %s, want %s", got, want)
 	}
 }

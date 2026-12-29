@@ -840,7 +840,8 @@ paths:
       tags: [organizations]
       summary: Create an organization owned by the caller
       description: |
-        `409` `organization_limit_reached` means that the caller owns as many organizations that they created as they can have.
+        `409` `organization_limit_reached` means that as many organizations that the caller created still exist as they can have,
+        whoever owns them now.
         Personal workspaces, and organizations that somebody else created, do not count.
       security:
         - session: []
@@ -4569,7 +4570,7 @@ components:
         created_at: { type: string, format: date-time }
         organizations_created:
           type: integer
-          description: The organizations that this person created and still owns. A personal workspace does not count.
+          description: The organizations that this person created and that still exist, whoever owns them now. A personal workspace does not count.
         organization_limit:
           type: integer
           description: The limit that applies to this person.
@@ -4804,7 +4805,7 @@ components:
           properties:
             created:
               type: integer
-              description: The organizations that the caller created and still owns. The personal workspace does not count.
+              description: The organizations that the caller created and that still exist, whoever owns them now. The personal workspace does not count.
             limit: { type: integer }
         organizations:
           type: array
