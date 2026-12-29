@@ -227,6 +227,10 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	parts.stored = func() error {
 		owner.refused(409, "part_in_progress", "POST", upload+"/complete", list)
 		busyS3(place.s3.sign(signing{}, "POST", s3, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+md5Tag(first)+"</ETag></Part></CompleteMultipartUpload>"))
+		owner.part(upload, 3, []byte(first))
+		in.exec(`UPDATE upload_reservations SET expires_at = now()`)
+		parts.completing = func(func() error) error { return storage.ErrInvalidUpload }
+		owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
 		return nil
 	}
 	owner.part(upload, 2, []byte("tail"))
@@ -242,6 +246,46 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	refused()
 	in.exec(`UPDATE multipart_uploads SET completing_until = now()`)
 	owner.part(upload, 2, []byte("other"))
+
+	parts.completing = func(func() error) error {
+		parts.completing = func(func() error) error { return errAnswerLost }
+		owner.refused(500, "internal_error", "POST", upload+"/complete", list)
+		return storage.ErrInvalidUpload
+	}
+	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
+	refused()
+	in.exec(`UPDATE multipart_uploads SET completing_until = now()`)
+
+	arriving := owner.startPart(upload, 2, 10)
+	in.eventually("a part arrives", func() bool { return in.count(`SELECT count(*) FROM upload_reservations`) == 1 })
+	tx := must[pgx.Tx](t)(in.pool.Begin(t.Context()))
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT FROM upload_reservations FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	waiting := func(requests int) {
+		t.Helper()
+		in.eventually(fmt.Sprint(requests, " requests wait for a lock"), func() bool {
+			return in.count(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == requests
+		})
+	}
+	saving, completing := make(chan response, 1), make(chan response, 1)
+	parts.stored = func() error {
+		if r := <-completing; r.StatusCode != 409 || r.str("code") != "part_in_progress" {
+			t.Errorf("completing while a part is accepted = %d %s", r.StatusCode, r.body)
+		}
+		return nil
+	}
+	go func() { saving <- arriving.finish(9) }()
+	waiting(1)
+	go func() { completing <- owner.send("POST", upload+"/complete", list) }()
+	waiting(2)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-saving; r.StatusCode != 200 {
+		t.Errorf("a part that was accepted first = %d %s", r.StatusCode, r.body)
+	}
 
 	parts.completing = func(func() error) error { return storage.ErrInvalidUpload }
 	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
