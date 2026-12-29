@@ -1,0 +1,65 @@
+.list td {
+  padding-block: var(--pc-space-2);
+}
+@container table (min-width: 42.5625rem) {
+  .list tr > td:last-child {
+    padding-inline-start: var(--pc-space-2);
+  }
+}
+.upload {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto;
+  justify-content: start;
+  align-items: center;
+  gap: var(--pc-space-1);
+}
+.upload :global(.filename) > span {
+  flex-wrap: nowrap;
+}
+.upload bdi {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.list .expand,
+.detail {
+  display: none;
+}
+@container table (max-width: 60rem) {
+  .upload {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .upload > :nth-child(3) {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .list .expand {
+    display: inline-flex;
+  }
+  .detail {
+    display: grid;
+    gap: var(--pc-space-1);
+  }
+}
+@container table (min-width: 42.5625rem) {
+  .detail > :nth-child(-n + 2) {
+    display: none;
+  }
+}
+@container table (max-width: 25rem) {
+  .upload :global(.filename) > span,
+  .upload :global(.filename) > span > * {
+    display: inline;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-width: 47.9375rem) {
+  .bulk {
+    order: 1;
+    gap: var(--pc-space-2);
+  }
+  .bulk > span {
+    flex-basis: 100%;
+  }
+}

@@ -5,6 +5,7 @@ import { abort, ensureAvailable, existing, upload, verify, type Destination, typ
 
 export const finished = (j: Job) => j.state === "Done" || j.state === "Cancelled";
 
+const storageCodes = ["quota_exceeded", "project_quota_exceeded", "organization_quota_exceeded"];
 function refusal(j: Destination, problem: Schema["Problem"]) {
   const { code = "", detail } = problem;
   const name = code.startsWith("project_")
@@ -12,10 +13,17 @@ function refusal(j: Destination, problem: Schema["Problem"]) {
     : code.startsWith("organization_")
       ? j.organization
       : j.bucket;
+  if (code === "upload_ended" && j.organization)
+    return (
+      "An owner or an admin of " + j.organization + " ended this upload. Ask them before you send it again."
+    );
+  if (code === "upload_ended_by_operator")
+    return "The operator of " + location.host + " ended this upload. Ask them before you send it again.";
+  if (code === "upload_timeout")
+    return "Too little data arrived, so Parcel ended this upload. Check the connection and try again.";
   if (code === "storage_full") return "The storage of this instance is full.";
   if (name) {
-    if (["quota_exceeded", "project_quota_exceeded", "organization_quota_exceeded"].includes(code))
-      return "This upload does not fit in the storage quota of " + name + ".";
+    if (storageCodes.includes(code)) return "This upload does not fit in the storage quota of " + name + ".";
     if (
       [
         "object_quota_exceeded",
@@ -77,6 +85,7 @@ export function createQueue() {
     j.controller = controller;
     j.state = "Uploading";
     j.error = undefined;
+    j.storageQuota = false;
     try {
       if (j.quick) {
         const { quickUpload } = await import("../sharing/quick/upload");
@@ -94,8 +103,15 @@ export function createQueue() {
         refuse(j, "Too large for this instance. " + (error as Error).message);
       else if (code === "object_quarantined") refuse(j, "A quarantined object cannot be replaced.");
       else if (code === "organization_suspended") refuse(j, "Organization suspended");
-      else if (error instanceof ApiError && error.problem.status === 507) {
+      else if (
+        error instanceof ApiError &&
+        (error.problem.status === 507 ||
+          ["upload_ended", "upload_ended_by_operator", "upload_timeout", "too_many_uploads"].includes(
+            code ?? "",
+          ))
+      ) {
         j.state = "Failed";
+        j.storageQuota = storageCodes.includes(code ?? "");
         j.error =
           refusal(j, error.problem) +
           (j.parts.length ? " The parts that were sent still count. Cancel the upload to free them." : "");

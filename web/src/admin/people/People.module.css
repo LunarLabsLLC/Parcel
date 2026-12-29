@@ -14,7 +14,15 @@
   margin-block-start: var(--pc-space-6);
 }
 .override {
-  display: inline-block;
+  display: block;
+}
+@media (min-width: 48rem) {
+  .override {
+    display: inline;
+  }
+  .override::before {
+    content: " · ";
+  }
 }
 .facts dt {
   color: var(--pc-text-secondary);

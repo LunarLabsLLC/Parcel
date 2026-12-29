@@ -15,10 +15,17 @@ export function Submit({
 }) {
   return (
     <div className="actions">
+      {tip && <small id="submit-reason">{tip}</small>}
       <Button isDisabled={pending} onPress={close}>
         Cancel
       </Button>
-      <Button type="submit" variant="primary" pending={pending} tip={tip} isDisabled={disabled}>
+      <Button
+        type="submit"
+        variant="primary"
+        pending={pending}
+        aria-describedby={tip ? "submit-reason" : undefined}
+        isDisabled={disabled}
+      >
         {action}
       </Button>
     </div>

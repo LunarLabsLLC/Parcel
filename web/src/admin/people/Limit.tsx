@@ -46,8 +46,8 @@ export default function Limit({
         }}
       >
         <p>
-          {account.name} has created {created} and still owns{" "}
-          {account.organizations_created === 1 ? "it" : "them"}.
+          {account.name} created {account.organizations_created ? created : "no organization"} that still{" "}
+          {account.organizations_created > 1 ? "exist" : "exists"}.
         </p>
         <Option
           label="Organization limit"
@@ -68,8 +68,8 @@ export default function Limit({
         )}
         {!invalid && n < account.organizations_created && (
           <p>
-            {account.name} keeps {account.organizations_created === 1 ? "the organization" : "the " + created}{" "}
-            and can create no more.
+            The {account.organizations_created === 1 ? "organization stays" : created + " stay"}, and{" "}
+            {account.name} can create no more.
           </p>
         )}
         {job.error && !(job.error instanceof ApiError) ? (

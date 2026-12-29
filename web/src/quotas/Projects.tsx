@@ -3,11 +3,11 @@ import { useQueries } from "@tanstack/react-query";
 import { Button, Tag, bytes, Name } from "@parcel/ui";
 import { Table } from "@parcel/ui/table";
 import { buckets, useOnline, projectList, useCollection, type Membership, type Bucket } from "../api/client";
-import { orgPath, usePage } from "../shell/location";
+import { usePage } from "../shell/location";
 import { Result } from "../api/Feedback";
 import { directory } from "../organization/data";
 import { refresh } from "../api/client";
-import { canChange } from "./queries";
+import { bucketPath, canChange } from "./queries";
 import { Figure } from "./Figure";
 import type { ChangeTarget } from "./Change";
 import type { Project, Total, Kind } from "./limits";
@@ -31,8 +31,7 @@ export function Projects({
   const online = useOnline();
   const children = useQueries({ queries: expanded.map((id) => buckets(org, id)) });
   const access = useCollection(projectList(org));
-  const path = ({ project, bucket }: Row) =>
-    "/" + orgPath(member.organization) + "/" + project.slug + "/storage/" + bucket!.name;
+  const path = ({ project, bucket }: Row) => bucketPath(member, project.slug, bucket!.name);
   const open = (row: Row) => {
     const id = row.project.id;
     if (row.bucket) void go(path(row));
@@ -82,7 +81,7 @@ export function Projects({
               const { project, bucket, detail } = r;
               if (detail !== undefined)
                 return (
-                  <div className={s.nested}>
+                  <div className={s.nested + " " + s.message}>
                     <Result query={children[detail]} inline permission="bucket:read">
                       {() => <small>No buckets.</small>}
                     </Result>

@@ -21,6 +21,7 @@ export type Job = Destination & {
   loaded: number;
   rate: number;
   error?: string;
+  storageQuota?: boolean;
   refused?: boolean;
   upload?: string;
   parts: Schema["UploadedPart"][];

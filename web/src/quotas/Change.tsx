@@ -1,11 +1,10 @@
-import { useState } from "react";
 import { Form, Panel } from "@parcel/ui";
 import { api, ApiError, refresh, useOnline, useSingleMutation, type Bucket } from "../api/client";
 import { Failure } from "../api/Feedback";
 import { directory, type Scope } from "../organization/data";
 import { Submit } from "../shell/Submit";
 import { Fields, useQuota } from "./Fields";
-import { changes, type Project, type Total } from "./limits";
+import type { Project, Total } from "./limits";
 export type ChangeTarget = { project?: Project; bucket?: Bucket };
 export default function Change({
   member,
@@ -18,10 +17,9 @@ export default function Change({
   const { id: org, name: organization } = member.organization;
   const name = bucket?.name ?? project?.name ?? organization;
   const use = bucket ?? project ?? total;
-  const [initial] = useState(use);
-  const draft = useQuota(initial, total);
+  const draft = useQuota(use, total);
   const online = useOnline();
-  const body = changes(initial, draft.body);
+  const body = draft.patch;
   const job = useSingleMutation({
     mutationFn: async () => {
       if (project && bucket)
@@ -39,7 +37,11 @@ export default function Change({
       close();
     },
     onError: (e) => {
-      if (e instanceof ApiError && e.problem.code === "quota_above_instance_limit")
+      if (
+        !draft.reconcile(e, org, project?.id) &&
+        e instanceof ApiError &&
+        e.problem.code === "quota_above_instance_limit"
+      )
         void refresh(directory(org) + "/usage");
     },
   });
@@ -64,9 +66,7 @@ export default function Change({
           error={job.error}
           reset={job.reset}
         />
-        {!(job.error instanceof ApiError && job.error.problem.code === "quota_above_instance_limit") && (
-          <Failure error={job.error} permission="quota:manage" />
-        )}
+        {!draft.handled(job.error) && <Failure error={job.error} permission="quota:manage" />}
         <Submit
           action="Change quotas"
           close={close}

@@ -21,6 +21,8 @@ export const actions: Record<string, string> = {
   "object.quarantine": "Object quarantined",
   "object.release": "Object released",
   "object.remove": "Object removed by the operator",
+  "upload.end": "Ended upload",
+  "organization.uploads_end": "Running uploads ended",
   "organization.suspend": "Organization suspended",
   "organization.unsuspend": "Suspension lifted",
   "object.delete": "Deleted object",
@@ -77,6 +79,8 @@ export function actionLabel(
   action: string,
   event?: { resource: { type: string; name?: string | null }; metadata: Record<string, unknown> },
 ) {
+  if (event && action === "organization.uploads_end" && typeof event.metadata.uploads === "number")
+    return "Ended " + event.metadata.uploads + " running upload" + (event.metadata.uploads === 1 ? "" : "s");
   if (event && action.endsWith("quota_update")) {
     if (action === "instance.quota_update") return "Default quotas of " + location.host + " changed";
     return (

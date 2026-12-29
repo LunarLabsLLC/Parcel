@@ -16,6 +16,7 @@ import { Registration } from "./Registration";
 import quota from "../../quotas/Quotas.module.css";
 import s from "../people/People.module.css";
 
+const EndUploads = lazy(() => import("./EndUploads"));
 const Edit = lazy(() => import("./Edit"));
 const base = "/admin/organizations";
 const states: Record<Schema["QuotaState"], string> = {
@@ -47,7 +48,7 @@ function Defaults({ values, missing }: { values: Limits; missing: boolean }) {
     </>
   );
 }
-type Dialog = { row: Instance; mode: "edit" | "count" | "details" };
+type Dialog = { row: Instance; mode: "edit" | "count" | "details" | "uploads" };
 export default function Organizations() {
   const online = useOnline();
   const { search, update } = usePage();
@@ -172,7 +173,7 @@ export default function Organizations() {
                         render: (o) => (
                           <div className="row">
                             <span className="avatar">{initials(o.name)}</span>
-                            <div className="stack tight grow">
+                            <div className={quota.identity}>
                               <Name value={o.name} wrap />
                               <code className="truncate">{o.slug}</code>
                               {o.kind === "personal" && (
@@ -192,7 +193,7 @@ export default function Organizations() {
                       { label: "Owners", width: "15%", hide: "phone", render: owners },
                       { label: "Projects", width: "9%", hide: "tablet", render: (o) => o.project_count },
                       { label: "Storage", width: "clamp(8rem, 22%, 22rem)", render: (r) => cell(r, "bytes") },
-                      { label: "Objects", width: "21%", hide: "phone", render: (r) => cell(r, "objects") },
+                      { label: "Objects", width: "21%", hide: "tablet", render: (r) => cell(r, "objects") },
                     ]}
                     actions={(row) => [
                       {
@@ -216,6 +217,13 @@ export default function Organizations() {
                             : undefined,
                         run: () => show({ row, mode: "count" }),
                       },
+                      {
+                        label: "End running uploads",
+                        icon: "minus-circle",
+                        disabled: !online,
+                        reason: online ? undefined : "Connection lost.",
+                        run: () => show({ row, mode: "uploads" }),
+                      },
                     ]}
                   />
                 </div>
@@ -229,7 +237,11 @@ export default function Organizations() {
               )}
               {!!rows.length && <ListStatus query={query} count={rows.length} />}
               {dialog &&
-                (dialog.mode === "edit" ? (
+                (dialog.mode === "uploads" ? (
+                  <Suspense fallback={<Loading />}>
+                    <EndUploads row={dialog.row} close={close} />
+                  </Suspense>
+                ) : dialog.mode === "edit" ? (
                   <Suspense fallback={<Loading />}>
                     <Edit
                       initial={dialog.row}
@@ -262,6 +274,7 @@ export default function Organizations() {
                   </ScopedPanel>
                 ) : (
                   <ScopedPanel title={dialog.row.name} close={close}>
+                    <code>{dialog.row.slug}</code>
                     <p>Owners · {owners(dialog.row)}</p>
                     <p>{amount(dialog.row.project_count, "project")}</p>
                     <div className="stack tight">

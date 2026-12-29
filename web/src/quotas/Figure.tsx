@@ -7,19 +7,21 @@ export function Figure({
   parents,
   defaults = false,
   admin = false,
+  summary = false,
 }: {
   use: Use;
   kind: Kind;
   parents?: { name: string; use: Use }[];
   defaults?: boolean;
   admin?: boolean;
+  summary?: boolean;
 }) {
   if (
     !Number.isFinite(kind === "bytes" ? use.used_bytes : use.object_count) ||
     !Number.isFinite(use[`reserved_${kind}`])
   )
     return <span>–</span>;
-  const { stored, held, max, mark, share } = facts(use, kind);
+  const { stored, held, deleting, max, mark, share } = facts(use, kind);
   const less = parents && lessRoom(use, kind, parents);
   const tone = mark === 100 ? "danger" : mark ? "caution" : undefined;
   return (
@@ -31,15 +33,18 @@ export function Figure({
       {max ? (
         <>
           <Meter
+            tooltip={!!deleting}
             value={stored}
-            held={held}
+            held={held + deleting}
             max={max}
             tone={tone}
             label={
               format(kind, stored) +
               " stored, " +
               format(kind, held) +
-              " held by uploads, of " +
+              " held by uploads" +
+              (deleting ? ", " + format(kind, deleting) + " deleted, still counted" : "") +
+              ", of " +
               format(kind, max)
             }
           />
@@ -56,6 +61,7 @@ export function Figure({
       ) : (
         admin && <small>No limit</small>
       )}
+      {summary && !!deleting && <small>{format(kind, deleting)} of deleted objects still count.</small>}
     </div>
   );
 }

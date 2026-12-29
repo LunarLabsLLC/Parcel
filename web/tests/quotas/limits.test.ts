@@ -14,6 +14,7 @@ const sample: Use = {
   quota_objects: 50,
   used_bytes: 1024,
   reserved_bytes: 512,
+  deleting_bytes: 0,
   object_count: 32,
   reserved_objects: 18,
   bytes_notice_percent: 70,
@@ -22,6 +23,11 @@ const sample: Use = {
 test("each figure counts reservations and keeps the server mark distinct from the percentage", () => {
   expect(facts(sample, "bytes")).toMatchObject({ share: 75, mark: 70, count: 1536, room: 512 });
   expect(facts(sample, "objects")).toMatchObject({ share: 100, mark: 100, count: 50, room: 0 });
+  expect(facts({ ...sample, deleting_bytes: 512 }, "bytes")).toMatchObject({
+    count: 2048,
+    share: 100,
+    room: 0,
+  });
   expect(lastMark([60, 85, 100])).toBe(85);
   expect(lastMark([100])).toBe(100);
   expect(reached(sample)).toBe("objects");
@@ -36,8 +42,14 @@ test("the effective quota governs the organization even after an operator lowers
   expect(lessRoom({ ...sample, quota_bytes: null }, "bytes", [{ name: "Acme", use: over }])).toBeUndefined();
 });
 test("a patch preserves an old value above the operator limit and distinguishes clearing it", () => {
-  expect(changes(sample, { ...sample, quota_objects: 100 })).toEqual({ quota_objects: 100, expected_quota_objects: 50 });
-  expect(changes(sample, { ...sample, quota_bytes: null })).toEqual({ quota_bytes: null, expected_quota_bytes: 2048 });
+  expect(changes(sample, { ...sample, quota_objects: 100 })).toEqual({
+    quota_objects: 100,
+    expected_quota_objects: 50,
+  });
+  expect(changes(sample, { ...sample, quota_bytes: null })).toEqual({
+    quota_bytes: null,
+    expected_quota_bytes: 2048,
+  });
   expect(changes(sample, sample)).toEqual({});
 });
 test("an empty field clears the quota and storage converts to positive whole bytes", () => {

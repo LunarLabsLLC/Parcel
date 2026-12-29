@@ -3,9 +3,10 @@ import { availability } from "../auth/states.mjs";
 import { dialog, owner, field } from "../auth/steps/fixture.mjs";
 import { fail } from "../auth/steps/states.mjs";
 import { button, role, text } from "../sharing/fixture.mjs";
+import { runningStates } from "./uploads.mjs";
 import { fixture } from "./fixtures.mjs";
 
-export async function pageStates(p, { base, usage, admin, change, menu, submit, go, check }) {
+export async function pageStates(p, { base, usage, admin, change, menu, submit, go, check, snap }) {
   const configure = await fixture(p);
   const operator = "/admin/organizations/" + base.split("/").at(-1);
   const pause = async (path, trigger, ready, label) => {
@@ -29,6 +30,8 @@ export async function pageStates(p, { base, usage, admin, change, menu, submit, 
     }
     await response;
   };
+  await runningStates(p, { base, usage, admin, go, menu, snap, configure, pause, check, submit });
+  configure({ live: true });
   for (const [name, path, source, label, target] of [
     ["usage", usage, base + "/usage?*", "Quotas of Acme", base + "/quota"],
     ["organizations", admin, admin + "?*", "Organizations get", operator + "/quota"],
@@ -59,7 +62,16 @@ export async function pageStates(p, { base, usage, admin, change, menu, submit, 
       .first()
       .waitFor();
     assert.ok(await button(dialog(p), "Change quotas").isDisabled());
-    await check(p, name + "-offline-dialog");
+    const reason = async () => {
+      await button(dialog(p), "Change quotas").hover({ force: true });
+      await p
+        .getByText("Connection lost.", { exact: true })
+        .filter({ visible: true })
+        .first()
+        .waitFor({ timeout: 1600 });
+    };
+    await reason();
+    await check(p, name + "-offline-dialog", reason);
     await p.context().setOffline(false);
     await pause(
       target,
@@ -134,6 +146,7 @@ export async function pageStates(p, { base, usage, admin, change, menu, submit, 
   }
   configure({ owner: true });
   await go(admin, "Permission required");
+  await p.getByText(/Only an administrator of this instance can open Organizations/).waitFor();
   await check(p, "organizations-denied");
   configure({ suspended: true });
   await go(usage, "has suspended Acme");

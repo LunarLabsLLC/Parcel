@@ -7,7 +7,7 @@ import { AdminDenied, Offline, Result } from "../api/Feedback";
 import { instanceAppearance } from "../account/preferences";
 import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
-import { authentication, moderation as root } from "./access";
+import { adminTitle, authentication, moderation as root } from "./access";
 import { AreaNotice } from "./policy/Exposure";
 import s from "../shell/Shell.module.css";
 import styles from "./Admin.module.css";
@@ -50,19 +50,13 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const people = path === "/admin/people";
   const organizations = path === "/admin/organizations";
   const moderation = !auth && !people && !organizations;
-  const title = organizations
-    ? "Organizations"
-    : people
-      ? "People"
-      : auth
-        ? provider
-          ? provider === "new"
-            ? "Add provider"
-            : "Edit provider"
-          : "Authentication"
-        : id
-          ? "Case " + id.slice(0, 8)
-          : "Moderation";
+  const title = provider
+    ? provider === "new"
+      ? "Add provider"
+      : "Edit provider"
+    : id
+      ? "Case " + id.slice(0, 8)
+      : adminTitle(path);
   useTitle(denied ? "Permission required" : (tab ? tab + " · Moderation" : title) + " · Instance");
   const enabled = !denied && !access && online && moderation;
   const exit = () => go(previous, true);

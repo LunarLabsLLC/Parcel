@@ -1,3 +1,4 @@
+import { facts } from "../../quotas/limits";
 import { useReached } from "../../quotas/Reached";
 import { Button, Copy, Field, Form, Name, Notice, Panel, bytes, useMedia } from "@parcel/ui";
 import { Link, useBlocker } from "@tanstack/react-router";
@@ -125,9 +126,8 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
   const total = snippet ? new Blob([text]).size : files.reduce((sum, f) => sum + f.size, 0);
   const wrongBucket = !createLink && bucket?.visibility === "public";
   const quota = useReached(w, bucket);
-  const over = bucket?.quota_bytes
-    ? bucket.used_bytes + bucket.reserved_bytes + total > bucket.quota_bytes
-    : false;
+  const used = bucket ? facts(bucket, "bytes").count : 0;
+  const over = !!bucket?.quota_bytes && used + total > bucket.quota_bytes;
   const tooLong = snippet && total > max;
   const confirm = () => !snippet || !text || !!batch || window.confirm("Discard this snippet?");
   useBlocker({
@@ -381,8 +381,8 @@ function Compose({ w, draft, close, closed, rules }: Props & { rules: Rules }) {
         )}
         {!quota && over && bucket?.quota_bytes && (
           <Notice>
-            Bucket quota exceeded. {bytes(bucket.used_bytes + bucket.reserved_bytes)} of{" "}
-            {bytes(bucket.quota_bytes)} used or reserved. This upload needs {bytes(total)}.
+            Bucket quota exceeded. {bytes(used)} of {bytes(bucket.quota_bytes)} used or reserved. This upload
+            needs {bytes(total)}.
           </Notice>
         )}
         {!online && <Notice tone="caution">Connection lost.</Notice>}

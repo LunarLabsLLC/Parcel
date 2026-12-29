@@ -1,3 +1,5 @@
+import { Focusable, Tooltip, TooltipTrigger } from "react-aria-components";
+import button from "../controls/Button.module.css";
 import type { ReactNode } from "react";
 import { Icon, Tile, type Glyph } from "../icons";
 import s from "./States.module.css";
@@ -116,18 +118,20 @@ export function Meter({
   value,
   max,
   held = 0,
+  tooltip = false,
   tone,
   label,
 }: {
   value: number;
   max: number;
   held?: number;
+  tooltip?: boolean;
   tone?: "caution" | "danger";
   label: string;
 }) {
   const pct = (n: number) =>
     n ? `max(var(--pc-space-half), ${Math.min(100, (100 * n) / Math.max(1, max))}%)` : "0";
-  return (
+  const meter = (
     <div
       className={s.meter}
       data-tone={tone}
@@ -135,10 +139,18 @@ export function Meter({
       aria-label={label}
       aria-valuenow={Math.min(value + held, max)}
       aria-valuemax={max}
-      title={label}
+      title={tooltip ? undefined : label}
     >
       <span style={{ width: pct(value) }} />
       <span style={{ width: pct(held) }} />
     </div>
+  );
+  return tooltip ? (
+    <TooltipTrigger delay={600}>
+      <Focusable>{meter}</Focusable>
+      <Tooltip className={button.tip}>{label}</Tooltip>
+    </TooltipTrigger>
+  ) : (
+    meter
   );
 }

@@ -2,6 +2,7 @@ import { useRestricted } from "../restricted/query";
 import { Table } from "@parcel/ui/table";
 import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
+import { facts } from "../../quotas/limits";
 import { Figure } from "../../quotas/Figure";
 import { useReached } from "../../quotas/Reached";
 import { canChange } from "../../quotas/queries";
@@ -101,7 +102,7 @@ export function BucketTable({
         },
         {
           label: "Objects",
-          width: "21%",
+          width: "19%",
           numeric: true,
           hide: "phone",
           sort: (b) => b.object_count + b.reserved_objects,
@@ -109,15 +110,21 @@ export function BucketTable({
         },
         {
           label: "Storage",
-          width: "24%",
+          width: "20%",
           numeric: true,
-          sort: (b) => b.used_bytes + b.reserved_bytes,
+          sort: (b) => facts(b, "bytes").count,
           render: (b) =>
-            b.attachment ? <span>{bytes(b.used_bytes)} · Not counted</span> : <Figure use={b} kind="bytes" />,
+            b.attachment ? (
+              <span>
+                {bytes(b.used_bytes)} <span className={s.excluded}>Not counted</span>
+              </span>
+            ) : (
+              <Figure use={b} kind="bytes" />
+            ),
         },
         {
           label: "Created",
-          width: "15%",
+          width: "13%",
           hide: "tablet",
           sort: (b) => b.created_at,
           render: (b) => <Time day value={b.created_at} />,

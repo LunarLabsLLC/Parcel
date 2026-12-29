@@ -42,7 +42,10 @@ export function EventRow({
   recent?: boolean;
   current?: boolean;
 }) {
-  const quota = e.action.endsWith("quota_update") || e.action.endsWith(".quota_notice");
+  const quota =
+    e.action.endsWith("quota_update") ||
+    e.action.endsWith(".quota_notice") ||
+    e.action === "organization.uploads_end";
   const owner = e.metadata.administrative === true ? (e.metadata.owner as { name: string } | null) : null;
   return (
     <Button className={s.event} aria-current={current || undefined} variant="quiet" onPress={open}>

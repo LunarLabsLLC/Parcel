@@ -143,11 +143,11 @@ export default function People({ own }: { own: string }) {
             <dd>{account.two_step ? <Status tone="success">On</Status> : <Status>Off</Status>}</dd>
             <dt>Instance administrator</dt>
             <dd>{account.instance_admin ? "Yes" : "No"}</dd>
-            <dt>Organizations</dt>
+            <dt>Organizations created</dt>
             <dd>
-              Created {account.organizations_created} of {account.organization_limit}
+              {account.organizations_created} of {account.organization_limit}
               {account.organization_limit_override != null && (
-                <small className={s.override}> · Set for this account</small>
+                <small className={s.override}>Set for this account</small>
               )}
             </dd>
             <dt>Created</dt>

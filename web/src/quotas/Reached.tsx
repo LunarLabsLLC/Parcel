@@ -3,15 +3,17 @@ import { Notice } from "@parcel/ui";
 import type { Bucket } from "../api/client";
 import { orgRoot } from "../organization/data";
 import type { Workspace } from "../shell/location";
-import { noun, reached } from "./limits";
+import { deletionTime, noun, reached } from "./limits";
 import { canRead, canChange, useProjectUsage } from "./queries";
 
 export function useReached(w: Workspace, bucket?: Bucket) {
   const project = useProjectUsage(w.org, w.project.id, w.can("bucket:read"));
   const org = w.member.organization;
-  const place = [org, project.data, bucket].find((u) => reached(u));
-  if (!place) return;
-  const reason = "The " + noun(reached(place)!) + " quota of " + place.name + " is reached.";
+  const places = [org, project.data, bucket];
+  const place = places.find((u) => reached(u));
+  const kind = reached(place);
+  if (!place || !kind) return;
+  const reason = "The " + noun(kind) + " quota of " + place.name + " is reached.";
   const link =
     place === bucket
       ? canChange(w.member) &&
@@ -23,10 +25,12 @@ export function useReached(w: Workspace, bucket?: Bucket) {
       : canRead(w.member) && <Link to={orgRoot(w.member) + "/usage"}>Usage and quotas</Link>;
   return {
     reason,
+    storage: kind === "bytes",
     notice: (
       <Notice>
         {reason} Uploads are refused. Downloads, links and deleting still work. Delete objects or abort
-        unfinished uploads to make room. {link || "Ask an owner or an admin of " + org.name + "."}
+        unfinished uploads to make room. {kind === "bytes" && deletionTime + " "}
+        {link || "Ask an owner or an admin of " + org.name + "."}
       </Notice>
     ),
   };

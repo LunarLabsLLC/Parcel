@@ -14,7 +14,6 @@ import {
 import { Failure } from "../../api/Feedback";
 import { directory } from "../../organization/data";
 import { Fields, useQuota } from "../../quotas/Fields";
-import { changes } from "../../quotas/limits";
 import { useProjectUsage, useUsage, canChange } from "../../quotas/queries";
 import type { Workspace } from "../../shell/location";
 export default function BucketForm({
@@ -50,7 +49,7 @@ export default function BucketForm({
       const path = { org: w.org, project: w.project.id };
       const body = {
         visibility: visibility as Schema["Visibility"],
-        ...(manage ? (b ? changes(b, draft.body) : draft.body) : {}),
+        ...(manage ? (b ? draft.patch : draft.body) : {}),
       };
       if (b)
         await api.PATCH("/orgs/{org}/projects/{project}/buckets/{bucket}", {
@@ -66,7 +65,12 @@ export default function BucketForm({
       close();
     },
     onError: (e) => {
-      if (e instanceof ApiError && e.problem.code === "quota_above_instance_limit") void usage.refetch();
+      if (
+        !draft.reconcile(e, w.org, w.project.id) &&
+        e instanceof ApiError &&
+        e.problem.code === "quota_above_instance_limit"
+      )
+        void usage.refetch();
     },
   });
   const blocked =
@@ -162,10 +166,9 @@ export default function BucketForm({
             Use a lowercase name with 3–63 characters, beginning and ending with a letter or number.
           </Notice>
         )}
-        {!blocked &&
-          !(
-            mutation.error instanceof ApiError && mutation.error.problem.code === "quota_above_instance_limit"
-          ) && <Failure error={mutation.error} permission={b ? "bucket:update" : "bucket:create"} />}
+        {!blocked && !draft.handled(mutation.error) && (
+          <Failure error={mutation.error} permission={b ? "bucket:update" : "bucket:create"} />
+        )}
         <div className="actions">
           <Button onPress={close} isDisabled={mutation.isPending}>
             Cancel

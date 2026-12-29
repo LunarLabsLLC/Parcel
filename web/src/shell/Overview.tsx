@@ -116,7 +116,7 @@ export function Overview({ w }: { w: Workspace }) {
                           <div key={kind}>
                             <dt>{kind === "bytes" ? "Storage" : "Objects"}</dt>
                             <dd>
-                              <Figure use={data} kind={kind} />
+                              <Figure summary use={data} kind={kind} />
                             </dd>
                           </div>
                         ))}

@@ -1,5 +1,6 @@
 import { Button, Copy, Loading, Notice, Icon, Time, visibleName } from "@parcel/ui/core";
 import type { ReactNode, ComponentProps } from "react";
+import { adminTitle } from "../admin/access";
 import { useLocation } from "@tanstack/react-router";
 import { ApiError, members, useCollection, useOnline, client } from "./client";
 
@@ -74,15 +75,7 @@ export function AdminDenied({ to, project = true }: { to: () => void; project?: 
   return (
     <div className="content">
       <Unavailable denied back={to} label={project ? "Back to project" : "Back to Parcel"}>
-        <p>
-          Only an administrator of this instance can open{" "}
-          {path === "/admin/people"
-            ? "People"
-            : path.startsWith("/admin/authentication")
-              ? "Authentication"
-              : "Moderation"}
-          .
-        </p>
+        <p>Only an administrator of this instance can open {adminTitle(path)}.</p>
       </Unavailable>
     </div>
   );

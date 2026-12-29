@@ -58,6 +58,29 @@
     color: var(--pc-text-primary);
   }
 }
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pc-space-1) var(--pc-space-2);
+  min-inline-size: 0;
+}
+.identity code {
+  flex-basis: 100%;
+}
+@container table (min-width: 52rem) {
+  .identity code {
+    order: 1;
+  }
+}
+.message {
+  inline-size: calc(100cqi - 2 * var(--pc-gutter));
+}
+@container table (max-width: 42.5rem) {
+  .message {
+    inline-size: calc(100cqi - var(--pc-space-4));
+  }
+}
 .matrix {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));

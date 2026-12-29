@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { running, conflicts } from "./uploads.mjs";
 import { fixture } from "./fixtures.mjs";
 import { pageStates } from "./states.mjs";
 import assert from "node:assert/strict";
@@ -49,7 +50,7 @@ const snap = async (label, inspect = false, prepare, views) => {
         ...captures.variants.filter(
           (v) =>
             v[2] !== "1440-compact" ||
-            ["usage-projects", "organizations-states", "buckets-mixed"].includes(label),
+            ["usage-projects", "organizations-states", "buckets-mixed", "running"].includes(label),
         ),
       ],
     );
@@ -93,7 +94,25 @@ try {
   const bucket = await api(p, projectPath + "/buckets", { name: bucketName, visibility: "private" });
   const bucketPath = projectPath + "/buckets/" + bucket.id;
   await api(p, projectPath + "/share-settings", { default_bucket_id: bucket.id }, "PATCH");
-  if (!process.env.STATES && !process.env.EXTRA) {
+  if (process.env.REAL) {
+    const { live } = await import("./live.mjs");
+    await live(p, {
+      base,
+      bucketPath,
+      projectPath,
+      usage,
+      storage,
+      admin,
+      go,
+      menu,
+      change,
+      submit,
+      wait,
+      snap,
+      page,
+      user,
+    });
+  } else if (!process.env.STATES && !process.env.EXTRA) {
     await go(usage, "Quotas of Acme");
     await snap("usage-below", true);
     await change();
@@ -142,6 +161,22 @@ try {
     await quota("objects").fill("60000");
     await submit("Save changes");
     assert.equal((await api(p, bucketPath)).quota_objects, 60000);
+    await conflicts(p, {
+      base,
+      projectPath,
+      bucketPath,
+      usage,
+      storage,
+      projectName,
+      bucketName,
+      go,
+      change,
+      quota,
+      menu,
+      submit,
+      snap,
+    });
+    await running(p, { base, bucketPath, usage, admin, go, menu, wait, submit, snap });
     await go(admin, "Organizations get");
     await snap("organizations", true);
     await change("Acme");
@@ -161,7 +196,7 @@ try {
     await go("/admin/people", "Find an account");
     await field(p, "Email address").fill(owner);
     await button(p, "Find account").click();
-    await wait("Created 1 of");
+    await wait("Organizations created");
     await snap("people", true);
     await button(p, "Change organization limit").click();
     await text(dialog(p), "Set organization limit").click();
@@ -185,7 +220,7 @@ try {
     await wait("follows the default of this instance again");
     await snap("people-restored");
   }
-  if (!process.env.LIVE && !process.env.EXTRA) {
+  if (!process.env.REAL && !process.env.LIVE && !process.env.EXTRA) {
     const configure = await fixture(p);
     const show = async (values, label) => {
       configure(values);
@@ -220,7 +255,7 @@ try {
       );
       await snap(tag + "-old");
       await quota("bytes").fill("30");
-      await wait("New uploads are refused at once");
+      await wait(name ? "New uploads to it are refused at once" : "New uploads are refused at once");
       await snap(tag + "-below");
       await quota("bytes").fill("350");
       await p.route(
@@ -267,7 +302,7 @@ try {
     configure({ paged: true, used: 448.8, objects: 255248 });
     await go(usage, "Android builds");
     const heading = p.getByRole("heading", { name: /^Projects/ });
-    assert.equal((await heading.innerText()).trim(), "Projects");
+    assert.match(await heading.innerText(), /Projects\s*5/);
     await snap("usage-paged", true, (page) => button(page, "Load more").scrollIntoViewIfNeeded());
     await button(p, "Load more").click();
     await wait("Product design");
@@ -276,6 +311,13 @@ try {
       page.getByText("Product design", { exact: true }).scrollIntoViewIfNeeded(),
     );
     await show({ empty: true }, "usage-empty");
+    await show({ deleting: true }, "usage-deleting");
+    await show({ reader: true, restricted: true }, "usage-restricted");
+    assert.equal(await p.getByRole("link", { name: "Running uploads" }).count(), 0);
+    await show({ reader: true, restricted: true, empty: true }, "usage-restricted-empty");
+    await wait("No projects to show.");
+    await go(usage + "/uploads", "quota:manage");
+    await snap("running-denied", true);
     configure({ failed: true });
     await go(usage, "Quotas of Acme");
     await button(p, "Expand " + projectName).click();
@@ -305,7 +347,7 @@ try {
     );
     await p.unrouteAll({ behavior: "wait" });
   }
-  if (!process.env.LIVE && !process.env.STATES) {
+  if (!process.env.REAL && !process.env.LIVE && !process.env.STATES) {
     const viewer = p;
     const configure = await fixture(p);
     if (!process.env.NOTICES) {
@@ -317,6 +359,7 @@ try {
       await api(p, settings, { organization_limit: 1 }, "PUT");
       await button(dialog(p), "Create organization").click();
       await wait("Not created.");
+      await wait("You created 1 organization that still exists, and your limit is 1.");
       await snap("creation-limit", true);
       await api(p, settings, { organization_limit: null }, "PUT");
 
@@ -421,6 +464,20 @@ try {
       .and(p.locator(":enabled"))
       .waitFor();
     await snap("people-other-enabled");
+    const limits = "/admin/accounts/" + account.user.id + "/organization-limit";
+    p = member;
+    for (const [slug, limit, label] of [
+      ["woodland", 1, "at"],
+      ["northwind", 1, "above"],
+    ]) {
+      await api(p, "/orgs", { name: slug === "woodland" ? "Woodland" : "Northwind", slug });
+      await api(viewer, limits, { organization_limit: limit }, "PUT");
+      await go("/orgs", "You created");
+      assert.ok(await button(p, "Create organization").isDisabled());
+      await snap("creation-" + label, true);
+      await api(viewer, limits, { organization_limit: null }, "PUT");
+    }
+    p = viewer;
     const restricted = await fixture(member);
     p = member;
     let totals = 0;
@@ -545,8 +602,35 @@ try {
       "project_object_quota_exceeded",
       "organization_object_quota_exceeded",
       "storage_full",
+      "upload_ended",
+      "upload_ended_by_operator",
+      "upload_timeout",
+      "too_many_uploads",
     ];
     const refuse = (route, code) => {
+      const answers = {
+        upload_ended: [
+          403,
+          "Someone who manages the quotas of the organization ended this upload. Ask an owner before you send the file again.",
+        ],
+        upload_ended_by_operator: [
+          403,
+          "The operator of this instance ended this upload. Ask them before you send the file again.",
+        ],
+        upload_timeout: [408, "Nothing arrived for a minute. Check the connection and send it again."],
+        too_many_uploads: [
+          429,
+          "This link is receiving 4 uploads already. Try again when one of them has ended.",
+        ],
+      };
+      if (answers[code]) {
+        const [status, detail] = answers[code];
+        return route.fulfill({
+          status,
+          contentType: "application/problem+json",
+          json: { status, code, title: "Refused", detail },
+        });
+      }
       const level = code.startsWith("project_")
         ? "project"
         : code.startsWith("organization_")
@@ -569,7 +653,19 @@ try {
         },
       });
     };
-    const files = ["design", "website", "fonts", "report", "releases", "badges", "nightly"];
+    const files = [
+      "design",
+      "website",
+      "fonts",
+      "report",
+      "releases",
+      "badges",
+      "nightly",
+      "archive",
+      "source",
+      "samples",
+      "previews",
+    ];
     await p.route("**/objects/content?*", (route) =>
       refuse(
         route,
@@ -584,13 +680,25 @@ try {
         buffer: Buffer.from("sample"),
       })),
     );
-    await button(p, "Retry").nth(6).waitFor();
+    await button(p, "Retry")
+      .nth(codes.length - 1)
+      .waitFor();
+    await wait("An owner or an admin of Acme ended this upload.");
+    await wait("The operator of " + new URL(p.url()).host + " ended this upload.");
     for (const name of [bucketName, projectName, "Acme"]) await wait(name + " has reached its object quota.");
     for (const name of [bucketName, projectName, "Acme"])
       await wait("does not fit in the storage quota of " + name);
     await wait("The storage of this instance is full.");
+    await wait("Too little data arrived, so Parcel ended this upload.");
+    await wait("Ask them before you send it again.");
+    await wait("A deleted object frees its room after about five minutes.");
     assert.equal(await p.getByText(/Delete files, or ask|storage backend/).count(), 0);
-    for (const index of [0, 2, 4, 6]) {
+    await snap("dock-timeout", true, (page) =>
+      page
+        .getByText("Too little data arrived, so Parcel ended this upload.")
+        .evaluate((el) => el.scrollIntoView({ block: "center" })),
+    );
+    for (const index of [0, 2, 4, 6, 8, 10]) {
       await snap(index ? "transfers-refused-" + (index + 1) : "transfers-refused", index === 0, (page) =>
         button(page, "Retry")
           .nth(index)
@@ -598,6 +706,22 @@ try {
       );
     }
     await p.unroute("**/objects/content?*");
+    await p.route(
+      "**/objects/content?*",
+      (route) =>
+        route.fulfill({
+          status: 499,
+          json: {
+            status: 499,
+            code: "client_closed_request",
+            title: "",
+            detail: "The client closed the connection.",
+          },
+        }),
+      { times: 1 },
+    );
+    await button(p, "Retry").first().click();
+    await wait("Upload failed (499).");
     await button(p, "Retry").first().click();
     await wait("Done");
     await go(storage + "/" + bucketName, "Upload");
@@ -613,7 +737,10 @@ try {
     await wait("Cancelled");
     assert.equal((await api(p, bucketPath)).reserved_bytes, 0);
   }
-  if (process.env.PAGES || !(process.env.LIVE || process.env.STATES || process.env.EXTRA)) {
+  if (
+    process.env.PAGES ||
+    !(process.env.REAL || process.env.LIVE || process.env.STATES || process.env.EXTRA)
+  ) {
     await p.unrouteAll({ behavior: "wait" });
     await pageStates(p, {
       base,
@@ -623,7 +750,8 @@ try {
       menu,
       submit,
       go,
-      check: (_, label) => snap(label, false, undefined, desktop),
+      snap,
+      check: (_, label, prepare) => snap(label, false, prepare),
     });
   }
   assert.deepEqual(problems, []);

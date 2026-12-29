@@ -25,6 +25,7 @@ import {
   useOnline,
   type Schema,
 } from "../api/client";
+import { adminTitle } from "../admin/access";
 import { AdminDenied, Denied, Failure, Offline, OperatorMessage, Owners, PageFailure } from "../api/Feedback";
 import { Logo } from "../auth/Stage";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
@@ -38,6 +39,7 @@ const Policy = lazy(() => import("../sharing/settings/Settings"));
 const Sharing = lazy(() => import("../sharing/Sharing"));
 const Requirement = lazy(() => import("../organization/Requirement"));
 const Teams = lazy(() => import("../organization/teams/Teams"));
+const Uploads = lazy(() => import("../quotas/uploads/Uploads"));
 const Usage = lazy(() => import("../quotas/Usage"));
 const Roles = lazy(() => import("../organization/roles/Roles"));
 const ServiceAccounts = lazy(() => import("../organization/accounts/Accounts"));
@@ -110,8 +112,10 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   const roles = useRoles(org, directory && read && area === "roles");
   const alerts = useNotices(org, directory && member.permissions.includes("service_account:manage"));
   const count = alerts.data?.pages[0].unseen;
-  const item =
-    area === "roles"
+  const uploads = area === "usage" && detail === "uploads";
+  const item = uploads
+    ? "Running uploads"
+    : area === "roles"
       ? detail === "create"
         ? "Create role"
         : roles.data?.find((r) => r.key === detail)?.name
@@ -180,13 +184,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   });
   const toggleRail = () => (desktop ? collapse(!collapsed) : show(dialog === "nav" ? null : "nav"));
   const title = adminDenied
-    ? path.startsWith("/admin/authentication")
-      ? "Authentication"
-      : path === "/admin/organizations"
-        ? "Organizations"
-        : path === "/admin/people"
-          ? "People"
-          : "Moderation"
+    ? adminTitle(path)
     : account
       ? page!.label
       : suspended
@@ -504,6 +502,8 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
               <Roles member={member} me={me} key={detail} id={detail} />
             ) : directory && area === "service-accounts" ? (
               <ServiceAccounts member={member} me={me} key={detail} id={detail} />
+            ) : organization && uploads ? (
+              <Uploads member={member} key={org} />
             ) : organization && area === "usage" ? (
               <Usage member={member} me={me} key={org} />
             ) : organization && area === "" ? (

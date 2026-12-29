@@ -693,6 +693,7 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
       {mode === "uploads" && <Unfinished dest={destination} close={close} />}
       {targets && (
         <Deletion
+          storageFull={quota?.storage}
           w={w}
           bucket={b}
           targets={targets}

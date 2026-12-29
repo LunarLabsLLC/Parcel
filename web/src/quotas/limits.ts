@@ -9,12 +9,14 @@ export type Use = Pick<
   | keyof Limits
   | "used_bytes"
   | "reserved_bytes"
+  | "deleting_bytes"
   | "reserved_objects"
   | "object_count"
   | "bytes_notice_percent"
   | "objects_notice_percent"
 > &
   Partial<Pick<Total, "limit_bytes" | "limit_objects">>;
+export const deletionTime = "A deleted object frees its room after about five minutes.";
 export const kinds = ["bytes", "objects"] as const;
 export type Kind = (typeof kinds)[number];
 export const noun = (kind: Kind) => (kind === "bytes" ? "storage" : "object");
@@ -26,11 +28,21 @@ export const limit = (use: Use, kind: Kind) =>
 export function facts(use: Use, kind: Kind) {
   const stored = kind === "bytes" ? use.used_bytes : use.object_count;
   const held = use[`reserved_${kind}`];
-  const count = stored + held;
+  const deleting = kind === "bytes" ? (use.deleting_bytes ?? 0) : 0;
+  const count = stored + held + deleting;
   const max = limit(use, kind);
   const mark = use[`${kind}_notice_percent`];
   const share = max ? Math.floor((count * 100) / max) : 0;
-  return { stored, held, count, max, mark, share, room: max === null ? Infinity : Math.max(0, max - count) };
+  return {
+    stored,
+    held,
+    deleting,
+    count,
+    max,
+    mark,
+    share,
+    room: max === null ? Infinity : Math.max(0, max - count),
+  };
 }
 export function comparison(use: Use, kind: Kind) {
   const { count, max } = facts(use, kind);
@@ -62,8 +74,14 @@ export function lessRoom(use: Use, kind: Kind, parents: { name: string; use: Use
 }
 export function changes(before: Limits, after: Limits) {
   return {
-    ...(before.quota_bytes !== after.quota_bytes && { quota_bytes: after.quota_bytes, expected_quota_bytes: before.quota_bytes }),
-    ...(before.quota_objects !== after.quota_objects && { quota_objects: after.quota_objects, expected_quota_objects: before.quota_objects }),
+    ...(before.quota_bytes !== after.quota_bytes && {
+      quota_bytes: after.quota_bytes,
+      expected_quota_bytes: before.quota_bytes,
+    }),
+    ...(before.quota_objects !== after.quota_objects && {
+      quota_objects: after.quota_objects,
+      expected_quota_objects: before.quota_objects,
+    }),
   };
 }
 export function parseLimit(input: string, factor = 1) {

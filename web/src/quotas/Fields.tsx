@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { byteUnits, exactUnit, Choose, Field, Notice } from "@parcel/ui";
+import { applyCurrent } from "./queries";
 import { ApiError } from "../api/client";
 import { AskOperator } from "../api/Feedback";
 import {
+  changes,
   facts,
+  noun,
   kinds,
   parseLimit,
   value,
@@ -15,6 +18,9 @@ import {
   type Total,
 } from "./limits";
 export function useQuota(initial?: Limits, top?: Total) {
+  const [original] = useState(initial);
+  const [conflict, setConflict] = useState<{ current: Use; changed: Kind[] }>();
+  const before = conflict?.current ?? original;
   const [unit, change] = useState(initial?.quota_bytes ? byteUnits[exactUnit(initial.quota_bytes)] : "GiB");
   const factor = 1024 ** byteUnits.indexOf(unit);
   const [size, setSize] = useState(initial?.quota_bytes ? String(initial.quota_bytes / factor) : "");
@@ -23,10 +29,52 @@ export function useQuota(initial?: Limits, top?: Total) {
   const exceeds = (kind: Kind) => {
     const field = `quota_${kind}` as const;
     const cap = top?.[`instance_${field}`];
-    return !!cap && body[field] !== initial?.[field] && (body[field] ?? 0) > cap;
+    return !!cap && body[field] !== before?.[field] && (body[field] ?? 0) > cap;
   };
   const invalid = kinds.some((k) => exceeds(k) || Number.isNaN(body[`quota_${k}`]));
-  return { unit, change, size, setSize, objects, setObjects, body, exceeds, invalid, top };
+  const patch = before ? changes(before, body) : {};
+  function reconcile(error: Error, org: string, project?: string) {
+    if (!before || !(error instanceof ApiError) || error.problem.code !== "quota_changed") return false;
+    const { current_usage, current_project, current_bucket } = error.problem;
+    const current = current_usage ?? current_project ?? current_bucket;
+    if (!current) return false;
+    applyCurrent(org, project, error.problem);
+    const changed = kinds.filter((k) => {
+      const field = `quota_${k}` as const;
+      return field in patch && current[field] !== before[field];
+    });
+    if (!("quota_objects" in patch)) setObjects(current.quota_objects?.toString() ?? "");
+    if (!("quota_bytes" in patch) && current.quota_bytes !== before.quota_bytes) {
+      const index = current.quota_bytes ? exactUnit(current.quota_bytes) : byteUnits.indexOf("GiB");
+      change(byteUnits[index]);
+      setSize(current.quota_bytes ? String(current.quota_bytes / 1024 ** index) : "");
+    }
+    setConflict({ current, changed });
+    return true;
+  }
+  function handled(error: Error | null) {
+    return (
+      error instanceof ApiError &&
+      (error.problem.code === "quota_above_instance_limit" ||
+        (error.problem.code === "quota_changed" && !!conflict))
+    );
+  }
+  return {
+    handled,
+    unit,
+    change,
+    size,
+    setSize,
+    objects,
+    setObjects,
+    body,
+    patch,
+    reconcile,
+    conflict,
+    exceeds,
+    invalid,
+    top,
+  };
 }
 export type Draft = ReturnType<typeof useQuota>;
 export function QuotaInput({
@@ -68,7 +116,17 @@ export function QuotaInput({
     </div>
   );
 }
-export function Warning({ name, use, limits }: { name: string; use: Use; limits: Limits }) {
+export function Warning({
+  name,
+  use,
+  limits,
+  nested,
+}: {
+  name: string;
+  use: Use;
+  limits: Limits;
+  nested?: boolean;
+}) {
   const below = kinds.filter((k) => {
     const n = limits[`quota_${k}`];
     return n && n < facts(use, k).count && n !== use[`quota_${k}`];
@@ -76,9 +134,9 @@ export function Warning({ name, use, limits }: { name: string; use: Use; limits:
   if (!below.length) return null;
   return (
     <Notice tone="caution">
-      {name} uses more than {below.map((k) => value(k, limits[`quota_${k}`]!)).join(" and ")}. New uploads are
-      refused at once, until it uses less. Uploads that are running may finish. Nothing is deleted, and
-      downloads, links and deleting go on.
+      {name} uses more than {below.map((k) => value(k, limits[`quota_${k}`]!)).join(" and ")}. New uploads
+      {nested ? " to it" : ""} are refused at once, until it uses less. Uploads that are running may finish.
+      Nothing is deleted, and downloads, links and deleting go on.
     </Notice>
   );
 }
@@ -89,7 +147,7 @@ export function Fields({
   draft,
   name,
   org,
-  use,
+  use: usage,
   project,
   operator,
   readOnly,
@@ -106,7 +164,9 @@ export function Fields({
   error: Error | null;
   reset: () => void;
 }) {
-  const { top, body } = draft;
+  const { top, body, conflict } = draft;
+  const use = conflict?.current ?? usage;
+  const nested = usage !== top;
   const fields =
     error instanceof ApiError && error.problem.code === "quota_above_instance_limit"
       ? error.problem.errors
@@ -179,7 +239,7 @@ export function Fields({
                           " allows " +
                           org +
                           ". Empty means " +
-                          (use === top ? (kind === "bytes" ? "that much." : "that many.") : "none.")
+                          (!nested ? (kind === "bytes" ? "that much." : "that many.") : "none.")
                       : "The operator of " +
                         location.host +
                         " has set no limit for " +
@@ -188,7 +248,7 @@ export function Fields({
                   </small>
                 )
               )}
-              {!issue && use !== top && parent && !!cap && (!max || cap < max) && !!n && n > cap && (
+              {!issue && nested && parent && !!cap && (!max || cap < max) && !!n && n > cap && (
                 <small>
                   {"name" in parent ? parent.name : org} has {kind === "bytes" ? "a storage" : "an object"}{" "}
                   quota of {value(kind, cap)}, so this {project ? "bucket" : "project"} can never hold more
@@ -199,7 +259,26 @@ export function Fields({
           );
         })
       )}
-      {!readOnly && use && <Warning name={name} use={use} limits={body} />}
+      {!readOnly && use && <Warning name={name} use={use} limits={body} nested={nested} />}
+      {conflict && error instanceof ApiError && error.problem.code === "quota_changed" && (
+        <Notice tone="caution">
+          Not changed.{" "}
+          {conflict.changed
+            .map((k) => {
+              const n = conflict.current[`quota_${k}`];
+              return (
+                "The " +
+                noun(k) +
+                " quota of " +
+                name +
+                " was " +
+                (n === null ? "removed" : "changed to " + value(k, n)) +
+                " while this dialog was open."
+              );
+            })
+            .join(" ")}
+        </Notice>
+      )}
     </>
   );
 }

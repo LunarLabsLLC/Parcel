@@ -85,7 +85,9 @@ export default function Edit({
         <div className="stack tight">
           <b>Uses now</b>
           <p>
-            {bytes(used)}: {bytes(usage.used_bytes)} stored and {bytes(usage.reserved_bytes)} held by uploads
+            {bytes(used)}: {bytes(usage.used_bytes)} stored{usage.deleting_bytes ? ", " : " and "}
+            {bytes(usage.reserved_bytes)} held by uploads
+            {usage.deleting_bytes ? " and " + bytes(usage.deleting_bytes) + " deleted, still counted" : ""}
           </p>
           <p>{value("objects", facts(usage, "objects").count)}</p>
         </div>

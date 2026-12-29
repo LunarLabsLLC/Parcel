@@ -40,6 +40,7 @@ type Props<T> = {
   disabled?: string[];
   empty?: ReactNode;
   virtual?: boolean;
+  pending?: (item: T) => boolean;
   actions?: (item: T) => (Action | false)[];
 };
 export function Table<T>({
@@ -56,6 +57,7 @@ export function Table<T>({
   empty,
   virtual,
   actions,
+  pending,
 }: Props<T>) {
   const probe = useRef<HTMLDivElement>(null);
   const anchor = useRef<Element | null>(null);
@@ -210,6 +212,7 @@ export function Table<T>({
                     icon="3-dots-more"
                     size="sm"
                     variant="quiet"
+                    pending={pending?.(original)}
                     tip={"Actions for " + (rowName?.(original) ?? key)}
                     onPress={(e) => {
                       anchor.current = e.target;

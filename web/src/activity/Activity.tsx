@@ -164,7 +164,7 @@ export function Activity({ w }: { w: Workspace }) {
               Time: current.created_at,
               Actor: current.actor.name,
               "Actor ID": current.actor.id,
-              ...keyFields(used_key),
+              ...keyFields(current.action === "upload.end" ? metadata.sent_with : used_key),
               Resource: linked ? undefined : current.resource.name,
               ...changes,
               "Resource ID": current.resource.id,

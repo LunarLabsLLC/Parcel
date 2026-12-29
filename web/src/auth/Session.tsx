@@ -73,9 +73,15 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
       </Button>
       {full && (
         <small id="creation-limit">
-          You own {allowance.created} {allowance.created === 1 ? "organization" : "organizations"} that you
-          created, and your limit is {allowance.limit}. To create another, delete one or ask the operator of{" "}
-          {location.host}.
+          You created {allowance.created}{" "}
+          {allowance.created === 1 ? "organization that still exists" : "organizations that still exist"}, and
+          your limit is {allowance.limit}. To create another,{" "}
+          {allowance.limit > 0 &&
+            "delete " +
+              (allowance.created === allowance.limit ? "one" : allowance.created - allowance.limit + 1) +
+              " of them or "}
+          ask the operator of {location.host}. An organization that you created counts for as long as it
+          exists, also after you left it.
         </small>
       )}
       {creating && (

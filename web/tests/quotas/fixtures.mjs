@@ -10,6 +10,7 @@ function use(used, quota, objects = 1284031, count = 2000000, held = 3.1) {
   return {
     used_bytes: size(used) - size(held),
     reserved_bytes: size(held),
+    deleting_bytes: 0,
     object_count: objects,
     reserved_objects: 0,
     quota_bytes: size(quota),
@@ -88,6 +89,7 @@ export async function fixture(p) {
     const req = route.request();
     const path = new URL(req.url()).pathname.slice(7);
     if (
+      view.live ||
       req.method() !== "GET" ||
       !/(?:\/usage|\/buckets(?:\/release-artifacts)?|\/audit-events|\/me|\/admin\/organizations|\/admin\/authentication|\/auth\/config)$/.test(
         path,
@@ -126,6 +128,7 @@ export async function fixture(p) {
           m.organization.suspension_notice = "Contact the operator to review your storage agreement.";
         }
         if (view.setup) m.two_step_setup_needed = m.organization.requires_two_step = true;
+        if (view.restricted) m.permissions = m.permissions.filter((k) => k !== "project:read");
         if (reader) m.permissions = m.permissions.filter((k) => k !== "quota:manage");
       }
     } else if (path === "/admin/organizations" && (view.held || view.used)) {
@@ -166,9 +169,15 @@ export async function fixture(p) {
       if (data.total) {
         if (view.empty || !data.data.length) {
           data.data = [];
+          data.project_count = 0;
+          if (view.restricted) data.total = total(view);
           return route.fulfill({ response, json: data });
         }
         data.total = total(view);
+        if (view.deleting) {
+          data.total.deleting_bytes = size(2);
+          data.total.used_bytes -= size(2);
+        }
         const first = data.data[0];
         Object.assign(first, project, { bucket_count: view.attached ? 5 : 1 });
         if (view.paged) {
@@ -185,6 +194,7 @@ export async function fixture(p) {
             name,
             slug: name.toLowerCase().replaceAll(" ", "-"),
           }));
+          data.project_count = rows.length + 1;
           data.data = more ? rows.slice(2) : [first, ...rows.slice(0, 2)];
           data.next_cursor = more ? null : "next";
         }

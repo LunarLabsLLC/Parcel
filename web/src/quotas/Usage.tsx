@@ -3,11 +3,12 @@ import { Button, Loading, Notice, Tag, bytes } from "@parcel/ui";
 import { OperatorLink } from "./Fields";
 import { AskOperator, Denied, Result } from "../api/Feedback";
 import { useOnline } from "../api/client";
-import type { Scope } from "../organization/data";
+import { Link } from "@tanstack/react-router";
+import { orgRoot, type Scope } from "../organization/data";
 import { Header } from "../shell/Header";
 import { ListStatus } from "../shell/List";
 import { canRead, canChange, useUsage } from "./queries";
-import { facts, kinds, format, noun, value, lastMark, type Total } from "./limits";
+import { deletionTime, facts, kinds, format, noun, value, lastMark, type Total } from "./limits";
 import type { ChangeTarget } from "./Change";
 import { Figure } from "./Figure";
 import { Projects } from "./Projects";
@@ -80,6 +81,7 @@ export default function Usage(scope: Scope) {
   const [target, edit] = useState<ChangeTarget>();
   if (!canRead(member)) return <Denied permission="bucket:read" />;
   const manage = canChange(member);
+  const uploads = orgRoot(member) + "/usage/uploads";
   const change = manage ? (
     <Button
       onPress={() => {
@@ -95,7 +97,7 @@ export default function Usage(scope: Scope) {
   return (
     <Result query={query} permission="bucket:read" layout="usage">
       {({ pages }) => {
-        const { total, notice_percents } = pages[0];
+        const { total, notice_percents, project_count } = pages[0];
         const rows = Array.from(new Map(pages.flatMap((p) => p.data).map((p) => [p.id, p])).values());
         const last = lastMark(notice_percents);
         return (
@@ -108,13 +110,20 @@ export default function Usage(scope: Scope) {
                     <div key={k}>
                       <dt>{k === "bytes" ? "Storage" : "Objects"}</dt>
                       <dd>
-                        <Figure use={total} kind={k} />
+                        <Figure summary use={total} kind={k} />
                       </dd>
                     </div>
                   ))}
                   <div>
                     <dt>Held by uploads</dt>
                     <dd>{bytes(total.reserved_bytes)}</dd>
+                    {manage && (
+                      <dd>
+                        <small>
+                          <Link to={uploads}>Running uploads</Link>
+                        </small>
+                      </dd>
+                    )}
                   </div>
                 </dl>
                 <section className="stack">
@@ -140,8 +149,10 @@ export default function Usage(scope: Scope) {
                             </p>
                           )}
                           <p>
-                            Abort unfinished uploads or delete objects to make room. Give a project or a
-                            bucket a quota of its own so it cannot fill {name}.{who}
+                            End {manage ? <Link to={uploads}>running uploads</Link> : "running uploads"},
+                            abort unfinished uploads or delete objects to make room.{" "}
+                            {k === "bytes" && deletionTime + " "}Give a project or a bucket a quota of its own
+                            so it cannot fill {name}.{who}
                           </p>
                           {max === allowed ? (
                             me.user.instance_admin ? (
@@ -162,9 +173,15 @@ export default function Usage(scope: Scope) {
                   })}
                 </section>
                 {rows.length ? (
-                  <h3>Projects {!query.hasNextPage && <small>{rows.length}</small>}</h3>
+                  <h3>
+                    Projects <small>{project_count.toLocaleString()}</small>
+                  </h3>
                 ) : (
-                  <p>{name} has no projects yet.</p>
+                  <p>
+                    {member.permissions.includes("project:read")
+                      ? name + " has no projects yet."
+                      : "No projects to show."}
+                  </p>
                 )}
               </div>
               {!!rows.length && <Projects rows={rows} member={member} total={total} edit={edit} />}
