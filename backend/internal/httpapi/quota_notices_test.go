@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -94,11 +95,10 @@ func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 			empty("j")
 			empty("i")
 			empty("h")
-			upload := owner.begin("parts")
-			notices()
 			fill("h", 0)
+			notices()
+			fill("i", 0)
 			notices("objects:90")
-			owner.want(204, "DELETE", upload, nil)
 
 			r := owner.want(200, "GET", owner.within("/audit-events?action="+place+".quota_notice"), nil)
 			if r.str("data.0.actor.name") != "Parcel" || r.value("data.0.ip") != nil || r.str("data.0.request_id") != "" || r.value("data.0.metadata.quota") != 10.0 || r.value("data.0.metadata.counted") != 9.0 {
@@ -244,5 +244,63 @@ func TestNoticesDoNotNameTheUploader(t *testing.T) {
 	r := owner.want(200, "GET", owner.within("/audit-events?action=organization.quota_notice"), nil)
 	if strings.Contains(string(r.body), key.keyID) || strings.Contains(string(r.body), owner.userID) || strings.Contains(string(r.body), owner.ip) {
 		t.Errorf("event = %s", r.body)
+	}
+}
+
+func TestOnlySavedFilesGiveNotice(t *testing.T) {
+	t.Parallel()
+	for name, announce := range map[string]func(place uploads) (held sending, finish func(uploaded response)){
+		"browser": func(place uploads) (sending, func(response)) {
+			return place.hold(place.file("large"), 90_000, 4096), nil
+		},
+		"S3": func(place uploads) (sending, func(response)) {
+			return place.s3.hold(place.signedS3("large"), 90_000, 4096), nil
+		},
+		"browser in parts": func(place uploads) (sending, func(response)) {
+			upload := place.begin("large")
+			return place.hold(upload+"/parts/1", 90_000, 4096), func(r response) {
+				place.want(200, "POST", upload+"/complete", object{"parts": []object{{"number": 1, "checksum_sha256": r.str("checksum_sha256")}}})
+			}
+		},
+		"S3 in parts": func(place uploads) (sending, func(response)) {
+			upload := place.startS3("large")
+			return place.s3.hold(place.signedS3(upload+"&partNumber=1"), 90_000, 4096), func(r response) {
+				place.s3.okS3("POST", "/"+place.name+"/"+upload, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+r.Header.Get("ETag")+"</ETag></Part></CompleteMultipartUpload>")
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := start(t)
+			in.firstAccount()
+			owner := in.tenant("olive")
+			place := owner.uploads()
+			owner.limitOwn(object{"quota_bytes": 100_000, "quota_objects": 4})
+			broken, _ := announce(place)
+			owner.begin("never finished")
+			in.eventually("the upload has its room", func() bool { return owner.reserved() >= 90_000 })
+			owner.noticed()
+			owner.put("small", "x")
+			owner.noticed()
+			_ = broken.body.CloseWithError(io.ErrUnexpectedEOF)
+			<-broken.answer
+			in.eventually("the room is free", func() bool { return owner.reserved() == 0 })
+			owner.noticed()
+
+			in.exec(`UPDATE multipart_uploads SET expires_at = now()`)
+			in.sweep()
+			held, finish := announce(place)
+			r := held.finish(90_000 - 4096)
+			if r.StatusCode >= 300 {
+				t.Fatalf("the upload = %d %s", r.StatusCode, r.body)
+			}
+			if finish != nil {
+				owner.noticed()
+				finish(r)
+			}
+			owner.noticed("organization:bytes:90")
+			owner.put("third", "")
+			owner.noticed("organization:bytes:90", "organization:objects:75")
+		})
 	}
 }

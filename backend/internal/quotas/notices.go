@@ -11,13 +11,22 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 )
 
-func (l level) overruled(levels []level) bool {
+func (l level) overruled(levels Levels) bool {
 	return slices.ContainsFunc(levels, func(o level) bool {
 		return o.SubjectID == l.SubjectID && o.Kind == l.Kind && (o.Quota < l.Quota || o.Quota == l.Quota && o.Name < l.Name)
 	})
 }
 
-func (l level) notice(ctx context.Context, tx pgx.Tx, bucketID string, levels []level) error {
+func (levels Levels) Notice(ctx context.Context, tx pgx.Tx, bucketID string) error {
+	for _, l := range levels {
+		if err := l.notice(ctx, tx, bucketID, levels); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l level) notice(ctx context.Context, tx pgx.Tx, bucketID string, levels Levels) error {
 	if l.Reached == l.Noticed || l.Reached == 0 && l.Noticed < 0 || l.overruled(levels) {
 		return nil
 	}
@@ -29,7 +38,7 @@ func (l level) notice(ctx context.Context, tx pgx.Tx, bucketID string, levels []
 	}
 	event := audit.Entry{
 		Action: l.place() + ".quota_notice", Actor: &audit.Actor{Type: "system", Name: "Parcel"}, Resource: audit.Resource{Type: l.place(), ID: &l.SubjectID},
-		Metadata: map[string]any{"kind": l.Kind, "percent": l.Reached, "quota": l.Quota, "counted": l.Counted},
+		Metadata: map[string]any{"kind": l.Kind, "percent": l.Reached, "quota": l.Quota, "counted": l.Stored},
 	}
 	if err := tx.QueryRow(ctx, `
 		WITH about AS (

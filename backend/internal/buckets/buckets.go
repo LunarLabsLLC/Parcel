@@ -398,10 +398,24 @@ func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) e
 		WHERE id = $1`, bucketID, delta.Used, delta.Reserved, delta.Objects, delta.ReservedObjects); err != nil {
 		return fmt.Errorf("adjust bucket usage: %w", err)
 	}
-	if delta.Used+delta.Reserved+delta.Deleting <= 0 && delta.Objects+delta.ReservedObjects <= 0 {
+	grows := delta.Used+delta.Reserved+delta.Deleting > 0 || delta.Objects+delta.ReservedObjects > 0
+	saves := delta.Used > 0 || delta.Objects > 0
+	if !grows && !saves {
 		return nil
 	}
-	return quotas.Check(ctx, tx, bucketID)
+	levels, err := quotas.Lock(ctx, tx, bucketID)
+	if err != nil {
+		return err
+	}
+	if grows {
+		if err := levels.Exceeded(); err != nil {
+			return err
+		}
+	}
+	if saves {
+		return levels.Notice(ctx, tx, bucketID)
+	}
+	return nil
 }
 
 func RemoveFile(ctx context.Context, tx pgx.Tx, bucketID, objectID string, size int64) error {
