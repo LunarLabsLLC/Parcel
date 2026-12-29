@@ -29,6 +29,7 @@ func TestOrganizationsFollowTheDefaultsOfTheInstance(t *testing.T) {
 	admin := in.firstAccount()
 	olive, special := in.tenant("olive"), in.tenant("special")
 	home := olive.workspace()
+	in.boot(withoutDefaults...)
 	none := [2]any{nil, nil}
 	if olive.limit() != none || home.limit() != none {
 		t.Errorf("limits without a configuration: %v and %v", olive.limit(), home.limit())
@@ -78,6 +79,7 @@ func TestAChangedDefaultIsInTheActivityOfThoseItReaches(t *testing.T) {
 	admin := in.firstAccount()
 	follows, storageOnly, both := in.tenant("follows"), in.tenant("storage-only"), in.tenant("both")
 	home := follows.workspace()
+	newcomer := in.register("newcomer", nil)
 	reads := func(tn tenant, query string, want ...string) response {
 		t.Helper()
 		var got []string
@@ -101,33 +103,35 @@ func TestAChangedDefaultIsInTheActivityOfThoseItReaches(t *testing.T) {
 	events := func() int {
 		return in.count(`SELECT count(*) FROM audit_events WHERE action = 'instance.quota_update'`)
 	}
+	in.boot(withoutDefaults...)
+	before := events()
 	in.boot()
-	if n := events(); n != 0 {
+	if n := events() - before; n != 0 {
 		t.Errorf("a start without a change wrote %d events", n)
 	}
 	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=1000", "PARCEL_PERSONAL_QUOTA_BYTES=70")
 	in.boot()
-	if n := events(); n != 2 {
+	if n := events() - before; n != 2 {
 		t.Errorf("one change for organizations and one for personal workspaces wrote %d events", n)
 	}
 	admin.limits(storageOnly.org, limits{}, limits{bytes: 5000})
 	admin.limits(both.org, limits{}, limits{5000, 50})
-	late := in.tenant("late")
+	late := tenant{client: newcomer, org: newcomer.founds("late")}
 	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=2000")
 	in.boot("PARCEL_ORGANIZATION_QUOTA_OBJECTS=30", "PARCEL_PERSONAL_QUOTA_OBJECTS=7")
 	admin.limits(both.org, limits{5000, 50}, limits{})
 	admin.limits(follows.org, limits{}, limits{1, 1})
 	in.boot("PARCEL_ORGANIZATION_QUOTA_BYTES=3000")
 
-	r := reads(follows, "", "2000/30", "2000/none", "1000/none")
-	if r.str("data.0.actor.name") != "Parcel" || r.value("data.0.ip") != nil || r.str("data.0.resource.name") != "Default quotas" || r.value("data.0.metadata.from.quota_bytes") != nil {
+	r := reads(follows, "", "2000/30", "2000/none", "1000/none", "none/none")
+	if r.str("data.0.actor.name") != "Parcel" || r.value("data.0.ip") != nil || r.str("data.0.resource.name") != "Default quotas" || r.value("data.0.metadata.from.quota_bytes") != 1125899906842624.0 {
 		t.Errorf("event = %s", r.body)
 	}
-	reads(storageOnly, "", "2000/30", "1000/none")
-	reads(both, "", "3000/30", "1000/none")
+	reads(storageOnly, "", "2000/30", "1000/none", "none/none")
+	reads(both, "", "3000/30", "1000/none", "none/none")
 	reads(late, "", "3000/30", "2000/30", "2000/none")
-	reads(home, "", "70/7", "70/none")
-	reads(follows, "&resource_type=instance", "2000/30", "2000/none", "1000/none")
+	reads(home, "", "70/7", "70/none", "none/none")
+	reads(follows, "&resource_type=instance", "2000/30", "2000/none", "1000/none", "none/none")
 	reads(follows, "&resource_type=bucket")
 	reads(follows, "&project_id="+follows.project)
 

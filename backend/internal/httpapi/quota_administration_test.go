@@ -22,6 +22,7 @@ func TestOnlyTheOperatorSetsTheQuotaOfAnOrganization(t *testing.T) {
 	in := start(t)
 	admin := in.firstAccount()
 	owner := in.tenant("olive")
+	in.boot(withoutDefaults...)
 	target := instanceOrganizations + "/" + owner.org + "/quota"
 	owner.want(201, "PUT", owner.file("a"), strings.Repeat("x", 700))
 	upload := owner.begin("parts")
@@ -128,6 +129,7 @@ func TestTheOperatorSeesSizesAndNoContents(t *testing.T) {
 			admin.quota(tn.org, nil, 1000)
 		}
 	}
+	in.boot(withoutDefaults...)
 	find := func(query string, want ...string) response {
 		t.Helper()
 		var found []string

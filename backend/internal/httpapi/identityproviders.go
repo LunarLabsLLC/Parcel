@@ -9,13 +9,21 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/providers"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/config"
 )
 
 type authentication struct {
-	Password    accountCount         `json:"password"`
-	Passkeys    passkeys.Usage       `json:"passkeys"`
-	Providers   []providers.Provider `json:"providers"`
-	NewProvider providerDraft        `json:"new_provider"`
+	Registration registration         `json:"registration"`
+	Password     accountCount         `json:"password"`
+	Passkeys     passkeys.Usage       `json:"passkeys"`
+	Providers    []providers.Provider `json:"providers"`
+	NewProvider  providerDraft        `json:"new_provider"`
+}
+
+type registration struct {
+	Configured config.Registration `json:"configured"`
+	Effective  config.Registration `json:"effective"`
+	Missing    []string            `json:"missing"`
 }
 
 type accountCount struct {
@@ -42,7 +50,8 @@ func (s *Server) getAuthentication(rq *transport.Request) error {
 	}
 	id := uuid.NewString()
 	return rq.JSON(http.StatusOK, authentication{
-		Password: accountCount{Accounts: withPassword}, Passkeys: usage, Providers: found, NewProvider: providerDraft{ID: id, RedirectURL: s.Providers.RedirectURL(id)},
+		Registration: registration{Configured: s.cfg.Registration, Effective: s.cfg.EffectiveRegistration(), Missing: s.cfg.MissingForOpenRegistration()},
+		Password:     accountCount{Accounts: withPassword}, Passkeys: usage, Providers: found, NewProvider: providerDraft{ID: id, RedirectURL: s.Providers.RedirectURL(id)},
 	})
 }
 

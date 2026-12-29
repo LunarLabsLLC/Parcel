@@ -89,6 +89,9 @@ func start(t *testing.T, overrides ...string) *instance {
 		"PARCEL_RATE_LIMIT_PER_SECOND": "100000",
 		"PARCEL_STORAGE_PATH":          in.files,
 		"PARCEL_PUBLIC_EXPOSURE":       "allowed",
+
+		"PARCEL_ORGANIZATION_QUOTA_BYTES":   "1125899906842624",
+		"PARCEL_ORGANIZATION_QUOTA_OBJECTS": "1000000000",
 	}
 	in.boot(overrides...)
 	t.Cleanup(func() {

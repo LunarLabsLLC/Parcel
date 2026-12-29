@@ -4617,8 +4617,22 @@ components:
     Authentication:
       type: object
       additionalProperties: false
-      required: [password, passkeys, providers, new_provider]
+      required: [registration, password, passkeys, providers, new_provider]
       properties:
+        registration:
+          type: object
+          additionalProperties: false
+          required: [configured, effective, missing]
+          description: |
+            Who can create an account. Open registration needs a default quota for bytes and one for objects, so that nobody can
+            fill the storage with new accounts. Without them the server runs as with `invite_only`.
+          properties:
+            configured: { type: string, enum: [open, invite_only], description: "`PARCEL_REGISTRATION` in the configuration of the server." }
+            effective: { type: string, enum: [open, invite_only], description: What applies since the server started. }
+            missing:
+              type: array
+              items: { type: string }
+              description: The variables that have to be set before open registration applies. Empty when nothing is missing.
         password:
           type: object
           additionalProperties: false

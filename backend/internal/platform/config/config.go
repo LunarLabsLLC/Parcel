@@ -101,6 +101,27 @@ type S3 struct {
 	UsePathStyle bool
 }
 
+func (c Config) MissingForOpenRegistration() []string {
+	missing := []string{}
+	if c.Registration != RegistrationOpen {
+		return missing
+	}
+	if c.OrganizationQuota.Bytes == 0 {
+		missing = append(missing, "PARCEL_ORGANIZATION_QUOTA_BYTES")
+	}
+	if c.OrganizationQuota.Objects == 0 {
+		missing = append(missing, "PARCEL_ORGANIZATION_QUOTA_OBJECTS")
+	}
+	return missing
+}
+
+func (c Config) EffectiveRegistration() Registration {
+	if len(c.MissingForOpenRegistration()) > 0 {
+		return RegistrationInviteOnly
+	}
+	return c.Registration
+}
+
 func (c Config) ContentIsolated() bool {
 	return c.ContentURL.Host != c.PublicURL.Host
 }

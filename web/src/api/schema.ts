@@ -2360,6 +2360,11 @@ export interface components {
             updated_at: string;
         };
         Authentication: {
+            registration: {
+                configured: "open" | "invite_only";
+                effective: "open" | "invite_only";
+                missing: string[];
+            };
             password: {
                 accounts: number;
             };

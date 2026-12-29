@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -129,7 +130,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
-		accounts:    identity.New(pool, organizations, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
+		accounts:    identity.New(pool, organizations, cfg.EffectiveRegistration(), setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
@@ -281,8 +282,8 @@ func (a *App) announce(ctx context.Context, cfg config.Config) error {
 	if !cfg.ContentIsolated() {
 		a.log.WarnContext(ctx, "PARCEL_CONTENT_URL is not a separate origin; uploaded files are only served as downloads")
 	}
-	if cfg.Registration == config.RegistrationOpen && (cfg.OrganizationQuota.Bytes == 0 || cfg.OrganizationQuota.Objects == 0) {
-		a.log.WarnContext(ctx, "registration is open without a limit for new organizations; set PARCEL_ORGANIZATION_QUOTA_BYTES and PARCEL_ORGANIZATION_QUOTA_OBJECTS")
+	if missing := cfg.MissingForOpenRegistration(); len(missing) > 0 {
+		a.log.WarnContext(ctx, "registration stays closed although PARCEL_REGISTRATION is open, because new organizations would have no limit; set "+strings.Join(missing, " and "), "missing", missing)
 	}
 	p, err := a.policy.Current(ctx)
 	if err != nil {
