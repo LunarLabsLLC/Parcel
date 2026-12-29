@@ -367,6 +367,9 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	}
 	owner.refused(500, "internal_error", "POST", upload+"/complete", list)
 	refused()
+	if in.count(`SELECT count(*) FROM multipart_uploads WHERE cardinality(completing_until) = 1 AND completing_until[1] - now() BETWEEN '14 minutes' AND '15 minutes'`) != 1 {
+		t.Error("a lost answer does not keep parts away for 15 minutes")
+	}
 	in.exec(`UPDATE multipart_uploads SET completing_until = ARRAY[now()]`)
 	owner.part(upload, 2, []byte("other"))
 
@@ -541,6 +544,8 @@ func TestPartsOnS3StorageCountUntilTheirUploadEnds(t *testing.T) {
 	lost, noAnswer := owner.begin("lost.bin"), func() error { return errAnswerLost }
 	parts.stored = noAnswer
 	owner.refused(500, "internal_error", "PUT", lost+"/parts/1", "x")
+	owner.refused(422, "validation_failed", "PUT", lost+"/parts/2", "x")
+	owner.part(lost, 4, []byte(first))
 	owner.refused(422, "validation_failed", "PUT", lost+"/parts/2", "x")
 	owner.part(lost, 1, []byte(first))
 	owner.part(lost, 2, []byte("x"))
