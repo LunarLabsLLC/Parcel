@@ -439,7 +439,15 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 		key: upload.Key, contentType: upload.ContentType, cacheControl: upload.cacheControl, metadata: upload.metadata,
 		condition: condition, storageKey: upload.storageKey, size: size, checksum: composite.Sum(nil), checksumType: checksumComposite,
 		etag: fmt.Sprintf(`"%x-%d"`, etag.Sum(nil), len(parts)), clientChecksum: clientChecksum, completedFrom: receipt(upload.ID, listed),
-		settle: func(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) { return endUpload(ctx, tx, loc, uploadID) },
+		settle: func(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) {
+			if upload, err = findUpload(ctx, tx, loc, uploadID, "FOR UPDATE"); err != nil {
+				return buckets.Usage{}, err
+			}
+			if err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, notBefore: time.Now()}); err != nil {
+				return buckets.Usage{}, err
+			}
+			return dropUpload(ctx, tx, upload)
+		},
 	})
 	return object, err
 }
@@ -510,14 +518,6 @@ func selectParts(available []UploadedPart, refs []PartRef) ([]UploadedPart, erro
 	return selected, nil
 }
 
-func endUpload(ctx context.Context, tx pgx.Tx, loc Location, uploadID string) (buckets.Usage, error) {
-	upload, err := findUpload(ctx, tx, loc, uploadID, "FOR UPDATE")
-	if err != nil {
-		return buckets.Usage{}, err
-	}
-	return dropUpload(ctx, tx, upload)
-}
-
 func dropUpload(ctx context.Context, tx pgx.Tx, upload MultipartUpload) (buckets.Usage, error) {
 	freed := buckets.Usage{ReservedObjects: -1}
 	if err := tx.QueryRow(ctx, `SELECT -coalesce(sum(size), 0)::bigint FROM multipart_parts WHERE upload_id = $1`, upload.ID).Scan(&freed.Reserved); err != nil {
@@ -526,18 +526,27 @@ func dropUpload(ctx context.Context, tx pgx.Tx, upload MultipartUpload) (buckets
 	if _, err := tx.Exec(ctx, `DELETE FROM multipart_uploads WHERE id = $1`, upload.ID); err != nil {
 		return freed, fmt.Errorf("delete upload: %w", err)
 	}
-	return freed, enqueueCleanup(ctx, tx, upload.storageKey, &upload.storageUploadID, time.Now())
+	return freed, nil
+}
+
+func abandon(ctx context.Context, tx pgx.Tx, loc Location, upload MultipartUpload) error {
+	usage, err := dropUpload(ctx, tx, upload)
+	if err != nil {
+		return err
+	}
+	usage.Deleting = -usage.Reserved
+	if err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, bytes: usage.Deleting, notBefore: time.Now()}); err != nil {
+		return err
+	}
+	return buckets.AdjustUsage(ctx, tx, loc.BucketID, usage)
 }
 
 func (s *Service) AbortMultipart(ctx context.Context, loc Location, uploadID string) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := buckets.Lock(ctx, tx, loc.BucketID); err != nil {
-			return err
-		}
-		freed, err := endUpload(ctx, tx, loc, uploadID)
+		upload, err := lockUpload(ctx, tx, loc, uploadID)
 		if err != nil {
 			return err
 		}
-		return buckets.AdjustUsage(ctx, tx, loc.BucketID, freed)
+		return abandon(ctx, tx, loc, upload)
 	})
 }

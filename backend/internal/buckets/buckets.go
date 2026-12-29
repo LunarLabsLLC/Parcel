@@ -58,8 +58,8 @@ type Attachment struct {
 	SkippedObjects int64      `json:"skipped_objects"`
 }
 
-const columns = `id::text, project_id::text, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, object_count, reserved_objects,
-	(SELECT to_jsonb(s) FROM quota_standing(quota_bytes, used_bytes + reserved_bytes, quota_objects, object_count + reserved_objects) s), created_at, updated_at, (
+const columns = `id::text, project_id::text, name, visibility, quota_bytes, quota_objects, used_bytes, reserved_bytes, deleting_bytes(organization_id, id), object_count, reserved_objects,
+	(SELECT to_jsonb(s) FROM quota_standing(quota_bytes, used_bytes + reserved_bytes + deleting_bytes(organization_id, id), quota_objects, object_count + reserved_objects) s), created_at, updated_at, (
 	SELECT jsonb_build_object('endpoint', a.endpoint, 'region', a.region, 'bucket', a.remote_bucket, 'prefix', a.prefix, 'path_style', a.path_style,
 		'access_key_hint', a.access_key_hint, 'trusted', a.trusted, 'sync_state', a.sync_state, 'last_error', a.last_error, 'synced_at', a.synced_at,
 		'last_attempt_at', a.last_attempt_at, 'found_objects', a.found_objects, 'skipped_objects', a.skipped_objects)
@@ -86,7 +86,7 @@ func PublicBaseURL(contentURL, bucketID string) string {
 
 func scan(row pgx.CollectableRow) (Bucket, error) {
 	var b Bucket
-	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.Bytes, &b.Objects, &b.UsedBytes, &b.ReservedBytes, &b.ObjectCount, &b.ReservedObjects, &b.Standing, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.Visibility, &b.Bytes, &b.Objects, &b.UsedBytes, &b.ReservedBytes, &b.DeletingBytes, &b.ObjectCount, &b.ReservedObjects, &b.Standing, &b.CreatedAt, &b.UpdatedAt, &b.Attachment)
 	return b, err
 }
 
@@ -369,10 +369,11 @@ func (s *Service) Delete(ctx context.Context, grant authz.Grant, detach func(ctx
 			return problem.Conflict("bucket_not_empty", "Delete the objects in this bucket first.")
 		}
 		if _, err := tx.Exec(ctx, `
-			WITH aborted AS (DELETE FROM multipart_uploads WHERE bucket_id = $1 RETURNING storage_key, storage_upload_id)
-			INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before)
-			SELECT storage_key, storage_upload_id, now() FROM aborted
-			ON CONFLICT (storage_key) DO UPDATE SET storage_upload_id = EXCLUDED.storage_upload_id, not_before = now()`, grant.BucketID); err != nil {
+			WITH aborted AS (DELETE FROM multipart_uploads WHERE bucket_id = $1 RETURNING id, storage_key, storage_upload_id)
+			INSERT INTO storage_cleanup (storage_key, storage_upload_id, not_before, bytes, organization_id, project_id, bucket_id)
+			SELECT storage_key, storage_upload_id, now(), (SELECT coalesce(sum(p.size), 0) FROM multipart_parts p WHERE p.upload_id = aborted.id), $2, $3, $1 FROM aborted
+			ON CONFLICT (storage_key) DO UPDATE SET storage_upload_id = EXCLUDED.storage_upload_id, not_before = now(), bytes = EXCLUDED.bytes`,
+			bucket.ID, grant.OrgID, bucket.ProjectID); err != nil {
 			return fmt.Errorf("abort uploads: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM buckets WHERE id = $1`, grant.BucketID); err != nil {
@@ -387,6 +388,8 @@ type Usage struct {
 	Reserved        int64
 	Objects         int64
 	ReservedObjects int64
+
+	Deleting int64
 }
 
 func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) error {
@@ -395,7 +398,7 @@ func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) e
 		WHERE id = $1`, bucketID, delta.Used, delta.Reserved, delta.Objects, delta.ReservedObjects); err != nil {
 		return fmt.Errorf("adjust bucket usage: %w", err)
 	}
-	if delta.Used+delta.Reserved <= 0 && delta.Objects+delta.ReservedObjects <= 0 {
+	if delta.Used+delta.Reserved+delta.Deleting <= 0 && delta.Objects+delta.ReservedObjects <= 0 {
 		return nil
 	}
 	return quotas.Check(ctx, tx, bucketID)
@@ -406,7 +409,7 @@ func RemoveFile(ctx context.Context, tx pgx.Tx, bucketID, objectID string, size 
 	if err != nil {
 		return fmt.Errorf("give the place of a file to its replacement: %w", err)
 	}
-	return AdjustUsage(ctx, tx, bucketID, Usage{Used: -size, Objects: -1, ReservedObjects: replacing.RowsAffected()})
+	return AdjustUsage(ctx, tx, bucketID, Usage{Used: -size, Deleting: size, Objects: -1, ReservedObjects: replacing.RowsAffected()})
 }
 
 func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {

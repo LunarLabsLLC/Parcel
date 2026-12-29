@@ -247,6 +247,7 @@ func TestTheUseShowsWhoseLimitApplies(t *testing.T) {
 	}
 	owner.want(200, "GET", owner.file("a"), nil)
 	owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+	in.sweep()
 	owner.want(201, "PUT", owner.file("a"), strings.Repeat("x", 600))
 	if n := in.count(`SELECT count(*) FROM audit_events WHERE organization_id IS NULL AND action IN ('organization.own_quota_update', 'project.quota_update')`); n != 0 {
 		t.Error("the instance log shows what the owners decided")

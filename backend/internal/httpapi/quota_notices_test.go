@@ -45,7 +45,11 @@ func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 				owner.noticed(seen...)
 			}
 			fill := func(key string, size int) { t.Helper(); owner.put(key, strings.Repeat("x", size)) }
-			empty := func(key string) { t.Helper(); owner.want(204, "DELETE", owner.at("/objects?key="+key), nil) }
+			empty := func(key string) {
+				t.Helper()
+				owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
+				in.sweep()
+			}
 
 			limit(admin, owner, limits{}, limits{1000, nil})
 			fill("a", 749)
@@ -141,6 +145,7 @@ func TestTheEffectiveLimitGivesTheNotice(t *testing.T) {
 	if n := in.count(`SELECT count(*) FROM quota_notices WHERE subject_id <> $1`, owner.org); n != 0 {
 		t.Errorf("%d notices of a deleted bucket and project are remembered", n)
 	}
+	in.sweep()
 	owner.want(204, "DELETE", owner.within(""), nil)
 	if n := in.count(`SELECT count(*) FROM quota_notices`); n != 0 {
 		t.Errorf("%d notices of a deleted organization are remembered", n)

@@ -60,7 +60,7 @@ const organizations = `
 		q.quota_bytes, q.quota_objects, l.instance_bytes, l.instance_objects, ` + counted + `, ` + standing + `, o.created_at
 	FROM organizations o JOIN organization_quotas q ON q.organization_id = o.id JOIN organization_limits l ON l.organization_id = o.id
 	CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = o.id) u
-	CROSS JOIN LATERAL quota_standing(l.instance_bytes, u.used + u.reserved, l.instance_objects, u.files + u.uploads) s `
+	CROSS JOIN LATERAL quota_standing(l.instance_bytes, ` + bytesOf + `, l.instance_objects, u.files + u.uploads) s `
 
 func (s *Service) Organizations(ctx context.Context, f Filter, page paging.Page) (Organizations, error) {
 	if f.State != "" && !slices.Contains([]State{NoLimit, OK, NearLimit, Reached}, f.State) {

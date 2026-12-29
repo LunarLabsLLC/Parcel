@@ -270,6 +270,7 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 		}
 		owner.want(200, "GET", owner.file("a"), nil)
 		if full := strings.Contains(tc.name, "full of files") || tc.name == "the owners allow as much as the operator"; full {
+			in.sweep()
 			owner.want(200, "PUT", owner.file("a"), strings.Repeat("y", 100))
 		} else {
 			owner.refused(507, tc.code, "PUT", owner.file("a"), "y")
@@ -280,6 +281,7 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 	for _, key := range []string{"a", "b", "c", "parts"} {
 		owner.want(204, "DELETE", owner.at("/objects?key="+key), nil)
 	}
+	in.sweep()
 	for _, way := range ways {
 		if r := place.send(way, "fits-"+fmt.Sprint(slices.Index(ways, way)), strings.Repeat("x", 10)); r.StatusCode >= 300 {
 			t.Errorf("%s below every quota = %d %s", way, r.StatusCode, r.body)

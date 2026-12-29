@@ -124,7 +124,10 @@ func TestMultipartQuotaAbortAndExpiry(t *testing.T) {
 	owner.refused(507, "quota_exceeded", "PUT", expired+"/parts/1", strings.Repeat("x", 60))
 	owner.part(expired, 1, bytes.Repeat([]byte("x"), 40))
 	owner.want(204, "DELETE", aborted, nil)
-	owner.refused(404, "not_found", "PUT", aborted+"/parts/2", "x")
+	owner.refused(507, "quota_exceeded", "PUT", expired+"/parts/2", "x")
+	in.sweep()
+	owner.part(expired, 2, bytes.Repeat([]byte("x"), 60))
+	owner.refused(404, "not_found", "PUT", aborted+"/parts/2", "")
 
 	in.exec(`UPDATE multipart_uploads SET expires_at = now() - interval '1 second'`)
 	owner.refused(404, "not_found", "GET", expired, nil)

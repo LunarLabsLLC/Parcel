@@ -1,0 +1,160 @@
+package httpapi_test
+
+import (
+	"strings"
+	"sync"
+	"testing"
+)
+
+func (tn tenant) deleting(bytes float64) {
+	tn.in.t.Helper()
+	if total := tn.want(200, "GET", tn.within("/usage"), nil); total.value("total.deleting_bytes") != bytes {
+		tn.in.t.Errorf("%v bytes are being deleted, want %v: %s", total.value("total.deleting_bytes"), bytes, total.body)
+	}
+}
+
+func TestDeletedFilesCountUntilTheyAreGone(t *testing.T) {
+	t.Parallel()
+	const size, quota = 40_000, 100_000
+	content := strings.Repeat("x", size)
+	for name, limit := range map[string]func(admin *client, owner tenant) (code string){
+		"bucket": func(_ *client, owner tenant) string {
+			owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": quota})
+			return "quota_exceeded"
+		},
+		"project": func(_ *client, owner tenant) string {
+			owner.limitProject(object{"quota_bytes": quota})
+			return "project_quota_exceeded"
+		},
+		"organization": func(admin *client, owner tenant) string {
+			admin.quota(owner.org, nil, quota)
+			return "organization_quota_exceeded"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := start(t)
+			admin := in.firstAccount()
+			owner := in.tenant("olive")
+			if name != "organization" {
+				in.boot(withoutDefaults...)
+			}
+			place := owner.uploads()
+			code := limit(admin, owner)
+			full := func(stored int64) {
+				t.Helper()
+				for _, way := range ways {
+					if way != "S3 copy" {
+						place.isRefused(way, "a", content, code, "does not fit in the storage quota")
+					}
+				}
+				if on := in.storedBytes(); on != stored {
+					t.Errorf("%d bytes on disk, want %d", on, stored)
+				}
+				in.adds()
+			}
+			place.put("source-40000", content)
+			var wg sync.WaitGroup
+			for i := range 20 {
+				wg.Go(func() { place.send("S3 copy", "a", content) })
+				if i%5 == 4 {
+					wg.Wait()
+				}
+				if on := in.storedBytes(); on > quota {
+					t.Fatalf("%d bytes on disk within a quota of %d", on, quota)
+				}
+			}
+			wg.Wait()
+			full(2 * size)
+
+			owner.want(204, "DELETE", owner.at("/objects?key=a"), nil)
+			owner.uses(size, 0)
+			owner.deleting(size)
+			full(2 * size)
+			place.s3.okS3("DELETE", "/files/source-40000", "")
+			owner.uses(0, 0)
+			owner.deleting(2 * size)
+			full(2 * size)
+			in.sweep()
+			owner.deleting(0)
+
+			owner.want(201, "PUT", owner.file("a"), content)
+			owner.want(200, "PUT", owner.file("a"), content)
+			owner.uses(size, 0)
+			owner.deleting(size)
+			full(2 * size)
+			in.sweep()
+			if on := in.storedBytes(); on != size {
+				t.Errorf("%d bytes on disk", on)
+			}
+		})
+	}
+}
+
+func TestDeletedFilesOfADeletedBucketStillCount(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	places := owner.buckets(2)
+	admin.quota(owner.org, nil, 100_000)
+	for i, place := range places {
+		upload := place.begin("parts")
+		place.part(upload, 1, []byte(strings.Repeat("p", 20_000)))
+		if i == 0 {
+			place.want(204, "DELETE", upload, nil)
+		}
+		place.put("a", strings.Repeat("x", 20_000))
+		place.want(204, "DELETE", place.at("/objects?key=a"), nil)
+		place.want(204, "DELETE", place.at(""), nil)
+		if i == 1 {
+			place.want(204, "DELETE", place.within("/projects/"+place.project), nil)
+		}
+	}
+	owner.uses(0, 0)
+	owner.deleting(80_000)
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("x", 20_001))
+	project := owner.want(200, "GET", owner.within("/projects/"+owner.project+"/usage"), nil)
+	if project.value("deleting_bytes") != 40_000.0 || project.value("bucket_count") != 1.0 {
+		t.Errorf("project = %s", project.body)
+	}
+	if listed := admin.want(200, "GET", "/admin/organizations?search=olive&state=near_limit", nil); listed.value("data.0.deleting_bytes") != 80_000.0 {
+		t.Errorf("organizations = %s", listed.body)
+	}
+
+	owner.want(204, "DELETE", owner.at(""), nil)
+	owner.want(204, "DELETE", owner.within("/projects/"+owner.project), nil)
+	owner.refused(409, "organization_not_empty", "DELETE", owner.within(""), nil)
+	in.sweep()
+	if on := in.storedBytes(); on != 0 {
+		t.Errorf("%d bytes on disk", on)
+	}
+	owner.want(204, "DELETE", owner.within(""), nil)
+}
+
+func TestAnUploadThatIsNotPublishedCountsUntilItIsGone(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	place := owner.uploads()
+	admin.quota(owner.org, nil, 100_000)
+	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size <> 30000) NOT VALID`)
+	for i, way := range []string{"browser", "S3"} {
+		if r := place.send(way, "a", strings.Repeat("x", 30_000)); r.StatusCode != 500 {
+			t.Errorf("%s = %d %s", way, r.StatusCode, r.body)
+		}
+		owner.uses(0, 0)
+		owner.deleting(float64(30_000 * (i + 1)))
+	}
+	place.isRefused("browser", "b", strings.Repeat("x", 40_001), "organization_quota_exceeded", "does not fit")
+	place.isRefused("S3", "b", strings.Repeat("x", 40_001), "organization_quota_exceeded", "does not fit")
+	in.sweep()
+	owner.deleting(0)
+	owner.refused(422, "checksum_mismatch", "PUT", owner.file("a"), strings.Repeat("x", 50_000), "X-Checksum-Sha256: "+sum("other"))
+	owner.deleting(0)
+	owner.want(201, "PUT", owner.file("b"), strings.Repeat("x", 100_000))
+	if waiting := in.count(`SELECT count(*) FROM storage_cleanup WHERE bytes > 0`); waiting != 0 {
+		t.Errorf("%d uploads still wait", waiting)
+	}
+}

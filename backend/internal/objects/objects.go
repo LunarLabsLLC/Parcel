@@ -462,25 +462,22 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		if err != nil {
 			return Object{}, false, err
 		}
-		defer func() {
-			if err != nil {
-				room.release(ctx)
-			}
-		}()
 		limited.follow = func(read int64) error { return room.follow(ctx, read) }
 	}
 	storageKey := newStorageKey(loc)
-	if _, err := s.pool.Exec(ctx, `INSERT INTO storage_cleanup (storage_key, not_before) VALUES ($1, $2)`, storageKey, time.Now().Add(uploadLease)); err != nil {
-		return Object{}, false, fmt.Errorf("lease storage key: %w", err)
-	}
+	var written storage.Written
 	defer func() {
 		if err != nil {
-			s.discard(ctx, storageKey)
+			room.release(ctx, leftover{storageKey: storageKey, bytes: written.Size, notBefore: time.Now()})
 		}
 	}()
+	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, notBefore: time.Now().Add(uploadLease)}); err != nil {
+		return Object{}, false, err
+	}
 	digest := md5.New()
-	written, err := s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
+	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
+		written = storage.Written{}
 		return Object{}, false, uploadFailure(err)
 	}
 	var clientChecksum *ClientChecksum
@@ -538,14 +535,14 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage.Used = c.size - previous.Size
+		usage.Used, usage.Deleting = c.size-previous.Size, previous.Size
 		if created {
 			usage.Objects = 1
 		} else {
 			if previous.Moderation == policy.Quarantined {
 				return policy.Blocked()
 			}
-			if err := retire(ctx, tx, previous.storageKey); err != nil {
+			if err := retire(ctx, tx, loc, previous); err != nil {
 				return err
 			}
 		}
@@ -667,7 +664,7 @@ func (s *Service) remove(ctx context.Context, loc Location, key string, storageK
 		if err := buckets.RemoveFile(ctx, tx, loc.BucketID, object.ID, object.Size); err != nil {
 			return err
 		}
-		if err := retire(ctx, tx, object.storageKey); err != nil {
+		if err := retire(ctx, tx, loc, object); err != nil {
 			return err
 		}
 		return record(ctx, tx, "object.delete", loc, object, map[string]any{"size": object.Size})

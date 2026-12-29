@@ -78,7 +78,7 @@ func (r *reservation) take(ctx context.Context, tx pgx.Tx) (freed buckets.Usage,
 	return freed, nil
 }
 
-func (r *reservation) release(ctx context.Context) {
+func (r *reservation) release(ctx context.Context, failed ...leftover) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 	err := database.InTx(ctx, r.service.pool, func(tx pgx.Tx) error {
@@ -88,6 +88,11 @@ func (r *reservation) release(ctx context.Context) {
 		freed, err := r.take(ctx, tx)
 		if err != nil {
 			return err
+		}
+		for _, l := range failed {
+			if err := enqueueCleanup(ctx, tx, r.loc, l); err != nil {
+				return err
+			}
 		}
 		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, freed)
 	})

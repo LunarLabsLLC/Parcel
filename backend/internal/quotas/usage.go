@@ -17,8 +17,13 @@ import (
 type Counted struct {
 	UsedBytes       int64 `json:"used_bytes"`
 	ReservedBytes   int64 `json:"reserved_bytes"`
+	DeletingBytes   int64 `json:"deleting_bytes"`
 	ObjectCount     int64 `json:"object_count"`
 	ReservedObjects int64 `json:"reserved_objects"`
+}
+
+func (c Counted) bytes() int64 {
+	return c.UsedBytes + c.ReservedBytes + c.DeletingBytes
 }
 
 type Limit struct {
@@ -56,19 +61,20 @@ type Usage struct {
 }
 
 const (
-	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved,
+	sums = `coalesce(sum(c.used_bytes), 0)::bigint AS used, coalesce(sum(c.reserved_bytes), 0)::bigint AS reserved, coalesce(sum(c.deleting_bytes), 0)::bigint AS deleting,
 		coalesce(sum(c.object_count), 0)::bigint AS files, coalesce(sum(c.reserved_objects), 0)::bigint AS uploads`
-	counted  = `u.used, u.reserved, u.files, u.uploads`
+	counted  = `u.used, u.reserved, u.deleting, u.files, u.uploads`
+	bytesOf  = `u.used + u.reserved + u.deleting`
 	standing = `s.quota_state, s.bytes_notice_percent, s.objects_notice_percent`
 
 	StandingOfOrganization = `(
 		SELECT to_jsonb(s) FROM organization_limits l CROSS JOIN LATERAL (SELECT ` + sums + ` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
-		CROSS JOIN LATERAL quota_standing(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads) s WHERE l.organization_id = o.id)`
+		CROSS JOIN LATERAL quota_standing(l.limit_bytes, ` + bytesOf + `, l.limit_objects, u.files + u.uploads) s WHERE l.organization_id = o.id)`
 
 	projects = `
 		SELECT p.id::text, p.slug, p.name, u.buckets, p.quota_bytes, p.quota_objects, ` + counted + `, ` + standing + `
-		FROM projects p CROSS JOIN LATERAL (SELECT count(c.id) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.project_id = p.id) u
-		CROSS JOIN LATERAL quota_standing(p.quota_bytes, u.used + u.reserved, p.quota_objects, u.files + u.uploads) s
+		FROM projects p CROSS JOIN LATERAL (SELECT count(c.id) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.organization_id = p.organization_id AND c.project_id = p.id) u
+		CROSS JOIN LATERAL quota_standing(p.quota_bytes, ` + bytesOf + `, p.quota_objects, u.files + u.uploads) s
 		WHERE p.organization_id = $1 `
 )
 
@@ -76,7 +82,7 @@ func total(ctx context.Context, db database.Querier, orgID string) (Total, error
 	rows, err := db.Query(ctx, `
 		SELECT l.own_bytes, l.own_objects, l.instance_bytes, l.instance_objects, l.limit_bytes, l.limit_objects, `+counted+`, `+standing+`
 		FROM organization_limits l CROSS JOIN LATERAL (SELECT `+sums+` FROM counted_buckets c WHERE c.organization_id = l.organization_id) u
-		CROSS JOIN LATERAL quota_standing(l.limit_bytes, u.used + u.reserved, l.limit_objects, u.files + u.uploads) s
+		CROSS JOIN LATERAL quota_standing(l.limit_bytes, `+bytesOf+`, l.limit_objects, u.files + u.uploads) s
 		WHERE l.organization_id = $1`, orgID)
 	if err != nil {
 		return Total{}, fmt.Errorf("add up organization: %w", err)
@@ -130,8 +136,8 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 			return err
 		}
 		rows, err := tx.Query(ctx, projects+`
-			AND ($2::bigint IS NULL OR (u.used + u.reserved, p.id) < ($2, $3::uuid))
-			ORDER BY u.used + u.reserved DESC, p.id DESC LIMIT $4`, orgID, after, id, page.Limit+1)
+			AND ($2::bigint IS NULL OR (`+bytesOf+`, p.id) < ($2, $3::uuid))
+			ORDER BY `+bytesOf+` DESC, p.id DESC LIMIT $4`, orgID, after, id, page.Limit+1)
 		if err != nil {
 			return fmt.Errorf("add up projects: %w", err)
 		}
@@ -140,7 +146,7 @@ func (s *Service) Usage(ctx context.Context, orgID string, page paging.Page) (Us
 			return fmt.Errorf("read projects: %w", err)
 		}
 		out.List = paging.Cut(found, page.Limit, func(p Project) sizeCursor {
-			return sizeCursor{Bytes: p.UsedBytes + p.ReservedBytes, ID: p.ID}
+			return sizeCursor{Bytes: p.bytes(), ID: p.ID}
 		})
 		return nil
 	})

@@ -136,6 +136,7 @@ func TestOrganizationLifecycle(t *testing.T) {
 	owner.want(204, "DELETE", owner.at("/objects?key=a.txt"), nil)
 	owner.want(204, "DELETE", owner.at(""), nil)
 	owner.want(204, "DELETE", "/orgs/"+owner.org+"/projects/app", nil)
+	in.sweep()
 	owner.want(204, "DELETE", "/orgs/"+owner.org, nil)
 	owner.refused(404, "not_found", "GET", "/orgs/"+owner.org, nil)
 }
