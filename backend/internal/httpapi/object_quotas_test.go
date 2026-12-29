@@ -112,7 +112,7 @@ func TestEmptyFilesDoNotGetAroundTheQuota(t *testing.T) {
 		message string
 		places  func(owner tenant) []tenant
 	}{
-		"bucket": {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_objects": 24}) }, "object_quota_exceeded",
+		"bucket": {func(_ *client, owner tenant) { owner.limitBucket(object{"quota_objects": 24}) }, "object_quota_exceeded",
 			"The bucket has as many files as its quota allows. Delete files, or ask an owner of the organization for more.", func(owner tenant) []tenant { return []tenant{owner} }},
 		"project, and nothing else": {func(admin *client, owner tenant) {
 			admin.in.boot(withoutDefaults...)
@@ -260,7 +260,7 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 		{"bucket has too many bytes and room for files", limits{300, 100}, limits{}, limits{}, limits{1000, 100}, "quota_exceeded", storageMessage + "bucket." + owners},
 	} {
 		admin.limits(owner.org, allowed, limits{})
-		owner.want(200, "PATCH", owner.at(""), tc.bucket.object())
+		owner.limitBucket(tc.bucket.object())
 		owner.limitProject(tc.project.object())
 		owner.limitOwn(tc.own.object())
 		admin.limits(owner.org, limits{}, tc.allowed)

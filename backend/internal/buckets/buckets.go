@@ -298,6 +298,9 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		if err != nil {
 			return err
 		}
+		if change.Quota.Outdated(before.Limits) {
+			return quotas.Changed()
+		}
 		quota := change.Quota.Apply(before.Limits)
 		if before.Attachment != nil && quota != (quotas.Limits{}) {
 			field := "quota_bytes"
@@ -343,6 +346,12 @@ func (s *Service) Update(ctx context.Context, grant authz.Grant, change Change) 
 		event := audit.Entry{Action: "bucket.quota_update", ProjectID: bucket.ProjectID, Resource: audit.Resource{Type: "bucket", ID: &bucket.ID, Name: bucket.Name}}
 		return quotas.Record(ctx, tx, grant, event, before.Limits, quota)
 	})
+	if conflict := quotas.Changed(); errors.Is(err, conflict) {
+		if conflict.Current.Bucket, err = s.Get(ctx, grant); err != nil {
+			return Bucket{}, err
+		}
+		return Bucket{}, conflict
+	}
 	if err == nil && change.Visibility != nil {
 		s.policy.Wake()
 	}

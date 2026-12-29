@@ -109,12 +109,12 @@ func find(ctx context.Context, db database.Querier, orgID string) (Organization,
 	return o, err
 }
 
-func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits) (Organization, error) {
+func (s *Service) Set(ctx context.Context, orgID string, change Change) (Organization, error) {
 	if !validate.UUID(orgID) {
 		return Organization{}, problem.NotFound("organization")
 	}
 	var fields validate.Fields
-	quota.Validate(&fields)
+	change.Validate(&fields)
 	if err := fields.Err(); err != nil {
 		return Organization{}, err
 	}
@@ -127,26 +127,26 @@ func (s *Service) Set(ctx context.Context, orgID string, quota, expected Limits)
 		if err != nil {
 			return err
 		}
-		if !before.Equal(expected) {
-			conflict := problem.Conflict("quota_changed", "This quota changed after you loaded it, so nothing was saved. Look at it again, then decide.")
+		if change.Outdated(before.Limits) {
+			conflict := Changed()
 			conflict.Current.Organization = before
 			return conflict
 		}
 		if _, err := tx.Exec(ctx, `UPDATE organization_quotas SET quota_bytes = $2, quota_objects = $3 WHERE organization_id = $1`,
-			orgID, quota.Bytes, quota.Objects); err != nil {
+			orgID, change.Bytes, change.Objects); err != nil {
 			return fmt.Errorf("set quota: %w", err)
 		}
 		if after, err = find(ctx, tx, orgID); err != nil {
 			return err
 		}
-		change := audit.Entry{
+		event := audit.Entry{
 			Action: "organization.quota_update", Resource: audit.Resource{Type: "organization", ID: &orgID, Name: before.Name},
-			Metadata: map[string]any{"from": before.Limits, "to": quota, "counted": after.Counted},
+			Metadata: map[string]any{"from": before.Limits, "to": change.Limits, "counted": after.Counted},
 		}
-		if err := audit.Record(ctx, tx, change); err != nil {
+		if err := audit.Record(ctx, tx, event); err != nil {
 			return err
 		}
-		return audit.TellOwner(ctx, tx, change.Action, orgID, "", change.Resource, change.Metadata)
+		return audit.TellOwner(ctx, tx, event.Action, orgID, "", event.Resource, event.Metadata)
 	})
 	return after, err
 }

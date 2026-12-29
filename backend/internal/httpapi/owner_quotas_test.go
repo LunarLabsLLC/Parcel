@@ -46,7 +46,7 @@ func TestNobodyInAnOrganizationGetsAboveTheInstanceLimit(t *testing.T) {
 			}
 			refused := func(change object, fields ...string) {
 				t.Helper()
-				if r := owner.refused(422, "quota_above_instance_limit", "PATCH", target, change); !slices.Equal(r.items("errors", "field"), fields) {
+				if r := owner.refused(422, "quota_above_instance_limit", "PATCH", target, owner.seen(target, change)); !slices.Equal(r.items("errors", "field"), fields) {
 					t.Errorf("refusal names %v, want %v", r.items("errors", "field"), fields)
 				}
 			}
@@ -56,7 +56,7 @@ func TestNobodyInAnOrganizationGetsAboveTheInstanceLimit(t *testing.T) {
 			refused(object{"quota_bytes": 5, "quota_objects": 11}, "quota_objects")
 			refused(object{"quota_bytes": 1001, "quota_objects": 11}, "quota_bytes", "quota_objects")
 			for _, body := range []object{{}, {"quota_bytes": 0}, {"quota_objects": 0}, {"quota_bytes": -1}, {"quota_bytes": 1.5}, {"quota_bytes": "5"}, {"quota_bytes": 5, "limit_bytes": 5}} {
-				if r := owner.send("PATCH", target, body); r.StatusCode != 422 && r.StatusCode != 400 {
+				if r := owner.send("PATCH", target, owner.seen(target, body)); r.StatusCode != 422 && r.StatusCode != 400 {
 					t.Errorf("%v = %d %s", body, r.StatusCode, r.body)
 				}
 			}
@@ -65,11 +65,11 @@ func TestNobodyInAnOrganizationGetsAboveTheInstanceLimit(t *testing.T) {
 				t.Errorf("refused changes wrote %d events", n)
 			}
 
-			owner.want(200, "PATCH", target, object{"quota_bytes": 1000, "quota_objects": 10})
+			owner.limitAt(target, object{"quota_bytes": 1000, "quota_objects": 10})
 			is(limits{1000.0, 10.0})
-			owner.want(200, "PATCH", target, object{"quota_bytes": 900})
+			owner.limitAt(target, object{"quota_bytes": 900})
 			is(limits{900.0, 10.0})
-			owner.want(200, "PATCH", target, object{"quota_bytes": 900, "quota_objects": 10})
+			owner.limitAt(target, object{"quota_bytes": 900, "quota_objects": 10})
 			if n := in.logged(owner.org, place.event); n != 2 {
 				t.Errorf("two changes wrote %d events", n)
 			}
@@ -80,8 +80,8 @@ func TestNobodyInAnOrganizationGetsAboveTheInstanceLimit(t *testing.T) {
 			admin.limits(owner.org, limits{1000, 10}, limits{500, 5})
 			is(limits{900.0, 10.0})
 			owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("x", 501))
-			owner.want(200, "PATCH", target, object{"quota_bytes": 900, "quota_objects": 10})
-			owner.want(200, "PATCH", target, object{"quota_bytes": 900, "quota_objects": 4})
+			owner.limitAt(target, object{"quota_bytes": 900, "quota_objects": 10})
+			owner.limitAt(target, object{"quota_bytes": 900, "quota_objects": 4})
 			refused(object{"quota_bytes": 899}, "quota_bytes")
 			refused(object{"quota_objects": 6}, "quota_objects")
 			is(limits{900.0, 4.0})
@@ -90,7 +90,7 @@ func TestNobodyInAnOrganizationGetsAboveTheInstanceLimit(t *testing.T) {
 			if r := owner.send("PUT", owner.file("b"), "x"); r.StatusCode != 507 {
 				t.Errorf("an upload above the quota inside the organization = %d %s", r.StatusCode, r.body)
 			}
-			owner.want(200, "PATCH", target, object{"quota_bytes": nil})
+			owner.limitAt(target, object{"quota_bytes": nil})
 			is(limits{nil, 4.0})
 			owner.want(201, "PUT", owner.file("b"), strings.Repeat("x", 1100))
 			owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("c"), "x")
@@ -113,11 +113,11 @@ func TestOnlyQuotaManagersSetQuotas(t *testing.T) {
 	_, automated := owner.serviceKey(owner.serviceAccount("robot", owner.role("admin")), authz.ServiceAccountScopes, nil)
 	ada := owner.join("ada", "admin")
 	for _, place := range limitedPlaces {
-		ada.want(200, "PATCH", owner.within(place.path), object{"quota_bytes": 5})
-		ada.want(200, "PATCH", owner.within(place.path), object{"quota_bytes": nil})
+		ada.want(200, "PATCH", owner.within(place.path), owner.seen(owner.within(place.path), object{"quota_bytes": 5}))
+		ada.want(200, "PATCH", owner.within(place.path), owner.seen(owner.within(place.path), object{"quota_bytes": nil}))
 	}
 	untouched := in.fingerprint(owner.org)["organization_quotas"]
-	change := object{"quota_bytes": 1000, "quota_objects": 10}
+	change := quotaChange(limits{}, limits{1000, 10})
 	for _, place := range limitedPlaces {
 		target := owner.within(place.path)
 		in.visitor().refused(401, "unauthenticated", "PATCH", target, change)
@@ -148,14 +148,14 @@ func TestOnlyQuotaManagersSetQuotas(t *testing.T) {
 		owner.want(201, "POST", owner.within("/projects/app/buckets"), body)
 	}
 
-	owner.want(200, "PATCH", owner.at(""), change)
+	owner.limitBucket(change)
 	for i, who := range []*client{developer, almost, local, in.keyClient(token), in.keyClient(automated)} {
 		visibility := []string{"public", "private"}[i%2]
-		if r := who.want(200, "PATCH", owner.at(""), object{"visibility": visibility, "quota_bytes": 1000, "quota_objects": 10}); r.str("visibility") != visibility {
+		if r := who.want(200, "PATCH", owner.at(""), owner.seen(owner.at(""), object{"visibility": visibility, "quota_bytes": 1000, "quota_objects": 10})); r.str("visibility") != visibility {
 			t.Errorf("bucket = %s", r.body)
 		}
-		who.refused(403, "permission_denied", "PATCH", owner.at(""), object{"visibility": "private", "quota_bytes": nil})
-		who.refused(403, "permission_denied", "PATCH", owner.at(""), object{"quota_objects": 9})
+		who.refused(403, "permission_denied", "PATCH", owner.at(""), owner.seen(owner.at(""), object{"visibility": "private", "quota_bytes": nil}))
+		who.refused(403, "permission_denied", "PATCH", owner.at(""), owner.seen(owner.at(""), object{"quota_objects": 9}))
 	}
 	if updates, changes := in.logged(owner.org, "bucket.update"), in.logged(owner.org, "bucket.quota_update"); updates != 5 || changes != 3 {
 		t.Errorf("%d events for the visibility and %d for the quota", updates, changes)
@@ -167,12 +167,12 @@ func TestOnlyQuotaManagersSetQuotas(t *testing.T) {
 	owner.want(200, "PATCH", owner.within("/members/"+almost.userID), object{"role_id": keeper})
 	owner.want(200, "PATCH", owner.within("/projects/app/access/"+localAccess), object{"role_id": keeper})
 	for _, place := range limitedPlaces {
-		local.refused(403, "permission_denied", "PATCH", owner.within(place.path), object{"quota_bytes": 7000})
+		local.refused(403, "permission_denied", "PATCH", owner.within(place.path), owner.seen(owner.within(place.path), object{"quota_bytes": 7000}))
 		if place.name == "bucket" {
-			almost.refused(403, "permission_denied", "PATCH", owner.within(place.path), object{"quota_bytes": 7000})
+			almost.refused(403, "permission_denied", "PATCH", owner.within(place.path), owner.seen(owner.within(place.path), object{"quota_bytes": 7000}))
 			continue
 		}
-		almost.want(200, "PATCH", owner.within(place.path), object{"quota_bytes": 7000})
+		almost.want(200, "PATCH", owner.within(place.path), owner.seen(owner.within(place.path), object{"quota_bytes": 7000}))
 	}
 }
 
@@ -192,8 +192,10 @@ func TestSimultaneousChangesOfDifferentQuotasBothCount(t *testing.T) {
 	owner := in.tenant("olive")
 	for i, table := range []string{"organization_quotas WHERE organization_id = $1", "projects WHERE organization_id = $1", "buckets WHERE organization_id = $1"} {
 		place := limitedPlaces[i]
+		target := owner.within(place.path)
 		change := func(quota object) func() response {
-			return func() response { return owner.send("PATCH", owner.within(place.path), quota) }
+			quota = owner.seen(target, quota)
+			return func() response { return owner.send("PATCH", target, quota) }
 		}
 		if got := statuses(in.inTurn(table, owner.org, change(object{"quota_bytes": 700}), change(object{"quota_objects": 7}))); got != "200 200" {
 			t.Errorf("changes = %s", got)
@@ -202,6 +204,53 @@ func TestSimultaneousChangesOfDifferentQuotasBothCount(t *testing.T) {
 			t.Errorf("quota of the %s = %v", place.name, got)
 		}
 	}
+}
+
+func TestAnOutdatedChangeOfAQuotaIsRefused(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	shown := map[string]string{"organization": "current_usage", "project": "current_project", "bucket": "current_bucket"}
+	tables := map[string]string{"organization": "organization_quotas WHERE organization_id = $1", "project": "projects WHERE organization_id = $1", "bucket": "buckets WHERE organization_id = $1"}
+	for _, place := range limitedPlaces {
+		target := owner.within(place.path)
+		conflict := func(change object, bytes, files any) {
+			t.Helper()
+			r := owner.refused(409, "quota_changed", "PATCH", target, change)
+			at := shown[place.name] + "."
+			if r.value(at+"quota_bytes") != bytes || r.value(at+"quota_objects") != files || r.value(at+"quota_state") == nil || strings.Contains(string(r.body), "current_organization") {
+				t.Errorf("conflict = %s", r.body)
+			}
+		}
+		for _, body := range []object{{"quota_bytes": 5}, {"quota_bytes": 5, "expected_quota_objects": nil}, {"quota_objects": 5, "expected_quota_bytes": nil}, {"expected_quota_bytes": nil}} {
+			owner.refused(422, "validation_failed", "PATCH", target, body)
+		}
+		outdated := owner.seen(target, object{"quota_bytes": 700, "quota_objects": 7})
+		owner.limitAt(target, object{"quota_bytes": 800})
+		conflict(outdated, 800.0, nil)
+		conflict(object{"quota_bytes": nil, "expected_quota_bytes": nil}, 800.0, nil)
+		owner.want(200, "PATCH", target, object{"quota_objects": 8, "expected_quota_objects": nil, "expected_quota_bytes": 5})
+		conflict(object{"quota_objects": nil, "expected_quota_objects": 7}, 800.0, 8.0)
+		if got, n := place.quota(owner), in.logged(owner.org, place.event); got != (limits{800.0, 8.0}) || n != 2 {
+			t.Errorf("quota of the %s = %v after %d events", place.name, got, n)
+		}
+		race := func(bytes int) func() response {
+			change := owner.seen(target, object{"quota_bytes": bytes})
+			return func() response { return owner.send("PATCH", target, change) }
+		}
+		if got := statuses(in.inTurn(tables[place.name], owner.org, race(500), race(600))); got != "200 quota_changed" {
+			t.Errorf("simultaneous changes = %s", got)
+		}
+	}
+	bucket := owner.at("")
+	r := owner.refused(409, "quota_changed", "PATCH", bucket, object{"visibility": "public", "quota_bytes": 700, "expected_quota_bytes": nil})
+	if r.str("current_bucket.id") != owner.bucket || r.str("current_bucket.visibility") != "private" || owner.want(200, "GET", bucket, nil).str("visibility") != "private" {
+		t.Errorf("conflict = %s", r.body)
+	}
+	viewer := owner.join("vera", "viewer")
+	viewer.refused(403, "permission_denied", "PATCH", bucket, object{"quota_bytes": 700, "expected_quota_bytes": nil})
+	in.tenant("nora").refused(404, "not_found", "PATCH", bucket, object{"quota_bytes": 700, "expected_quota_bytes": nil})
 }
 
 func TestTheUseShowsWhoseLimitApplies(t *testing.T) {

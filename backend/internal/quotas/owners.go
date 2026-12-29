@@ -45,9 +45,9 @@ func (s *Service) SetOwn(ctx context.Context, grant authz.Grant, change Change) 
 	err = s.decide(ctx, grant, change, audit.Entry{Action: "organization.own_quota_update", Resource: audit.Resource{Type: "organization", ID: &grant.OrgID}}, []any{grant.OrgID},
 		`SELECT o.name, q.own_quota_bytes, q.own_quota_objects FROM organization_quotas q JOIN organizations o ON o.id = q.organization_id WHERE o.id = $1 FOR UPDATE OF q`,
 		`UPDATE organization_quotas SET own_quota_bytes = $2, own_quota_objects = $3 WHERE organization_id = $1`,
-		func(tx pgx.Tx) (err error) {
+		func(tx pgx.Tx) (current problem.Current, err error) {
 			after, err = total(ctx, tx, grant.OrgID)
-			return err
+			return problem.Current{Usage: after}, err
 		})
 	return after, err
 }
@@ -56,14 +56,14 @@ func (s *Service) SetProject(ctx context.Context, grant authz.Grant, change Chan
 	err = s.decide(ctx, grant, change, audit.Entry{Action: "project.quota_update", ProjectID: grant.ProjectID, Resource: audit.Resource{Type: "project", ID: &grant.ProjectID}}, []any{grant.OrgID, grant.ProjectID},
 		`SELECT name, quota_bytes, quota_objects FROM projects WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE`,
 		`UPDATE projects SET quota_bytes = $3, quota_objects = $4 WHERE organization_id = $1 AND id = $2`,
-		func(tx pgx.Tx) (err error) {
+		func(tx pgx.Tx) (current problem.Current, err error) {
 			after, err = project(ctx, tx, grant)
-			return err
+			return problem.Current{Project: after}, err
 		})
 	return after, err
 }
 
-func (s *Service) decide(ctx context.Context, grant authz.Grant, change Change, event audit.Entry, place []any, lock, save string, read func(pgx.Tx) error) error {
+func (s *Service) decide(ctx context.Context, grant authz.Grant, change Change, event audit.Entry, place []any, lock, save string, read func(pgx.Tx) (problem.Current, error)) error {
 	var fields validate.Fields
 	if change.Empty() {
 		fields.Add("body", "must change at least one field")
@@ -81,6 +81,13 @@ func (s *Service) decide(ctx context.Context, grant authz.Grant, change Change, 
 		if err != nil {
 			return fmt.Errorf("lock quota: %w", err)
 		}
+		if change.Outdated(before) {
+			conflict := Changed()
+			if conflict.Current, err = read(tx); err != nil {
+				return err
+			}
+			return conflict
+		}
 		after := change.Apply(before)
 		if err := Decide(ctx, tx, grant, before, after); err != nil {
 			return err
@@ -93,7 +100,8 @@ func (s *Service) decide(ctx context.Context, grant authz.Grant, change Change, 
 				return err
 			}
 		}
-		return read(tx)
+		_, err = read(tx)
+		return err
 	})
 }
 

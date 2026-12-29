@@ -544,12 +544,12 @@ func TestS3UploadsRespectQuotaAndPolicy(t *testing.T) {
 	in := start(t, "PARCEL_MAX_UPLOAD_BYTES=1048576")
 	admin := in.firstAccount()
 	alice := in.tenant("alice")
-	alice.want(200, "PATCH", alice.at(""), object{"quota_bytes": 100})
+	alice.limitBucket(object{"quota_bytes": 100})
 	key := alice.s3(authz.S3Scopes, nil, nil)
 	key.okS3("PUT", "/files/ok", strings.Repeat("x", 60))
 	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/more", strings.Repeat("x", 60))
 	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/copy", "", "X-Amz-Copy-Source: /files/ok")
-	alice.want(200, "PATCH", alice.at(""), object{"quota_bytes": nil})
+	alice.limitBucket(object{"quota_bytes": nil})
 	key.refusedS3(400, "EntityTooLarge", signing{}, "PUT", "/files/huge", strings.Repeat("x", 1<<20+1))
 	admin.want(200, "PATCH", "/admin/moderation/policy", object{
 		"expected_updated_at": admin.want(200, "GET", "/admin/moderation/policy", nil).str("updated_at"), "blocked_content_types": []string{"text/html"},

@@ -199,7 +199,7 @@ func TestAttachedBucketIsReadOnly(t *testing.T) {
 	owner.refused(409, "bucket_read_only", "DELETE", owner.at("/objects?key=a.txt"), nil)
 	owner.refused(409, "bucket_read_only", "POST", owner.at("/multipart-uploads"), object{"key": "a.txt"})
 	owner.refused(409, "bucket_read_only", "POST", owner.at("/presign"), object{"method": "PUT", "key": "a.txt", "expires_in_seconds": 60})
-	owner.refused(422, "validation_failed", "PATCH", owner.at(""), object{"quota_bytes": 10})
+	owner.refused(422, "validation_failed", "PATCH", owner.at(""), object{"quota_bytes": 10, "expected_quota_bytes": nil})
 	in.visitor().refused(403, "signature_invalid", "PUT", strings.Replace(signedPut, home.bucket, owner.bucket, 1), "changed")
 	direct := owner.s3(authz.S3Scopes, nil, nil)
 	known["s3_access_keys"], known["audit_events"] = "", ""

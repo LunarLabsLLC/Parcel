@@ -23,7 +23,7 @@ func (tn tenant) noticed(want ...string) {
 func TestEachQuotaGivesNoticeOnceAtEachThreshold(t *testing.T) {
 	t.Parallel()
 	for name, limit := range map[string]func(admin *client, owner tenant, from, to limits){
-		"bucket":  func(_ *client, owner tenant, _, to limits) { owner.want(200, "PATCH", owner.at(""), to.object()) },
+		"bucket":  func(_ *client, owner tenant, _, to limits) { owner.limitBucket(to.object()) },
 		"project": func(_ *client, owner tenant, _, to limits) { owner.limitProject(to.object()) },
 		"organization, by its owners": func(_ *client, owner tenant, _, to limits) {
 			owner.limitOwn(to.object())
@@ -131,7 +131,7 @@ func TestTheEffectiveLimitGivesTheNotice(t *testing.T) {
 	owner.put("c", "x")
 	owner.noticed("organization:bytes:75", "organization:bytes:90", "organization:bytes:90")
 	owner.limitProject(object{"quota_bytes": 855})
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 853})
+	owner.limitBucket(object{"quota_bytes": 853})
 	owner.put("d", "xx")
 	owner.noticed("organization:bytes:75", "organization:bytes:90", "organization:bytes:90", "bucket:bytes:100", "project:bytes:90")
 	if n := in.count(`SELECT count(*) FROM quota_notices`); n != 3 {
@@ -188,7 +188,7 @@ func TestTheOperatorChoosesTheThresholds(t *testing.T) {
 		}
 	}
 	percents(75.0, 90.0, 100.0)
-	for _, change := range []func(object) response{owner.limitOwn, owner.limitProject, func(o object) response { return owner.want(200, "PATCH", owner.at(""), o) }} {
+	for _, change := range []func(object) response{owner.limitOwn, owner.limitProject, func(o object) response { return owner.limitBucket(o) }} {
 		change(object{"quota_bytes": 1000, "quota_objects": 4})
 	}
 	admin.limits(owner.org, limits{}, limits{1000, 4})

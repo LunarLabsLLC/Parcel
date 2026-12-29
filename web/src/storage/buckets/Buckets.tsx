@@ -329,7 +329,7 @@ function BucketForm({ w, bucket: b, close }: { w: Workspace; bucket?: Bucket; cl
       if (b)
         await api.PATCH("/orgs/{org}/projects/{project}/buckets/{bucket}", {
           params: { path: { ...path, bucket: b.id } },
-          body,
+          body: { ...body, expected_quota_bytes: b.quota_bytes },
         });
       else
         await api.POST("/orgs/{org}/projects/{project}/buckets", {

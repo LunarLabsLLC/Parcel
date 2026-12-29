@@ -193,7 +193,7 @@ func TestClosedExposureRefusesEveryPublicPath(t *testing.T) {
 			if r := who.want(200, "GET", owner.at("/objects/metadata?key=a.txt"), nil); r.value("public_url") != nil {
 				t.Errorf("%s: object = %s", situation, r.body)
 			}
-			if r := who.want(200, "PATCH", owner.at(""), object{"visibility": "public", "quota_bytes": 1 << 20}); r.value("public_base_url") != nil {
+			if r := who.want(200, "PATCH", owner.at(""), owner.seen(owner.at(""), object{"visibility": "public", "quota_bytes": 1 << 20})); r.value("public_base_url") != nil {
 				t.Errorf("%s: changed bucket = %s", situation, r.body)
 			}
 		}

@@ -10,12 +10,26 @@ import (
 )
 
 type quotaChange struct {
-	Bytes   transport.Optional[int64] `json:"quota_bytes"`
-	Objects transport.Optional[int64] `json:"quota_objects"`
+	Bytes           transport.Optional[int64] `json:"quota_bytes"`
+	Objects         transport.Optional[int64] `json:"quota_objects"`
+	ExpectedBytes   transport.Optional[int64] `json:"expected_quota_bytes"`
+	ExpectedObjects transport.Optional[int64] `json:"expected_quota_objects"`
 }
 
-func (c quotaChange) change() quotas.Change {
-	return quotas.Change{SetBytes: c.Bytes.Set, SetObjects: c.Objects.Set, Limits: quotas.Limits{Bytes: c.Bytes.Value, Objects: c.Objects.Value}}
+func (c quotaChange) change() (quotas.Change, error) {
+	var fields validate.Fields
+	for _, field := range []struct {
+		name          string
+		set, expected bool
+	}{{"quota_bytes", c.Bytes.Set, c.ExpectedBytes.Set}, {"quota_objects", c.Objects.Set, c.ExpectedObjects.Set}} {
+		if field.set && !field.expected {
+			fields.Add("expected_"+field.name, "is required; send the "+field.name+" that you saw")
+		}
+	}
+	return quotas.Change{
+		SetBytes: c.Bytes.Set, SetObjects: c.Objects.Set, Limits: quotas.Limits{Bytes: c.Bytes.Value, Objects: c.Objects.Value},
+		Expected: quotas.Limits{Bytes: c.ExpectedBytes.Value, Objects: c.ExpectedObjects.Value},
+	}, fields.Err()
 }
 
 func (s *Server) getOrganizationUsage(rq *transport.Request) error {
@@ -43,7 +57,11 @@ func (s *Server) setOwnQuota(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	total, err := s.Quotas.SetOwn(rq.Context(), rq.Grant, in.change())
+	change, err := in.change()
+	if err != nil {
+		return err
+	}
+	total, err := s.Quotas.SetOwn(rq.Context(), rq.Grant, change)
 	if err != nil {
 		return err
 	}
@@ -55,7 +73,11 @@ func (s *Server) setProjectQuota(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	project, err := s.Quotas.SetProject(rq.Context(), rq.Grant, in.change())
+	change, err := in.change()
+	if err != nil {
+		return err
+	}
+	project, err := s.Quotas.SetProject(rq.Context(), rq.Grant, change)
 	if err != nil {
 		return err
 	}
@@ -77,33 +99,25 @@ func (s *Server) listOrganizationQuotas(rq *transport.Request) error {
 }
 
 func (s *Server) setOrganizationQuota(rq *transport.Request) error {
-	in, err := transport.Decode[struct {
-		quotaChange
-		ExpectedBytes   transport.Optional[int64] `json:"expected_quota_bytes"`
-		ExpectedObjects transport.Optional[int64] `json:"expected_quota_objects"`
-	}](rq)
+	in, err := transport.Decode[quotaChange](rq)
 	if err != nil {
 		return err
 	}
-	var fields validate.Fields
-	for _, field := range []struct {
-		name, hint string
-		set        bool
-	}{
-		{"quota_bytes", "null means no quota", in.Bytes.Set},
-		{"quota_objects", "null means no quota", in.Objects.Set},
-		{"expected_quota_bytes", "send the quota_bytes that you saw", in.ExpectedBytes.Set},
-		{"expected_quota_objects", "send the quota_objects that you saw", in.ExpectedObjects.Set},
-	} {
-		if !field.set {
-			fields.Add(field.name, "is required; "+field.hint)
-		}
+	var missing validate.Fields
+	if !in.Bytes.Set {
+		missing.Add("quota_bytes", "is required; null means no quota")
 	}
-	if err := fields.Err(); err != nil {
+	if !in.Objects.Set {
+		missing.Add("quota_objects", "is required; null means no quota")
+	}
+	if err := missing.Err(); err != nil {
 		return err
 	}
-	organization, err := s.Quotas.Set(rq.Context(), rq.PathValue("organization_id"), in.change().Limits,
-		quotas.Limits{Bytes: in.ExpectedBytes.Value, Objects: in.ExpectedObjects.Value})
+	change, err := in.change()
+	if err != nil {
+		return err
+	}
+	organization, err := s.Quotas.Set(rq.Context(), rq.PathValue("organization_id"), change)
 	if err != nil {
 		return err
 	}

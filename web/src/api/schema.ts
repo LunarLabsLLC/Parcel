@@ -2164,6 +2164,9 @@ export interface components {
             current_policy?: components["schemas"]["ModerationPolicy"];
             current_role?: components["schemas"]["Role"];
             current_organization?: components["schemas"]["InstanceOrganization"];
+            current_usage?: components["schemas"]["StorageUse"];
+            current_project?: components["schemas"]["ProjectUse"];
+            current_bucket?: components["schemas"]["Bucket"];
             current_suspension?: components["schemas"]["Suspension"];
         };
         Sha256: string;
@@ -2517,6 +2520,7 @@ export interface components {
             limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2532,6 +2536,7 @@ export interface components {
             quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2540,6 +2545,7 @@ export interface components {
         };
         OrganizationUsage: {
             total: components["schemas"]["StorageUse"];
+            project_count: number;
             notice_percents: components["schemas"]["NoticePercents"];
             data: components["schemas"]["ProjectUse"][];
             next_cursor: components["schemas"]["NextCursor"];
@@ -2561,6 +2567,7 @@ export interface components {
             limit_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];
@@ -2585,6 +2592,8 @@ export interface components {
         UpdateQuotaRequest: {
             quota_bytes?: number | null;
             quota_objects?: number | null;
+            expected_quota_bytes?: number | null;
+            expected_quota_objects?: number | null;
         };
         SetOrganizationQuotaRequest: {
             quota_bytes: number | null;
@@ -3014,6 +3023,8 @@ export interface components {
             visibility?: components["schemas"]["Visibility"];
             quota_bytes?: number | null;
             quota_objects?: number | null;
+            expected_quota_bytes?: number | null;
+            expected_quota_objects?: number | null;
         };
         StorageCredentials: {
             access_key_id: string;
@@ -3068,6 +3079,7 @@ export interface components {
             quota_objects: number | null;
             used_bytes: number;
             reserved_bytes: number;
+            deleting_bytes: number;
             object_count: number;
             reserved_objects: number;
             quota_state: components["schemas"]["QuotaState"];

@@ -118,7 +118,7 @@ func TestMultipartQuotaAbortAndExpiry(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	aborted, expired := owner.begin("aborted.bin"), owner.begin("expired.bin")
 	owner.part(aborted, 1, bytes.Repeat([]byte("x"), 60))
 	owner.refused(507, "quota_exceeded", "PUT", expired+"/parts/1", strings.Repeat("x", 60))
@@ -270,7 +270,7 @@ func TestPartsAreReservedBeforeTheyAreStored(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	upload := owner.begin("big.bin")
 	slow := owner.startPart(upload, 1, 60)
 	owner.settles(60, 1)
@@ -320,7 +320,7 @@ func TestARefusedPartLeavesTheAcceptedOne(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100})
+	owner.limitBucket(object{"quota_bytes": 100})
 	upload := owner.begin("big.bin")
 	slow := owner.startPart(upload, 1, 60)
 	owner.settles(60, 1)
@@ -344,7 +344,7 @@ func TestParallelPartsStayWithinTheQuota(t *testing.T) {
 	in.firstAccount()
 	owner := in.tenant("olive")
 	const quota, size = 10 << 20, 9 << 20
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": quota})
+	owner.limitBucket(object{"quota_bytes": quota})
 	upload := owner.begin("big.bin")
 	for round := range 2 {
 		var group sync.WaitGroup
@@ -385,7 +385,7 @@ func TestLatePartsDoNotOutliveTheirUpload(t *testing.T) {
 	in.firstAccount()
 	owner := in.tenant("olive")
 	const rounds, size = 60, 1 << 20
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 4 * size})
+	owner.limitBucket(object{"quota_bytes": 4 * size})
 	for round := range rounds {
 		upload := owner.begin("big.bin")
 		kept := owner.part(upload, 4, []byte("x"))

@@ -42,8 +42,9 @@ info:
     exactly as you received it, because it is precise to the microsecond. If the version is not the current one, nothing
     is done, and the answer is `409` `case_changed`, `policy_changed` or `suspension_changed` with the current state in
     `current_case`, `current_policy` or `current_suspension`. Show what changed and let the person decide again. Changing a
-    custom role works the same way, with `role_changed` and `current_role`. Setting the quota of an organization needs the
-    quota you read, `expected_quota_bytes`, and answers `quota_changed` with `current_organization`.
+    custom role works the same way, with `role_changed` and `current_role`. Every change of a quota needs the quota you
+    read, `expected_quota_bytes` or `expected_quota_objects`, and answers `quota_changed` with `current_organization`,
+    `current_usage`, `current_project` or `current_bucket`.
 
     **Moderation.** The operator of an instance can scan files, quarantine them and suspend organizations. A
     quarantined object keeps its metadata, but no one can download, replace, change or delete it: the API answers
@@ -933,6 +934,9 @@ paths:
       description: |
         Fields left out stay as they are. A quota below the current use deletes nothing. New uploads are refused until the use
         is below it.
+
+        If a quota in the request is not the expected one any more, the answer is `409` `quota_changed` with `current_usage`,
+        and nothing is done.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -2174,8 +2178,8 @@ paths:
       tags: [quotas]
       summary: Limit a project
       description: |
-        Works as `updateOwnQuota`. The quota may be larger than the one that the owners set for the organization. The lower one
-        applies.
+        Works as `updateOwnQuota`, with `current_project` instead of `current_usage`. The quota may be larger than the one that
+        the owners set for the organization. The lower one applies.
       x-parcel-permission: quota:manage
       security:
         - session: []
@@ -2662,6 +2666,8 @@ paths:
       summary: Change visibility or quota
       description: |
         Changing the quota needs `quota:manage` too. Without it, the values that the bucket already has are accepted.
+        If a quota in the request is not the expected one any more, the answer is `409` `quota_changed` with `current_bucket`,
+        and nothing is done.
       x-parcel-permission: bucket:update
       requestBody:
         required: true
@@ -4001,9 +4007,21 @@ components:
           allOf:
             - $ref: "#/components/schemas/Role"
         current_organization:
-          description: The organization as it is now. Only with `quota_changed`.
+          description: The organization as it is now. Only with `quota_changed`, for an administrator of the instance.
           allOf:
             - $ref: "#/components/schemas/InstanceOrganization"
+        current_usage:
+          description: What the organization uses and allows now. Only with `quota_changed`, for its own quotas.
+          allOf:
+            - $ref: "#/components/schemas/StorageUse"
+        current_project:
+          description: What the project uses and allows now. Only with `quota_changed`, for the quotas of a project.
+          allOf:
+            - $ref: "#/components/schemas/ProjectUse"
+        current_bucket:
+          description: The bucket as it is now. Only with `quota_changed`, for the quotas of a bucket.
+          allOf:
+            - $ref: "#/components/schemas/Bucket"
         current_suspension:
           description: The suspension as it is now. Only with `suspension_changed`.
           allOf:
@@ -5027,6 +5045,14 @@ components:
       properties:
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
         quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        expected_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_bytes` that you read. Required with `quota_bytes`.
+        expected_quota_objects:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_objects` that you read. Required with `quota_objects`.
     SetOrganizationQuotaRequest:
       type: object
       additionalProperties: false
@@ -5836,6 +5862,14 @@ components:
         visibility: { $ref: "#/components/schemas/Visibility" }
         quota_bytes: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
         quota_objects: { type: [integer, "null"], format: int64, minimum: 1, description: Null removes the limit. }
+        expected_quota_bytes:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_bytes` that you read. Required with `quota_bytes`.
+        expected_quota_objects:
+          type: [integer, "null"]
+          format: int64
+          description: The `quota_objects` that you read. Required with `quota_objects`.
     StorageCredentials:
       type: object
       additionalProperties: false

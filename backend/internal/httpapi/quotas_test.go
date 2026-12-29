@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -20,14 +21,43 @@ type limits struct{ bytes, files any }
 
 func (l limits) object() object { return object{"quota_bytes": l.bytes, "quota_objects": l.files} }
 
+func (tn tenant) seen(place string, change object) object {
+	tn.in.t.Helper()
+	at, prefix := place, ""
+	switch {
+	case place == tn.within("/quota"):
+		at, prefix = tn.within("/usage"), "total."
+	case strings.HasSuffix(place, "/quota"):
+		at = strings.TrimSuffix(place, "/quota") + "/usage"
+	}
+	current := tn.want(200, "GET", at, nil)
+	seen := maps.Clone(change)
+	for _, name := range []string{"quota_bytes", "quota_objects"} {
+		if _, changes := change[name]; changes {
+			seen["expected_"+name] = current.value(prefix + name)
+		}
+	}
+	return seen
+}
+
+func (tn tenant) limitAt(place string, change object) response {
+	tn.in.t.Helper()
+	return tn.want(200, "PATCH", place, tn.seen(place, change))
+}
+
 func (tn tenant) limitOwn(change object) response {
 	tn.in.t.Helper()
-	return tn.want(200, "PATCH", tn.within("/quota"), change)
+	return tn.limitAt(tn.within("/quota"), change)
 }
 
 func (tn tenant) limitProject(change object) response {
 	tn.in.t.Helper()
-	return tn.want(200, "PATCH", tn.within("/projects/"+tn.project+"/quota"), change)
+	return tn.limitAt(tn.within("/projects/"+tn.project+"/quota"), change)
+}
+
+func (tn tenant) limitBucket(change object) response {
+	tn.in.t.Helper()
+	return tn.limitAt(tn.at(""), change)
 }
 
 func (c *client) limits(org string, from, to limits) response {
@@ -153,7 +183,7 @@ func TestUploadsUnderWayHoldTheirRoom(t *testing.T) {
 		code  string
 		other func(owner tenant) tenant
 	}{
-		"bucket":       {func(_ *client, owner tenant) { owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 100_000}) }, "quota_exceeded", func(owner tenant) tenant { return owner }},
+		"bucket":       {func(_ *client, owner tenant) { owner.limitBucket(object{"quota_bytes": 100_000}) }, "quota_exceeded", func(owner tenant) tenant { return owner }},
 		"project":      {func(_ *client, owner tenant) { owner.limitProject(object{"quota_bytes": 100_000}) }, "project_quota_exceeded", func(owner tenant) tenant { return owner.siblings(1)[0] }},
 		"its owners":   {func(_ *client, owner tenant) { owner.limitOwn(object{"quota_bytes": 100_000}) }, "organization_quota_exceeded", elsewhere},
 		"organization": {func(admin *client, owner tenant) { admin.quota(owner.org, nil, 100_000) }, "organization_quota_exceeded", elsewhere},
@@ -330,7 +360,7 @@ func TestARefusalNamesTheQuotaWithLessRoom(t *testing.T) {
 		{100, nil, "quota_exceeded", "This upload does not fit in the storage quota of the bucket. Delete files, or ask an owner of the organization for more."},
 	} {
 		admin.quota(owner.org, organization, nil)
-		owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": tc.bucket})
+		owner.limitBucket(object{"quota_bytes": tc.bucket})
 		admin.quota(owner.org, nil, tc.organization)
 		organization = tc.organization
 		for _, answer := range []response{
@@ -405,7 +435,7 @@ func TestLocksOfQuotasDoNotBlockEachOther(t *testing.T) {
 			owner.limitOwn(object{"quota_bytes": 60_000 + 10_000*n})
 			for _, place := range places {
 				place.limitProject(object{"quota_bytes": 40_000 + 10_000*n, "quota_objects": 5 + n})
-				place.want(200, "PATCH", place.at(""), object{"quota_bytes": 30_000 + 10_000*n})
+				place.limitBucket(object{"quota_bytes": 30_000 + 10_000*n})
 			}
 		}
 	})

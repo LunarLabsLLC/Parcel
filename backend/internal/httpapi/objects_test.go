@@ -246,7 +246,7 @@ func TestQuotaHoldsUnderConcurrency(t *testing.T) {
 	in := start(t)
 	in.firstAccount()
 	owner := in.tenant("olive")
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 1000})
+	owner.limitBucket(object{"quota_bytes": 1000})
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
@@ -269,7 +269,7 @@ func TestQuotaHoldsUnderConcurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner.refused(507, "quota_exceeded", "PUT", owner.at("/objects/content?key="+kept), strings.Repeat("y", 300))
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": nil})
+	owner.limitBucket(object{"quota_bytes": nil})
 	owner.want(200, "PUT", owner.at("/objects/content?key="+kept), strings.Repeat("y", 300))
 	owner.want(201, "PUT", owner.at("/objects/content?key=big"), strings.Repeat("x", 5000))
 	in.sweep()

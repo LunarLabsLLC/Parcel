@@ -19,7 +19,7 @@ func TestDeletedFilesCountUntilTheyAreGone(t *testing.T) {
 	content := strings.Repeat("x", size)
 	for name, limit := range map[string]func(admin *client, owner tenant) (code string){
 		"bucket": func(_ *client, owner tenant) string {
-			owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": quota})
+			owner.limitBucket(object{"quota_bytes": quota})
 			return "quota_exceeded"
 		},
 		"project": func(_ *client, owner tenant) string {
@@ -168,7 +168,7 @@ func TestReportedFilesCountUntilTheOperatorDecides(t *testing.T) {
 	owner.publish()
 	place := owner.uploads()
 	admin.quota(owner.org, nil, 5*size)
-	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": 5 * size})
+	owner.limitBucket(object{"quota_bytes": 5 * size})
 	owner.limitProject(object{"quota_bytes": 5 * size})
 	content := func(key string) string { return key + strings.Repeat("x", size-len(key)) }
 	drop := map[string]func(key string){

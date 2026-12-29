@@ -63,6 +63,15 @@ func same(a, b *int64) bool {
 type Change struct {
 	SetBytes, SetObjects bool
 	Limits
+	Expected Limits
+}
+
+func (c Change) Outdated(current Limits) bool {
+	return c.SetBytes && !same(c.Expected.Bytes, current.Bytes) || c.SetObjects && !same(c.Expected.Objects, current.Objects)
+}
+
+func Changed() *problem.Error {
+	return problem.Conflict("quota_changed", "This quota changed after you loaded it, so nothing was saved. Look at it again, then decide.")
 }
 
 func (c Change) Empty() bool {
