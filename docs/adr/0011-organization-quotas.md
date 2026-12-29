@@ -17,7 +17,7 @@ Three more gaps are about people who mean harm. Empty files use no bytes, but ea
 
 | Quota | Counts |
 | --- | --- |
-| Storage, `quota_bytes` | Stored bytes plus reserved bytes |
+| Storage, `quota_bytes` | Stored bytes, reserved bytes, and deleted files that are still on the disk |
 | Files, `quota_objects` | Stored files plus reserved files |
 
 Each one can be set without the other. An upload has to fit in both.
@@ -29,9 +29,20 @@ Each one can be set without the other. An upload has to fit in both.
 | Uploads in one request and copies that are under way | Their [reserved room](#room-for-uploads-that-are-under-way) | 1 each, unless they replace a file |
 | Old versions | Parcel keeps none. When it does, each version counts with its bytes and as one file | The same |
 | Files of [attached buckets](0002-storage-abstraction.md#attaching-existing-buckets-without-migration) | No. Their bytes are in the storage of the customer. Each file is a row in the database of Parcel, at most 1,000,000 for each bucket, and the number of attached buckets has no limit | No |
-| Replaced and deleted files that wait for the cleanup, about five minutes | No | No |
-| Files that moderation keeps after they were deleted | No. The operator keeps them, not the organization | No |
+| [Replaced and deleted files that wait for the cleanup](#deleted-files-count-until-they-are-gone), five to six minutes | Yes, `deleting_bytes` | No |
+| Files that moderation keeps after they were deleted | Until the operator decides the case, `deleting_bytes`. After that no: the operator keeps them as evidence, not the organization | No |
 | Registries and releases | Do not exist yet. They have to count in the same numbers, so that an organization has one limit | The same |
+
+### Deleted files count until they are gone
+
+A replaced or deleted file stays on the disk for five minutes, because someone may still be reading it, and then until the cleanup runs, once a minute. The first version did not count it. A server-side copy sends no body, so 60 copies onto the same key put 61 files on the disk in 0.7 seconds and counted as one. At the speed of the disk, that is far more than any quota.
+
+- The row in `storage_cleanup` that deletes a file has its size, its organization, its project and its bucket. The bytes count there until the file is deleted, and the API shows them as `deleting_bytes`.
+- **So deleting files makes room after five to six minutes, not at once.** Someone at their limit who deletes a file and uploads another one directly gets the same refusal again. That is the price of a quota that holds on the disk.
+- The place in the quota of files is free at once. A file that waits is one row, and the bytes limit it.
+- A bucket that is deleted leaves its waiting files to the project and the organization.
+- A file that moderation keeps counts while its case is open. The members see only the sum, and it stays higher for longer than six minutes. That tells them that something is being reviewed, not what.
+- An organization with a limit cannot be deleted while files are arriving, waiting for the cleanup or being reviewed. The answer is `409` `organization_not_empty`.
 
 ### Who sets a limit
 
@@ -87,6 +98,7 @@ If one is missing:
 - Registration behaves like `invite_only`, everywhere: with a password, with a provider, and in `GET /auth/config`.
 - The log says at every start that registration stays closed and which variables are missing.
 - `GET /admin/authentication` has the same in `registration`: what is configured, what applies, and the missing variables.
+- The check reads the defaults that are saved in the database, at each registration. Every server saves its own when it starts. So with several servers, registration closes for all of them when one starts without the variables.
 
 After the operator has added the variables, the next start opens the registration. The first account of a new instance is not affected, it needs the setup token.
 
@@ -94,17 +106,19 @@ After the operator has added the variables, the next start opens the registratio
 
 A person can create a limited number of organizations: `PARCEL_ORGANIZATIONS_PER_ACCOUNT`, 5 by default. An instance administrator can set another number for one person with `PUT /admin/accounts/{account_id}/organization-limit`, and `null` goes back to the default. The log of the instance gets `account.organization_limit_update`.
 
-- **What counts: organizations that the person created and in which they are still an Owner.** The personal workspace does not count, nobody creates it by hand. An organization that someone joined does not count.
-- At the limit, `POST /orgs` answers `409` `organization_limit_reached`.
+- **What counts: organizations that the person created and that still exist, whoever owns them now.** The operator pays for an organization as long as it exists. The personal workspace does not count, nobody creates it by hand. An organization that someone joined does not count.
+- At the limit, `POST /orgs` answers `409` `organization_limit_reached`. The message says how many organizations to delete, or only to ask the operator if deleting does not help.
 - `GET /me` has both numbers in `organization_limit`, `created` and `limit`, so that the app can explain the limit before someone tries. `GET /admin/accounts` has them too, next to `organization_limit_override` and `organization_limit_default`.
 - The account is locked first and then counted, so requests at the same moment cannot pass the limit together.
 - Who created an organization was only in the audit log until now. The migration takes it from there. Where the log does not have it, the organization counts for nobody.
 - A lower limit takes nothing away. The person only cannot create more.
-- Someone can hand an organization to another person and create a new one. That needs a second account, and with a second account they could create it there.
+- **Handing an organization to someone else frees no place.** The first version counted only organizations in which the creator was still an Owner. Two people could then take turns: one creates, makes the other an Owner and gets the role Admin back. Neither ever reached the limit. Someone who hands over many organizations can ask the operator for a higher limit.
 
 ### One number, not two
 
 The limits of an organization are a row in `organization_quotas`. Every organization has one, from the moment it is created. **The use of an organization or a project is not stored.** It is the sum over its buckets, whose numbers change in the same transaction as the files.
+
+The bytes of deleted files are added from the rows that wait for the cleanup, and those of uploads to a bucket that was deleted meanwhile from their reservations.
 
 An upload that makes the use grow does this at the end of its transaction:
 
@@ -114,7 +128,7 @@ An upload that makes the use grow does this at the end of its transaction:
 
 Uploads to different buckets wait for each other at step 2. Whoever comes second sees the numbers of the first one, because the lock is held until the first has committed. Without a limit nobody waits.
 
-- **A change that needs neither more bytes nor more files always passes**, without the lock: a deletion, a smaller or equally large replacement, an abort, and completing an upload whose room is counted already.
+- **Above a limit, only two things pass: whatever needs no more room, and uploads that have their room already.** A deletion, an abort and completing a multipart upload are of the first kind. A replacement is not, also not with a smaller file, because both files are on the disk until the cleanup.
 - **Everything else is refused as long as one quota is exceeded, whichever it is.** If an organization has more files than its limit allows, replacing a file with a larger one is refused too, although the number of files stays the same.
 - A second counter would have to be right in every place that stores or removes something, and could drift from the first. A sum cannot.
 
@@ -125,19 +139,50 @@ Every upload reserves its room before its bytes reach the storage. Reserved room
 | Upload | Reserves | Gives it back |
 | --- | --- | --- |
 | Creating a multipart upload | One file | When it is completed, aborted or ends |
-| Part of a multipart upload, also with `UploadPartCopy` | Its announced length | When the part fails. An accepted part counts until its upload ends |
+| Part of a multipart upload, also with `UploadPartCopy` | Its announced length | When its request ends. An accepted part counts until its upload ends |
 | Completing a multipart upload | Nothing. The parts become the file, and parts that the client left out are given back | – |
-| Upload in one request, copy, upload through a signed or presigned URL, upload as a share link | Its announced length and one file, less the file it replaces | When it fails. When it is published, the reservation becomes the file |
+| Upload in one request, copy, upload through a signed or presigned URL, upload as a share link | Its announced length, and one file unless it replaces one | When it fails. When it is published, the reservation becomes the file |
 | The same without an announced length | One file, and room ahead of the bytes that arrived: as much again, and at most 16 MiB. Where that does not fit, only the bytes themselves | The same |
 
-- An upload in one request reserves only where a limit applies, in its bucket, its project or its organization. Elsewhere it would cost a transaction and protect nothing.
-- **An empty file reserves one file before it is stored**, like any other. So neither one after the other nor all at once can empty files pass the limit.
-- **Replacing a file counts the difference.** Only one upload at a time can count on the room of the old file. A second one that replaces the same file meanwhile needs room for all of its bytes and for one file. Otherwise a hundred replacements of one file would again put a hundred copies on the disk.
+- An upload in one request reserves only where a limit applies, in its bucket, its project or its organization. Elsewhere it would cost a transaction and protect nothing. A part always reserves.
+- **An empty file reserves one file before it is stored**, like any other. So neither one after the other nor all at once can empty files pass the limit. An empty part is accepted only as part 1 of an upload that has no other part. Otherwise one upload could store 10,000 empty files and count as one.
+- **Replacing a file needs room for the whole new file**, because the old one stays on the disk until the cleanup. It needs no place in the quota of files. Only one upload at a time can count on the place of the old file. A second one that replaces the same file meanwhile needs a place of its own.
 - A multipart upload counts as one file even if it will replace one, because until it is completed there are two.
-- **A reservation of an upload in one request lasts 15 minutes and is renewed while bytes arrive.** If the server stops in between, a task gives the room back after that. The files left behind are removed by the cleanup of [ADR 0002](0002-storage-abstraction.md#files-are-cleaned-up-through-an-outbox), as before.
-- An upload whose client sends nothing for a minute fails, so it cannot outlive its reservation. With the S3 driver, no bytes arrive while Parcel sends the finished file to the storage. If that takes longer than about ten minutes, the reservation can end before it. The upload is then refused at the end if its room is gone.
-- A part whose server stops keeps its room until its upload is aborted or ends. This is as before, because the client can go on with that upload.
 - The reservation makes sure that there is room. It is not needed for the numbers to be right: publishing checks all limits again for whatever was not reserved.
+
+**The room belongs to the request that sends the bytes**, not to the multipart upload or the file it replaces. Each request has its own row in `upload_reservations`, and only the end of that request gives the room back, or the end of its lease after a crash.
+
+- Aborting or completing a multipart upload, or deleting the bucket, gives back the parts that are stored. A part that is still arriving keeps its room until its request has ended and its file is deleted.
+- If a file is deleted while another one replaces it, its place in the quota of files goes to the new one in the same transaction. This holds for moderation too.
+- The reservation of a deleted bucket has no bucket any more and counts for the project and the organization.
+
+### Uploads that only hold room
+
+A reservation lasts 15 minutes and is renewed every 5 minutes while bytes arrive. Without further rules, a sender could hold a whole quota with one byte now and then. So a renewal has conditions, and an upload that does not meet them ends.
+
+| Condition | Answer in REST | In S3 |
+| --- | --- | --- |
+| At least 1 MiB arrived since the last renewal, or the whole rest if that is less | `408` `upload_timeout` | `400` `RequestTimeout` |
+| Something arrives at least once a minute | `408` `upload_timeout` | `400` `RequestTimeout` |
+| The request is not older than 24 hours. Its file on the disk has the same lease | `408` `upload_timeout` | `400` `RequestTimeout` |
+| The session or key that sent it still works and may still write to this bucket. For a signed URL, the key that made it | What a new request would get, for example `401` `invalid_api_key` or `403` `signature_revoked` | `403` `InvalidAccessKeyId` or `AccessDenied` |
+| Nobody ended it, see below. This is checked every 5 seconds | `403` `upload_ended` or `upload_ended_by_operator` | `403` `AccessDenied` |
+
+- 1 MiB in 5 minutes is about 3.5 KB in a second. A slower line can send the file in parts, but each part needs the same speed.
+- **One signed URL can hold room for 3 uploads at the same time**, also a presigned S3 URL. More answer `429` `too_many_uploads`, in S3 `503` `SlowDown`. Three allow someone to try again while a broken connection has not ended yet. The database keeps a hash of the URL while an upload is running, never the URL. A request that an API key or S3 access key signs itself has no such limit.
+- A signed URL that was made with a session names no account, so nothing is asked again at a renewal. [ADR 0005](0005-untrusted-content-origin.md) accepts that such a URL works until it expires. The other conditions still end the upload.
+- With the S3 driver, no bytes arrive while Parcel sends the finished file to the storage. If that takes longer than about ten minutes, the reservation can end before it. The upload is then refused at the end if its room is gone.
+- If the server stops, a task gives the room back when the lease of 15 minutes has ended. The temporary file is deleted when the server starts, and files that nobody has written to for 24 hours are deleted by a task. A file in its final place is removed by the cleanup of [ADR 0002](0002-storage-abstraction.md#files-are-cleaned-up-through-an-outbox), at the latest after 24 hours.
+
+**Owners see these uploads and can end them.** `GET /orgs/{org}/running-uploads` lists every request that holds room, the largest first: the key, the bucket, the number of the part, what it holds, what has arrived, when data arrived last, and who sent it with which key. `POST /orgs/{org}/running-uploads/end` takes up to 200 IDs.
+
+- Both need `quota:manage` and a session. A project, a bucket or a key that the caller may not read is `null`, but the upload is listed and can be ended: it uses the room of everyone.
+- An upload that is ended leaves the list at once. Its room is free when the request has stopped and its file is deleted, within seconds, or within a minute if the sender sends nothing. An upload that is just being published is either finished or ended, never both.
+- IDs that are not running are in `not_running` of the answer, whether the upload has ended or belongs to someone else.
+- Ending a part leaves its multipart upload as it was.
+- The status is `403`, because S3 clients send a file again by themselves after a `5xx` and some `4xx`, but not after this one. Ending blocks nobody: the same key can start again at once, so revoke it first.
+
+**The operator can end all uploads of an organization**, with `POST /admin/organizations/{organization_id}/running-uploads/end`. `GET` without `/end` gives the number of uploads, bytes and files. Neither has names, as [ADR 0004](0004-tenancy-and-authz.md) wants it, so there is nothing to choose from.
 
 ### A lower limit
 
@@ -146,6 +191,7 @@ A limit can be set below what is stored, on every level:
 - Nothing is deleted. Downloads, links and deletions go on.
 - New uploads, new parts and new multipart uploads are refused at once, until the use is within the limit again.
 - Uploads that have their room may finish. They are counted already, so the use does not grow.
+- Deleting files makes room when they are gone from the disk, [five to six minutes later](#deleted-files-count-until-they-are-gone).
 
 ### Refusals
 
@@ -169,16 +215,21 @@ The web app, the REST API and the S3 endpoint store files through the same code,
 | `/orgs/{org}/projects/{project}/usage` | `GET` | `bucket:read` in the project. Also with an API key |
 | `/orgs/{org}/quota` | `PATCH` | `quota:manage`, with a session |
 | `/orgs/{org}/projects/{project}/quota` | `PATCH` | `quota:manage`, with a session |
+| `/orgs/{org}/running-uploads` | `GET` | `quota:manage`, with a session |
+| `/orgs/{org}/running-uploads/end` | `POST` | `quota:manage`, with a session |
 | `/admin/organizations` | `GET`, with a search and a filter by state | Instance administrator |
 | `/admin/organizations/{organization_id}/quota` | `PUT` | Instance administrator |
 | `/admin/organizations/{organization_id}/recount` | `POST` | Instance administrator |
+| `/admin/organizations/{organization_id}/running-uploads` | `GET`, only numbers | Instance administrator |
+| `/admin/organizations/{organization_id}/running-uploads/end` | `POST` | Instance administrator |
 
 - `GET /orgs/{org}/usage` has everything for the overview of an organization. `total` has what the owners set (`quota_*`), what the instance allows (`instance_quota_*`), what applies (`limit_*`), and the stored and reserved bytes and files. `data` lists the projects with their quotas and their share, the largest first. The buckets of a project with their own numbers are in the list of buckets already.
+- **`data` and `project_count` have only projects that the caller can read**, the same ones as `GET /orgs/{org}/projects`. `total` is the whole organization, so it can be more than the sum of `data`.
 - Organizations, projects and buckets have the same three fields about their quotas: `quota_state`, `bytes_notice_percent` and `objects_notice_percent`. See [notices](#notices-near-the-limit). For a project and a bucket they are about its own quota only.
 - Someone with the role Project Member gets `403`. The sums would tell them about projects that do not exist for them. The buckets that they can open have their own numbers, and `/orgs/{org}/projects/{project}/usage` has those of a project that they can open. It says nothing about the limits of the organization.
 - `Organization` has the three fields for every member, also in `GET /me`. The app can then say in each project why uploads are refused. A refused upload says the same.
 - `PATCH` changes only the quotas that it names, so two people who change storage and files at the same time do not undo each other.
-- A change by the administrator names the quota that they saw, as `expected_quota_bytes` and `expected_quota_objects`. If it is another one by now, nothing is saved and the answer is `409` `quota_changed` with the organization as it is.
+- **Every change names the quota that the person saw**, as `expected_quota_bytes` and `expected_quota_objects`: of an organization, a project and a bucket, by its members and by the administrator. If it is another one by now, nothing is saved. The answer is `409` `quota_changed` with the place as it is, in `current_usage`, `current_project`, `current_bucket` or `current_organization`. Only the quotas that the change names are compared.
 
 **If numbers are wrong.** The numbers of a bucket change only under its lock, so they should never drift. After an accident, such as a change by hand in the database, `POST …/recount` counts the files, parts, uploads and reservations of each bucket again. It locks one bucket at a time, and uploads to that one wait. It answers how many buckets it counted and how many were wrong.
 
@@ -194,7 +245,8 @@ The web app, the REST API and the S3 endpoint store files through the same code,
 | `reached` | From 100% |
 
 - **In the app:** each answer about use has `quota_state` for both quotas together, and the highest threshold that is reached for each one, `null` if none is. `GET /orgs/{org}/usage` and `GET /admin/organizations` have the list of thresholds in `notice_percents`. All of it is worked out when someone reads it, so it is never old.
-- **In the audit log:** when an upload brings a bucket, a project or an organization to a threshold, the log gets `bucket.quota_notice`, `project.quota_notice` or `organization.quota_notice`, once for each threshold and for storage and files apart. It starts over when that quota has another value, or when an upload finds the use below the threshold again.
+- **In the audit log:** when a file is saved and the stored files of a bucket, a project or an organization reach a threshold, the log gets `bucket.quota_notice`, `project.quota_notice` or `organization.quota_notice`, once for each threshold and for storage and files apart. It starts over when that quota has another value, or when a saved file finds the use below the threshold again.
+- Room that uploads only reserve gives no notice, and neither do deleted files. Otherwise anyone with a signed URL could write "100%" into the log of an organization without storing anything. The numbers in the event are the stored ones. `quota_state` in the API has everything that counts, so it can be further than the last notice.
 - For an organization, the lower one of the two limits counts. Two limits never give two notices.
 - An upload that passes several thresholds at once gives one notice, for the highest.
 - An organization is rarely at exactly 100% of its storage, because an upload that does not fit is refused. At 99% a large file may be refused while a small one still fits.
@@ -211,6 +263,8 @@ Every change of a limit is an event with the values before and after.
 | `instance.quota_update`: the server started with other defaults or thresholds. `kind` says which: `team`, `personal` or `notices` | The instance, as "Parcel". The first two also [in the Activity of the organizations](#a-changed-default-in-the-activity-of-organizations) that they reach |
 | `account.organization_limit_update` | The instance, with the name of the administrator |
 | `organization.quota_notice`, `project.quota_notice`, `bucket.quota_notice` | The organization, as "Parcel", without the address of the uploader |
+| `upload.end`: a member ended a running upload. It has the key, the bucket, what the upload held, and who sent it with which key | The organization, with the name of the member |
+| `organization.uploads_end` with the number of uploads, bytes and files | The instance, with the name of the administrator, and the organization, as "Instance operator" |
 | `bucket.recount` with the numbers before and after, for each bucket that was wrong | The organization, as "Instance operator" |
 | `organization.recount` with the number of buckets counted and corrected | The instance, with the name of the administrator |
 
@@ -238,11 +292,12 @@ provider → account → organization → service account → bucket → file, u
 - Which notices were given is in a table of its own, `quota_notices`, that refers to the quota of the organization and not to the project. Marking them on the project would lock it after the bucket, and deleting a project locks them the other way around. A trigger removes the notices of deleted buckets and projects.
 - Nobody locks a second bucket while holding the quota.
 - Counting again locks one bucket for each transaction and no quota.
+- Ending uploads locks their buckets in the order of their IDs, then the reservations in the same way, and no quota. A request that reports its progress locks only its own reservation.
 - Creating an organization locks the account and nothing before it.
 
 ### Migration
 
-Migrations `0017` to `0022` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
+Migrations `0017` to `0028` add the tables, columns, views and functions. **After the update every organization has the same room as before**: without the new variables there is no limit, and the quotas of buckets stay. Three things change:
 
 - With `PARCEL_REGISTRATION=open` and no defaults, registration is closed after the update until the operator sets them.
 - Once the operator sets a default, it applies to the organizations that exist too. Nothing is deleted, but those above it cannot store more. The self-hosting guide says how to find them.
@@ -268,15 +323,21 @@ Migrations `0017` to `0022` add the tables, columns, views and functions. **Afte
 | Copying the default to each new organization | The first version did. A later change reached only new organizations, and those from before the variable never had a limit |
 | The defaults in a page for administrators | A second place for values that sit next to `PARCEL_REGISTRATION`, which they belong to. The page shows them. Can be added later without a change for organizations |
 | Stopping the server when registration is open without limits | The administrator could not sign in to see what is wrong, and an update would take the instance down |
-| `EntityTooLarge` or `SlowDown` in S3 | The first says that the file is too large for any bucket. After the second one clients send the file again |
+| Not counting deleted files and only shortening their five minutes | Fast copies would still fill the disk, and slow downloads of a replaced file would break |
+| Giving room back at once when an upload is ended or aborted | The bytes are still on the disk, and the request can still write. Repeating it would fill the disk with a small quota |
+| Ending uploads only through the limits of time | Someone whose quota is held by a mistake or an attack would wait up to a day |
+| `EntityTooLarge` or `SlowDown` in S3 for a full quota | The first says that the file is too large for any bucket. After the second one clients send the file again |
 
 ## Consequences
 
 - In an organization with a limit, uploads to all its buckets take turns for the last step of each transaction, the same way that uploads to one bucket already do. Each one adds up the buckets of the organization, so many buckets make it slower. With a quota on every level, the check took 1.6 ms for 1,000 buckets and 3.6 ms for 10,000, on an idle Postgres 16 and 18. The way out would be the counter from the alternatives.
 - An upload in one request costs one more short transaction where a limit applies. With a default, that is everywhere.
-- The disk needs more room than the sum of the quotas: for replaced and deleted files until the cleanup, for the old file while it is replaced, for files that moderation keeps, and for the spool directory of the S3 driver.
+- An upload that holds room also writes one row every 5 seconds, for its progress.
+- **The sum of the quotas bounds the files on the disk, with three things on top:** multipart uploads that are being completed, because the filesystem driver joins the parts into a new file before it deletes them; evidence of decided moderation cases, for 365 days; and the spool directory of the S3 driver, for files that are on their way to the storage. Organizations without a limit are not bounded at all.
+- Someone at their limit waits five to six minutes after deleting files.
 - **What one person can store at most** is the default for a personal workspace plus the number of organizations they may create, each with the default for organizations. With open registration this is for each account, and someone can register several.
-- Two uploads that replace the same file at the same time can be refused in a nearly full organization, although one after the other would fit.
+- Replacing a large file needs room for both files, also when the new one is not larger.
+- Two uploads that replace the same file at the same time can be refused at the limit of files, although one after the other would fit.
 - A bucket or project at its limit of files takes no multipart upload, not even one that would replace a file. An upload in one request can replace it.
 
 ## Decisions of the owner
@@ -295,18 +356,22 @@ The owner also asked for notices at configurable thresholds with 75%, 90% and 10
 
 ## Evidence
 
-The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test.go`, `organization_limit_test.go` and `registration_guard_test.go` of `backend/internal/httpapi`. No security review has run.
+The tests run against the API, on Postgres 16 and 18, in the files `*quota*_test.go`, `*_uploads_test.go`, `organization_limit_test.go` and `registration_guard_test.go` of `backend/internal/httpapi`. [Security review 1](../design/reviews/opus-quotas-review-1.md) found bytes that no quota counted and uploads that nobody could end. The sections above have the fixes. Its second check has not run yet.
 
 - **Every way to store a file, for every limit.** `TestEachQuotaStopsWhatNeedsMore` and `TestEmptyFilesDoNotGetAroundTheQuota` use ten ways: with and without a length, with an API key, over a share link and a signed URL, in parts, and four kinds of S3 requests. They cover size and files, for a bucket, a project, the organization by its owners and by the operator, one after the other and at the same moment. Reading and deleting keep working.
 - **Parallel uploads across buckets.** `TestAnOrganizationQuotaHoldsAcrossBuckets` sends 40 uploads at once to six buckets in several projects. Exactly as many are stored as fit, and another organization notices nothing.
 - **Uploads under way.** `TestUploadsUnderWayHoldTheirRoom` and `TestUploadsUnderWayCountAsFiles` keep uploads open and send more. Without the reservation, which is how Parcel worked before, the first one fails.
-- **Replacing and a lower limit.** `TestReplacingAFileCountsTheDifference` covers two replacements of one file at once, and what still works after the quota was set below the use.
+- **Replacing and a lower limit.** `TestReplacingAFileNeedsRoomForBoth` covers two replacements of one file at once, and what still works after the quota was set below the use. `TestAQuotaSetDuringAReplacementCountsBothFiles` sets one while the new file is arriving.
+- **Bytes that are still arriving.** `TestArrivingBytesBelongToTheirRequest` keeps an upload open over REST and S3 while its multipart upload is aborted or completed, its bucket is deleted, or the file it replaces is deleted, made smaller or removed by the operator. The use never falls below what is on the disk.
+- **Deleted files.** `TestDeletedFilesCountUntilTheyAreGone` replaces, copies, deletes and aborts, and compares the use with the disk. `TestDeletedFilesOfADeletedBucketStillCount`, `TestAnUploadThatIsNotPublishedCountsUntilItIsGone` and `TestReportedFilesCountUntilTheOperatorDecides` cover the other places. `TestTemporaryFilesOfACrashGoWithoutHarmToUploads` starts a second server while uploads arrive.
+- **Empty parts.** `TestOnlyALonePartCanBeEmpty`, also with two parts at the same moment.
+- **Uploads that only hold room.** `TestAnUploadThatOnlyHoldsRoomEnds`, `TestAnUploadEndsWithItsLease`, `TestAnUploadEndsWithTheAccessOfItsSender` and `TestOneLinkHoldsRoomForThreeUploads` use sessions, API keys, signed URLs, parts and S3. `TestOwnersSeeAndEndRunningUploads`, `TestRunningUploadsNameOnlyWhatTheCallerReads` and `TestTheOperatorEndsRunningUploadsWithoutNames` cover the list, ending, other organizations and missing permissions.
 - **Giving room back.** `TestFailedUploadsGiveTheirRoomBack` covers wrong checksums, broken connections, aborted and forgotten uploads in parts, reservations that end while the upload goes on, a deleted bucket and a database error. `TestAReservationIsRenewedWhileBytesArrive` is in `backend/internal/objects`.
-- **Nobody raises their own limit.** `TestNobodyInAnOrganizationGetsAboveTheInstanceLimit` tries it on every level, also after the operator lowered the limit. `TestOnlyQuotaManagersSetQuotas` covers strangers, a developer, a custom role with everything else, project access as an admin, API keys and service accounts. `isolation_test.go` calls every route as an outsider, with each role, with each single scope and with the IDs of another organization.
+- **Nobody raises their own limit.** `TestNobodyInAnOrganizationGetsAboveTheInstanceLimit` tries it on every level, also after the operator lowered the limit. `TestAnOutdatedChangeOfAQuotaIsRefused` covers changes at the same time, on every level. `TestUsageNamesOnlyTheProjectsOfTheCaller` covers custom roles, project access and keys. `TestOnlyQuotaManagersSetQuotas` covers strangers, a developer, a custom role with everything else, project access as an admin, API keys and service accounts. `isolation_test.go` calls every route as an outsider, with each role, with each single scope and with the IDs of another organization.
 - **The operator.** `TestOnlyTheOperatorSetsTheQuotaOfAnOrganization`, `TestTheOperatorSeesSizesAndNoContents` and `TestOnlyTheOperatorChangesTheOrganizationLimitOfAPerson` cover the routes of the administrator.
-- **Defaults.** `TestOrganizationsFollowTheDefaultsOfTheInstance` changes them for organizations and personal workspaces. `TestAChangedDefaultIsInTheActivityOfThoseItReaches` covers who sees the event. `TestRegistrationStaysClosedWithoutLimits` covers each missing value, and that the administration stays open.
-- **Organizations for each person.** `TestAPersonCreatesAsManyOrganizationsAsTheLimit` and `TestSimultaneousOrganizationsDoNotPassTheLimit`.
-- **Notices.** `TestEachQuotaGivesNoticeOnceAtEachThreshold`, `TestSimultaneousUploadsGiveOneNotice` and `TestTheOperatorChoosesTheThresholds`.
+- **Defaults.** `TestOrganizationsFollowTheDefaultsOfTheInstance` changes them for organizations and personal workspaces. `TestAChangedDefaultIsInTheActivityOfThoseItReaches` covers who sees the event. `TestRegistrationStaysClosedWithoutLimits` covers each missing value, and that the administration stays open. `TestRegistrationClosesWhenAnotherServerDropsTheLimits` covers two servers.
+- **Organizations for each person.** `TestAPersonCreatesAsManyOrganizationsAsTheLimit`, `TestSimultaneousOrganizationsDoNotPassTheLimit` and `TestAHelperAccountDoesNotFreeAPlace`.
+- **Notices.** `TestEachQuotaGivesNoticeOnceAtEachThreshold`, `TestSimultaneousUploadsGiveOneNotice`, `TestTheOperatorChoosesTheThresholds` and `TestOnlySavedFilesGiveNotice`.
 - **Locks.** `TestLocksOfQuotasDoNotBlockEachOther` mixes uploads, aborts, deleted service accounts, changes on every level, recounts and the maintenance tasks. PostgreSQL ends none of them, and all numbers are right after it.
 - **Do the tests notice a missing check?** For the first version, 58 changes each removed or weakened one check, lock, reservation or audit event in the code or a migration. For limits of files, owners, people and defaults, the guard of registration and the notices, there were 72 more. The first pass showed three gaps in the tests: parallel uploads when only a project has a limit, another size for personal workspaces, and who may read the use of a project. They are closed, and a test now fails for 70 of the 72. The other two remove the first of two checks of `quota:manage`; without both, a test fails.
 - **Migrations.** `TestOrganizationsKeepTheirRoomWithTheQuotasMigration` upgrades a database with buckets in use. No organization gets a quota, and no number changes. `TestTheAuditLogTellsWhoCreatedAnOrganization` and `TestUnfinishedUploadsCountAfterTheUpgrade` cover what the later ones derive.
