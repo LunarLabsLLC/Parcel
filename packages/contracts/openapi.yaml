@@ -3323,7 +3323,8 @@ paths:
       summary: Assemble the parts into an object
       description: |
         An existing object with the same key is replaced atomically unless `If-None-Match: *` is sent. After a `412`, the
-        upload and its parts are still there. Parts that are not in the list are deleted.
+        upload and its parts are still there. Parts that are not in the list are deleted. They can be gone after any other
+        failure too, although the upload still lists them, so send them again before you complete it with a longer list.
 
         `409` `part_in_progress` means that a part of this upload is still being stored. Try again when it has ended.
       x-parcel-permission: object:write
