@@ -362,8 +362,12 @@ func TestLocksOfQuotasDoNotBlockEachOther(t *testing.T) {
 		})
 		wg.Go(func() {
 			for n := range 6 {
-				upload := place.begin(fmt.Sprint("parts-", i))
-				place.part(upload, 1, []byte(strings.Repeat("p", 500*(n+1))))
+				begun := place.send("POST", place.at("/multipart-uploads"), object{"key": fmt.Sprint("parts-", i)})
+				if begun.StatusCode == 507 {
+					continue
+				}
+				upload := place.at("/multipart-uploads/" + begun.str("id"))
+				_ = place.send("PUT", upload+"/parts/1", strings.Repeat("p", 500*(n+1)))
 				if n%2 == 0 {
 					place.want(204, "DELETE", upload, nil)
 				}
@@ -382,6 +386,27 @@ func TestLocksOfQuotasDoNotBlockEachOther(t *testing.T) {
 				t.Errorf("a recount found wrong numbers: %s", r.body)
 			}
 			in.app.Maintain(t.Context())
+		}
+	})
+	wg.Go(func() {
+		for n := range 10 {
+			owner.limitOwn(object{"quota_bytes": 60_000 + 10_000*n})
+			for _, place := range places {
+				place.limitProject(object{"quota_bytes": 40_000 + 10_000*n, "quota_objects": 5 + n})
+				place.want(200, "PATCH", place.at(""), object{"quota_bytes": 30_000 + 10_000*n})
+			}
+		}
+	})
+	wg.Go(func() {
+		for n := range 10 {
+			short := owner
+			short.project = owner.want(201, "POST", owner.within("/projects"), object{"name": "Short", "slug": fmt.Sprintf("short-%d", n)}).str("id")
+			short.bucket = short.want(201, "POST", owner.within("/projects/"+short.project+"/buckets"), object{"name": fmt.Sprintf("short-%d", n), "quota_objects": 1}).str("id")
+			short.limitProject(object{"quota_objects": 1})
+			_ = short.send("PUT", short.file("a"), "x")
+			_ = short.send("DELETE", short.at("/objects?key=a"), nil)
+			short.want(204, "DELETE", short.at(""), nil)
+			short.want(204, "DELETE", owner.within("/projects/"+short.project), nil)
 		}
 	})
 	wg.Go(func() {

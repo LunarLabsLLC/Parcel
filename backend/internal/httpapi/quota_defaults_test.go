@@ -43,10 +43,19 @@ func TestOrganizationsFollowTheDefaultsOfTheInstance(t *testing.T) {
 	if olive.limit() != [2]any{1000.0, 3.0} || home.limit() != [2]any{1000.0, 1.0} {
 		t.Errorf("limits: %v and %v", olive.limit(), home.limit())
 	}
-	home.want(201, "PUT", home.file("a"), "")
-	home.refused(507, "organization_object_quota_exceeded", "PUT", home.file("b"), "")
+	workspace := home.uploads()
+	home.want(201, "PUT", home.file("source-0"), "")
+	for _, way := range ways {
+		workspace.isRefused(way, "b", "", "organization_object_quota_exceeded", fullOfFiles)
+	}
 	olive.want(201, "PUT", olive.file("a"), strings.Repeat("x", 900))
 	olive.refused(507, "organization_quota_exceeded", "PUT", olive.file("b"), strings.Repeat("x", 101))
+	followers := olive.uploads()
+	olive.want(201, "PUT", olive.file("source-90"), strings.Repeat("x", 90))
+	for _, way := range ways {
+		followers.isRefused(way, "b", strings.Repeat("x", 90), "organization_quota_exceeded", outOfRoom)
+	}
+	olive.want(204, "DELETE", olive.at("/objects?key=source-90"), nil)
 	fresh := in.tenant("nora")
 	fresh.refused(507, "organization_quota_exceeded", "PUT", fresh.file("a"), strings.Repeat("x", 1001))
 

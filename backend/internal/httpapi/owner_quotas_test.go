@@ -111,6 +111,11 @@ func TestOnlyQuotaManagersSetQuotas(t *testing.T) {
 	owner.want(200, "PATCH", owner.within("/members/"+almost.userID), object{"role_id": everythingElse})
 	_, token := owner.key(authz.Scopes, nil)
 	_, automated := owner.serviceKey(owner.serviceAccount("robot", owner.role("admin")), authz.ServiceAccountScopes, nil)
+	ada := owner.join("ada", "admin")
+	for _, place := range limitedPlaces {
+		ada.want(200, "PATCH", owner.within(place.path), object{"quota_bytes": 5})
+		ada.want(200, "PATCH", owner.within(place.path), object{"quota_bytes": nil})
+	}
 	untouched := in.fingerprint(owner.org)["organization_quotas"]
 	change := object{"quota_bytes": 1000, "quota_objects": 10}
 	for _, place := range limitedPlaces {
@@ -152,7 +157,7 @@ func TestOnlyQuotaManagersSetQuotas(t *testing.T) {
 		who.refused(403, "permission_denied", "PATCH", owner.at(""), object{"visibility": "private", "quota_bytes": nil})
 		who.refused(403, "permission_denied", "PATCH", owner.at(""), object{"quota_objects": 9})
 	}
-	if updates, changes := in.logged(owner.org, "bucket.update"), in.logged(owner.org, "bucket.quota_update"); updates != 5 || changes != 1 {
+	if updates, changes := in.logged(owner.org, "bucket.update"), in.logged(owner.org, "bucket.quota_update"); updates != 5 || changes != 3 {
 		t.Errorf("%d events for the visibility and %d for the quota", updates, changes)
 	}
 
@@ -178,6 +183,25 @@ func (in *instance) refusesQuotaScope(owner tenant) {
 	owner.refused(422, "validation_failed", "POST", owner.within("/s3-keys"), object{"name": "key", "scopes": scopes, "expires_at": nil})
 	account := owner.serviceAccount("quota robot", owner.role("admin"))
 	owner.refused(422, "validation_failed", "POST", owner.within("/service-accounts/"+account+"/keys"), owner.serviceKeyBody(scopes, nil))
+}
+
+func TestSimultaneousChangesOfDifferentQuotasBothCount(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	for i, table := range []string{"organization_quotas WHERE organization_id = $1", "projects WHERE organization_id = $1", "buckets WHERE organization_id = $1"} {
+		place := limitedPlaces[i]
+		change := func(quota object) func() response {
+			return func() response { return owner.send("PATCH", owner.within(place.path), quota) }
+		}
+		if got := statuses(in.inTurn(table, owner.org, change(object{"quota_bytes": 700}), change(object{"quota_objects": 7}))); got != "200 200" {
+			t.Errorf("changes = %s", got)
+		}
+		if got := place.quota(owner); got != (limits{700.0, 7.0}) {
+			t.Errorf("quota of the %s = %v", place.name, got)
+		}
+	}
 }
 
 func TestTheUseShowsWhoseLimitApplies(t *testing.T) {
