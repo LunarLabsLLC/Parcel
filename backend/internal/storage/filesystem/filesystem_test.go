@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/storagetest"
@@ -54,6 +55,71 @@ func TestFailedWritesLeaveNoTempFiles(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("%d temp files left behind", len(entries))
+	}
+}
+
+func TestTemporaryFilesOfACrashAreDeleted(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	written := func(name string, ago time.Duration) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(dir, tempDir, name), time.Time{}, time.Now().Add(-ago)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() []string {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(dir, tempDir, "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range found {
+			found[i] = filepath.Base(found[i])
+		}
+		return found
+	}
+	body, arriving := io.Pipe()
+	done := make(chan error)
+	go func() {
+		_, err := d.Put(t.Context(), "arriving", body)
+		done <- err
+	}()
+	if _, err := arriving.Write([]byte("first ")); err != nil {
+		t.Fatal(err)
+	}
+	upload := left()
+	if len(upload) != 1 {
+		t.Fatalf("temporary files = %q", upload)
+	}
+	written(upload[0], 2*abandonedAfter)
+	for name, ago := range map[string]time.Duration{"fresh": 0, "quiet": abandonedAfter - time.Minute, "abandoned": abandonedAfter + time.Minute} {
+		if err := os.WriteFile(filepath.Join(dir, tempDir, name), []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		written(name, ago)
+	}
+	if err := d.DeleteTemporary(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{"fresh", "quiet"}, upload...)
+	slices.Sort(want)
+	if got := left(); !slices.Equal(got, want) {
+		t.Errorf("after the maintenance = %q, want %q", got, want)
+	}
+	open(t, dir)
+	if got := left(); !slices.Equal(got, upload) {
+		t.Errorf("after a start = %q, want %q", got, upload)
+	}
+
+	if _, err := arriving.Write([]byte("last")); err != nil {
+		t.Fatal(err)
+	}
+	arriving.Close()
+	if err := <-done; err != nil {
+		t.Errorf("an upload that was arriving meanwhile: %v", err)
+	}
+	if size, err := d.Size(t.Context(), "arriving"); err != nil || size != int64(len("first last")) || len(left()) != 0 {
+		t.Errorf("size = %d %v, left = %q", size, err, left())
 	}
 }
 

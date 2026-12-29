@@ -2,10 +2,13 @@ package httpapi_test
 
 import (
 	"encoding/xml"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/storage/filesystem"
 )
 
 func (u uploads) signedS3(path string) string {
@@ -139,4 +142,50 @@ func TestRoomInADeletedBucketComesBackAfterACrash(t *testing.T) {
 		t.Errorf("%d bytes on disk", stored)
 	}
 	owner.want(204, "DELETE", owner.within(""), nil)
+}
+
+func TestTemporaryFilesOfACrashGoWithoutHarmToUploads(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	owner := in.tenant("olive")
+	place := owner.uploads()
+	size := 90_000
+	arriving := []sending{
+		place.hold(place.file("browser"), size, 4096),
+		place.s3.hold(place.signedS3("s3"), size, 4096),
+		place.hold(place.begin("parts")+"/parts/1", size, 4096),
+		place.s3.hold(place.signedS3(place.startS3("s3-parts")+"&partNumber=1"), size, 4096),
+	}
+	owner.uses(0, float64(4*size))
+	temporary := func() int {
+		t.Helper()
+		found, err := filepath.Glob(filepath.Join(in.files, "tmp", "*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(found)
+	}
+	in.eventually("every upload has its file", func() bool { return temporary() == len(arriving) })
+	if err := os.WriteFile(filepath.Join(in.files, "tmp", "crashed"), []byte(strings.Repeat("x", 100_000)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := filesystem.New(in.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	in.sweep()
+	if n := temporary(); n != len(arriving) {
+		t.Errorf("%d temporary files, want those of %d uploads", n, len(arriving))
+	}
+	for i, upload := range arriving {
+		if r := upload.finish(size - 4096); r.StatusCode >= 300 {
+			t.Errorf("upload %d = %d %s", i, r.StatusCode, r.body)
+		}
+	}
+	owner.uses(float64(2*size), float64(2*size))
+	if stored := in.storedBytes(); stored != int64(4*size) {
+		t.Errorf("%d bytes on disk", stored)
+	}
 }

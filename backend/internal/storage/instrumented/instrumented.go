@@ -119,6 +119,10 @@ func (d *Driver) AbortMultipart(ctx context.Context, key, uploadID string) error
 	})
 }
 
+func (d *Driver) DeleteTemporary(ctx context.Context) error {
+	return d.observe(ctx, "delete_temporary", d.next.DeleteTemporary)
+}
+
 func (d *Driver) Check(ctx context.Context) error {
 	return d.observe(ctx, "check", d.next.Check)
 }
