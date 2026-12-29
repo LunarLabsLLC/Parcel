@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -169,6 +170,7 @@ func (s *Service) EndRunning(ctx context.Context, grant authz.Grant, ids []strin
 		return nil
 	})
 	for _, id := range ids {
+		id = strings.ToLower(id)
 		if !slices.Contains(out.Ended, id) && !slices.Contains(out.NotRunning, id) {
 			out.NotRunning = append(out.NotRunning, id)
 		}

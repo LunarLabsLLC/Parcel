@@ -329,7 +329,7 @@ func TestOwnersSeeAndEndRunningUploads(t *testing.T) {
 		}
 	}
 
-	r := end(owner.client, owner, ids[0], theirs, ids[0], ids[1])
+	r := end(owner.client, owner, ids[0], theirs, strings.ToUpper(ids[0]), ids[1])
 	if ended := r.items("ended", ""); !slices.Equal(ended, ids[:2]) || !slices.Equal(r.items("not_running", ""), []string{theirs}) || r.value("total.held_bytes") != 11.0*large || r.value("total.uploads") != 2.0 {
 		t.Errorf("ended = %s", r.body)
 	}
