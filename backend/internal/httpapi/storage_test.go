@@ -513,6 +513,55 @@ func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
 	in.addsUp()
 }
 
+func TestAFileIsKeptWhenItsUploadExpiresWhileItIsSaved(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	in.firstAccount()
+	owner := in.tenant("olive")
+	upload := owner.begin("a")
+	list := object{"parts": []object{owner.part(upload, 1, []byte("kept"))}}
+	complete := func() chan response {
+		answer := make(chan response, 1)
+		go func() { answer <- owner.send("POST", upload+"/complete", list) }()
+		return answer
+	}
+	reached, expired, held := make(chan struct{}), make(chan struct{}), make(chan func(), 1)
+	parts.completing = func(func() error) error {
+		close(reached)
+		<-expired
+		return errAnswerLost
+	}
+	failing := complete()
+	<-reached
+	parts.completing = func(assemble func() error) error {
+		defer func() { held <- in.holds(`buckets WHERE id = $1`, owner.bucket) }()
+		return assemble()
+	}
+	saving := complete()
+	release := <-held
+	in.wantWaiting(1)
+	in.exec(`UPDATE multipart_uploads SET expires_at = now()`)
+	close(expired)
+	if r := <-failing; r.StatusCode != 500 {
+		t.Errorf("the completion without an answer = %d %s", r.StatusCode, r.body)
+	}
+	release()
+	if r := <-saving; r.StatusCode != 200 {
+		t.Errorf("the completion that saves the file = %d %s", r.StatusCode, r.body)
+	}
+	in.sweep()
+	if content := owner.want(200, "GET", owner.file("a"), nil).body; string(content) != "kept" {
+		t.Errorf("the saved file is %q", content)
+	}
+	in.addsUp()
+}
+
 func TestAFinishedFileHidesNoParts(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("PARCEL_TEST_S3_DISK") == "" {

@@ -272,7 +272,7 @@ func (s *Service) PutPart(ctx context.Context, loc Location, uploadID string, in
 	var admitted bool
 	defer func() {
 		if err != nil {
-			if admitted && s.staysStored(ctx, loc, upload, stored) {
+			if admitted && s.staysStored(ctx, upload, stored) {
 				room.unsavedIn = upload.ID
 			}
 			room.release(ctx)
@@ -432,7 +432,7 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	}
 	defer func() {
 		if err != nil {
-			s.eraseIfOver(ctx, loc, detail.Upload)
+			s.eraseIfOver(ctx, detail.Upload)
 		}
 	}()
 	err = s.driver.CompleteMultipart(ctx, upload.storageKey, upload.storageUploadID, stored)

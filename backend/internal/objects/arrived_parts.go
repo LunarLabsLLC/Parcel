@@ -147,10 +147,10 @@ func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID st
 	return nil
 }
 
-func (s *Service) staysStored(ctx context.Context, loc Location, upload MultipartUpload, part storage.Part) bool {
+func (s *Service) staysStored(ctx context.Context, upload MultipartUpload, part storage.Part) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if s.eraseIfOver(ctx, loc, upload) {
+	if s.eraseIfOver(ctx, upload) {
 		return false
 	}
 	err := s.driver.DeletePart(ctx, upload.storageKey, upload.storageUploadID, part)
@@ -160,10 +160,11 @@ func (s *Service) staysStored(ctx context.Context, loc Location, upload Multipar
 	return err != nil
 }
 
-func (s *Service) eraseIfOver(ctx context.Context, loc Location, upload MultipartUpload) bool {
+func (s *Service) eraseIfOver(ctx context.Context, upload MultipartUpload) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if _, err := findUpload(ctx, s.pool, loc, upload.ID, ""); !errors.Is(err, problem.NotFound("upload")) {
+	var open bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM multipart_uploads WHERE id = $1)`, upload.ID).Scan(&open); err != nil || open {
 		return false
 	}
 	if err := s.erase(ctx, upload.storageKey, &upload.storageUploadID, false); err != nil {
