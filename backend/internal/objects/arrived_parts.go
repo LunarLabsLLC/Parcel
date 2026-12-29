@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -61,7 +62,7 @@ func (r *reservation) admit(ctx context.Context, upload MultipartUpload, size in
 	})
 }
 
-func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string) (acceptAgain func(), err error) {
+func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string) (stop, acceptAgain func(), err error) {
 	var until time.Time
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := lockUpload(ctx, tx, loc, uploadID); err != nil {
@@ -83,13 +84,49 @@ func (s *Service) refuseParts(ctx context.Context, loc Location, uploadID string
 		}
 		return nil
 	})
-	return func() {
+	if err != nil {
+		return nil, nil, err
+	}
+	return s.keepRefusing(ctx, uploadID, &until), func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 		defer cancel()
 		if _, err := s.pool.Exec(ctx, `UPDATE multipart_uploads SET completing_until = array_remove(completing_until, $2) WHERE id = $1`, uploadID, until); err != nil {
 			s.log.WarnContext(ctx, "an upload takes no parts until its lease ends", "upload_id", uploadID, "error", err)
 		}
-	}, err
+	}, nil
+}
+
+func (s *Service) keepRefusing(ctx context.Context, uploadID string, until *time.Time) (stop func()) {
+	stopped, renewal := make(chan struct{}), time.NewTicker(s.Pace.Renewal)
+	renew := func() error {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		defer cancel()
+		return s.pool.QueryRow(ctx, `
+			UPDATE multipart_uploads SET completing_until = array_remove(completing_until, $2) || (clock_timestamp() + $3::interval)
+			WHERE id = $1 RETURNING completing_until[cardinality(completing_until)]`, uploadID, *until, completingLease).Scan(until)
+	}
+	var renewing sync.WaitGroup
+	renewing.Go(func() {
+		defer renewal.Stop()
+		for {
+			select {
+			case <-stopped:
+				return
+			case <-renewal.C:
+			}
+			err := renew()
+			if errors.Is(err, pgx.ErrNoRows) {
+				return
+			}
+			if err != nil {
+				s.log.WarnContext(ctx, "the lease of a completion could not be renewed", "upload_id", uploadID, "error", err)
+			}
+		}
+	})
+	return func() {
+		close(stopped)
+		renewing.Wait()
+	}
 }
 
 func refuseSecondSmallPart(ctx context.Context, db database.Querier, uploadID string, number int, size int64) error {

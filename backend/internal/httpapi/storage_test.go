@@ -450,6 +450,38 @@ func TestAnUploadTakesNoPartsWhileItCompletes(t *testing.T) {
 	in.addsUp()
 }
 
+func TestASlowCompletionKeepsPartsAway(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	parts := &eventfulParts{}
+	in.wrap = func(d storage.Driver) storage.Driver {
+		parts.Driver = d
+		return parts
+	}
+	in.boot()
+	in.firstAccount()
+	in.hurry(time.Hour, 1)
+	owner := in.tenant("olive")
+	upload := owner.begin("a")
+	list := object{"parts": []object{owner.part(upload, 1, bytes.Repeat([]byte("a"), partSize))}}
+	const ends = `SELECT count(*) FROM multipart_uploads WHERE cardinality(completing_until) = 1 AND completing_until[1] - now() > '14 minutes'`
+	parts.completing = func(func() error) error {
+		for range 2 {
+			before := in.text(`SELECT completing_until[1]::text FROM multipart_uploads`)
+			in.eventually("the lease is renewed", func() bool { return in.count(ends+` AND completing_until[1] > $1::timestamptz`, before) == 1 })
+		}
+		in.exec(`UPDATE multipart_uploads SET completing_until = '{}'`)
+		in.eventually("a lost lease is renewed", func() bool { return in.count(ends) == 1 })
+		owner.refused(409, "part_in_progress", "PUT", upload+"/parts/2", "late")
+		return storage.ErrInvalidUpload
+	}
+	owner.refused(409, "parts_changed", "POST", upload+"/complete", list)
+	time.Sleep(3 * in.app.API.Objects.Pace.Renewal)
+	owner.part(upload, 2, []byte("tail"))
+	owner.want(200, "POST", upload+"/complete", list)
+	in.addsUp()
+}
+
 func TestAFileThatOutlivesItsUploadIsDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)
