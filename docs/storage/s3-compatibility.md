@@ -200,7 +200,7 @@ Everything else answers `501 NotImplemented`. So do parameters and headers that 
 - **A full bucket, project or organization answers `403 QuotaExceeded`.** The message says which one is full, and whether it is the size or the number of files. A multipart upload counts as one file from its start. Amazon S3 has no such error; clients show it and do not try again.
 - **An upload has to go on.** A request that sends less than 1 MiB in 5 minutes, or nothing for a minute, or that takes longer than 24 hours, answers `400 RequestTimeout`. This does not count for the rest of a body that is smaller, and only applies to parts and where a quota holds. If someone who manages the quotas ends the upload, the answer is `403 AccessDenied` with that reason.
 - **One presigned URL can receive three uploads at the same time.** More answer `503 SlowDown`. This also applies only to parts and where a quota holds.
-- **Only part 1 can be empty,** and then the upload has no other part. Everything else answers `400 InvalidArgument`.
+- **An upload can have one part below 5 MiB.** A second one answers `400 InvalidArgument` as soon as it is sent. Amazon S3 accepts it and refuses to complete the upload. Uploading the small part again works, also with another size.
 - **Completing twice at the same time.** While one request completes an upload, another one with a different list of parts answers `OperationAborted`. The same list gets the same answer, also later, until the file is replaced.
 - **Object keys follow Parcel's rules:** no leading `/`, no `.` or `..` as a path segment, no control characters.
 - **ACLs:** only `private` and `bucket-owner-full-control` are accepted, and both change nothing. Bucket visibility decides who can read.

@@ -3279,7 +3279,8 @@ paths:
       summary: Upload or replace one part
       description: |
         Needs `Content-Length`. Parts can be sent in parallel and in any order. Every part except the last must be at
-        least 5 MiB. Only part 1 can be empty, and then the upload has no other part.
+        least 5 MiB, so an upload can have one smaller part. A second one answers `422` `validation_failed` when it is
+        sent, before the upload is completed. The small part itself can be replaced.
 
         A part always holds room while it arrives, so it can end early with the same answers as an upload in one request:
         `408` `upload_timeout`, `403` `upload_ended` and `403` `upload_ended_by_operator`.
