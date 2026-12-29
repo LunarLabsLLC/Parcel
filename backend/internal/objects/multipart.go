@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -430,6 +431,8 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 	if err != nil {
 		return Object{}, err
 	}
+	stopRefusing = sync.OnceFunc(stopRefusing)
+	defer stopRefusing()
 	defer func() {
 		if err != nil {
 			s.eraseIfOver(ctx, detail.Upload)
