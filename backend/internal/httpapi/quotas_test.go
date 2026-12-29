@@ -79,8 +79,7 @@ func (in *instance) adds() {
 		SELECT coalesce(string_agg(format('%s: %s used, %s reserved, %s objects, %s uploads', b.name, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects), '; '), '') FROM buckets b
 		WHERE b.used_bytes <> (SELECT coalesce(sum(size), 0) FROM objects WHERE bucket_id = b.id)
 			OR b.object_count <> (SELECT count(*) FROM objects WHERE bucket_id = b.id)
-			OR b.reserved_bytes <> (SELECT coalesce(sum(pending_bytes), 0) FROM multipart_uploads WHERE bucket_id = b.id)
-				+ (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
+			OR b.reserved_bytes <> (SELECT coalesce(sum(size), 0) FROM multipart_parts WHERE upload_id IN (SELECT id FROM multipart_uploads WHERE bucket_id = b.id))
 				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id)
 			OR b.reserved_objects <> (SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
@@ -195,32 +194,35 @@ func TestUploadsUnderWayHoldTheirRoom(t *testing.T) {
 	}
 }
 
-func TestReplacingAFileCountsTheDifference(t *testing.T) {
+func TestReplacingAFileNeedsRoomForBoth(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	admin := in.firstAccount()
 	owner := in.tenant("olive")
+	key := owner.s3(authz.S3Scopes, nil, nil)
 	admin.quota(owner.org, nil, 100_000)
 	owner.want(201, "PUT", owner.file("a"), strings.Repeat("a", 60_000))
-	first := owner.hold(owner.file("a"), 80_000, 4096)
-	owner.uses(60_000, 20_000)
-	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("b", 80_000))
-	owner.want(200, "PUT", owner.file("a"), strings.Repeat("c", 20_000))
-	if r := first.finish(80_000 - 4096); r.StatusCode != 200 {
+	first := owner.hold(owner.file("a"), 30_000, 4096)
+	owner.uses(60_000, 30_000)
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("b", 10_001))
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), io.MultiReader(strings.NewReader(strings.Repeat("b", 10_001))))
+	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/a", strings.Repeat("b", 10_001))
+	if r := first.finish(30_000 - 4096); r.StatusCode != 200 {
 		t.Errorf("replacement = %d %s", r.StatusCode, r.body)
 	}
-	owner.uses(80_000, 0)
+	owner.uses(30_000, 0)
+	key.okS3("PUT", "/files/a", strings.Repeat("c", 70_000))
+	owner.uses(70_000, 0)
 
 	upload := owner.begin("parts")
 	part := owner.part(upload, 1, []byte(strings.Repeat("p", 15_000)))
 	held := owner.hold(owner.file("held"), 5_000, 4096)
-	owner.uses(80_000, 20_000)
+	owner.uses(70_000, 20_000)
 	admin.quota(owner.org, 100_000, 50_000)
 	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("new"), "x")
+	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), "x")
 	owner.refused(507, "organization_quota_exceeded", "PUT", upload+"/parts/2", "x")
-	owner.want(200, "PUT", owner.file("a"), strings.Repeat("d", 80_000))
-	owner.want(200, "PUT", owner.file("a"), io.MultiReader(strings.NewReader(strings.Repeat("e", 70_000))))
-	owner.refused(507, "organization_quota_exceeded", "PUT", owner.file("a"), strings.Repeat("f", 70_001))
+	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/a", "x")
 	owner.want(200, "POST", upload+"/complete", object{"parts": []object{part}})
 	if r := held.finish(5_000 - 4096); r.StatusCode != 201 {
 		t.Errorf("an upload that had its room = %d %s", r.StatusCode, r.body)

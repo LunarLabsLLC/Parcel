@@ -67,7 +67,7 @@ const (
 
 	projects = `
 		SELECT p.id::text, p.slug, p.name, u.buckets, p.quota_bytes, p.quota_objects, ` + counted + `, ` + standing + `
-		FROM projects p CROSS JOIN LATERAL (SELECT count(*) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.project_id = p.id) u
+		FROM projects p CROSS JOIN LATERAL (SELECT count(c.id) AS buckets, ` + sums + ` FROM counted_buckets c WHERE c.project_id = p.id) u
 		CROSS JOIN LATERAL quota_standing(p.quota_bytes, u.used + u.reserved, p.quota_objects, u.files + u.uploads) s
 		WHERE p.organization_id = $1 `
 )

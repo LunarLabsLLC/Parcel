@@ -186,7 +186,7 @@ func TestUploadsUnderWayCountAsFiles(t *testing.T) {
 	owner.has(2, 2)
 	refused()
 	replaces := owner.hold(owner.file("a"), 5000, 4096)
-	owner.uses(4, 5000+4997)
+	owner.uses(4, 5000+5000)
 	owner.has(2, 2)
 	owner.refused(507, "organization_object_quota_exceeded", "PUT", owner.file("a"), "x")
 	if r := replaces.finish(5000 - 4096); r.StatusCode != 200 {
@@ -268,10 +268,11 @@ func TestEachQuotaStopsWhatNeedsMore(t *testing.T) {
 		for _, way := range ways {
 			place.isRefused(way, "more", strings.Repeat("x", 10), tc.code, tc.message)
 		}
-		owner.want(200, "PUT", owner.file("a"), strings.Repeat("y", 100))
 		owner.want(200, "GET", owner.file("a"), nil)
-		if tc.name == "organization has too many files" {
-			owner.refused(507, tc.code, "PUT", owner.file("a"), strings.Repeat("y", 101))
+		if full := strings.Contains(tc.name, "full of files") || tc.name == "the owners allow as much as the operator"; full {
+			owner.want(200, "PUT", owner.file("a"), strings.Repeat("y", 100))
+		} else {
+			owner.refused(507, tc.code, "PUT", owner.file("a"), "y")
 			owner.refused(507, tc.code, "PUT", upload+"/parts/2", "x")
 		}
 	}

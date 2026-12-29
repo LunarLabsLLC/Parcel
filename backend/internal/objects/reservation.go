@@ -20,11 +20,13 @@ const (
 )
 
 type reservation struct {
-	service         *Service
-	loc             Location
-	key, storageKey string
-	most, covered   int64
-	renewed         time.Time
+	service *Service
+	loc     Location
+	key     string
+	id      string
+	most    int64
+	covered int64
+	renewed time.Time
 }
 
 func (r *reservation) follow(ctx context.Context, read int64) error {
@@ -38,69 +40,67 @@ func (r *reservation) follow(ctx context.Context, read int64) error {
 }
 
 func (r *reservation) cover(ctx context.Context, size int64) error {
-	covered := r.covered
+	size = max(size, r.covered)
 	err := database.InTx(ctx, r.service.pool, func(tx pgx.Tx) error {
 		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil {
 			return err
 		}
-		var replaces *string
-		if r.renewed.IsZero() {
-			err := tx.QueryRow(ctx, `
-				SELECT id::text, size FROM objects o
-				WHERE bucket_id = $1 AND key = $2 AND NOT EXISTS (SELECT 1 FROM upload_reservations u WHERE u.replaces = o.id)`,
-				r.loc.BucketID, r.key).Scan(&replaces, &covered)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return fmt.Errorf("find what the upload replaces: %w", err)
-			}
+		var before, after buckets.Usage
+		err := tx.QueryRow(ctx, `SELECT bytes, objects FROM upload_reservations WHERE id = nullif($1, '')::uuid`, r.id).Scan(&before.Reserved, &before.ReservedObjects)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("read reservation: %w", err)
 		}
-		more := max(0, size-covered)
-		covered += more
-		var files int64
-		if r.renewed.IsZero() && replaces == nil {
-			files = 1
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, replaces, bytes, objects, expires_at) VALUES ($1, $2, $3, $4, $5, $6, now() + $7::interval)
-			ON CONFLICT (storage_key) DO UPDATE SET bytes = upload_reservations.bytes + EXCLUDED.bytes, expires_at = EXCLUDED.expires_at`,
-			r.storageKey, r.loc.OrgID, r.loc.BucketID, replaces, more, files, reservationLease); err != nil {
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO upload_reservations (id, organization_id, project_id, bucket_id, replaces, bytes, objects, expires_at)
+			SELECT coalesce(nullif($1, '')::uuid, gen_random_uuid()), b.organization_id, b.project_id, b.id, o.id, $4,
+				CASE WHEN $3 = '' OR o.id IS NOT NULL THEN 0 ELSE 1 END, now() + $5::interval
+			FROM buckets b LEFT JOIN objects o ON o.bucket_id = b.id AND o.key = $3 AND NOT EXISTS (SELECT 1 FROM upload_reservations u WHERE u.replaces = o.id)
+			WHERE b.id = $2
+			ON CONFLICT (id) DO UPDATE SET bytes = EXCLUDED.bytes, expires_at = EXCLUDED.expires_at
+			RETURNING id::text, bytes, objects`,
+			r.id, r.loc.BucketID, r.key, size, reservationLease).Scan(&r.id, &after.Reserved, &after.ReservedObjects); err != nil {
 			return fmt.Errorf("reserve space for an upload: %w", err)
 		}
-		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, buckets.Usage{Reserved: more, ReservedObjects: files})
+		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID,
+			buckets.Usage{Reserved: after.Reserved - before.Reserved, ReservedObjects: after.ReservedObjects - before.ReservedObjects})
 	})
 	if err == nil {
-		r.covered, r.renewed = covered, time.Now()
+		r.covered, r.renewed = size, time.Now()
 	}
 	return err
 }
 
-func (r *reservation) release(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-	defer cancel()
-	err := database.InTx(ctx, r.service.pool, func(tx pgx.Tx) error {
-		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil {
-			return err
-		}
-		freed, err := takeReservation(ctx, tx, r.storageKey)
-		if err != nil {
-			return err
-		}
-		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, freed)
-	})
-	if err != nil && !errors.Is(err, problem.NotFound("bucket")) {
-		r.service.log.WarnContext(ctx, "the space of a failed upload stays reserved until its lease ends", "error", err)
-	}
-}
-
-func takeReservation(ctx context.Context, tx pgx.Tx, storageKey string) (freed buckets.Usage, err error) {
-	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE storage_key = $1 RETURNING -bytes, -objects`, storageKey).Scan(&freed.Reserved, &freed.ReservedObjects)
+func (r *reservation) take(ctx context.Context, tx pgx.Tx) (freed buckets.Usage, err error) {
+	err = tx.QueryRow(ctx, `DELETE FROM upload_reservations WHERE id = nullif($1, '')::uuid RETURNING -bytes, -objects`, r.id).Scan(&freed.Reserved, &freed.ReservedObjects)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return freed, fmt.Errorf("take reservation: %w", err)
 	}
 	return freed, nil
 }
 
+func (r *reservation) release(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+	defer cancel()
+	err := database.InTx(ctx, r.service.pool, func(tx pgx.Tx) error {
+		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+			return err
+		}
+		freed, err := r.take(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, freed)
+	})
+	if err != nil {
+		r.service.log.WarnContext(ctx, "the space of a failed upload stays reserved until its lease ends", "error", err)
+	}
+}
+
 func (s *Service) ExpireReservations(ctx context.Context) error {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT bucket_id::text FROM upload_reservations WHERE expires_at <= now()`)
+	if _, err := s.pool.Exec(ctx, `DELETE FROM upload_reservations WHERE bucket_id IS NULL AND expires_at <= now()`); err != nil {
+		return fmt.Errorf("drop expired reservations: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT bucket_id::text FROM upload_reservations WHERE bucket_id IS NOT NULL AND expires_at <= now()`)
 	if err != nil {
 		return fmt.Errorf("find expired reservations: %w", err)
 	}

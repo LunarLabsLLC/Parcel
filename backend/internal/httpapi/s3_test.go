@@ -56,7 +56,7 @@ type signing struct {
 
 var presigned = signing{expires: time.Minute}
 
-func (c s3Client) sign(s signing, method, path, body string, headers ...string) response {
+func (c s3Client) prepare(s signing, method, path, body string, headers ...string) *http.Request {
 	c.in.t.Helper()
 	req := c.request(method, s3Origin+path, strings.NewReader(body), headers...)
 	sum := sha256.Sum256([]byte(body))
@@ -82,7 +82,12 @@ func (c s3Client) sign(s signing, method, path, body string, headers ...string) 
 	if err != nil {
 		c.in.t.Fatal(err)
 	}
-	return c.deliver(req)
+	return req
+}
+
+func (c s3Client) sign(s signing, method, path, body string, headers ...string) response {
+	c.in.t.Helper()
+	return c.deliver(c.prepare(s, method, path, body, headers...))
 }
 
 func (c *client) deliver(req *http.Request) response {

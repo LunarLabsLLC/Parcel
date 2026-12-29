@@ -206,7 +206,7 @@ func remove(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM objects WHERE storage_key = $1`, c.File.storageKey); err != nil {
 			return fmt.Errorf("remove object: %w", err)
 		}
-		if err := buckets.AdjustUsage(ctx, tx, c.BucketID, buckets.Usage{Used: -c.File.Size, Objects: -1}); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, c.BucketID, c.File.ID, c.File.Size); err != nil {
 			return err
 		}
 		if _, err := Detach(ctx, tx, c.File.storageKey); err != nil {

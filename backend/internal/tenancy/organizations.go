@@ -291,6 +291,13 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE id = $1`, orgID); err != nil {
 			return fmt.Errorf("delete organization: %w", err)
 		}
+		var left bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM counted_buckets WHERE organization_id = $1)`, orgID).Scan(&left); err != nil {
+			return fmt.Errorf("find what is left of the organization: %w", err)
+		}
+		if left {
+			return problem.Conflict("organization_not_empty", "Parcel is still receiving or deleting files of this organization. Try again in a few minutes.")
+		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})
 	if _, used := database.ForeignKeyViolation(err); used {

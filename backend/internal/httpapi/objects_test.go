@@ -268,8 +268,9 @@ func TestQuotaHoldsUnderConcurrency(t *testing.T) {
 	if err := in.pool.QueryRow(t.Context(), `SELECT key FROM objects WHERE size = 300 LIMIT 1`).Scan(&kept); err != nil {
 		t.Fatal(err)
 	}
-	owner.want(200, "PUT", owner.at("/objects/content?key="+kept), strings.Repeat("y", 300))
+	owner.refused(507, "quota_exceeded", "PUT", owner.at("/objects/content?key="+kept), strings.Repeat("y", 300))
 	owner.want(200, "PATCH", owner.at(""), object{"quota_bytes": nil})
+	owner.want(200, "PUT", owner.at("/objects/content?key="+kept), strings.Repeat("y", 300))
 	owner.want(201, "PUT", owner.at("/objects/content?key=big"), strings.Repeat("x", 5000))
 	in.sweep()
 	if files := in.storedFiles(); files != 5 {

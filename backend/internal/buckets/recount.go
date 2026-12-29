@@ -13,7 +13,7 @@ import (
 )
 
 func (s *Service) Recount(ctx context.Context, orgID, orgName string) (counted, corrected int, err error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text FROM counted_buckets WHERE organization_id = $1 ORDER BY id`, orgID)
+	rows, err := s.pool.Query(ctx, `SELECT id::text FROM counted_buckets WHERE organization_id = $1 AND id IS NOT NULL ORDER BY id`, orgID)
 	if err != nil {
 		return 0, 0, fmt.Errorf("list buckets to count: %w", err)
 	}
@@ -55,8 +55,7 @@ func (s *Service) recount(ctx context.Context, orgID, bucketID string) (wrong bo
 		var before, after Usage
 		if err := tx.QueryRow(ctx, `
 			SELECT b.name, b.project_id::text, b.used_bytes, b.reserved_bytes, b.object_count, b.reserved_objects, files.bytes, files.count,
-				(SELECT coalesce(sum(pending_bytes), 0) FROM multipart_uploads WHERE bucket_id = b.id)
-				+ (SELECT coalesce(sum(p.size), 0) FROM multipart_parts p JOIN multipart_uploads m ON m.id = p.upload_id WHERE m.bucket_id = b.id)
+				(SELECT coalesce(sum(p.size), 0) FROM multipart_parts p JOIN multipart_uploads m ON m.id = p.upload_id WHERE m.bucket_id = b.id)
 				+ (SELECT coalesce(sum(bytes), 0) FROM upload_reservations WHERE bucket_id = b.id),
 				(SELECT count(*) FROM multipart_uploads WHERE bucket_id = b.id)
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)

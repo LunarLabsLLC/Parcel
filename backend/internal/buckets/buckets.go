@@ -401,6 +401,14 @@ func AdjustUsage(ctx context.Context, tx pgx.Tx, bucketID string, delta Usage) e
 	return quotas.Check(ctx, tx, bucketID)
 }
 
+func RemoveFile(ctx context.Context, tx pgx.Tx, bucketID, objectID string, size int64) error {
+	replacing, err := tx.Exec(ctx, `UPDATE upload_reservations SET replaces = NULL, objects = 1 WHERE replaces = $1`, objectID)
+	if err != nil {
+		return fmt.Errorf("give the place of a file to its replacement: %w", err)
+	}
+	return AdjustUsage(ctx, tx, bucketID, Usage{Used: -size, Objects: -1, ReservedObjects: replacing.RowsAffected()})
+}
+
 func Lock(ctx context.Context, tx pgx.Tx, bucketID string) error {
 	var id string
 	err := tx.QueryRow(ctx, `SELECT id::text FROM buckets WHERE id = $1 FOR UPDATE`, bucketID).Scan(&id)

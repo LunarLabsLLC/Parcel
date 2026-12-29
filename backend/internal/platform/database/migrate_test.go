@@ -342,3 +342,31 @@ func TestUnfinishedUploadsCountAfterTheUpgrade(t *testing.T) {
 		t.Errorf("after the upgrade: %s, want %s", got, want)
 	}
 }
+
+func TestPartsUnderWayEndWithTheUpgrade(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0023")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id),
+			bucket AS (INSERT INTO buckets (organization_id, project_id, name, visibility, reserved_bytes, reserved_objects)
+				SELECT organization_id, id, name, 'private', bytes, 2 FROM project, (VALUES ('one', 137), ('two', 7)) v (name, bytes) RETURNING id, organization_id, name),
+			reservation AS (INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, bytes, objects, expires_at)
+				SELECT id::text, organization_id, id, 7, 1, now() FROM bucket)
+		INSERT INTO multipart_uploads (organization_id, bucket_id, key, content_type, metadata, storage_key, storage_upload_id, expires_at, pending_bytes)
+		SELECT organization_id, id, 'a', 'text/plain', '{}', id::text || n, 'x', now(), n * 10 FROM bucket, generate_series(1, 4) n WHERE name = 'one'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', b.name, b.reserved_bytes, b.reserved_objects, r.bytes, r.objects), ', ' ORDER BY b.name)
+		FROM buckets b JOIN upload_reservations r ON r.bucket_id = b.id AND r.project_id = b.project_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "one 37 2 7 1, two 7 2 7 1"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
