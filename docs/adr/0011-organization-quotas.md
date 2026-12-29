@@ -28,7 +28,7 @@ Each one can be set without the other. An upload has to fit in both.
 | Unfinished multipart uploads | Their parts, until the upload is completed, aborted or ends after seven days | 1 each, from the moment they are created |
 | Uploads in one request and copies that are under way | Their [reserved room](#room-for-uploads-that-are-under-way) | 1 each, unless they replace a file |
 | Old versions | Parcel keeps none. When it does, each version counts with its bytes and as one file | The same |
-| Files of [attached buckets](0002-storage-abstraction.md#attaching-existing-buckets-without-migration) | No. Parcel stores nothing | No |
+| Files of [attached buckets](0002-storage-abstraction.md#attaching-existing-buckets-without-migration) | No. Their bytes are in the storage of the customer. Each file is a row in the database of Parcel, at most 1,000,000 for each bucket, and the number of attached buckets has no limit | No |
 | Replaced and deleted files that wait for the cleanup, about five minutes | No | No |
 | Files that moderation keeps after they were deleted | No. The operator keeps them, not the organization | No |
 | Registries and releases | Do not exist yet. They have to count in the same numbers, so that an organization has one limit | The same |
