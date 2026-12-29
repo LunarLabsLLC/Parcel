@@ -131,7 +131,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
-		accounts:    identity.New(pool, organizations, cfg.EffectiveRegistration(), setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
+		accounts:    identity.New(pool, organizations, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,

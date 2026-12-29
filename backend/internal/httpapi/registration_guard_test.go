@@ -3,6 +3,8 @@ package httpapi_test
 import (
 	"slices"
 	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
@@ -70,4 +72,30 @@ func TestTheFirstAccountDoesNotNeedLimits(t *testing.T) {
 		t.Errorf("registration = %s", mode)
 	}
 	in.firstAccount().want(200, "GET", "/admin/authentication", nil)
+}
+
+func TestRegistrationClosesWhenAnotherServerDropsTheLimits(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	in.register("early", nil)
+	stranger := in.visitor()
+	stranger.wantStep("connect", idp.as("subject-eve", "eve@provider.test", true).signIn(stranger))
+
+	bytes := int64(1000)
+	if err := quotas.New(in.pool, quotas.Defaults{Organization: quotas.Limits{Bytes: &bytes}}, []int32{75}).Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if mode := in.visitor().want(200, "GET", "/auth/config", nil).str("registration"); mode != "invite_only" {
+		t.Errorf("visitors see %s", mode)
+	}
+	if r := admin.want(200, "GET", "/admin/authentication", nil); r.str("registration.configured") != "open" || r.str("registration.effective") != "invite_only" ||
+		!slices.Equal(r.items("registration.missing", ""), []string{filesDefault}) {
+		t.Errorf("administrators see %s", r.body)
+	}
+	in.visitor().refused(403, "registration_closed", "POST", "/auth/register", object{"email": "late@example.test", "password": secret, "name": "Late"})
+	stranger.refused(403, "registration_closed", "POST", "/auth/attempt/register", object{"name": "Eve"})
+
+	in.boot()
+	in.register("late", nil)
+	stranger.want(201, "POST", "/auth/attempt/register", object{"name": "Eve"})
 }

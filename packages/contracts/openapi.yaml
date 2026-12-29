@@ -4706,7 +4706,7 @@ components:
             fill the storage with new accounts. Without them the server runs as with `invite_only`.
           properties:
             configured: { type: string, enum: [open, invite_only], description: "`PARCEL_REGISTRATION` in the configuration of the server." }
-            effective: { type: string, enum: [open, invite_only], description: What applies since the server started. }
+            effective: { type: string, enum: [open, invite_only], description: What applies now. }
             missing:
               type: array
               items: { type: string }
