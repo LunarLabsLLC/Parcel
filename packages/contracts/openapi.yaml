@@ -494,7 +494,7 @@ paths:
       description: |
         Says nothing about the account, by design: a page cannot name whose link it is. `404` `recovery_link_invalid` is the
         one answer for a link that is unknown, was used, has expired, was replaced or was revoked, or that cannot work now
-        because the account is disabled or because of its creator. The check does not use the link up.
+        because the account is disabled, because of its creator or because of a provider. The check does not use the link up.
       security: []
       requestBody:
         required: true
@@ -3461,7 +3461,7 @@ paths:
         `403` `self_recovery` means that this is the account of the administrator who asks. `409` `account_disabled` means that
         the account is disabled. `409` `provider_sign_in` means that the person signs in with a provider that is on and has no
         password: the provider gives the account back, and `DELETE /admin/accounts/{account_id}/two-step` removes a second
-        step that is lost.
+        step that is lost. A link that was created while the provider was off does not work while it is on.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -4804,7 +4804,7 @@ components:
           format: date-time
           description: |
             When the outstanding recovery link expires. Null when there is none, and while it cannot work because the account is
-            disabled or because of its creator, see `createRecoveryLink`. The link itself is never shown again.
+            disabled, because of its creator or because of a provider, see `createRecoveryLink`. The link itself is never shown again.
         organizations_created:
           type: integer
           description: The organizations that this person created and that still exist, whoever owns them now. A personal workspace does not count.

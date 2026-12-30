@@ -297,7 +297,14 @@ func TestWhoGetsARecoveryLink(t *testing.T) {
 	}
 	idp.turns(false)
 	admin.ip = in.visitor().ip
-	in.visitor().want(204, "POST", useRecovery, recovering(admin.recovers(olive), newSecret))
+	token := admin.recovers(olive)
+	idp.turns(true)
+	in.invalid(token)
+	if got := admin.linkOf(olive); got != nil {
+		t.Errorf("while the provider is on again, the administrator reads %v", got)
+	}
+	idp.turns(false)
+	in.visitor().want(204, "POST", useRecovery, recovering(token, newSecret))
 	idp.turns(true)
 	admin.recovers(olive)
 	admin.recovers(mira)

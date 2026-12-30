@@ -193,7 +193,7 @@ Passwords are guessed, or a session, key or secret leaks.
 **Recovery links** ([ADR 0009](../adr/0009-sign-on.md#a-recovery-link-for-a-lost-way-in))
 
 - *Guessing.* A token has 256 random bits. Checking and using a link are limited per client address. The hash is compared in constant time.
-- *Learning something from the answer.* A link that is unknown, used, expired, replaced, revoked, of a disabled account or stopped because of its creator gets the same answer. The check of a link that works does not say whose it is.
+- *Learning something from the answer.* A link that is unknown, used, expired, replaced, revoked, of a disabled account, or stopped because of its creator or a provider, gets the same answer. The check of a link that works does not say whose it is.
 - *Using a link twice.* The account is locked, and the link is used up in the same transaction that sets the password.
 - *An old link.* It ends after 24 hours, with a new link, when it is revoked, and when the person changes the password. It does not work while the administrator who created it is disabled or no administrator.
 - *Links made with a stolen session of an administrator.* They end when that administrator changes the password or gets a new one with a recovery link. An administrator who only ends the other sessions, or has no password, keeps them open: the [guide](../self-hosting/single-node.md#lost-passkey-or-forgotten-password) has a command that deletes them.
@@ -202,7 +202,7 @@ Passwords are guessed, or a session, key or secret leaks.
 - *A link that comes back.* An administrator can cancel a link that cannot work now, so it does not work again when the account is enabled.
 - *A link that somebody else used.* An owner who still gets in with a provider can replace the password without knowing it, after a sign-in during the last hour. This ends with the first sign-in with that password, or after 7 days, so a stolen session gains nothing on an account whose owner uses the password.
 - *A thief who is still signed in.* Using a link ends every session, every running sign-in, and every passkey, app and recovery code.
-- *Going around a provider.* An account that only a provider opens gets no link, so no password appears next to the provider.
+- *Going around a provider.* An account that only a provider opens gets no link. A link that was created while the provider was off does not work while it is on. If the link was used before that, its password stays next to the provider.
 
 **Proof:** `httpapi`: `TestCredentialGuessingIsSlowedDown`, `TestCrossSiteRequestsAreRefused`, `TestSecureCookieOnHTTPS`, `TestPasswordChangeEndsOtherSessions`, `TestExpiredAndDisabledAccountsAreSignedOut`, `TestAdministrationNeedsARecentSignIn`, `TestASignInChecksTheAccountAgain`, `TestDisabledAccountIsToldOnlyAfterTheRightPassword`, `TestAPIKeyLifecycle`, `TestFirstAccountNeedsSetupToken`, `TestSharePassword`, `TestSharePasswordCannotBeGuessed`, `TestSharePasswordNeedsHTTPS`, `TestPasswordChangeStopsADownloadThatIsStarting`, `TestShareXUploads`, `TestS3KeyLifecycle`, `TestAttachedCredentialsStaySecret`. `platform/sealing`: the tests of the package. `identity/password`: `TestVerifyWithoutStoredHash`. `platform/config`: `TestSecretsNeverPrint`. `signing`: `TestUnlockToken`.
 
