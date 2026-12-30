@@ -37,7 +37,7 @@ export default function EndUploads({ row, close }: { row: Instance; close: () =>
   });
   return (
     <ScopedPanel
-      title={'End the running uploads of "' + row.name + '"?'}
+      title={"End the running uploads of “" + row.name + "”?"}
       close={close}
       locked={job.isPending}
     >

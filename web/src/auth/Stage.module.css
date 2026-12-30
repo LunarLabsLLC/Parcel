@@ -56,12 +56,17 @@
 .stage[data-recovery] .heading h1:focus {
   outline: none;
 }
-.logo {
+.logo:not([hidden]) {
   display: block;
   view-transition-name: folio;
 }
 .column > .logo {
   align-self: center;
+}
+.email {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 .heading {
   view-transition-name: stage-heading;

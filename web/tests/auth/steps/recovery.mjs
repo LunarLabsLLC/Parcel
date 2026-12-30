@@ -124,10 +124,13 @@ async function stage({ p, person, check, issue }) {
   const pending = await hold(person, usePath);
   const mark = await logo(person);
   const buttonTop = (await set.boundingBox()).y;
+  const seam = person.locator("form [data-variant=stage] svg").first();
+  const seamLeft = (await seam.boundingBox()).x;
   await input.press("Enter");
   await pending.sent;
   assert.ok(await input.evaluate((el) => el.readOnly));
   assert.equal((await person.locator("form [data-variant=stage]").boundingBox()).y, buttonTop);
+  assert.equal((await seam.boundingBox()).x, seamLeft);
   await check(person, "setting-password");
   const session = await hold(person, "**/api/v1/me");
   pending.release();
@@ -186,8 +189,10 @@ async function manage({ p, person, check, pwd, route, expire, focus, captures })
   await confirm(p, "Sign in").click();
   await confirm(p, create).waitFor();
   const wait = await hold(p, makePath);
+  const width = (await confirm(p, create).boundingBox()).width;
   await confirm(p, create).click();
   await wait.sent;
+  assert.equal((await dialog(p).locator("button[data-pending]").boundingBox()).width, width);
   await check(p, "creating-link");
   wait.release();
   await confirm(p, "Show").waitFor();

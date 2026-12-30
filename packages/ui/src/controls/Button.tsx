@@ -24,6 +24,8 @@ export function Button({
   pending,
   ...props
 }: Props) {
+  const stage = variant === "stage";
+  const spinner = pending && <span className={s.spinner} role="status" aria-label="Working" />;
   const body = (
     <AriaButton
       {...props}
@@ -34,13 +36,9 @@ export function Button({
       data-square={!children || undefined}
       className={s.button + " " + className}
     >
-      {pending && variant !== "stage" ? (
-        <span className={s.spinner} role="status" aria-label="Working" />
-      ) : (
-        icon && <Icon name={icon} size={size === "lg" ? "md" : "sm"} />
-      )}
-      {children}
-      {variant === "stage" && (
+      {pending && !stage ? spinner : icon && <Icon name={icon} size={size === "lg" ? "md" : "sm"} />}
+      {pending && !icon && !stage ? <span className={s.pendingLabel}>{children}</span> : children}
+      {stage && (
         <span className={s.seam}>
           <svg width="44" height="100%" viewBox="0 0 44 40" preserveAspectRatio="none" aria-hidden="true">
             <path
@@ -51,11 +49,7 @@ export function Button({
               strokeWidth="2"
             />
           </svg>
-          {pending ? (
-            <span className={s.spinner} role="status" aria-label="Working" />
-          ) : (
-            <Icon name="arrow-right3" size="md" />
-          )}
+          {spinner || <Icon name="arrow-right3" size="md" />}
         </span>
       )}
     </AriaButton>

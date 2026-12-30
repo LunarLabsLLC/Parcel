@@ -145,7 +145,7 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
       </Result>
       {remove &&
         (remove.assigned ? (
-          <Panel title={'Role "' + remove.name + '" is in use'} close={close} compact>
+          <Panel title={"Role “" + remove.name + "” is in use"} close={close} compact>
             <div className="stack">
               <p>
                 {holders(remove, "have")} Give{" "}
@@ -162,7 +162,7 @@ export default function Roles({ member, id }: { id?: string } & Scope) {
           </Panel>
         ) : (
           <Confirm
-            title={'Delete role "' + remove.name + '"?'}
+            title={"Delete role “" + remove.name + "”?"}
             action="Delete role"
             run={async () => {
               await api.DELETE("/orgs/{org}/roles/{role_id}", {
@@ -364,7 +364,7 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
                 {base.description && <p>{base.description}</p>}
                 {base.key === "project-member" && (
                   <p>
-                    A member with this role sees only the projects they are given. Give access on a project's
+                    A member with this role sees only the projects they are given. Give access on a project’s
                     Access page, or add the member to a team that has it.
                   </p>
                 )}
@@ -403,7 +403,7 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
           {!review && error}
           <Permissions
             value={permissions}
-            available={available}
+            member={member}
             onChange={editable ? set : undefined}
             builtIn={base?.built_in}
           />
@@ -420,7 +420,7 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
         </Form>
         {review && base && (
           <Panel
-            title={'Save changes to "' + base.name + '"?'}
+            title={"Save changes to “" + base.name + "”?"}
             locked={job.isPending}
             close={() => show(false)}
           >

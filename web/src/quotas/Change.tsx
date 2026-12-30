@@ -46,7 +46,7 @@ export default function Change({
     },
   });
   return (
-    <Panel title={'Change the quotas of "' + name + '"'} close={close} locked={job.isPending}>
+    <Panel title={"Change the quotas of “" + name + "”"} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {

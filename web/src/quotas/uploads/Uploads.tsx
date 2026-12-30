@@ -45,7 +45,7 @@ function sender({ sent_by, used_key }: Upload) {
     if (!sent_by) return notShown;
     return sent_by.type === "signed_url" ? "Signed URL" : visibleName(sent_by.name);
   }
-  const name = '"' + visibleName(used_key.name) + '"';
+  const name = "“" + visibleName(used_key.name) + "”";
   if (sent_by?.type === "signed_url") return "Signed URL of the key " + name;
   return "The key " + name + (used_key.owner ? " of " + visibleName(used_key.owner) : "");
 }
@@ -70,9 +70,9 @@ function End({ rows, close, run }: { rows: Upload[]; close: () => void; run: () 
       title={
         single
           ? single.key
-            ? 'End the upload of "' + titleName(single.key) + '"?'
+            ? "End the upload of “" + titleName(single.key) + "”?"
             : single.bucket
-              ? 'End the upload to "' + single.bucket.name + '"?'
+              ? "End the upload to “" + single.bucket.name + "”?"
               : "End this upload?"
           : "End " + rows.length + " uploads?"
       }
@@ -88,7 +88,7 @@ function End({ rows, close, run }: { rows: Upload[]; close: () => void; run: () 
           {single
             ? "The multipart upload keeps the parts that are finished. Abort it"
             : "Multipart uploads keep the parts that are finished. Abort them"}{" "}
-          under "Unfinished uploads"{single?.bucket ? " of " + single.bucket.name + " to free those too" : ""}
+          under “Unfinished uploads”{single?.bucket ? " of " + single.bucket.name + " to free those too" : ""}
           .
         </p>
       )}
@@ -98,7 +98,7 @@ function End({ rows, close, run }: { rows: Upload[]; close: () => void; run: () 
           {keys.size === 1 ? "the key" : "the keys"}{" "}
           {[...keys.values()].map((key, i) => (
             <span key={key.id}>
-              {i ? ", " : ""}"{visibleName(key.name)}"
+              {i ? ", " : ""}“{visibleName(key.name)}”
               {key.prefix && (
                 <>
                   {" "}
@@ -196,7 +196,7 @@ export default function Uploads({ member }: { member: Membership }) {
                 {!!usage.data?.pages[0].total.reserved_bytes && (
                   <p>
                     What uploads still hold belongs to unfinished multipart uploads, or to uploads that ended
-                    a moment ago. The column "Held by uploads" on{" "}
+                    a moment ago. The column “Held by uploads” on{" "}
                     <Link to={orgRoot(member) + "/usage"}>Usage and quotas</Link> shows in which bucket.
                   </p>
                 )}

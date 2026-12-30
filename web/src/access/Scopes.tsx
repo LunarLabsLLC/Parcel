@@ -58,7 +58,7 @@ export function Scopes<T extends Schema["ServiceAccountScope"]>({
       <h3>Permissions</h3>
       {account && held < offered.length && (
         <p className="small" id={id}>
-          {account.name} has {held} of these scopes now. The others are marked "not now" and do nothing until
+          {account.name} has {held} of these scopes now. The others are marked “not now” and do nothing until
           it gets them.
         </p>
       )}

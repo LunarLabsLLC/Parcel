@@ -312,6 +312,16 @@ try {
   await check("role-project-member");
   await goto(rolesPath + "/" + custom.key, "Permissions");
   await check("role-edit");
+  const quotas = role(p, "checkbox", "Quotas, Manage");
+  const buckets = role(p, "checkbox", "Buckets, Read");
+  const uploads = role(p, "link", "Running uploads");
+  await buckets.press("Space");
+  assert.equal(await uploads.count(), 0);
+  await quotas.press("Space");
+  assert.equal(await uploads.getAttribute("href"), root + "/usage/uploads");
+  await buckets.press("Space");
+  assert.equal(await uploads.count(), 0);
+  await quotas.press("Space");
   await p.getByRole("checkbox", { name: "Objects, Delete" }).press("Space");
   await p.getByRole("checkbox", { name: "Objects, Write" }).press("Space");
   await button(p, "Save changes").click();

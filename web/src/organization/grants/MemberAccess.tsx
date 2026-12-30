@@ -234,7 +234,7 @@ export function MemberAccess({
       )}
       {remove && (
         <Confirm
-          title={self ? 'Leave "' + name + '"?' : "Remove " + person.name + ' from "' + name + '"?'}
+          title={self ? "Leave “" + name + "”?" : "Remove " + person.name + " from “" + name + "”?"}
           action={self ? action : "Remove member"}
           close={() => ask(false)}
           failure={(e) => refused(e)}

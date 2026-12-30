@@ -118,12 +118,23 @@
   overflow-wrap: anywhere;
 }
 .spinner {
+  flex: none;
   inline-size: var(--pc-icon-sm);
   aspect-ratio: 1;
   border: var(--pc-border-focus) solid currentColor;
   border-inline-end-color: transparent;
   border-radius: var(--pc-radius-full);
   animation: spin calc(var(--pc-duration-slow) * 2) linear infinite;
+}
+.seam .spinner,
+.button[data-size="lg"] > .spinner {
+  margin-inline: calc((var(--pc-icon-md) - var(--pc-icon-sm)) / 2);
+}
+.spinner:has(+ .pendingLabel) {
+  position: absolute;
+}
+.pendingLabel {
+  opacity: 0;
 }
 @keyframes spin {
   to {

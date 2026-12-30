@@ -373,7 +373,7 @@ export async function states(ctx) {
   await section("team-access", async () => {
     await goto(platform + "/access", "Web assets");
     await rowMenu("Web assets", "Remove access");
-    await role(p, "heading", 'Remove Platform\'s access to "Web assets"?').waitFor();
+    await role(p, "heading", "Remove Platform’s access to “Web assets”?").waitFor();
     await modal("team-remove-access");
     await goto(platform, "Lead");
     await menu("Team actions", "Delete team");
@@ -733,7 +733,7 @@ export async function states(ctx) {
     await check("personal-old-secret");
     await goto(tools, name);
     await rowMenu(name, "Rotate");
-    await role(p, "heading", 'Rotate API key "Desktop uploads"?').waitFor();
+    await role(p, "heading", "Rotate API key “Desktop uploads”?").waitFor();
     await dialog.getByText(/Rotating now ends it at once/).waitFor();
     await dialog.getByText(/The old key stops working at once, and so does every URL/).waitFor();
     await check("personal-rotate-again");

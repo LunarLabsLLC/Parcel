@@ -245,7 +245,7 @@ export default function KeyForm({
   if (item)
     return (
       <Panel
-        title={"Rotate " + (s3 ? "S3 access key" : "API key") + ' "' + item.name + '"?'}
+        title={"Rotate " + (s3 ? "S3 access key" : "API key") + " “" + item.name + "”?"}
         close={close}
         locked={job.isPending}
       >
@@ -369,7 +369,7 @@ export default function KeyForm({
               {field("scopes") && <Notice>{field("scopes")}</Notice>}
               <small>
                 Copying needs permission to read the source and write the copy. A presigned URL for a download
-                also needs "Share links, Create" in the role of {account.name}. This key cannot list buckets.
+                also needs “Share links, Create” in the role of {account.name}. This key cannot list buckets.
               </small>
               {current && operations.length > 0 && (
                 <p>

@@ -54,6 +54,9 @@
     padding-inline-end: var(--pc-space-1);
   }
 }
+.field[data-fixed] .input {
+  background: var(--pc-bg-sunken);
+}
 .field[data-disabled] .input {
   background: var(--pc-bg-disabled);
   color: var(--pc-text-disabled);
@@ -70,6 +73,7 @@
 }
 .check {
   position: relative;
+  border-radius: var(--pc-radius-sm);
   display: flex;
   gap: var(--pc-space-2);
   align-items: center;

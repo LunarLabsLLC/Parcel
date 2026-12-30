@@ -233,7 +233,7 @@ export default function Keys({ scope, account, creating = false }: KeyProps & { 
                 )}
                 {remove && (
                   <Confirm
-                    title={"Revoke " + kind(remove) + ' "' + remove.name + '"?'}
+                    title={"Revoke " + kind(remove) + " “" + remove.name + "”?"}
                     action="Revoke key"
                     close={() => ask(undefined)}
                     failure={(e) => refused(e, "key")}

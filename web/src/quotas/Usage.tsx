@@ -4,7 +4,7 @@ import { OperatorLink } from "./Fields";
 import { AskOperator, Denied, Result } from "../api/Feedback";
 import { useOnline } from "../api/client";
 import { Link } from "@tanstack/react-router";
-import { orgRoot, type Scope } from "../organization/data";
+import { uploadsPath, type Scope } from "../organization/data";
 import { Header } from "../shell/Header";
 import { ListStatus } from "../shell/List";
 import { canRead, canChange, useUsage } from "./queries";
@@ -81,7 +81,7 @@ export default function Usage(scope: Scope) {
   const [target, edit] = useState<ChangeTarget>();
   if (!canRead(member)) return <Denied permission="bucket:read" />;
   const manage = canChange(member);
-  const uploads = orgRoot(member) + "/usage/uploads";
+  const uploads = uploadsPath(member);
   const change = manage ? (
     <Button
       onPress={() => {

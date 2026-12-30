@@ -72,7 +72,8 @@ export async function signOn({ page, dex, setup, expire, check }) {
   const kind = admin.getByRole("button", { name: /Kind/ });
   await kind.click();
   await role(admin, "option", "Google").click();
-  assert.ok(await label(admin, "Issuer").isDisabled());
+  assert.ok(await label(admin, "Issuer").isEnabled());
+  assert.ok(!(await label(admin, "Issuer").isEditable()));
   assert.equal(await label(admin, "Issuer").inputValue(), "https://accounts.google.com");
   await text(admin, "Google’s address is fixed.").waitFor();
   await check(admin, "create-google");
@@ -100,7 +101,10 @@ export async function signOn({ page, dex, setup, expire, check }) {
   await role(admin, "link", name).click();
   assert.equal(await label(admin, "Redirect address").inputValue(), redirect);
   assert.equal(await label(admin, "Client secret").inputValue(), "");
-  assert.ok(await label(admin, "Issuer").isDisabled());
+  for (const name of ["Kind", "Issuer", "Redirect address"]) {
+    assert.ok(await label(admin, name).isEnabled());
+    assert.ok(!(await label(admin, name).isEditable()));
+  }
   await button(admin, "Test provider").click();
   await text(admin, "Passed").nth(2).waitFor();
   await check(admin, "edit");

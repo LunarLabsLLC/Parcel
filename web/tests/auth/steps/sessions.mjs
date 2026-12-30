@@ -179,9 +179,12 @@ async function people({ admin, adminPassword, user, person, check, expire }) {
   await confirm().waitFor();
   assert.equal((await api(person, "/me")).user.id, user.id);
   const wait = await hold(admin, "**/api/v1" + path);
+  const bounds = await dialog(admin).boundingBox();
   await confirm().click();
   await wait.sent;
   assert.ok(await button(dialog(admin), "Cancel").isDisabled());
+  assert.ok(!(await button(dialog(admin), "Close").isVisible()));
+  assert.deepEqual(await dialog(admin).boundingBox(), bounds);
   await check(admin, "people-signing-out");
   wait.release();
   await admin.getByText(/1\u00a0session ended/).waitFor();
@@ -444,6 +447,11 @@ async function pending({ p, pwd, admin, user, check }) {
   await choice(p).press("Space");
   await p.context().setOffline(true);
   await p.getByRole("button", { name: "Sign in", exact: true, disabled: true }).waitFor();
+  for (const colorScheme of ["dark", "light"]) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+    await role(p, "img", "Parcel").evaluate((img) => img.decode());
+  }
   await check(p, "login-offline");
   await p.context().setOffline(false);
   const wait = await hold(p, "**/api/v1/auth/login");

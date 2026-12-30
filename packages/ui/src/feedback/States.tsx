@@ -151,7 +151,7 @@ export function Hint({ label, children }: ComponentProps<typeof Focusable> & { l
   return (
     <TooltipTrigger delay={600}>
       <Focusable>{children}</Focusable>
-      <Tooltip placement="bottom start" className={button.tip}>
+      <Tooltip placement="bottom start" offset={8} className={button.tip}>
         {label}
       </Tooltip>
     </TooltipTrigger>

@@ -56,7 +56,7 @@ export function RevokeKey({ w, selected, close }: { w: Workspace; selected: Key;
   return (
     <Confirm
       close={close}
-      title={`Revoke API key "${visibleName(selected.name)}"?`}
+      title={`Revoke API key “${visibleName(selected.name)}”?`}
       action="Revoke key"
       run={async () => {
         await api.DELETE("/orgs/{org}/api-keys/{api_key_id}", {

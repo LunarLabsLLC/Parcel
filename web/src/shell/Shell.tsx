@@ -467,7 +467,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
                   The operator of {location.host} has suspended {member.organization.name}
                 </h2>
                 <p>
-                  Nobody can open this organization's projects, objects or settings. Its API keys and its
+                  Nobody can open this organization’s projects, objects or settings. Its API keys and its
                   links have stopped working. Nothing was deleted.
                 </p>
                 <OperatorMessage notice={member.organization.suspension_notice} contest />

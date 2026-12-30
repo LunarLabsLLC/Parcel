@@ -60,6 +60,11 @@ export function Panel({
   actions,
   tile,
 }: Omit<PanelProps, "title"> & { title: ReactNode }) {
+  const dismiss = {
+    onPress: close,
+    isDisabled: locked,
+    style: locked ? { visibility: "hidden" as const } : undefined,
+  };
   useEffect(
     () => () => {
       requestAnimationFrame(() => {
@@ -90,7 +95,7 @@ export function Panel({
           {eyebrow}
           <div className="row between">
             {side === "right" && (
-              <Button className="phone" variant="quiet" icon="arrow-left3" tip="Back" onPress={close} />
+              <Button className="phone" variant="quiet" icon="arrow-left3" tip="Back" {...dismiss} />
             )}
             {tile}
             <Heading className={logo ? "sr" : "grow"} slot="title">
@@ -98,15 +103,13 @@ export function Panel({
             </Heading>
             {logo}
             {actions}
-            {!locked && (
-              <Button
-                className={side === "right" ? "wide" : undefined}
-                variant="quiet"
-                icon="close"
-                tip="Close"
-                onPress={close}
-              />
-            )}
+            <Button
+              className={side === "right" ? "wide" : undefined}
+              variant="quiet"
+              icon="close"
+              tip="Close"
+              {...dismiss}
+            />
           </div>
           {children}
         </Dialog>

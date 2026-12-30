@@ -1,5 +1,7 @@
 import { Check, Choose, Icon } from "@parcel/ui";
+import { Link } from "@tanstack/react-router";
 import { label } from "../../access/Scopes";
+import { uploadsPath, type Scope } from "../data";
 import { custom, grantable, holds, type Permission, type Role } from "./rights";
 import s from "../../access/Access.module.css";
 const groups: Record<string, Permission[]> = {
@@ -88,14 +90,15 @@ export function RoleChoice({
 export function Permissions({
   value,
   onChange,
-  available,
+  member,
   builtIn,
-}: {
+}: Pick<Scope, "member"> & {
   value: Permission[];
   onChange?: (p: Permission[]) => void;
-  available: Permission[];
   builtIn?: boolean;
 }) {
+  const available = member.permissions;
+  const direct = onChange && value.includes("quota:manage") && !value.includes("bucket:read");
   const known = Object.values(groups).flat();
   const sections = { ...groups };
   for (const p of new Set([...value, ...available]))
@@ -145,6 +148,15 @@ export function Permissions({
             )}
             {group === "Organization" && !builtIn && (
               <small>Deleting the organization and its security setting stay with owners.</small>
+            )}
+            {group === "Quotas" && direct && (
+              <small role="status">
+                Without “{describe("bucket:read")}”, members can open{" "}
+                <Link to={uploadsPath(member)} target="_blank" rel="noreferrer">
+                  Running uploads
+                </Link>{" "}
+                only by its address.
+              </small>
             )}
             {group === "Share links" && (
               <small>

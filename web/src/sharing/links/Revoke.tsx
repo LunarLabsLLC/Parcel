@@ -87,7 +87,7 @@ export function useRevoke(w: Workspace) {
   const toast = undo.length > 0 && (
     <div className={"row between " + s.toast} role="status">
       {undo.length === 1
-        ? "Revoked " + (admin ? admin.name + "’s " : "") + 'link to "' + visibleName(fileName(undo[0])) + '"'
+        ? "Revoked " + (admin ? admin.name + "’s " : "") + "link to “" + visibleName(fileName(undo[0])) + "”"
         : "Revoked " + undo.length + " links"}
       {canUndo && (
         <Button
@@ -124,7 +124,7 @@ export function useRevoke(w: Workspace) {
         {!pending.length && toast}
         {confirmRestore && (
           <Panel
-            title={'Restore link to "' + visibleName(fileName(confirmRestore)) + '"?'}
+            title={"Restore link to “" + visibleName(fileName(confirmRestore)) + "”?"}
             locked={job.isPending}
             close={close}
           >
@@ -158,7 +158,7 @@ export function useRevoke(w: Workspace) {
               results.length
                 ? "Revoke results"
                 : single
-                  ? 'Revoke link to "' + visibleName(fileName(single)) + '"?'
+                  ? "Revoke link to “" + visibleName(fileName(single)) + "”?"
                   : action + "?"
             }
             locked={job.isPending}

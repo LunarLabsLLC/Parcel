@@ -281,7 +281,8 @@ export function Decisions({
             autoFocus
             label="Note"
             isRequired
-            isReadOnly={job.isPending || obsolete}
+            fixed={obsolete}
+            isReadOnly={job.isPending}
             hint="Why you decided this. Only administrators of this instance can read it. It goes into the audit log and cannot be changed later."
             value={note}
             onChange={write}
@@ -292,7 +293,8 @@ export function Decisions({
               label={a === "suspend_owner" ? "Notice to members" : "Notice to the owner"}
               hint="Members of the organization see this text. Leave it empty when telling them could harm an investigation."
               value={notice}
-              isReadOnly={job.isPending || obsolete}
+              fixed={obsolete}
+              isReadOnly={job.isPending}
               onChange={tell}
               error={field("owner_notice")}
             />

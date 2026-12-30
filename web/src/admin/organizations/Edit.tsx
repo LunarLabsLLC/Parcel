@@ -74,7 +74,7 @@ export default function Edit({
       : "The default of this instance, " + format(kind, n);
   }
   return (
-    <ScopedPanel title={'Change what "' + current.name + '" is allowed'} close={close} locked={job.isPending}>
+    <ScopedPanel title={"Change what “" + current.name + "” is allowed"} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {

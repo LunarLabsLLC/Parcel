@@ -13,7 +13,7 @@ export function ProviderEmail({ email }: { email: string }) {
   const address = visibleName(email);
   const domain = address.lastIndexOf("@") + 1;
   return (
-    <bdi dir="ltr">
+    <bdi dir="ltr" className={s.email}>
       {address.slice(0, domain)}
       <wbr />
       {address.slice(domain)}

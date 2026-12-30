@@ -26,7 +26,7 @@ async function longKey(p, { base, bucketPath, usage, go, snap, wait, menu, submi
   const beat = keepAlive([upload]);
   try {
     const { data } = await available(p, base, 1);
-    await go(usage + "/uploads", 'Signed URL of the key "ci-deploy"');
+    await go(usage + "/uploads", "Signed URL of the key “ci-deploy”");
     const grid = role(p, "grid", "Running uploads");
     const names = grid.locator(".filename");
     assert.equal((await names.allTextContents()).join(""), key);
@@ -48,7 +48,7 @@ async function longKey(p, { base, bucketPath, usage, go, snap, wait, menu, submi
     await role(
       p,
       "heading",
-      'End the upload of "' + key.slice(0, 23) + "…" + key.slice(-24) + '"?',
+      "End the upload of “" + key.slice(0, 23) + "…" + key.slice(-24) + "”?",
     ).waitFor();
     assert.deepEqual(await dialog(p).locator("code").allTextContents(), [data[0].used_key.prefix]);
     await snap("running-long-dialog", true, undefined, views);
@@ -117,10 +117,10 @@ async function senders(p, options) {
   );
   const rows = role(p, "grid", "Running uploads").locator("tbody tr");
   const checkSenders = async (people, prefixes) => {
-    const deploy = 'The key "ci-deploy"';
-    const backup = 'The key "backup"';
+    const deploy = "The key “ci-deploy”";
+    const backup = "The key “backup”";
     assert.deepEqual(await rows.locator("td:nth-last-child(2)").allTextContents(), [
-      people ? 'Signed URL of the key "ci-deploy"' : deploy,
+      people ? "Signed URL of the key “ci-deploy”" : deploy,
       prefixes ? deploy + " of Mira Okafor" : deploy,
       prefixes ? backup + " of archive" : backup,
       people ? "Signed URL" : "Not shown",
@@ -141,7 +141,7 @@ async function senders(p, options) {
     beat = keepAlive(requests);
     const result = await available(p, base, 5);
     await go(path, "Signed URL of the key");
-    await wait('The key "backup" of archive');
+    await wait("The key “backup” of archive");
     await checkSenders(true, true);
     await snap("running-senders", true, async () => {
       const expand = button(p, "Expand builds/release.zip");
@@ -194,7 +194,7 @@ async function senders(p, options) {
         await role(p, "menuitem", "End upload").click();
         await dialog(p).waitFor();
         assert.equal(await dialog(p).locator("code").count(), account === keys ? 1 : 0);
-        if (account !== keys) assert.match(await dialog(p).innerText(), /revoke the key "ci-deploy" first\./);
+        if (account !== keys) assert.match(await dialog(p).innerText(), /revoke the key “ci-deploy” first\./);
         assert.doesNotMatch(await dialog(p).innerText(), /Not shown/);
         await snap("running-" + label + "-dialog");
         await submit("Cancel");
