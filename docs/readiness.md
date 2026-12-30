@@ -69,7 +69,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Sharing files of attached buckets | ✅ | ✅ | ✅ | – | Off until a project or a bucket allows it, and only for endpoints the operator trusts |
 | Lifetime limit for signed and presigned URLs | ✅ | ✅ | ✅ | – | Holds for new URLs and at every use |
 | Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection. A part that arrives after its upload ended is not counted until it stops |
-| [Audit log of the instance](adr/0004-tenancy-and-authz.md#the-log-of-the-instance), for instance administrators | ◐ | ✅ | – | – | Server and API. The web app has no page for it yet |
+| [Audit log of the instance](adr/0004-tenancy-and-authz.md#the-log-of-the-instance), for instance administrators | ✅ | ✅ | ◐ | – | Server, API and web app. Security [review 1](design/reviews/opus-instance-audit-review-1.md) was a go without a must-fix; its fixes are not reviewed again. The page passed [visual review 2](design/reviews/fable-instance-audit-review-2.md). Events never expire |
 | [Share links](adr/0008-sharing.md): expiry, password, download limit, revoke, audit | ✅ | ✅ | ✅ | – | API, web app and the public page. Closed on a new instance, like all public sharing. New links end after 30 days. The final review confirmed the fixes of the first |
 | Own links and links of others: eight permissions, for roles and API keys | ✅ | ✅ | ✅ | – | API and web app |
 | [Sharing settings](adr/0008-sharing.md) of organizations and projects, with limits, also for signed URLs | ✅ | ✅ | ✅ | – | API and web app |
