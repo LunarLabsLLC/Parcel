@@ -141,10 +141,13 @@ func TestARecoveryLinkForAForgottenPassword(t *testing.T) {
 	olive := in.tenant("olive")
 	_, key := olive.key([]string{"org:read"}, nil)
 	olive.refused(422, "validation_failed", "POST", "/orgs", object{"name": "Recover", "slug": "recover"})
+	changed := olive.want(200, "GET", "/me", nil).str("user.password_changed_at")
 	in.visitor().want(204, "POST", useRecovery, recovering(admin.recovers(olive.client), newSecret))
 	olive.refused(401, "unauthenticated", "GET", "/me", nil)
 	in.keyClient(key).want(200, "GET", "/orgs/"+olive.org, nil)
-	olive.want(200, "POST", "/auth/login", object{"email": olive.email, "password": newSecret})
+	if r := olive.want(200, "POST", "/auth/login", object{"email": olive.email, "password": newSecret}); r.str("user.password_changed_at") == changed {
+		t.Error("the password still has its old date")
+	}
 	if r := olive.want(200, "GET", twoStep, nil); r.value("reset_at") == nil || r.value("reset_by") != "recovery_link" || r.value("notice_pending") != true {
 		t.Errorf("the person is not told: %s", r.body)
 	}
@@ -373,6 +376,31 @@ func TestOneRecoveryLinkAtTheSameMoment(t *testing.T) {
 	}
 }
 
+func TestTwoRecoveryLinksAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, zoe, mira := in.firstAccount(), in.register("zoe", nil), in.register("mira", nil)
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, zoe.userID)
+	answers := map[*client]*response{admin: {}, zoe: {}}
+	results := in.atOnce(`users WHERE email = 'mira@example.test'`, []*client{admin, zoe}, func(b *client) response {
+		*answers[b] = b.send("POST", recoveryLink(mira.userID), nil)
+		return *answers[b]
+	})
+	if results[0] != 201 || results[1] != 201 {
+		t.Fatalf("results = %v", results)
+	}
+	working := 0
+	for _, r := range answers {
+		_, token, _ := strings.Cut(r.str("url"), "#")
+		if in.visitor().send("POST", checkRecovery, object{"token": token}).StatusCode == 204 {
+			working++
+		}
+	}
+	if working != 1 {
+		t.Errorf("%d links work, want 1", working)
+	}
+}
+
 func TestARecoveryLinkThatEndsWhileItIsUsed(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -522,6 +550,19 @@ func TestReplacingThePasswordOfARecoveryLink(t *testing.T) {
 	in.exec(`UPDATE recovery_links SET used_at = now() - interval '7 days' WHERE user_id = $1`, olive.userID)
 	if r := owner.refused(422, "validation_failed", "POST", "/me/password", replace); r.str("errors.0.field") != "current_password" || fromLink(owner) {
 		t.Errorf("after 7 days = %s", r.body)
+	}
+
+	ivo, atProvider := recovered("ivo")
+	owner = atProvider()
+	app := owner.setsUpApp()
+	b := in.visitor()
+	b.refused(401, "second_step_required", "POST", "/auth/login", object{"email": ivo.email, "password": linkSecret})
+	if !fromLink(owner) {
+		t.Error("a sign-in that stopped before the second step ended the way back")
+	}
+	b.want(200, "POST", "/auth/attempt/code", with("recovery_code", app.codes[0]))
+	if fromLink(owner) {
+		t.Error("a sign-in with the password and a second step did not end the way back")
 	}
 
 	noor, atProvider := recovered("noor")
