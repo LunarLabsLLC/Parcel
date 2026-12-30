@@ -110,7 +110,7 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
   try {
     for (let attempt = 0; ; attempt++) {
       result = await fetch(input.clone(), { cache: "no-store", signal: deadline ?? input.signal });
-      if (path === "/admin/accounts") break;
+      if (path === "/admin/accounts" || path === "/admin/audit-events") break;
       if (method === "GET" && result.status === 401 && attempt === 0 && client.getQueryData(["/me"]))
         continue;
       if (method !== "GET" || attempt >= 2 || (result.status < 500 && result.status !== 429)) break;
@@ -159,7 +159,11 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
         ...(retry && result.status === 429
           ? {
               detail:
-                (path.endsWith("/dry-run") ? "Too many checks in a row." : "Too many requests.") +
+                (path.endsWith("/dry-run")
+                  ? "Too many checks in a row."
+                  : path === "/admin/audit-events" && p?.detail
+                    ? p.detail
+                    : "Too many requests.") +
                 " Try again in " +
                 retry +
                 (retry === "1" ? " second." : " seconds."),

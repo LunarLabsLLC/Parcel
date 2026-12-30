@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
@@ -132,13 +133,14 @@ func TellOwner(ctx context.Context, tx pgx.Tx, action string, orgID, projectID s
 }
 
 type Filter struct {
-	Action       string
-	ActorID      string
-	ProjectID    string
-	ResourceType string
-	ResourceID   string
-	Since        *time.Time
-	Until        *time.Time
+	Action       string     `json:"action,omitempty"`
+	ActionPrefix string     `json:"action_prefix,omitempty"`
+	ActorID      string     `json:"actor_id,omitempty"`
+	ProjectID    string     `json:"project_id,omitempty"`
+	ResourceType string     `json:"resource_type,omitempty"`
+	ResourceID   string     `json:"resource_id,omitempty"`
+	Since        *time.Time `json:"since,omitempty"`
+	Until        *time.Time `json:"until,omitempty"`
 }
 
 const columns = `id::text, action, actor_type, actor_id::text, actor_name, resource_type, resource_id::text, resource_name,
@@ -172,35 +174,53 @@ func About(ctx context.Context, db database.Querier, resourceType, resourceID st
 }
 
 const matching = `
-	WHERE organization_id = $1
 		AND ($2 = '' OR action = $2)
 		AND ($3 = '' OR actor_id = nullif($3, '')::uuid)
 		AND ($4 = '' OR resource_type = $4)
 		AND ($5::timestamptz IS NULL OR created_at >= $5)
 		AND ($6::timestamptz IS NULL OR created_at < $6)
 		AND ($7::timestamptz IS NULL OR (created_at, id) < ($7, $8::uuid))
-		AND ($10 = '' OR project_id = nullif($10, '')::uuid)
-		AND ($11 = '' OR resource_id = nullif($11, '')::uuid)
-	ORDER BY created_at DESC, id DESC LIMIT $9`
+		AND ($9 = '' OR project_id = nullif($9, '')::uuid)
+		AND ($10 = '' OR resource_id = nullif($10, '')::uuid)
+		AND starts_with(action, $11)
+	ORDER BY organization_id, created_at DESC, id DESC LIMIT $1`
 
 func List(ctx context.Context, db database.Querier, orgID string, f Filter, page paging.Page) (paging.List[Event], error) {
+	const own = `WHERE organization_id = $12` + matching
+	return search(ctx, db, `WHERE id IN (
+			(SELECT id FROM audit_events `+own+`) UNION ALL (SELECT id FROM default_quota_events `+own+`)
+		) ORDER BY created_at DESC, id DESC LIMIT $1`, f, page, orgID)
+}
+
+func ReadInstance(ctx context.Context, pool *pgxpool.Pool, f Filter, page paging.Page) (list paging.List[Event], err error) {
+	err = database.InTx(ctx, pool, func(tx pgx.Tx) error {
+		if list, err = search(ctx, tx, `WHERE organization_id IS NULL`+matching, f, page); err != nil {
+			return err
+		}
+		read := map[string]any{"filters": f}
+		if at, _, err := page.After(); err == nil && at.Valid {
+			read["older_than"] = at.Time
+		}
+		return Record(ctx, tx, Entry{Action: "audit.read", Resource: Resource{Type: "audit_log", Name: "Audit log of the instance"}, Metadata: read})
+	})
+	return list, err
+}
+
+func search(ctx context.Context, db database.Querier, events string, f Filter, page paging.Page, scope ...any) (paging.List[Event], error) {
 	at, id, err := page.After()
 	if err != nil {
 		return paging.List[Event]{}, err
 	}
-	rows, err := db.Query(ctx, `
-		SELECT `+columns+` FROM audit_events WHERE id IN (
-			(SELECT id FROM audit_events `+matching+`) UNION ALL (SELECT id FROM default_quota_events `+matching+`)
-		) ORDER BY created_at DESC, id DESC LIMIT $9`,
-		orgID, f.Action, f.ActorID, f.ResourceType, f.Since, f.Until, at, id, page.Limit+1, f.ProjectID, f.ResourceID)
+	args := []any{page.Limit + 1, f.Action, f.ActorID, f.ResourceType, f.Since, f.Until, at, id, f.ProjectID, f.ResourceID, f.ActionPrefix}
+	rows, err := db.Query(ctx, `SELECT `+columns+` FROM audit_events `+events, append(args, scope...)...)
 	if err != nil {
 		return paging.List[Event]{}, fmt.Errorf("list audit events: %w", err)
 	}
-	events, err := pgx.CollectRows(rows, scanEvent)
+	found, err := pgx.CollectRows(rows, scanEvent)
 	if err != nil {
 		return paging.List[Event]{}, fmt.Errorf("read audit events: %w", err)
 	}
-	return paging.Cut(events, page.Limit, func(e Event) paging.TimeCursor {
+	return paging.Cut(found, page.Limit, func(e Event) paging.TimeCursor {
 		return paging.TimeCursor{At: e.CreatedAt, ID: e.ID}
 	}), nil
 }

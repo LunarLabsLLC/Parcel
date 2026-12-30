@@ -9,12 +9,14 @@ import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
 import { adminTitle, authentication, moderation as root } from "./access";
 import { AreaNotice } from "./policy/Exposure";
+import { createLog } from "./audit/log";
 import s from "../shell/Shell.module.css";
 import styles from "./Admin.module.css";
 
 const Recent = lazy(() => import("../auth/steps/Recent"));
 const Organizations = lazy(() => import("./organizations/Organizations"));
 const People = lazy(() => import("./people/People"));
+const Audit = lazy(() => import("./audit/Audit"));
 const Authentication = lazy(() => import("./authentication/Authentication"));
 const Queue = lazy(() => import("./queue/Queue"));
 const Case = lazy(() => import("./cases/Case"));
@@ -32,7 +34,7 @@ function Count({ value }: { value?: number }) {
 }
 
 export default function Admin({ me, previous }: { previous: string; me: Schema["Me"] }) {
-  const { path, go } = usePage();
+  const { path, go, search } = usePage();
   const [access, setAccess] = useState<"reauthenticate" | "denied">();
   const denied = !me.user.instance_admin || access === "denied";
   const online = useOnline();
@@ -48,8 +50,10 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const auth = path === authentication || path.startsWith(authentication + "/providers/");
   const provider = auth ? path.split("/")[4] : undefined;
   const people = path === "/admin/people";
+  const audit = path === "/admin/audit";
+  const [log] = useState(createLog);
   const organizations = path === "/admin/organizations";
-  const moderation = !auth && !people && !organizations;
+  const moderation = !auth && !people && !organizations && !audit;
   const title = provider
     ? provider === "new"
       ? "Add provider"
@@ -66,12 +70,15 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
     instanceAppearance(true);
     const show = (e: Event) => setAccess((e as CustomEvent).detail);
     window.addEventListener("parcel-admin-access", show);
+    window.addEventListener("parcel-session-restored", log.resume);
     return () => {
+      window.removeEventListener("parcel-session-restored", log.resume);
+      log.clear();
       window.removeEventListener("parcel-admin-access", show);
       instanceAppearance(false);
       client.removeQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("/admin/") });
     };
-  }, [denied]);
+  }, [denied, log]);
   const summary = useQuery({
     queryKey: [root + "/summary"],
     queryFn: async ({ signal }) => (await api.GET("/admin/moderation/summary", { signal })).data!,
@@ -98,6 +105,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
       </main>
     );
   if (moderation && !id && !tab) return <Navigate to={root} replace />;
+  if (audit && search.size) return <Navigate to="/admin/audit" search={{}} replace />;
   return (
     <div className={styles.instance}>
       <a className="skip" href="#main">
@@ -170,11 +178,20 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                 <Icon name="security-user" variant={auth ? "bold" : "linear"} size="md" />
                 {!rail && "Authentication"}
               </Link>
+              <Link
+                to="/admin/audit"
+                aria-label="Audit log"
+                data-current={audit || undefined}
+                title={rail ? "Audit log" : undefined}
+              >
+                <Icon name="activity" variant={audit ? "bold" : "linear"} size="md" />
+                {!rail && "Audit log"}
+              </Link>
             </div>
           </nav>
         </div>
         <main className={s.main} id="main" tabIndex={-1}>
-          <div className={s.head}>
+          <div className={s.head} data-audit={audit || undefined}>
             <div className="phone">
               <Actions
                 label="Instance navigation"
@@ -187,6 +204,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                   },
                   { label: "People", icon: "people", run: () => go("/admin/people") },
                   { label: "Authentication", icon: "security-user", run: () => go(authentication) },
+                  { label: "Audit log", icon: "activity", run: () => go("/admin/audit") },
                 ]}
               >
                 <Button variant="quiet" icon="sidebar-left" tip="Instance navigation" />
@@ -244,13 +262,15 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
               ))}
             </nav>
           )}
-          <Offline />
+          <Offline hideTime={audit} />
           <div className="scroll stack" key={path}>
             {moderation && !id && policy.data && scanners.data && (
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />
             )}
             <Suspense fallback={<Loading />}>
-              {organizations ? (
+              {audit ? (
+                <Audit own={me.user.id} log={log} />
+              ) : organizations ? (
                 <Organizations />
               ) : people ? (
                 <People own={me.user.id} />
@@ -281,6 +301,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
             exit={exit}
             done={() => {
               setAccess(undefined);
+              log.resume();
               void client.invalidateQueries({
                 predicate: (q) => String(q.queryKey[0]).startsWith("/admin/") && q.state.status === "error",
               });

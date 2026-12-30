@@ -62,9 +62,40 @@
   border-block-end: var(--pc-border-hairline) solid var(--pc-border-subtle);
   outline-offset: calc(-1 * var(--pc-border-focus));
 }
+.linked {
+  position: relative;
+  a {
+    position: relative;
+    color: inherit;
+    padding-block: calc((var(--pc-control-sm) - 1lh) / 2 + var(--pc-space-half));
+  }
+  .event {
+    align-items: center;
+    gap: var(--pc-space-2);
+    border: var(--pc-border-hairline) solid transparent;
+    border-block-end-color: var(--pc-border-subtle);
+  }
+  .hit.hit {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    background: transparent;
+    border-radius: 0;
+    outline-offset: calc(-1 * var(--pc-border-focus));
+  }
+  .hit[data-hovered] + .event {
+    background: var(--pc-bg-hover);
+  }
+}
+.hit[aria-current="true"] + .event,
 .event.event[aria-current="true"] {
   background: var(--pc-accent-subtle);
   color: var(--pc-accent-text);
+}
+.event.event[data-instance][aria-current="true"],
+.hit[aria-current="true"] + .event[data-instance] {
+  color: var(--pc-text-primary);
 }
 .sentence {
   grid-column: span 2;
@@ -77,17 +108,41 @@
 .event :global(.avatar) {
   inline-size: var(--pc-tile-size-sm);
 }
+.actor {
+  min-block-size: var(--pc-tile-size-sm);
+}
 .actor > svg {
   margin-inline: var(--pc-space-1);
 }
 .event small {
   text-align: end;
 }
+.you {
+  white-space: nowrap;
+  color: var(--pc-text-secondary);
+}
+.event .browser {
+  display: none;
+}
+.event[data-instance] {
+  overflow-wrap: anywhere;
+  time {
+    white-space: nowrap;
+  }
+}
+@container audit (min-width: 80rem) {
+  .event.event[data-instance] {
+    grid-template-columns: 5.5rem minmax(9.5rem, 1fr) minmax(13rem, 1fr) minmax(0, 1.5fr) 8rem 9rem;
+    .browser {
+      display: block;
+    }
+  }
+}
 @container audit (max-width: 45rem) {
   .event.event {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
     gap: var(--pc-space-1) var(--pc-space-2);
-    padding-inline: var(--pc-space-4);
+    padding-inline: var(--pc-gutter);
   }
   .event > span:nth-child(3),
   .event > :global(.filename) {

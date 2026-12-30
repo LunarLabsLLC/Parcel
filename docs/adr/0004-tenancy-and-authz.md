@@ -1,7 +1,7 @@
 # ADR 0004: Tenancy and authorization
 
 - Status: accepted and implemented. [ADR 0010](0010-roles-teams-service-accounts.md) adds custom roles, teams, access to single projects and service accounts.
-- Date: 2026-12-27
+- Date: 2026-12-27. Added on 2026-12-30: [the log of the instance](#the-log-of-the-instance), on the server only.
 
 ## Context
 
@@ -130,7 +130,7 @@ Project access only adds permissions. There are no deny rules, because "why can 
 
 ### Sessions
 
-A session is a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, stored as a hash. On HTTPS the cookie has the `__Host-` prefix. Sessions end after 7 days without use or 14 days in total. Changing the password ends every other session. Requests from other sites that change something are refused by checking `Sec-Fetch-Site` and `Origin`.
+A session is a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, stored as a hash. On HTTPS the cookie has the `__Host-` prefix. Sessions end after 7 days without use or 14 days in total. Changing the password ends every other session. Requests from other sites that change something are refused by checking `Sec-Fetch-Site` and `Origin`. For paths under `/admin`, `Sec-Fetch-Site` is checked for reading too.
 
 ### Single sign-on
 
@@ -140,11 +140,49 @@ Sign-in providers belong to the instance, not to an organization. `user_identiti
 
 Every change writes an audit event in the same transaction, so there is no change without a record. The database refuses updates to audit events.
 
+### The log of the instance
+
+Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit-events`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code. Only `project_id` is refused with `422`, because no event of the instance has a project.
+
+**It needs an instance administrator who signed in during the last hour, and never works with a key.** That is the rule of every path under `/admin`, and there is a reason to keep it for reading. The log has the email address of everyone who signed in, with the IP address and the browser. An old copied cookie of an administrator must not be enough to read that. The right is checked at each request, so someone who is no longer an administrator cannot turn to the next page either.
+
+**Events of organizations are not in it.** An instance administrator has no access to tenant content, and those events name projects, buckets, files, share links and members. The administration shows how much an organization stores and leaves these names out on purpose. Nothing is missing about the administrators themselves: when one of them acts on an organization, there are two events. The one of the instance names the administrator. The one of the organization says "Instance operator".
+
+| Events of the instance | Actions |
+| --- | --- |
+| Administrators and people's accounts | `account.look_up`, `account.sessions_revoke`, `account.two_step_reset`, `account.recovery_link_create`, `account.recovery_link_revoke`, `account.organization_limit_update`, `account.disable`, `account.enable` |
+| People and their own account | `account.register`, `account.login`, `account.password_change`, `account.sessions_end`, `account.passkey_add`, `account.passkey_remove`, `account.authenticator_app_add`, `account.authenticator_app_remove`, `account.recovery_codes_create`, `account.provider_connect`, `account.provider_disconnect`, `account.recovery_link_use` |
+| Parcel and people's accounts | `account.two_step_wait`, `account.recovery_link_expire` |
+| Administrators who read this log | `audit.read` |
+| Sign-in providers | `identity_provider.create`, `identity_provider.update`, `identity_provider.delete`, `identity_provider.test` |
+| Moderation, decisions | `moderation.dismiss`, `moderation.quarantine`, `moderation.remove`, `moderation.suspend_owner`, `moderation.lift_suspension`, `moderation.place_hold`, `moderation.release_hold` |
+| Moderation, policy | `moderation.policy_update`, `moderation.hash_scan_attest`, `moderation.hash_scan_withdraw` |
+| Moderation, by Parcel | `moderation.report`, `moderation.case_open`, `moderation.file_changed` |
+| Organizations | `organization.quota_update`, `organization.uploads_end`, `organization.recount` |
+| Configuration, at the start of the server | `instance.quota_update`, `attachments.endpoints_update`, `moderation.policy_update` |
+
+These also tell the organization, as "Instance operator" unless the table says otherwise:
+
+| Event of the instance | In the log of the organization |
+| --- | --- |
+| `organization.quota_update`, `organization.uploads_end` | The same action |
+| `instance.quota_update` for `team` or `personal` | The same action in each organization that uses this default, from "Parcel" and without an address. See [ADR 0011](0011-organization-quotas.md#a-changed-default-in-the-activity-of-organizations) |
+| `organization.recount` | `bucket.recount` for each bucket that was wrong |
+| `moderation.quarantine`, `moderation.remove`, `moderation.dismiss` | `object.quarantine`, `object.remove`, `object.release`, if the state of the file changed |
+| `moderation.suspend_owner`, `moderation.lift_suspension` | `organization.suspend`, `organization.unsuspend` |
+
+- **Three actions left no record, or not the right one, until this was added.** Suspending an owner could disable accounts, and only the case said so: now each account has `account.disable` and `account.enable`, when its state really changes. The test of a sign-in provider sends a request to an address that an administrator typed: it has `identity_provider.test` with the result and without the client secret. A recount that stopped halfway had corrected buckets without the name of the administrator: now it is recorded with `finished: false`.
+- **An event can be shown without another request.** It has the names of the actor and the target, and an account has its email address. `account.recovery_link_use` has `issued_by_name`, and a decision of moderation has the organization.
+- **The first account becomes an administrator**, and its `account.register` says so with `instance_admin: true`. Every later administrator is made in the database, and no event has that.
+- **`action_prefix`** finds a group, such as `account.recovery_link_`. It is new in both logs. It is compared as text, so `%` and `_` mean themselves.
+- **Reading this log is recorded.** Each successful request writes `audit.read` with the administrator and the filters: `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. The next page is a request too, and its event has `older_than`, the time in the cursor. A cursor is not signed, so an administrator can write one for any moment. Without `older_than` that would be a filter that nobody sees. The event is written in the transaction of the read, so events that cannot be recorded as read are not shown. It is in this log like any other event, so administrators see who read it. Reading the log of an organization still writes no event.
+- The query orders by the organization first, although it is always null here. Without that, PostgreSQL 16 and 18 do not use the index for the order. With 600,000 events, the newest page took 0.05 ms, and 61 to 77 ms without it. A search for a rare action reads all events, and took 60 ms.
+
 ## Consequences
 
 - Each request costs one or two extra queries. They use primary keys and unique indexes. Caching permissions would delay revocation, so it is not done.
 - An organization role reaches every project: a developer can change files in all of them. To limit someone to some projects, give them the role Project Member and [access to these projects](0010-roles-teams-service-accounts.md#how-access-adds-up).
-- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quotas, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)).
+- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quotas, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)). Under `/admin/audit-events` they read [the events of the instance](#the-log-of-the-instance), and none of an organization.
 
 ## Evidence
 

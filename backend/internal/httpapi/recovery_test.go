@@ -119,7 +119,7 @@ func TestARecoveryLinkForALostPasskey(t *testing.T) {
 	if n := in.count(`SELECT count(*) FROM recovery_codes`); n != 0 {
 		t.Errorf("%d recovery codes are left", n)
 	}
-	want := "user " + p.userID + " account " + p.userID + ` mira@example.test {"methods": ["authenticator_app", "passkey"], "issued_by": "` + admin.userID + `"}`
+	want := "user " + p.userID + " account " + p.userID + ` mira@example.test {"methods": ["authenticator_app", "passkey"], "issued_by": "` + admin.userID + `", "issued_by_name": "admin"}`
 	if got := in.recorded("account.recovery_link_use"); got != want {
 		t.Errorf("recorded = %s, want %s", got, want)
 	}
@@ -151,7 +151,7 @@ func TestARecoveryLinkForAForgottenPassword(t *testing.T) {
 	if r := olive.want(200, "GET", twoStep, nil); r.value("reset_at") == nil || r.value("reset_by") != "recovery_link" || r.value("notice_pending") != true {
 		t.Errorf("the person is not told: %s", r.body)
 	}
-	if got := in.recorded("account.recovery_link_use"); !strings.HasSuffix(got, `{"methods": [], "issued_by": "`+admin.userID+`"}`) {
+	if got := in.recorded("account.recovery_link_use"); !strings.HasSuffix(got, `{"methods": [], "issued_by": "`+admin.userID+`", "issued_by_name": "admin"}`) {
 		t.Errorf("recorded = %s", got)
 	}
 	olive.setsUpApp()

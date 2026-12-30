@@ -1,5 +1,8 @@
 import {
   ComboBox,
+  Group,
+  ListBoxSection,
+  Header,
   FieldError,
   Input,
   Label,
@@ -131,11 +134,20 @@ export function Segments({ label, value, options, onChange }: Options) {
   );
 }
 
+function option(item: Choice) {
+  return (
+    <ListBoxItem key={item.id} className="option" id={item.id} textValue={item.label}>
+      {item.icon && <Icon name={item.icon} />}
+      {item.label}
+    </ListBoxItem>
+  );
+}
 export function Combo({
   name,
   label,
   value,
   options,
+  groups,
   onInputChange,
   onChange,
   placeholder = "Any actor…",
@@ -145,39 +157,43 @@ export function Combo({
   label: string;
   value?: string;
   options: Choice[];
+  groups?: Record<string, Choice[]>;
   onInputChange?: (text: string) => void;
   onChange?: (value: string) => void;
   placeholder?: string;
   empty?: string;
 }) {
+  const Frame = groups ? Group : "div";
   return (
     <ComboBox
       className={s.field}
       name={name}
       defaultValue={value}
-      {...(onInputChange
-        ? {
-            items: options,
-            onInputChange,
-            onChange: (key: string | number | null) => onChange?.(String(key ?? "")),
-          }
-        : { defaultItems: options })}
+      onChange={(key) => onChange?.(String(key ?? ""))}
+      {...(onInputChange ? { items: options, onInputChange } : groups ? {} : { defaultItems: options })}
       menuTrigger="focus"
     >
       <Label>{label}</Label>
-      <div className={s.input}>
+      <Frame className={s.input}>
         <Input placeholder={placeholder} />
-        <Trigger aria-label={onInputChange ? "Show options" : "Show actors"}>
+        <Trigger aria-label={onInputChange || groups ? "Show options" : "Show actors"}>
           <Icon name="arrow-down4" />
         </Trigger>
-      </div>
-      <Popover className="popup">
+      </Frame>
+      <Popover className="popup" style={groups ? { minInlineSize: "var(--trigger-width)" } : undefined}>
         <ListBox<Choice> renderEmptyState={() => empty}>
-          {(item) => (
-            <ListBoxItem className="option" id={item.id} textValue={item.label}>
-              {item.icon && <Icon name={item.icon} />}
-              {item.label}
-            </ListBoxItem>
+          {groups ? (
+            <>
+              {options.map(option)}
+              {Object.entries(groups).map(([title, choices]) => (
+                <ListBoxSection key={title}>
+                  <Header className={s.heading}>{title}</Header>
+                  {choices.map(option)}
+                </ListBoxSection>
+              ))}
+            </>
+          ) : (
+            option
           )}
         </ListBox>
       </Popover>

@@ -178,7 +178,11 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, b
 			return User{}, NewSession{}, err
 		}
 	}
-	if err := recordAccount(ctx, tx, "account.register", user, by.describe()); err != nil {
+	registered := by.describe()
+	if user.InstanceAdmin {
+		registered["instance_admin"] = true
+	}
+	if err := recordAccount(ctx, tx, "account.register", user, registered); err != nil {
 		return User{}, NewSession{}, err
 	}
 	if by.connects != nil {

@@ -364,7 +364,7 @@ func (s *Store) Test(ctx context.Context, in Connection) ([]openid.Check, error)
 	if err := fields.Err(); err != nil {
 		return nil, err
 	}
-	return s.client.Test(ctx, openid.Provider{Issuer: in.Issuer, ClientID: in.ClientID, ClientSecret: in.ClientSecret, RedirectURL: s.publicURL}), nil
+	return s.test(ctx, Provider{Name: in.Issuer}, openid.Provider{Issuer: in.Issuer, ClientID: in.ClientID, ClientSecret: in.ClientSecret, RedirectURL: s.publicURL})
 }
 
 func (s *Store) TestSaved(ctx context.Context, id string) ([]openid.Check, error) {
@@ -376,11 +376,26 @@ func (s *Store) TestSaved(ctx context.Context, id string) ([]openid.Check, error
 	if err != nil {
 		return nil, err
 	}
-	return s.client.Test(ctx, opened), nil
+	return s.test(ctx, p, opened)
+}
+
+func (s *Store) test(ctx context.Context, p Provider, opened openid.Provider) ([]openid.Check, error) {
+	checks, result := s.client.Test(ctx, opened), "passed"
+	for _, check := range checks {
+		if check.Reason != nil {
+			result = *check.Reason
+		}
+	}
+	ctx = context.WithoutCancel(ctx)
+	return checks, database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		return record(ctx, tx, "identity_provider.test", p, map[string]any{"issuer": opened.Issuer, "client_id": opened.ClientID, "result": result})
+	})
 }
 
 func record(ctx context.Context, tx pgx.Tx, action string, p Provider, metadata map[string]any) error {
-	return audit.Record(ctx, tx, audit.Entry{
-		Action: action, Resource: audit.Resource{Type: "identity_provider", ID: &p.ID, Name: p.Name}, Metadata: metadata,
-	})
+	resource := audit.Resource{Type: "identity_provider", Name: p.Name}
+	if p.ID != "" {
+		resource.ID = &p.ID
+	}
+	return audit.Record(ctx, tx, audit.Entry{Action: action, Resource: resource, Metadata: metadata})
 }

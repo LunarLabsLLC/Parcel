@@ -8,6 +8,7 @@ import { ProviderEmail } from "../../auth/providers/Providers";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
 import Limit from "./Limit";
+import { useLookup } from "./lookup";
 import Recovery, { disabledReason, type RecoveryResult } from "./Recovery";
 import SignOut, { SignedOut } from "./SignOut";
 
@@ -22,13 +23,7 @@ export default function People({ own }: { own: string }) {
   const [email, setEmail] = useState("");
   const [self, setSelf] = useState(false);
   const name = useRef<HTMLHeadingElement>(null);
-  const find = useSingleMutation({
-    mutationFn: async (email: string): Promise<Schema["Account"] | null> =>
-      (await api.GET("/admin/accounts", { params: { query: { email } } })).data!.data[0] ?? null,
-    onSuccess: (value) => {
-      if (value) setAccount(value);
-    },
-  });
+  const { find, error } = useLookup(setAccount);
   const reset = useSingleMutation({
     mutationFn: async (account_id: string) =>
       api.DELETE("/admin/accounts/{account_id}/two-step", { params: { path: { account_id } } }),
@@ -58,12 +53,6 @@ export default function People({ own }: { own: string }) {
   }, [result]);
   const issue = reset.error instanceof ApiError ? reset.error.problem : undefined;
   const locked = issue?.code === "last_sign_in_method";
-  const error =
-    find.data === null
-      ? "No account has the address " + find.variables + "."
-      : find.error && !(find.error instanceof ApiError && find.error.problem.status === 403)
-        ? "The search did not finish. Try again."
-        : undefined;
   const close = () => {
     show(false);
     reset.reset();

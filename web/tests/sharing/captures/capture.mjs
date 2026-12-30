@@ -180,8 +180,7 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
   const field = (await expanded.count()) ? await expanded.getAttribute("data-rule") : null;
   const trigger = field ? page.locator('[data-rule="' + field + '"] button') : null;
   try {
-    for (const [width, height, label = width] of views) {
-      const touch = width <= 390;
+    for (const [width, height, label = width, touch = width <= 390] of views) {
       const compact = label === "1440-compact";
       const zoom = label === "zoom-200";
       if (name === "links-menu" && !touch) continue;

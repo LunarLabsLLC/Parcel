@@ -87,7 +87,9 @@ export function Failure({
   login = false,
   failure,
   clearFilters,
+  readDisabled,
 }: {
+  readDisabled?: boolean;
   login?: boolean;
   failure?: string;
   clearFilters?: () => void;
@@ -151,12 +153,12 @@ export function Failure({
         )}
         <div className="row">
           {refused ? (
-            <Button size="sm" onPress={clearFilters}>
+            <Button size="sm" isDisabled={readDisabled} onPress={clearFilters}>
               Clear filters
             </Button>
           ) : (
             retry && (
-              <Button size="sm" onPress={retry}>
+              <Button size="sm" isDisabled={readDisabled} onPress={retry}>
                 Try again
               </Button>
             )
@@ -213,9 +215,9 @@ export function Result<T>({
     </>
   );
 }
-export function Offline() {
+export function Offline({ hideTime = false }: { hideTime?: boolean }) {
   const online = useOnline();
-  const queries = online ? [] : client.getQueryCache().findAll({ type: "active" });
+  const queries = online || hideTime ? [] : client.getQueryCache().findAll({ type: "active" });
   const last = queries.some((q) => q.state.error && !q.state.dataUpdatedAt)
     ? 0
     : Math.max(0, ...queries.map((q) => q.state.dataUpdatedAt));

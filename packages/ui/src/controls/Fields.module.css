@@ -1,3 +1,8 @@
+.heading {
+  padding: var(--pc-space-2);
+  font: var(--pc-text-caption);
+  color: var(--pc-text-secondary);
+}
 .field {
   display: grid;
   gap: var(--pc-space-1);

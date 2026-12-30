@@ -15,6 +15,7 @@ export function Expired({ me, close }: { me: Schema["Me"]; close: () => void }) 
       exit={() => location.replace("/login")}
       done={() => {
         void client.invalidateQueries();
+        window.dispatchEvent(new Event("parcel-session-restored"));
         close();
       }}
     />

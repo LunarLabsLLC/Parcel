@@ -13,7 +13,8 @@ info:
     `Authorization: Bearer pcl_...` with an API key. When both are present the `Authorization` header wins.
 
     **Cross-site requests.** Unsafe requests authenticated by cookie are rejected with `cross_origin_request`
-    when the browser reports another origin. No CSRF token is needed.
+    when the browser reports another origin. No CSRF token is needed. Under `/admin`, reading from another site is rejected
+    too.
 
     **References.** `{org}`, `{project}` and `{bucket}` accept the UUID or the slug (the name, for buckets).
 
@@ -2067,28 +2068,16 @@ paths:
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
-        - name: action
-          in: query
-          schema: { type: string, maxLength: 64 }
-          description: Exact action, for example `object.upload`.
-        - name: actor_id
-          in: query
-          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditActionPrefix"
+        - $ref: "#/components/parameters/AuditActorId"
         - name: project_id
           in: query
           schema: { type: string, format: uuid }
-        - name: resource_type
-          in: query
-          schema: { type: string, maxLength: 64 }
-        - name: resource_id
-          in: query
-          schema: { type: string, format: uuid }
-        - name: since
-          in: query
-          schema: { type: string, format: date-time }
-        - name: until
-          in: query
-          schema: { type: string, format: date-time }
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceId"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
       responses:
         "200":
           description: Events, newest first.
@@ -3545,6 +3534,43 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/audit-events:
+    get:
+      operationId: listInstanceAuditEvents
+      tags: [audit]
+      summary: Search the audit log of the instance
+      description: |
+        The events that belong to no organization: what administrators of the instance do, changes of its configuration, and
+        what people do with their own account, such as signing in. Events of organizations are never in here. When an
+        administrator does something to an organization, this log names them, and the log of the organization says
+        "Instance operator".
+
+        Each successful request writes one `audit.read` event with the administrator and the filters, also for the next page.
+        The answer has the reads before it, not itself. If the event cannot be written, the request fails.
+
+        `actor`, `resource` and `metadata` have the names to show, so no other request is needed. An account is a `resource`
+        of the type `account` with its email address as the `name`. `project_id` is always null, and as a parameter it answers
+        `422`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/AuditAction"
+        - $ref: "#/components/parameters/AuditActionPrefix"
+        - $ref: "#/components/parameters/AuditActorId"
+        - $ref: "#/components/parameters/AuditResourceType"
+        - $ref: "#/components/parameters/AuditResourceId"
+        - $ref: "#/components/parameters/AuditSince"
+        - $ref: "#/components/parameters/AuditUntil"
+      responses:
+        "200":
+          description: Events, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditEventList" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/authentication:
     get:
       operationId: getAuthentication
@@ -3593,7 +3619,8 @@ paths:
       summary: Try a provider without saving it
       description: |
         Reads the provider's discovery document and keys, and asks its token endpoint whether it knows the client. Nobody signs
-        in, and nothing is saved. Too many tests in a row answer `429` `rate_limited`.
+        in, and nothing is saved. Each test is in the audit log of the instance, without the client secret. Too many tests in a
+        row answer `429` `rate_limited`.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3668,6 +3695,7 @@ paths:
       operationId: testSavedIdentityProvider
       tags: [authentication]
       summary: Try a saved provider with its stored client secret
+      description: Each test is in the audit log of the instance.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -4181,6 +4209,40 @@ components:
       name: limit
       in: query
       schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+    AuditAction:
+      name: action
+      in: query
+      schema: { type: string, maxLength: 64 }
+      description: Exact action, for example `object.upload`.
+    AuditActionPrefix:
+      name: action_prefix
+      in: query
+      schema: { type: string, maxLength: 64 }
+      description: Start of the action, for example `object.` or `account.recovery_link_`.
+    AuditActorId:
+      name: actor_id
+      in: query
+      schema: { type: string, format: uuid }
+    AuditResourceType:
+      name: resource_type
+      in: query
+      schema: { type: string, maxLength: 64 }
+    AuditResourceId:
+      name: resource_id
+      in: query
+      schema: { type: string, format: uuid }
+    AuditSince:
+      name: since
+      in: query
+      schema: { type: string, format: date-time }
+      description: |
+        Events at this time or later. The time of an event is the start of its transaction, so an event can appear after newer
+        ones. A reader that follows the log asks again for the last few minutes and skips the IDs it already has.
+    AuditUntil:
+      name: until
+      in: query
+      schema: { type: string, format: date-time }
+      description: Events before this time.
     Range:
       name: Range
       in: header
@@ -6942,7 +7004,13 @@ components:
           description: |
             Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
             signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
-            `sent_with` name who sent the upload and the key they used. No secret is ever in here.
+            `sent_with` name who sent the upload and the key they used. For `account.register`, `instance_admin` is `true` when the
+            first account became an administrator of the instance. For `account.recovery_link_use`, `issued_by` and
+            `issued_by_name` say which administrator made the link. For decisions of moderation and for `account.disable` and
+            `account.enable`, `organization` has the `type`, `id` and `name` of the organization. For `audit.read`, `filters` has
+            the filters of the request under the names of its parameters. It is empty when there were none. `older_than` is the
+            time in the `cursor`, so the read showed only events from that time or before. It is missing for the first page.
+            No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

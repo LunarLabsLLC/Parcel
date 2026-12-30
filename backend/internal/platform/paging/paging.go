@@ -64,7 +64,7 @@ func (p Page) After() (at pgtype.Timestamptz, id pgtype.UUID, err error) {
 }
 
 func (c TimeCursor) Position() (at pgtype.Timestamptz, id pgtype.UUID, err error) {
-	if id.Scan(c.ID) != nil || c.At.IsZero() {
+	if _, err := c.At.MarshalText(); err != nil || id.Scan(c.ID) != nil || c.At.IsZero() {
 		return at, id, Malformed()
 	}
 	return pgtype.Timestamptz{Time: c.At, Valid: true}, id, nil

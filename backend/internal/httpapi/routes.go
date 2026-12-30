@@ -134,6 +134,9 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		if err := s.crossOrigin.Check(req); err != nil {
 			return crossOriginRequest()
 		}
+		if site := req.Header.Get("Sec-Fetch-Site"); r.access.audience == administrators && (site == "cross-site" || site == "same-site") {
+			return crossOriginRequest()
+		}
 	}
 	rq := &transport.Request{Request: req, W: w}
 	if r.access.audience == everyone {
@@ -423,6 +426,8 @@ func (s *Server) register() {
 	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.createRecoveryLink, throttled, returnsSecretOnce)
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
+
+	s.handle("GET /admin/audit-events", instanceAdmin, s.listInstanceAuditEvents)
 
 	const organizations = "/admin/organizations"
 	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)

@@ -99,6 +99,8 @@ async function page(second = false, options = {}) {
   return p;
 }
 async function prepare(page, name) {
+  if (name === "audit-later-error" || name === "audit-older" || name === "audit-end")
+    await page.locator(".status").scrollIntoViewIfNeeded();
   if (name === "security-second" || name === "org-second")
     await page
       .getByRole("dialog", { name: "Enter your code" })
@@ -135,7 +137,7 @@ async function prepare(page, name) {
     await page.getByRole("menu").waitFor();
   }
 }
-async function check(p, label, session) {
+async function check(p, label, session, view) {
   const sessions = process.env.PARCEL_TEST_TWO_STEP === "sessions";
   if (sessions || process.env.PARCEL_TEST_TWO_STEP === "recovery") console.log(label);
   if (screens) {
@@ -184,7 +186,15 @@ async function check(p, label, session) {
       "register-providers",
       "security",
     ].includes(label);
-    if (sessions) {
+    if (label.startsWith("audit-")) {
+      await capture(
+        p,
+        label,
+        view?.prepare ?? prepare,
+        session,
+        view?.sizes ?? sizes.filter(([width]) => width !== 1024),
+      );
+    } else if (sessions) {
       const views = ["login", "login-checked", "login-provider", "login-provider-checked"].includes(label)
         ? [...sizes, variants[0], variants[2]]
         : sizes.filter(([width]) => width !== 1024);
@@ -199,7 +209,10 @@ async function check(p, label, session) {
 }
 try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
-  if (suite) {
+  if (suite === "audit") {
+    const { run } = await import("../admin/instance.mjs");
+    await run({ page, setup, check, expire, sql, captures });
+  } else if (suite) {
     assert.ok(
       [
         "flows",

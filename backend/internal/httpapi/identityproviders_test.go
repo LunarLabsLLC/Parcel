@@ -163,6 +163,16 @@ func TestTryingProvidersOverTheAPI(t *testing.T) {
 	if n := in.count(`SELECT count(*) FROM identity_providers`); n != 1 {
 		t.Errorf("a test saved something: %d providers", n)
 	}
+	tried := func(id, name, issuer, result string) string {
+		return "user " + admin.userID + " identity_provider " + id + name + ` {"issuer": "` + issuer + `", "result": "` + result + `", "client_id": "` + openidtest.ClientID + `"}`
+	}
+	want := strings.Join([]string{
+		tried(idp.id+" ", "Keycloak", idp.Issuer, "passed"), tried("", idp.Issuer, idp.Issuer, "passed"), tried("", idp.Issuer, idp.Issuer, "client_refused"),
+		tried("", connection["issuer"].(string), connection["issuer"].(string), "private_address"),
+	}, ", ")
+	if got := in.recorded("identity_provider.test"); got != want {
+		t.Errorf("recorded = %s, want %s", got, want)
+	}
 	admin.limited(identityProviders+"/test", connection)
 }
 

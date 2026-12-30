@@ -164,7 +164,7 @@ Everyone can add an authenticator app or a passkey to their own account, in the 
 1. `GET /api/v1/admin/accounts?email=mira@example.com`
 2. `DELETE /api/v1/admin/accounts/{id}/two-step`
 
-The person signs in with the password or provider alone and sets it up again. Both steps are in the audit log, and `reset_at` in `GET /api/v1/me/two-step` tells the person. If you are the only administrator, use the database:
+The person signs in with the password or provider alone and sets it up again. Both steps are in the [audit log of the instance](#the-audit-log-of-the-instance), and `reset_at` in `GET /api/v1/me/two-step` tells the person. If you are the only administrator, use the database:
 
 ```sh
 docker compose exec -T postgres psql -U parcel parcel \
@@ -221,17 +221,12 @@ The person sets a new password with it. This also removes their authenticator ap
 - If somebody else used the link and the owner can still sign in with a provider, the owner sets a new password with `POST /api/v1/me/password`. For 7 days this works without the current password, unless somebody has signed in with it. After that, create a new link.
 - `409 provider_sign_in`: this person signs in with a provider and has no password. The provider has to give the sign-in back. If they lost only the second step, reset two-step sign-in.
 
-The events of recovery links belong to no organization, so no request and no page shows them. Read them in the database, the newest first:
-
-```sh
-docker compose exec -T postgres psql -U parcel parcel \
-  -c "SELECT created_at, action, actor_name, resource_name AS account, ip, metadata FROM audit_events WHERE action LIKE 'account.recovery_link_%' ORDER BY created_at DESC LIMIT 50"
-```
+The events of recovery links are in the [audit log of the instance](#the-audit-log-of-the-instance), the newest first: `GET /api/v1/admin/audit-events?action_prefix=account.recovery_link_`
 
 | `action` | What happened |
 | --- | --- |
-| `account.recovery_link_create` | `actor_name` created the link |
-| `account.recovery_link_use` | It was used from `ip`. `issued_by` is the ID of the administrator who created it |
+| `account.recovery_link_create` | `actor` created the link |
+| `account.recovery_link_use` | It was used from `ip`. `issued_by_name` in `metadata` is the administrator who created it |
 | `account.recovery_link_revoke` | An administrator cancelled it, or the person changed the password |
 | `account.recovery_link_expire` | Nobody used it in time |
 
@@ -254,6 +249,35 @@ docker compose exec -T postgres psql -U parcel parcel \
 ```
 
 This is not in the audit log.
+
+### The audit log of the instance
+
+What administrators do, and what people do with their own accounts, belongs to no organization. Instance administrators read it with `GET /api/v1/admin/audit-events`. The web app has no page for it yet. It needs a sign-in from the last hour and does not work with an API key.
+
+| To find | Add |
+| --- | --- |
+| Everything about one account | `?resource_type=account&resource_id={id}` |
+| Everything that one administrator did | `?actor_id={id}` |
+| Accounts that were disabled or enabled | `?action=account.disable`, `?action=account.enable` |
+| Who read this log, and what they searched for | `?action=audit.read` |
+| Decisions, reports and the policy of moderation | `?action_prefix=moderation.` |
+| Changes of the sign-in providers | `?action_prefix=identity_provider.` |
+| Changes of your configuration | `?action=instance.quota_update`, `?action=attachments.endpoints_update` |
+| A period | `?since=2026-12-01T00:00:00Z&until=2027-01-01T00:00:00Z` |
+
+`limit` goes up to 200, and `cursor` takes `next_cursor` from the page before. [ADR 0004](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance) lists every action.
+
+- **It has personal data:** the email address, IP address and browser of everyone who signs in. Tell the people who use your instance.
+- **Events are kept forever, including the IP addresses.** Parcel never deletes an event, and there is no setting for an expiry. That is also true for the logs of organizations. Your backups of the database have them too.
+- **Reading it is recorded.** Each request writes an event with the administrator and the filters, also for the next page. `older_than` in the event says where that page started.
+- Events of an organization are not in it. Its own members read those under **Activity**.
+- What you change by hand in the database is in no log.
+- **When an organization is deleted, its log cannot be opened any more**, and this log does not mention it. The events are still in the database. To see who deleted organizations:
+
+  ```sh
+  docker compose exec -T postgres psql -U parcel parcel \
+    -c "SELECT created_at, actor_name, resource_name AS organization, ip FROM audit_events WHERE action = 'organization.delete' ORDER BY created_at DESC LIMIT 50"
+  ```
 
 ## S3 endpoint
 
@@ -296,11 +320,7 @@ An entry includes the names below it: Parcel also connects to `<bucket>.<host>`,
 
 If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading only with `PARCEL_ATTACH_ENDPOINTS=public`, and not when the address is private or plain HTTP.
 
-**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. There is no page for this log yet:
-
-```sql
-SELECT created_at, metadata FROM audit_events WHERE action = 'attachments.endpoints_update' ORDER BY created_at;
-```
+**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. Read it with `GET /api/v1/admin/audit-events?action=attachments.endpoints_update`, see [the audit log of the instance](#the-audit-log-of-the-instance).
 
 **When a member cannot attach a bucket,** the answer says only `endpoint_unavailable`. Look for `attached storage was refused` in the log. It has the endpoint and the cause:
 

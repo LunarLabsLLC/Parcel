@@ -171,7 +171,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 
 **The recovery page does not know whose link it is.** `POST /auth/recovery-links/check` says only whether a link works. It names no account, and every link that does not work gets the same `404` `recovery_link_invalid`, whatever the reason. Otherwise a link that was found or guessed would tell whose account it opens.
 
-**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled, because of its creator, or because only a provider opens the account now. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
+**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled, because of its creator, or because only a provider opens the account now. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the [audit log of the instance](0004-tenancy-and-authz.md#the-log-of-the-instance):
 
 | Event | When |
 | --- | --- |

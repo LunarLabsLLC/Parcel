@@ -10,7 +10,7 @@ import (
 
 func (tn tenant) presign(fields object) response {
 	tn.in.t.Helper()
-	body := object{"method": "GET", "key": "a.txt", "expires_in_seconds": 60}
+	body := object{"method": "GET", "key": "a.txt", "expires_in_seconds": 600}
 	for k, v := range fields {
 		body[k] = v
 	}
