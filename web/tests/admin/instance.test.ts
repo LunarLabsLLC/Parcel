@@ -44,7 +44,7 @@ test("reads resolve names only from loaded events and replay only supported filt
     resource_id: "target",
   });
   expect(words({ ...e, metadata }).target).toContain(
-    "Sign-ins · by one person · about one account · older than 30\u00a0Dec\u00a02026, 13:58:40\u00a0UTC",
+    "Sign-ins\u00a0· by one person\u00a0· about one account\u00a0· older than 30\u00a0Dec\u00a02026, 13:58:40\u00a0UTC",
   );
   expect(words({ ...e, metadata: { filters: {} } }).target).toBe("no filter");
   expect(words({ ...e, metadata: { filters: { resource_type: "account" } } }).target).toBe("about accounts");
@@ -63,9 +63,9 @@ test("account actions distinguish method, actor, target and absent values", () =
 });
 test("rows distinguish first accounts, reports and empty results", () => {
   expect(words(sample("account.register")).extra).toBe(
-    "password · first account, administrator of the instance",
+    "password\u00a0· first account, administrator of the instance",
   );
-  expect(words(sample("moderation.case_open")).extra).toBe("from a report · Other");
+  expect(words(sample("moderation.case_open")).extra).toBe("from a report\u00a0· Other");
   expect(words({ ...sample("account.two_step_reset"), metadata: { methods: [] } }).extra).toBe(
     "nothing was set up",
   );
@@ -81,11 +81,18 @@ test("rows distinguish first accounts, reports and empty results", () => {
   expect(facts(sample("organization.quota_update"))["Object quota"]).toBe("none, not changed");
 });
 test("policy changes separate sentences and use the policy's name for the sharing limit", () => {
-  const policy = facts(sample("moderation.policy_update"));
+  const startup = sample("moderation.policy_update");
+  expect(words(startup)).toMatchObject({
+    sentence: true,
+    label: "Moderation policy changed",
+    extra: "at the start of the server",
+  });
+  const policy = facts(startup);
   expect(policy.Reason).toMatch(/^Before: .*\nAfter: PARCEL_CLOUDFLARE_ATTESTATION is permitted\.$/);
   expect(policy.Sharing).toMatch(/^Before: .*\nAfter: public_exposure is allowed/);
   expect(policy["Public sharing limit"]).toBe("None to Without a hash check");
   const admin = events.find((e) => e.action === "moderation.policy_update" && e.actor.type === "user")!;
+  expect(words(admin).sentence).toBe(false);
   expect(facts(admin).Attestation).toBe("Before: Turned on for this zone.\nAfter: None");
 });
 test("server configuration, issuer tests and administrator changes keep their own words", () => {

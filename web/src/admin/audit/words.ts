@@ -4,6 +4,7 @@ import { device } from "../../account/security/device";
 import { categories } from "../queue/model";
 import { parameters, type Event, type Filters } from "./log";
 
+export const separator = "\u00a0· ";
 export const groups: Record<string, string> = {
   "account.": "All account events",
   "account.recovery_link_": "All recovery link events",
@@ -95,7 +96,7 @@ function summary(m: Event["metadata"]) {
       typeof m.older_than === "string" && "older than " + stamp(m.older_than),
     ]
       .filter(Boolean)
-      .join(" · ") || "no filter"
+      .join(separator) || "no filter"
   );
 }
 export function words(e: Event) {
@@ -142,7 +143,7 @@ export function words(e: Event) {
       extra =
         String(m.provider ?? m.method) +
         (m.second_step ? ", then " + (methods[String(m.second_step)] ?? m.second_step) : "") +
-        (m.instance_admin ? " · first account, administrator of the instance" : "");
+        (m.instance_admin ? separator + "first account, administrator of the instance" : "");
       break;
     case "account.password_change":
       if (m.replaced_recovery_link_password) extra = "replaced the password from a recovery link";
@@ -180,7 +181,7 @@ export function words(e: Event) {
         label = (after.enabled ? "Turned on" : "Turned off") + " sign-in provider";
       extra = [renamed && "was " + before.name, m.client_secret_changed && "new client secret"]
         .filter(Boolean)
-        .join(" · ");
+        .join(separator);
       break;
     }
     case "identity_provider.delete":
@@ -199,6 +200,7 @@ export function words(e: Event) {
     }
     case "moderation.policy_update":
       if (e.actor.type === "system") {
+        sentence = true;
         label = "Moderation policy changed";
         extra = "at the start of the server";
       }
@@ -212,7 +214,7 @@ export function words(e: Event) {
       extra = String(category);
       break;
     case "moderation.case_open":
-      extra = "from a " + m.source + " · " + category;
+      extra = "from a " + m.source + separator + category;
       break;
     case "moderation.file_changed":
       extra = "now " + bytes(Number(m.size));
@@ -245,7 +247,7 @@ export function words(e: Event) {
       break;
     default:
       if (r.type === "moderation_case" && organization)
-        extra = organization + (m.disable_accounts ? " · owners’ accounts disabled" : "");
+        extra = organization + (m.disable_accounts ? separator + "owners’ accounts disabled" : "");
   }
   const mono =
     (r.type === "moderation_case" && action !== "moderation.lift_suspension") ||

@@ -108,6 +108,9 @@
 .event :global(.avatar) {
   inline-size: var(--pc-tile-size-sm);
 }
+.actor {
+  min-block-size: var(--pc-tile-size-sm);
+}
 .actor > svg {
   margin-inline: var(--pc-space-1);
 }

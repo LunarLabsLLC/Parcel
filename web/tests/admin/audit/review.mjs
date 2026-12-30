@@ -136,12 +136,9 @@ export async function review({
         }),
     );
   await button(p, "Load newest events").click();
-  await p
-    .getByText(/Sign-ins · by one person/)
-    .first()
-    .waitFor();
-  await detail("no filter", "read-none");
   const read = "Sign-ins · by one person";
+  await p.getByText(read).first().waitFor();
+  await detail("no filter", "read-none");
   await detail(read, "read-named", /^About$/);
   await detail(read, "read-ids", /^About$/, standard, 1);
   await open(read);
@@ -197,8 +194,21 @@ export async function review({
     expire(true);
     await field(p, "Account").fill(email);
     await button(p, "Find account").click();
-    await heading(p, "Sign in again");
-    await snap("lookup-refused", undefined, views);
+    const signIn = role(p, "heading", "Sign in again");
+    await snap(
+      "lookup-refused",
+      async () => {
+        await signIn.click({ trial: true });
+        assert.ok(
+          await signIn.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(box.left + 2, box.top + 2));
+          }),
+          "Sign in again above Filters at " + p.viewportSize().width,
+        );
+      },
+      views,
+    );
     await authorize(p, pwd);
     await field(p, "Account").waitFor();
     await button(p, "Find account").click();

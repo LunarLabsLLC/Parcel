@@ -3,7 +3,7 @@ import { actionLabel } from "../../api/audit";
 import { categories, statuses } from "../queue/model";
 import { display, titles, values, type Policy, type Setting } from "../policy/model";
 import type { Event } from "./log";
-import { marks, limit, methods, removed, results, service, stamp } from "./words";
+import { marks, limit, methods, removed, results, separator, service, stamp } from "./words";
 
 const names: Record<string, string> = {
   ...titles,
@@ -60,7 +60,7 @@ function scanner(id: string) {
   return id === "clamav" ? "ClamAV" : id === "hash_list" ? "Hash list" : id;
 }
 function amounts(size: number, objects: number) {
-  return bytes(size) + " · " + objects.toLocaleString() + (objects === 1 ? " object" : " objects");
+  return bytes(size) + separator + objects.toLocaleString() + (objects === 1 ? " object" : " objects");
 }
 function quotas(m: Event["metadata"]) {
   if (m.kind === "notices")
@@ -157,7 +157,7 @@ export function facts({ action, metadata: m }: Event): Record<string, string | u
         "Report reference": t("report_id"),
         Source: t("source"),
         Findings: Array.isArray(m.findings)
-          ? m.findings.map((f) => [scanner(f.scanner), f.label, stamp(f.found_at)].join(" · ")).join("\n")
+          ? m.findings.map((f) => [scanner(f.scanner), f.label, stamp(f.found_at)].join(separator)).join("\n")
           : undefined,
         Size: typeof m.size === "number" ? bytes(m.size) : undefined,
       };

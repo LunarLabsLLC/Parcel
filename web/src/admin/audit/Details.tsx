@@ -8,7 +8,7 @@ import { authentication } from "../access";
 import { casePath } from "../queue/model";
 import type { Event, Filters } from "./log";
 import { facts, organizationMessage } from "./facts";
-import { browserName, groups, readFilters, stamp, targetType, words } from "./words";
+import { browserName, groups, readFilters, separator, stamp, targetType, words } from "./words";
 import a from "../../activity/Activity.module.css";
 import s from "./Audit.module.css";
 
@@ -28,7 +28,7 @@ export function line(event: Event, heading = false) {
   const text = visibleName(target);
   const link = !heading && targetPath(event);
   const name = mono ? <code>{text}</code> : text;
-  const qualifier = extra && <> · {visibleName(extra)}</>;
+  const qualifier = extra && separator + visibleName(extra);
   if (sentence)
     return (
       <span className={a.sentence}>
@@ -39,7 +39,7 @@ export function line(event: Event, heading = false) {
   return (
     <>
       <span>{visibleName(label)}</span>
-      {heading && target && " · "}
+      {heading && target && separator}
       <span className={event.metadata.found === false ? "muted" : undefined}>
         {link ? <Link to={link}>{name}</Link> : name}
         {qualifier}
@@ -55,11 +55,11 @@ function Read({ event, filters }: { event: Event; filters: Filters }) {
   const type = targetType(filters);
   const older = event.metadata.older_than;
   const fields = {
-    Action: id && (name ? name + " · " : "") + id,
-    By: actor_id && (by ? by + " · " : "") + actor_id,
+    Action: id && (name ? name + separator : "") + id,
+    By: actor_id && (by ? by + separator : "") + actor_id,
     About:
       type &&
-      (about ? about + " · " : "") +
+      (about ? about + separator : "") +
         type[0].toUpperCase() +
         type.slice(1) +
         (resource_id ? " " + resource_id : ""),
@@ -145,7 +145,7 @@ export default function Details({
       return (
         <span className="grow">
           {visibleName(value)}
-          {key === "Actor" && own && <span className="muted"> · You</span>}
+          {key === "Actor" && own && <span className="muted">{separator}You</span>}
         </span>
       );
   };
