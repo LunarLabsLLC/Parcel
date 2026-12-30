@@ -12,6 +12,7 @@ const usePath = "**/api/v1/auth/recovery-links/use";
 const makePath = "**/api/v1/admin/accounts/*/recovery-link";
 const problem = "This recovery link does not work";
 const ready = "Set a new password";
+const recovered = "Someone used a recovery link";
 const newPassword = (p) => field(p, "New password");
 const confirm = (p, name) => button(dialog(p), name);
 const byName = (p, name) => p.getByText(name).first().waitFor();
@@ -94,7 +95,12 @@ async function stage({ p, person, check, issue }) {
   await field(person, "Email").fill(email);
   await field(person, "Password").fill(password);
   await button(person, "Sign in").click();
-  await byName(person, /An administrator reset your/);
+  await text(person, recovered).waitFor();
+  await byName(person, "check any connected sign-in providers");
+  await byName(person, "contact the operator of");
+  assert.equal((await api(person, "/me/two-step")).reset_by, "recovery_link");
+  assert.equal((await api(person, "/me")).user.password_from_recovery_link, false);
+  assert.equal(await person.getByText(/passkeys and recovery codes were removed/).count(), 0);
   assert.equal(new URL(person.url()).pathname, security);
   await check(person, "security-reset-after-link");
   await button(person, "Change password").click();
@@ -331,7 +337,7 @@ async function limited({ p, person, issue, check }) {
   await check(p, "create-limited");
 }
 
-async function provider({ p, person, page, check, issue, dex }) {
+async function enableDex(p, dex) {
   const { new_provider: provider } = await api(p, "/admin/authentication");
   await dex.configure(provider.redirect_url);
   const providers = "/admin/authentication/providers";
@@ -343,7 +349,53 @@ async function provider({ p, person, page, check, issue, dex }) {
     client_id: dex.id,
     client_secret: dex.secret,
   });
-  await api(p, providers + "/" + provider.id, { enabled: true }, "PATCH");
+  const path = providers + "/" + provider.id;
+  await api(p, path, { enabled: true }, "PATCH");
+  return path;
+}
+
+async function inactive({ p, person, page, pwd, issue, dex }) {
+  const inactiveLink = async (link, mail) => {
+    const checked = person.waitForResponse(checkPath);
+    await person.goto(link);
+    const response = await checked;
+    assert.equal(response.status(), 404);
+    assert.equal((await response.json()).code, "recovery_link_invalid");
+    await heading(person, problem);
+    assert.equal(await newPassword(person).count(), 0);
+    await p.goto("/admin/people");
+    const search = p.waitForResponse("**/api/v1/admin/accounts?*");
+    await find(p, mail);
+    const { data } = await (await search).json();
+    assert.equal(data[0].recovery_link_expires_at, null);
+    await p
+      .locator("dt:has-text('Recovery link') + dd")
+      .filter({ hasText: /^None$/ })
+      .waitFor();
+    await button(p, create).waitFor();
+    assert.equal(await button(p, replace).count(), 0);
+  };
+  const link = await issue();
+  await api(p, "/me/password", { current_password: pwd, new_password: randomUUID() });
+  await inactiveLink(link, email);
+  const path = await enableDex(p, dex);
+  const visitor = await page();
+  await visitor.goto("/login");
+  await button(visitor, "Continue with Dex").click();
+  await button(visitor, "Create a new account").click();
+  await field(visitor, "Name").fill("Kilgore Trout");
+  await button(visitor, "Create account").click();
+  await heading(visitor, "Welcome to Parcel");
+  const { user } = await api(visitor, "/me");
+  assert.equal(user.password_changed_at, null);
+  await api(p, path, { enabled: false }, "PATCH");
+  const second = await issue(user.id);
+  await api(p, path, { enabled: true }, "PATCH");
+  await inactiveLink(second, user.email);
+}
+
+async function provider({ p, person, page, check, issue, dex }) {
+  await enableDex(p, dex);
   await person.goto(security);
   await button(person, "Connect").click();
   await text(person, "Connected Dex.").waitFor();
@@ -353,7 +405,10 @@ async function provider({ p, person, page, check, issue, dex }) {
   await button(guest, "Set password").click();
   await byName(guest, "Sign in with it.");
   await button(guest, "Continue with Dex").click();
-  await byName(guest, /An administrator reset your/);
+  await text(guest, recovered).waitFor();
+  await byName(guest, "signed you out everywhere");
+  await byName(guest, "without knowing the current one");
+  await check(guest, "security-recovered-provider");
   assert.equal((await api(guest, "/me")).user.password_from_recovery_link, true);
   await button(guest, "Change password").click();
   await newPassword(guest).waitFor();
@@ -369,13 +424,13 @@ async function provider({ p, person, page, check, issue, dex }) {
 
 export async function run({ page, setup, check, expire, sql, dex }) {
   const group = process.env.PARCEL_RECOVERY_CASE ?? "stage";
-  const cases = { stage, manage, refusals, lostReplies, otherSession, limited, provider };
+  const cases = { stage, manage, refusals, lostReplies, otherSession, limited, provider, inactive };
   assert.ok(Object.hasOwn(cases, group));
   const p = await page();
   const { pwd } = await register(p, setup);
   const person = await page();
   const { user } = await register(person, undefined, group === "provider" ? "kilgore@kilgore.trout" : email);
-  const route = "/admin/accounts/" + user.id + "/recovery-link";
-  const issue = async () => (await api(p, route, undefined, "POST")).url;
-  await cases[group]({ p, person, page, check, issue, route, pwd, expire, sql, dex });
+  const route = (id) => "/admin/accounts/" + id + "/recovery-link";
+  const issue = async (id = user.id) => (await api(p, route(id), undefined, "POST")).url;
+  await cases[group]({ p, person, page, check, issue, route: route(user.id), pwd, expire, sql, dex });
 }

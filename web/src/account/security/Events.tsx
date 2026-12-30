@@ -8,13 +8,13 @@ import { newestNotice, sessions } from "./description";
 
 export function Events({
   state,
-  password,
+  user,
   providers,
   renew,
   disabled,
 }: {
   state: Schema["TwoStepSignIn"];
-  password: boolean;
+  user: Schema["User"];
   providers: string[];
   renew: () => void;
   disabled: boolean;
@@ -35,6 +35,7 @@ export function Events({
       .catch(() => {});
   }, [state.notice_pending, through, wrong?.at, reset]);
   const { browser, system } = device(wrong?.user_agent ?? "");
+  const password = !!user.password_changed_at;
   const names = providers.length
     ? new Intl.ListFormat("en", { type: "disjunction" }).format(providers)
     : "your provider";
@@ -46,7 +47,22 @@ export function Events({
     : "check your account at " + names;
   return (
     <>
-      {reset && (
+      {reset && state.reset_by === "recovery_link" && (
+        <Notice tone="caution">
+          <strong>Someone used a recovery link</strong>
+          <p>
+            On {date(reset, true)}, a link from an administrator set a new password and signed you out
+            everywhere.
+          </p>
+          <p>
+            If this was not you, change your password and check any connected sign-in providers.{" "}
+            {user.password_from_recovery_link
+              ? "You can change your password without knowing the current one."
+              : "If you do not know the current password, contact the operator of " + location.host + "."}
+          </p>
+        </Notice>
+      )}
+      {reset && state.reset_by === "administrator" && (
         <Notice tone="caution">
           <strong>An administrator reset your {twoStepSignIn}</strong>
           <p>On {date(reset, true)}. Your authenticator app, passkeys and recovery codes were removed.</p>

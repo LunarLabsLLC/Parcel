@@ -91,7 +91,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
         {methods.data && (
           <Events
             state={methods.data}
-            password={!!changed}
+            user={user}
             providers={enabled}
             renew={() => setRenew(true)}
             disabled={busy || !online}
