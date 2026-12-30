@@ -29,7 +29,7 @@ Parcel is a self-hosted platform for storing and sharing files. One server gives
 <th scope="row" align="left" valign="top">Storage</th>
 <td width="960">
 
-<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Buckets with visibility and quotas\
+<picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Buckets with visibility, and quotas for buckets, projects and organizations\
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> Uploads of large files that continue after a lost connection\
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> File content on a disk or in S3-compatible storage\
 <picture><img src="docs/readme/state/works.svg" alt="Works:" align="absmiddle"></picture> An S3-compatible endpoint, tested with [seven clients](docs/storage/s3-compatibility.md#tested-clients)\
@@ -109,7 +109,7 @@ Parcel is a self-hosted platform for storing and sharing files. One server gives
 <picture>
   <source media="(max-width: 640px)" srcset="docs/readme/upload/phone.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/upload/dark.svg">
-  <img src="docs/readme/upload/light.svg" alt="A file goes through seven steps. Upload from the web app, the API or an S3 client. Check permission, size and type. Reserve room in the quota for each part of a large file. Write to a disk or S3 with a SHA-256 checksum. Publish the object, quota and audit event in one transaction. Scan, if a scanner is set up. Deliver by public URL, signed URL or share link. An eighth step, a cache at the edge, is planned." width="100%">
+  <img src="docs/readme/upload/light.svg" alt="A file goes through seven steps. Upload from the web app, the API or an S3 client. Check permission, size and type. Reserve room in the bucket, project and organization quotas. Write to a disk or S3 with a SHA-256 checksum. Publish the object, quota and audit event in one transaction. Scan, if a scanner is set up. Deliver by public URL, signed URL or share link. An eighth step, a cache at the edge, is planned." width="100%">
 </picture>
 </p>
 

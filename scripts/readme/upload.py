@@ -5,7 +5,7 @@ from kit import HEADING, Drawing
 STEPS = (
     ("Upload", "From the web app, the API or an S3 client.", "export-arrow", "rose"),
     ("Check", "Permission first, then file size and type.", "shield-tick", "neutral"),
-    ("Reserve", "Each part of a large file holds its room in the quota.", "percentage-square", "green"),
+    ("Reserve", "Room is held in the bucket, project and org quotas.", "percentage-square", "green"),
     ("Write", "To a disk or to S3, with a SHA-256 checksum.", "driver", "blue"),
     ("Publish", "Object, quota and audit event in one transaction.", "data-2", "green"),
     ("Scan", "With a scanner set up, links wait for the result.", "scan", "amber"),

@@ -44,7 +44,7 @@ script = "docker build --file deploy/docker/Dockerfile --tag parcel-server:local
 
 [tasks.readme]
 info = "Draw the pictures in docs/readme, with the toolchain of packages/brand/tools"
-script = "python3 -B scripts/readme/draw.py"
+script = "uv run --no-project --with fonttools==4.69.1 --with uharfbuzz==0.57.0 python -B scripts/readme/draw.py"
 
 [tasks.ci]
 info = "Run what CI runs; start services-up first"
