@@ -183,6 +183,14 @@ If someone else is signed in to an account, for example with a copied cookie, th
 
 Send this to `POST /api/v1/auth/login`. The other sessions end at the same moment as the new one begins, so the other person cannot be faster.
 
+With two-step sign-in, the answer is `401 second_step_required`, and **no session has ended yet**. Send a code to `POST /api/v1/auth/attempt/code` within 10 minutes, with the cookie from the first answer:
+
+```json
+{ "method": "authenticator_app", "code": "123456" }
+```
+
+For a recovery code, the method is `recovery_code`. The other sessions end when the code is accepted.
+
 If the owner cannot sign in at the moment, end every session as an instance administrator:
 
 1. `GET /api/v1/admin/accounts?email=mira@example.com`

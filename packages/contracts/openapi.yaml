@@ -3447,7 +3447,8 @@ paths:
         For a person whose session was stolen. Signs them out everywhere, and stops every sign-in that still waits for its
         second step. The password, two-step sign-in, connected providers, API keys and S3 keys stay, so whoever knows the
         password can sign in again. The person sees it for 30 days: `sessions_ended_at` in `GET /me/two-step`. `403`
-        `self_sessions` means that this is the account of the administrator who asks: they use `DELETE /me/sessions`.
+        `self_sessions` means that this is the account of the administrator who asks: they use `DELETE /me/sessions`, or sign
+        in with `end_other_sessions` if someone else has a session of theirs.
       x-parcel-instance-admin: true
       security:
         - session: []
