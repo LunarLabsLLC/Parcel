@@ -328,13 +328,13 @@ type SignIn struct {
 	SecondStep *NewAttempt
 }
 
-func (s *Service) Login(ctx context.Context, email, secret, replacedSession string) (in SignIn, err error) {
+func (s *Service) Login(ctx context.Context, email, secret string, endsOthers bool, replacedSession string) (in SignIn, err error) {
 	userID, checked, err := s.checkPassword(ctx, email, secret)
 	if err != nil {
 		return SignIn{}, err
 	}
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		in, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, password: checked, replaces: replacedSession})
+		in, err = s.signIn(ctx, tx, userID, arrival{method: methodPassword, password: checked, endsOthers: endsOthers, replaces: replacedSession})
 		return err
 	})
 	return in, err
@@ -374,6 +374,7 @@ type arrival struct {
 	providerID   *string
 	providerName string
 	replaces     string
+	endsOthers   bool
 	connects     *link
 	invitation   []byte
 
@@ -391,15 +392,19 @@ func (a arrival) describe() map[string]any {
 	return out
 }
 
-func keepAccount(ctx context.Context, tx pgx.Tx, userID string) error {
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR SHARE`, userID); err != nil {
+func keepAccount(ctx context.Context, tx pgx.Tx, userID string, endsOthers bool) error {
+	lock := "SHARE"
+	if endsOthers {
+		lock = "NO KEY UPDATE"
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR `+lock, userID); err != nil {
 		return fmt.Errorf("lock account: %w", err)
 	}
 	return nil
 }
 
 func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arrival) (SignIn, error) {
-	if err := keepAccount(ctx, tx, userID); err != nil {
+	if err := keepAccount(ctx, tx, userID, by.endsOthers); err != nil {
 		return SignIn{}, err
 	}
 	var usesTwoStep, disabled, passwordChanged, methodRemoved bool
@@ -450,7 +455,13 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arriv
 	if err != nil {
 		return SignIn{}, err
 	}
-	return SignIn{User: user, Session: session}, recordAccount(ctx, tx, "account.login", user, by.describe())
+	if err := recordAccount(ctx, tx, "account.login", user, by.describe()); err != nil {
+		return SignIn{}, err
+	}
+	if by.endsOthers {
+		err = endOthersAtSignIn(ctx, tx, user, session)
+	}
+	return SignIn{User: user, Session: session}, err
 }
 
 func accountDisabled(ctx context.Context, db database.Querier, userID string) error {

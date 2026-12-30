@@ -2326,13 +2326,16 @@ export interface components {
         LoginRequest: {
             email: string;
             password: string;
+            end_other_sessions?: components["schemas"]["EndOtherSessions"];
         };
+        EndOtherSessions: boolean;
         SignInProvider: {
             id: string;
             name: string;
         };
         StartProviderSignInRequest: {
             invitation_token?: string;
+            end_other_sessions?: components["schemas"]["EndOtherSessions"];
         };
         ProviderDeparture: {
             authorization_url: string;
@@ -2369,6 +2372,7 @@ export interface components {
         };
         PasskeySignInRequest: {
             credential: components["schemas"]["PasskeyCredential"];
+            end_other_sessions?: components["schemas"]["EndOtherSessions"];
         };
         TwoStepSignIn: {
             on: boolean;

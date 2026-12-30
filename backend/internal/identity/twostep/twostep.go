@@ -91,7 +91,7 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	if a.UsesIt {
 		return Added{}, nil
 	}
-	ended, err := a.EndSessions(ctx, tx, principal, nil)
+	ended, err := a.EndSessions(ctx, tx, principal.SessionID, nil)
 	if err != nil {
 		return Added{}, err
 	}
@@ -104,7 +104,7 @@ type Removed struct {
 }
 
 func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (Removed, error) {
-	ended, err := a.EndSessions(ctx, tx, principal, &methodID)
+	ended, err := a.EndSessions(ctx, tx, principal.SessionID, &methodID)
 	if err != nil {
 		return Removed{}, err
 	}
@@ -141,12 +141,12 @@ func (a Account) EndSignIns(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
+func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, keep string, methodID *string) (live int64, err error) {
 	err = tx.QueryRow(ctx, `
 		WITH ended AS (
 			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR $3 = ANY (second_step_method_ids))
 			RETURNING expires_at > now() AND last_seen_at > $4 AS live
-		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, principal.SessionID, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
+		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, keep, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
 	if err != nil {
 		return 0, fmt.Errorf("end other sessions: %w", err)
 	}

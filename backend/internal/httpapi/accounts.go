@@ -167,11 +167,13 @@ func (s *Server) welcome(rq *transport.Request, status int, user identity.User, 
 type passwordSignIn struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+
+	EndOtherSessions bool `json:"end_other_sessions"`
 }
 
 func (s *Server) login(rq *transport.Request) error {
 	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.SignIn, error) {
-		return s.Accounts.Login(rq.Context(), in.Email, in.Password, replaced)
+		return s.Accounts.Login(rq.Context(), in.Email, in.Password, in.EndOtherSessions, replaced)
 	})
 }
 

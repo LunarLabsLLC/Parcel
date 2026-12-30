@@ -58,12 +58,13 @@ func (s *Server) startSecondStepWithPasskey(rq *transport.Request) error {
 
 func (s *Server) finishSignInWithPasskey(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
-		Credential json.RawMessage `json:"credential"`
+		Credential       json.RawMessage `json:"credential"`
+		EndOtherSessions bool            `json:"end_other_sessions"`
 	}](rq)
 	if err != nil {
 		return err
 	}
-	signedIn, err := s.Accounts.FinishWithPasskey(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Credential, s.cookieValue(rq.Request, sessionCookie))
+	signedIn, err := s.Accounts.FinishWithPasskey(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Credential, in.EndOtherSessions, s.cookieValue(rq.Request, sessionCookie))
 	return s.enter(rq, signedIn, err)
 }
 
