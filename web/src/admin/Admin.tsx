@@ -7,12 +7,13 @@ import { AdminDenied, Offline, Result } from "../api/Feedback";
 import { instanceAppearance } from "../account/preferences";
 import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
-import { authentication, moderation as root } from "./access";
+import { adminTitle, authentication, moderation as root } from "./access";
 import { AreaNotice } from "./policy/Exposure";
 import s from "../shell/Shell.module.css";
 import styles from "./Admin.module.css";
 
 const Recent = lazy(() => import("../auth/steps/Recent"));
+const Organizations = lazy(() => import("./organizations/Organizations"));
 const People = lazy(() => import("./people/People"));
 const Authentication = lazy(() => import("./authentication/Authentication"));
 const Queue = lazy(() => import("./queue/Queue"));
@@ -47,18 +48,15 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const auth = path === authentication || path.startsWith(authentication + "/providers/");
   const provider = auth ? path.split("/")[4] : undefined;
   const people = path === "/admin/people";
-  const moderation = !auth && !people;
-  const title = people
-    ? "People"
-    : auth
-      ? provider
-        ? provider === "new"
-          ? "Add provider"
-          : "Edit provider"
-        : "Authentication"
-      : id
-        ? "Case " + id.slice(0, 8)
-        : "Moderation";
+  const organizations = path === "/admin/organizations";
+  const moderation = !auth && !people && !organizations;
+  const title = provider
+    ? provider === "new"
+      ? "Add provider"
+      : "Edit provider"
+    : id
+      ? "Case " + id.slice(0, 8)
+      : adminTitle(path);
   useTitle(denied ? "Permission required" : (tab ? tab + " · Moderation" : title) + " · Instance");
   const enabled = !denied && !access && online && moderation;
   const exit = () => go(previous, true);
@@ -143,6 +141,17 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                   </>
                 )}
               </Link>
+              {me.organization_limit && (
+                <Link
+                  to="/admin/organizations"
+                  aria-label="Organizations"
+                  data-current={organizations || undefined}
+                  title={rail ? "Organizations" : undefined}
+                >
+                  <Icon name="buildings" variant={organizations ? "bold" : "linear"} size="md" />
+                  {!rail && "Organizations"}
+                </Link>
+              )}
               <Link
                 to="/admin/people"
                 aria-label="People"
@@ -171,6 +180,11 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                 label="Instance navigation"
                 items={[
                   { label: "Moderation", icon: "flag", run: () => go(root) },
+                  !!me.organization_limit && {
+                    label: "Organizations",
+                    icon: "buildings",
+                    run: () => go("/admin/organizations"),
+                  },
                   { label: "People", icon: "people", run: () => go("/admin/people") },
                   { label: "Authentication", icon: "security-user", run: () => go(authentication) },
                 ]}
@@ -236,7 +250,9 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />
             )}
             <Suspense fallback={<Loading />}>
-              {people ? (
+              {organizations ? (
+                <Organizations />
+              ) : people ? (
                 <People own={me.user.id} />
               ) : auth ? (
                 <Authentication id={provider} />

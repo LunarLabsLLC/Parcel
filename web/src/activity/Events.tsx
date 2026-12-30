@@ -42,6 +42,10 @@ export function EventRow({
   recent?: boolean;
   current?: boolean;
 }) {
+  const quota =
+    e.action.endsWith("quota_update") ||
+    e.action.endsWith(".quota_notice") ||
+    e.action === "organization.uploads_end";
   const owner = e.metadata.administrative === true ? (e.metadata.owner as { name: string } | null) : null;
   return (
     <Button className={s.event} aria-current={current || undefined} variant="quiet" onPress={open}>
@@ -56,11 +60,13 @@ export function EventRow({
         {actor(e)}
         <b className="truncate">{visibleName(e.actor.name)}</b>
       </span>
-      <span>{actionLabel(e.action, e)}</span>
-      <Name
-        code={e.resource.type === "object" || e.resource.type === "share"}
-        value={(e.resource.name || e.resource.type) + (owner ? " · " + owner.name + "’s link" : "")}
-      />
+      <span className={quota ? s.sentence : undefined}>{actionLabel(e.action, e)}</span>
+      {!quota && (
+        <Name
+          code={e.resource.type === "object" || e.resource.type === "share"}
+          value={(e.resource.name || e.resource.type) + (owner ? " · " + owner.name + "’s link" : "")}
+        />
+      )}
       {!recent && (
         <small className="truncate" title={e.ip ?? undefined}>
           {e.ip}

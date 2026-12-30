@@ -205,6 +205,17 @@ export default function Switcher({
         current: location.pathname === href,
       });
     }
+    if (o.quota_state && m.permissions.includes("bucket:read")) {
+      const href = "/" + orgPath(o) + "/-/usage";
+      options.push({
+        id: href,
+        href,
+        label: "Usage and quotas",
+        icon: "driver",
+        detail: o.name,
+        current: location.pathname === href,
+      });
+    }
     if (m.permissions.includes("shares.settings.manage"))
       options.push({
         id: policyPath(o),

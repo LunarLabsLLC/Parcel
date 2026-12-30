@@ -1,4 +1,3 @@
-import { Scopes as ScopeFields } from "./Scopes";
 import { Link } from "@tanstack/react-router";
 import { orgPath } from "../shell/location";
 import { Table } from "@parcel/ui/table";
@@ -42,6 +41,7 @@ import { Header } from "../shell/Header";
 import { Clear, Filter } from "../shell/List";
 import s from "./Access.module.css";
 
+const ScopeFields = lazy(async () => ({ default: (await import("./Scopes")).Scopes<Scope> }));
 const KeyEvents = lazy(() => import("./KeyEvents"));
 type Key = Schema["ApiKey"];
 type Scope = Schema["Scope"];
@@ -361,14 +361,16 @@ function Create({ w }: { w: Workspace }) {
           />
           <Choose label="Key expires" options={expiry} value={days} onChange={setDays} />
         </div>
-        <ScopeFields
-          scopes={scopes}
-          setScopes={setScopes}
-          can={(scope) =>
-            w.can(scope) &&
-            (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope))
-          }
-        />
+        <Suspense fallback={<Loading />}>
+          <ScopeFields
+            scopes={scopes}
+            setScopes={setScopes}
+            can={(scope) =>
+              w.can(scope) &&
+              (limit === "organization" || /^(bucket|object):|^shares\.|^project:(?!create)/.test(scope))
+            }
+          />
+        </Suspense>
         {share && (
           <div className="stack tight">
             <h3 style={{ marginBottom: "var(--pc-space-3)" }}>Links this key creates</h3>

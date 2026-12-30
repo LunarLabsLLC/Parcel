@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { Link } from "@tanstack/react-router";
 import { Button, Copy, Meter, Name, Notice, Panel, Status, bytes } from "@parcel/ui";
 import { useOnline } from "../api/client";
+import { deletionTime } from "../quotas/limits";
 import { multipart, type Job } from "./upload";
 import { finished } from "./queue";
 import { type DockState, useTransfers } from "./Transfers";
@@ -178,7 +179,18 @@ export function JobRow({ j, policy }: { j: Job; policy?: Record<string, string> 
             {policy ? "Nothing was stored. " + Object.values(policy).join(" ") : j.error}
           </span>
         ) : (
-          <Notice>{j.error}</Notice>
+          <Notice>
+            <div className="stack tight">
+              {j.error}
+              {j.storageQuota && (
+                <small>
+                  {j.replace
+                    ? "A replacement needs room for the whole new object. The old one frees its room about five minutes after it is replaced, or up to an hour if someone is downloading it."
+                    : deletionTime}
+                </small>
+              )}
+            </div>
+          </Notice>
         ))}
       {j.collision && !j.quick?.locked && (
         <Button
@@ -221,7 +233,7 @@ export function JobRow({ j, policy }: { j: Job; policy?: Record<string, string> 
               {j.state === "Paused" ? "Resume" : "Retry"}
             </Button>
           )}
-          {j.state === "Failed" ? (
+          {j.state === "Failed" && !j.upload ? (
             <Button size="sm" variant="quiet" onPress={() => changed(jobs.filter((item) => item !== j))}>
               Remove
             </Button>

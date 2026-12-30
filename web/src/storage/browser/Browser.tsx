@@ -1,3 +1,4 @@
+import { useReached } from "../../quotas/Reached";
 import { Link } from "@tanstack/react-router";
 import { fileTile, hasStatus, ObjectState } from "../object/State";
 import { Table } from "@parcel/ui/table";
@@ -108,7 +109,8 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   const prefs = usePreferences();
   const transfers = useTransfers();
   const online = useOnline();
-  const full = !!b.quota_bytes && b.used_bytes + b.reserved_bytes >= b.quota_bytes;
+  const quota = useReached(w, b);
+  const full = !!quota;
   const { download: canSign, upload: canUpload } = signMethods(w);
   const rules = useRules(w, false, canSign, b.id);
   const signedOff = rules.data?.require_revocable_links;
@@ -148,6 +150,8 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   const destination = {
     base,
     buckets: w.base + "/buckets",
+    organization: w.member.organization.name,
+    project: w.project.name,
     path,
     bucket: b.name,
     prefix,
@@ -327,7 +331,13 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
   const open = (r: Row) => (r.item ? inspect(r.key) : move(r.key));
   const upload = canUpload && (
     <FileTrigger allowsMultiple onSelect={(f) => f && add(Array.from(f))}>
-      <Button variant="primary" data-upload icon="export-arrow" isDisabled={!online || full}>
+      <Button
+        variant="primary"
+        data-upload
+        tip={quota?.reason}
+        icon="export-arrow"
+        isDisabled={!online || full}
+      >
         Upload
       </Button>
     </FileTrigger>
@@ -375,11 +385,7 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
           </Notice>
         </div>
       )}
-      {full && (
-        <Notice>
-          Storage quota reached. Delete objects, abort unfinished uploads or raise the bucket quota.
-        </Notice>
-      )}
+      {quota && <div style={{ margin: "var(--pc-space-2) var(--pc-gutter)" }}>{quota.notice}</div>}
       {failure && <Notice>{failure}</Notice>}
       <div className={s.layout}>
         <div className={s.list} {...dropTarget(prefix)} data-drag={dropped !== undefined || undefined}>
@@ -607,7 +613,7 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
                     <Clear noun="objects" />
                   ) : (
                     <Empty icon="folder-2" title="No objects" action={upload}>
-                      {canUpload
+                      {canUpload && !full
                         ? "Drop files here or choose files to upload."
                         : "Uploaded objects will appear here."}
                     </Empty>
@@ -687,6 +693,7 @@ export function Folder({ w, b }: { w: Workspace; b: Bucket }) {
       {mode === "uploads" && <Unfinished dest={destination} close={close} />}
       {targets && (
         <Deletion
+          storageFull={quota?.storage}
           w={w}
           bucket={b}
           targets={targets}

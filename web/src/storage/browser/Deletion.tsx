@@ -1,19 +1,28 @@
+import { toast } from "../../organization/Actions";
 import Count, { shareScope } from "../../sharing/links/Count";
 import { useState } from "react";
 import { Button, Name, Panel, Status, bytes } from "@parcel/ui";
 import { ApiError, api, refresh, useOnline, type Bucket, type Stored } from "../../api/client";
 import type { Workspace } from "../../shell/location";
 
+function releaseTime(count: number) {
+  return count === 1
+    ? "Its room is free after about five minutes, or up to an hour if someone is downloading it."
+    : "Their room is free after about five minutes, or up to an hour if someone is downloading them.";
+}
+
 export function Deletion({
   w,
   bucket,
   targets,
+  storageFull,
   close,
   done,
 }: {
   w: Workspace;
   bucket: Bucket;
   targets: Stored[];
+  storageFull?: boolean;
   close: () => void;
   done: () => void;
 }) {
@@ -53,13 +62,17 @@ export function Deletion({
       }
       report((previous) => ({ ...previous, [t.id]: message }));
     }
-    await refresh(w.base + "/buckets", w.base + "/shares");
+    await refresh("/me", "/orgs/" + w.org + "/");
     set(false);
     done();
-    if (!many && success) close();
+    if (!many && success) {
+      if (storageFull) toast("Deleted 1 object. " + releaseTime(1));
+      close();
+    }
   }
   return (
     <Panel title={title} close={close} locked={running}>
+      {finished && many && storageFull && deleted > 0 && <p>{releaseTime(deleted)}</p>}
       {!finished && (
         <p>
           This permanently removes {bytes(deletable.reduce((n, t) => n + t.size, 0))} from {bucket.name}. This

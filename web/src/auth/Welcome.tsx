@@ -1,7 +1,16 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Button, Field, Form } from "@parcel/ui/core";
-import { api, client, projects, useSubmission, useOnline, type Membership, type Schema } from "../api/client";
+import { Button, Field, Form, Notice } from "@parcel/ui/core";
+import {
+  ApiError,
+  api,
+  client,
+  projects,
+  useSubmission,
+  useOnline,
+  type Membership,
+  type Schema,
+} from "../api/client";
 import { Failure } from "../api/Feedback";
 import { orgPath, usePage } from "../shell/location";
 import { Stage } from "./Stage";
@@ -84,7 +93,11 @@ export function ProjectForm({
         pattern="[a-z0-9](?:[a-z0-9]|-)*[a-z0-9]"
         hint={"Use 2–48 lowercase letters, numbers or hyphens."}
       />
-      <Failure error={create.error} permission={member ? "project:create" : undefined} />
+      {create.error instanceof ApiError && create.error.problem.code === "organization_limit_reached" ? (
+        <Notice>Not created. {create.error.problem.detail}</Notice>
+      ) : (
+        <Failure error={create.error} permission={member ? "project:create" : undefined} />
+      )}
       <div className={stage ? "stack" : "actions"}>
         {!stage && <Button onPress={close}>Cancel</Button>}
         <Button

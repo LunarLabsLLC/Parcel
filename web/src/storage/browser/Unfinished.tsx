@@ -84,7 +84,7 @@ export function Unfinished({ dest, close }: { dest: Destination; close: () => vo
                                 params: { path: { ...dest.path, upload_id: u.id } },
                               });
                               set("");
-                              await refresh(dest.buckets);
+                              await refresh("/me", "/orgs/" + dest.path.org + "/");
                             }}
                           >
                             All uploaded parts will be discarded.

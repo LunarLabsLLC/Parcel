@@ -5,6 +5,36 @@ import { abort, ensureAvailable, existing, upload, verify, type Destination, typ
 
 export const finished = (j: Job) => j.state === "Done" || j.state === "Cancelled";
 
+const storageCodes = ["quota_exceeded", "project_quota_exceeded", "organization_quota_exceeded"];
+function refusal(j: Destination, problem: Schema["Problem"]) {
+  const { code = "", detail } = problem;
+  const name = code.startsWith("project_")
+    ? j.project
+    : code.startsWith("organization_")
+      ? j.organization
+      : j.bucket;
+  if (code === "upload_ended" && j.organization)
+    return (
+      "An owner or an admin of " + j.organization + " ended this upload. Ask them before you send it again."
+    );
+  if (code === "upload_ended_by_operator")
+    return "The operator of " + location.host + " ended this upload. Ask them before you send it again.";
+  if (code === "upload_timeout")
+    return "This upload took too long, so Parcel ended it. Check the connection and try again.";
+  if (code === "storage_full") return "The storage of this instance is full.";
+  if (name) {
+    if (storageCodes.includes(code)) return "This upload does not fit in the storage quota of " + name + ".";
+    if (
+      [
+        "object_quota_exceeded",
+        "project_object_quota_exceeded",
+        "organization_object_quota_exceeded",
+      ].includes(code)
+    )
+      return name + " has reached its object quota.";
+  }
+  return detail || problem.title;
+}
 function refuse(j: Job, reason: string) {
   j.state = "Failed";
   j.refused = true;
@@ -55,6 +85,7 @@ export function createQueue() {
     j.controller = controller;
     j.state = "Uploading";
     j.error = undefined;
+    j.storageQuota = false;
     try {
       if (j.quick) {
         const { quickUpload } = await import("../sharing/quick/upload");
@@ -72,7 +103,19 @@ export function createQueue() {
         refuse(j, "Too large for this instance. " + (error as Error).message);
       else if (code === "object_quarantined") refuse(j, "A quarantined object cannot be replaced.");
       else if (code === "organization_suspended") refuse(j, "Organization suspended");
-      else {
+      else if (
+        error instanceof ApiError &&
+        (error.problem.status === 507 ||
+          ["upload_ended", "upload_ended_by_operator", "upload_timeout", "too_many_uploads"].includes(
+            code ?? "",
+          ))
+      ) {
+        j.state = "Failed";
+        j.storageQuota = storageCodes.includes(code ?? "");
+        j.error =
+          refusal(j, error.problem) +
+          (j.parts.length ? " The parts that were sent still count. Cancel the upload to free them." : "");
+      } else {
         j.state = onlineManager.isOnline() ? "Failed" : "Waiting";
         j.error = (error as Error).message;
       }
@@ -80,6 +123,9 @@ export function createQueue() {
       j.controller = undefined;
       if (!session.aborted) {
         dirty.add(j.buckets);
+        dirty.add("/me");
+        dirty.add("/orgs/" + j.path.org + "/usage");
+        dirty.add(j.buckets.replace(/\/buckets$/, "/usage"));
         if (j.replace) dirty.add(j.buckets.replace(/\/buckets$/, "/shares"));
         flush();
         publish();
@@ -181,8 +227,9 @@ export function createQueue() {
       j.controller?.abort();
       try {
         await abort(j);
+        j.error = undefined;
         if (j.quick) j.quick.password = undefined;
-        void refresh(j.buckets);
+        void refresh("/me", "/orgs/" + j.path.org + "/");
       } catch (error) {
         j.state = "Failed";
         j.error = (error as Error).message;

@@ -327,9 +327,7 @@ export function Auth({ register, notice }: { register: boolean; notice?: ReactNo
         {(cfg) => (
           <>
             {notice}
-            {register && mode === "invite_only" && (
-              <p>Registration requires an invitation from an organization owner.</p>
-            )}
+            {mode === "invite_only" && <p>New accounts need an invitation on this instance.</p>}
             <LoginForm
               key={String(create)}
               onError={onError}

@@ -158,7 +158,7 @@ export function App() {
     account ||
     member.organization.suspended ||
     member.two_step_setup_needed ||
-    (project === "-" && /\/-\/(sharing|members|security|teams|roles|service-accounts)(\/|$)/.test(path))
+    (project === "-" && /\/-\/(sharing|members|security|usage|teams|roles|service-accounts)(\/|$)/.test(path))
   )
     body = <Shell key={member.organization.id} workspace={{ me, member }} />;
   else if (path === "/welcome") body = <Welcome member={member} />;

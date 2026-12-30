@@ -7,10 +7,13 @@ import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { ProviderEmail } from "../../auth/providers/Providers";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
+import Limit from "./Limit";
 
 export default function People({ own }: { own: string }) {
   const online = useOnline();
   const [account, setAccount] = useState<Schema["Account"]>();
+  const [limit, change] = useState(false);
+  const [result, report] = useState<"gone" | "saved">();
   const [open, show] = useState(false);
   const [email, setEmail] = useState("");
   const [self, setSelf] = useState(false);
@@ -55,7 +58,23 @@ export default function People({ own }: { own: string }) {
   };
   return (
     <div className="content form">
-      {issue?.status === 404 && <Notice tone="caution">This account no longer exists.</Notice>}
+      {result === "saved" && account && (
+        <Notice tone="success">
+          {account.organization_limit_override === null ? (
+            <>
+              {account.email} follows the default of this instance again, which is{" "}
+              {account.organization_limit}.
+            </>
+          ) : (
+            <>
+              The organization limit of {account.email} is now {account.organization_limit}.
+            </>
+          )}
+        </Notice>
+      )}
+      {(result === "gone" || issue?.status === 404) && (
+        <Notice tone="caution">This account no longer exists.</Notice>
+      )}
       {reset.isSuccess && account && (
         <Notice tone="success">
           Reset {twoStepSignIn} for <ProviderEmail email={account.email} />. They are signed out everywhere
@@ -69,6 +88,7 @@ export default function People({ own }: { own: string }) {
           onSubmit={(e) => {
             e.preventDefault();
             setAccount(undefined);
+            report(undefined);
             setSelf(false);
             reset.reset();
             find.mutate(email.trim());
@@ -123,29 +143,60 @@ export default function People({ own }: { own: string }) {
             <dd>{account.two_step ? <Status tone="success">On</Status> : <Status>Off</Status>}</dd>
             <dt>Instance administrator</dt>
             <dd>{account.instance_admin ? "Yes" : "No"}</dd>
+            <dt>Organizations created</dt>
+            <dd>
+              {account.organizations_created} of {account.organization_limit}
+              {account.organization_limit_override != null && (
+                <small className={s.override}>Set for this account</small>
+              )}
+            </dd>
             <dt>Created</dt>
             <dd>
               <Time value={account.created_at} day />
             </dd>
           </dl>
-          {account.id === own || self ? (
-            <p>
-              This is your account. Change your own {twoStepSignIn} in{" "}
-              <Link to="/account/security">Sign-in and security</Link>.
-            </p>
-          ) : (
-            <div className="row wrap">
-              <Button
-                isDisabled={!account.two_step || !online}
-                aria-describedby={account.two_step ? undefined : "off"}
-                onPress={() => show(true)}
-              >
-                <span>Reset {twoStepSignIn}</span>
-              </Button>
-              {!account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
-            </div>
-          )}
+          <div className="row wrap">
+            {account.id === own || self ? (
+              <p>
+                This is your account. Change your own {twoStepSignIn} in{" "}
+                <Link to="/account/security">Sign-in and security</Link>.
+              </p>
+            ) : (
+              <div className="row wrap">
+                <Button
+                  isDisabled={!account.two_step || !online}
+                  aria-describedby={account.two_step ? undefined : "off"}
+                  onPress={() => show(true)}
+                >
+                  <span>Reset {twoStepSignIn}</span>
+                </Button>
+                {!account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
+              </div>
+            )}
+            <Button
+              isDisabled={!online}
+              tip={online ? undefined : "Connection lost."}
+              onPress={() => {
+                reset.reset();
+                report(undefined);
+                change(true);
+              }}
+            >
+              Change organization limit
+            </Button>
+          </div>
         </section>
+      )}
+      {limit && account && (
+        <Limit
+          account={account}
+          close={() => change(false)}
+          done={(newAccount) => {
+            change(false);
+            setAccount(newAccount);
+            report(newAccount ? "saved" : "gone");
+          }}
+        />
       )}
       {open && account && (
         <ScopedPanel

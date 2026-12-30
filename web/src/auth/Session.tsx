@@ -25,6 +25,8 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
   const { go } = usePage();
   const [creating, create] = useState(false);
   const [filter, set] = useState("");
+  const allowance = me.organization_limit;
+  const full = !!allowance && allowance.created >= allowance.limit;
   const members = me.organizations
     .filter((m) =>
       (m.organization.name + " " + m.organization.slug).toLowerCase().includes(filter.toLowerCase()),
@@ -61,9 +63,29 @@ export function Organizations({ me }: { me: Schema["Me"] }) {
           </ListBoxItem>
         )}
       </ListBox>
-      <Button icon="add" onPress={() => create(true)}>
+      <Button
+        icon="add"
+        isDisabled={full}
+        aria-describedby={full ? "creation-limit" : undefined}
+        onPress={() => create(true)}
+      >
         Create organization
       </Button>
+      {full && (
+        <small id="creation-limit">
+          You created {allowance.created}{" "}
+          {allowance.created === 1 ? "organization that still exists" : "organizations that still exist"}, and
+          your limit is {allowance.limit}. To create another,{" "}
+          {allowance.limit > 0 &&
+            (allowance.created === 1
+              ? "delete it or "
+              : "delete " +
+                (allowance.created === allowance.limit ? "one" : allowance.created - allowance.limit + 1) +
+                " of them or ")}
+          ask the operator of {location.host}. An organization that you created counts for as long as it
+          exists, also after you left it.
+        </small>
+      )}
       {creating && (
         <Panel title="Create organization" close={() => create(false)}>
           <ProjectForm close={() => create(false)} />

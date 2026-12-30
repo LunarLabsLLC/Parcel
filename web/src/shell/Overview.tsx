@@ -5,6 +5,10 @@ import { useRestricted, objectSearch } from "../storage/restricted/query";
 import { ApiError, buckets, keys, useCollection } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
 import type { Workspace } from "./location";
+import { orgRoot } from "../organization/data";
+import { Figure } from "../quotas/Figure";
+import { comparison, facts, kinds, lastMark, noun, type Use } from "../quotas/limits";
+import { canRead, useProjectUsage, useUsage } from "../quotas/queries";
 import { BucketTable } from "../storage/buckets/Buckets";
 import { Recent } from "../activity/Events";
 import s from "./Overview.module.css";
@@ -17,6 +21,32 @@ export function Overview({ w }: { w: Workspace }) {
   const more = flagged.length > 5;
   const error = denied ? null : restrictions.error;
   const q = useCollection(buckets(w.org, w.project.id), w.can("bucket:read"));
+  const usage = useUsage(w.member);
+  const project = useProjectUsage(w.org, w.project.id, w.can("bucket:read"));
+  const organization = canRead(w.member) && !usage.error ? usage.data?.pages[0] : undefined;
+  const target = orgRoot(w.member) + "/usage";
+  const threshold = organization ? lastMark(organization.notice_percents) : 1;
+  function warnings(use: Use | undefined, name: string, area: string, href: string) {
+    if (!use) return [];
+    return kinds.flatMap((k) => {
+      const { mark, share } = facts(use, k);
+      if (!mark || mark < threshold) return [];
+      const status =
+        mark === 100
+          ? (k === "bytes" ? "Storage" : "Object") + " quota reached"
+          : share + "% of " + noun(k) + " quota";
+      return (
+        <div className="row wrap" key={area + name + k}>
+          <Status tone={mark === 100 ? "danger" : "caution"}>{status}</Status>
+          <span>{name}</span>
+          <small>{area}</small>
+          <Link className={s.end} to={href}>
+            Open
+          </Link>
+        </div>
+      );
+    });
+  }
   const credentials = useCollection(keys(w.org), w.can("api_key:read"));
   const expiring =
     credentials.data?.filter(
@@ -40,13 +70,18 @@ export function Overview({ w }: { w: Workspace }) {
         {w.can("bucket:read") && (
           <Result query={q} permission="bucket:read">
             {(items) => {
-              const full = items
-                .filter((b) => b.quota_bytes && (b.used_bytes + b.reserved_bytes) / b.quota_bytes >= 0.9)
-                .sort(
-                  (a, b) =>
-                    (b.used_bytes + b.reserved_bytes) / b.quota_bytes! -
-                    (a.used_bytes + a.reserved_bytes) / a.quota_bytes!,
-                );
+              const full = [
+                ...warnings(organization?.total, w.member.organization.name, "Organization", target),
+                ...warnings(
+                  project.data,
+                  w.project.name,
+                  "Project",
+                  organization ? target : w.root + "/storage",
+                ),
+                ...items.flatMap((b) =>
+                  b.attachment ? [] : warnings(b, b.name, "Object storage", w.root + "/storage/" + b.name),
+                ),
+              ];
               const count =
                 full.length +
                 items.filter((b) => b.reserved_bytes > 0).length +
@@ -74,17 +109,29 @@ export function Overview({ w }: { w: Workspace }) {
                   ));
               return items.length ? (
                 <>
-                  <dl className={s.totals}>
-                    {[
-                      ["Storage used", bytes(items.reduce((sum, b) => sum + b.used_bytes, 0))],
-                      ["Objects", items.reduce((sum, b) => sum + b.object_count, 0).toLocaleString()],
-                    ].map(([key, val]) => (
-                      <div key={key}>
-                        <dt>{key}</dt>
-                        <dd>{val}</dd>
-                      </div>
-                    ))}
-                  </dl>
+                  <Result query={project} permission="bucket:read">
+                    {(data) => (
+                      <dl className={s.totals}>
+                        {kinds.map((kind) => (
+                          <div key={kind}>
+                            <dt>{kind === "bytes" ? "Storage" : "Objects"}</dt>
+                            <dd>
+                              <Figure summary use={data} kind={kind} />
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </Result>
+                  {organization && (
+                    <small>
+                      {w.member.organization.name} uses {comparison(organization.total, "bytes")} and{" "}
+                      {comparison(organization.total, "objects")} objects.{" "}
+                      <Link to={target}>Usage and quotas</Link>
+                    </small>
+                  )}
+                  {canRead(w.member) && <Failure error={usage.error} retry={usage.refetch} />}
+
                   <section className="stack">
                     <h3>
                       Needs attention{" "}
@@ -96,19 +143,7 @@ export function Overview({ w }: { w: Workspace }) {
                       )}
                     </h3>
                     {objects(true)}
-                    {full.map((b) => (
-                      <div className="row wrap" key={b.id}>
-                        <Status
-                          tone={b.used_bytes + b.reserved_bytes >= b.quota_bytes! ? "danger" : "caution"}
-                        >
-                          {Math.floor((100 * (b.used_bytes + b.reserved_bytes)) / b.quota_bytes!)}% of quota
-                        </Status>
-                        <Link to={w.root + "/storage/" + b.name}>{b.name}</Link>
-                        <Link className={s.end} to={w.root + "/storage/" + b.name}>
-                          Review objects
-                        </Link>
-                      </div>
-                    ))}
+                    {full}
                     {objects(false)}
                     {more && (
                       <div className="row wrap">
@@ -123,7 +158,7 @@ export function Overview({ w }: { w: Workspace }) {
                       .filter((b) => b.reserved_bytes > 0)
                       .map((b) => (
                         <div className="row wrap" key={b.id}>
-                          <Status tone="caution">{bytes(b.reserved_bytes)} reserved</Status>
+                          <Status tone="caution">{bytes(b.reserved_bytes)} held by uploads</Status>
                           <Link to={w.root + "/storage/" + b.name}>{b.name}</Link>
                           {w.can("object:write") && (
                             <Link

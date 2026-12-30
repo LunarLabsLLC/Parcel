@@ -1,41 +1,22 @@
 import { useRestricted } from "../restricted/query";
 import { Table } from "@parcel/ui/table";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { facts } from "../../quotas/limits";
+import { Figure } from "../../quotas/Figure";
+import { useReached } from "../../quotas/Reached";
+import { canChange } from "../../quotas/queries";
+import { directory } from "../../organization/data";
+import { Actions, Loading, Button, Empty, Name, Notice, Panel, Status, Tile, Time, bytes } from "@parcel/ui";
 import {
-  Actions,
-  Button,
-  Check,
-  Choose,
-  Empty,
-  Field,
-  Form,
-  Meter,
-  Name,
-  Notice,
-  Panel,
-  Segments,
-  Status,
-  Tile,
-  Time,
-  bytes,
-  byteUnits,
-  exactUnit,
-} from "@parcel/ui";
-import {
-  ApiError,
   api,
   buckets as listBuckets,
   refresh,
-  useSubmission,
   useCollection,
   useOnline,
-  useSharing,
   type Bucket,
-  type Schema,
 } from "../../api/client";
-import { Failure, Result } from "../../api/Feedback";
+import { Result } from "../../api/Feedback";
 import { usePage, type Workspace } from "../../shell/location";
 import { Header } from "../../shell/Header";
 import s from "./Buckets.module.css";
@@ -60,25 +41,7 @@ export function Visibility({ bucket: b, cell }: { bucket: Bucket; cell?: boolean
     </span>
   );
 }
-export function Usage({ bucket: b }: { bucket: Bucket }) {
-  const label =
-    bytes(b.used_bytes) +
-    " used, " +
-    bytes(b.reserved_bytes) +
-    " reserved" +
-    (b.quota_bytes ? " of " + bytes(b.quota_bytes) : "");
-  return (
-    <div className={s.usage} title={label}>
-      <span>
-        {bytes(b.used_bytes)}
-        {b.quota_bytes && <span className="wide"> / {bytes(b.quota_bytes)}</span>}
-      </span>
-      {b.quota_bytes && (
-        <Meter label={label} max={b.quota_bytes} value={b.used_bytes} held={b.reserved_bytes} />
-      )}
-    </div>
-  );
-}
+const BucketForm = lazy(() => import("./BucketForm"));
 export function BucketTable({
   w,
   rows,
@@ -108,13 +71,11 @@ export function BucketTable({
                 <span className="wide">
                   <Tile icon="folder-2" tone="blue" />
                 </span>
-                <span className="phone truncate" title={b.name}>
-                  {b.name}
-                </span>
-                <span className="wide grow">
-                  <Name value={b.name} />
-                </span>
+                <Name value={b.name} wrap />
               </Link>
+              <span className="phone">
+                <Visibility bucket={b} cell />
+              </span>
               <Button
                 className="phone"
                 size="sm"
@@ -125,35 +86,45 @@ export function BucketTable({
                 onPress={() => expand(expanded === b.id ? undefined : b.id)}
               />
               {expanded === b.id && (
-                <small className="phone">{b.object_count.toLocaleString()} objects</small>
+                <div className="phone small">
+                  Objects{b.attachment ? " · Not counted" : <Figure use={b} kind="objects" />}
+                </div>
               )}
             </div>
           ),
         },
         {
           label: "Visibility",
+          hide: "phone",
           width: "7rem",
           sort: (b) => b.visibility,
           render: (b) => <Visibility bucket={b} cell />,
         },
         {
           label: "Objects",
-          width: "13%",
+          width: "19%",
           numeric: true,
           hide: "phone",
-          sort: (b) => b.object_count,
-          render: (b) => b.object_count.toLocaleString(),
+          sort: (b) => b.object_count + b.reserved_objects,
+          render: (b) => (b.attachment ? "Not counted" : <Figure use={b} kind="objects" />),
         },
         {
           label: "Storage",
-          width: "24%",
+          width: "20%",
           numeric: true,
-          sort: (b) => b.used_bytes,
-          render: (b) => <Usage bucket={b} />,
+          sort: (b) => facts(b, "bytes").count,
+          render: (b) =>
+            b.attachment ? (
+              <span>
+                {bytes(b.used_bytes)} <span className={s.excluded}>Not counted</span>
+              </span>
+            ) : (
+              <Figure use={b} kind="bytes" />
+            ),
         },
         {
           label: "Created",
-          width: "15%",
+          width: "13%",
           hide: "tablet",
           sort: (b) => b.created_at,
           render: (b) => <Time day value={b.created_at} />,
@@ -197,9 +168,13 @@ export function BucketTable({
 }
 export function Buckets({ w }: { w: Workspace }) {
   const restrictions = useRestricted(w);
-  const path = w.base + "/buckets";
   const query = useCollection(listBuckets(w.org, w.project.id));
   const { search, go } = usePage();
+  const full = useReached(w);
+  const edit =
+    canChange(w.member) && w.can("bucket:update")
+      ? query.data?.find((b) => b.id === search.get("edit"))
+      : undefined;
   const [dialog, open] = useState<{ mode: "create" | "edit" | "delete"; b?: Bucket } | undefined>(
     search.has("create") && w.can("bucket:create") ? { mode: "create" } : undefined,
   );
@@ -207,9 +182,9 @@ export function Buckets({ w }: { w: Workspace }) {
   const q = search.get("q") ?? "";
   const close = () => {
     open(undefined);
-    if (search.has("create")) void go(w.root + "/storage", true);
+    if (search.has("create") || edit) void go(w.root + "/storage", true);
   };
-  const b = dialog?.b;
+  const b = dialog?.b ?? edit;
   const create = w.can("bucket:create") ? (
     <Button
       variant="primary"
@@ -224,6 +199,7 @@ export function Buckets({ w }: { w: Workspace }) {
   return (
     <>
       {!!query.data?.length && <Header>{create}</Header>}
+      {full && <div style={{ margin: "var(--pc-space-2) var(--pc-gutter)" }}>{full.notice}</div>}
       {!!restrictions.data?.data.length && !restrictions.error && (
         <div style={{ margin: "var(--pc-space-4) var(--pc-gutter) 0" }}>
           <Notice tone="caution">
@@ -290,170 +266,19 @@ export function Buckets({ w }: { w: Workspace }) {
               await api.DELETE("/orgs/{org}/projects/{project}/buckets/{bucket}", {
                 params: { path: { org: w.org, project: w.project.id, bucket: b.id } },
               });
-              await refresh(path);
+              await refresh(directory(w.org) + "/", "/me");
             }}
           >
             This permanently removes the empty bucket and aborts any unfinished uploads.
           </Confirm>
         )
       ) : (
-        dialog && <BucketForm w={w} bucket={b} close={close} />
+        (dialog || edit) && (
+          <Suspense fallback={<Loading />}>
+            <BucketForm w={w} bucket={b} close={close} />
+          </Suspense>
+        )
       )}
     </>
-  );
-}
-function BucketForm({ w, bucket: b, close }: { w: Workspace; bucket?: Bucket; close: () => void }) {
-  const online = useOnline();
-  const closed = useSharing()?.public_links === false && b?.visibility !== "public";
-  const [visibility, set] = useState<string>(b?.visibility ?? "private");
-  const [acknowledged, ack] = useState(false);
-  useEffect(() => {
-    if (closed) {
-      set("private");
-      ack(false);
-    }
-  }, [closed]);
-  const [name, rename] = useState(b?.name ?? "");
-  const [unit, change] = useState(b?.quota_bytes ? byteUnits[exactUnit(b.quota_bytes)] : "GiB");
-  const factor = 1024 ** byteUnits.indexOf(unit);
-  const [amount, limit] = useState(b?.quota_bytes ? String(b.quota_bytes / factor) : "");
-  const expose = visibility === "public" && b?.visibility !== "public";
-  const quota = amount ? Number(amount) * factor : null;
-  const invalid = quota !== null && (!Number.isSafeInteger(quota) || quota < 1);
-  const invalidName = name.length > 0 && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(name);
-  const submit = useSubmission<Schema["CreateBucketRequest"]>();
-  const mutation = useMutation({
-    mutationFn: async () => {
-      const path = { org: w.org, project: w.project.id };
-      const body = { visibility: visibility as Schema["Visibility"], quota_bytes: quota };
-      if (b)
-        await api.PATCH("/orgs/{org}/projects/{project}/buckets/{bucket}", {
-          params: { path: { ...path, bucket: b.id } },
-          body: { ...body, expected_quota_bytes: b.quota_bytes },
-        });
-      else
-        await api.POST("/orgs/{org}/projects/{project}/buckets", {
-          params: { path },
-          ...submit({ name, ...body }),
-        });
-      await refresh(w.base + "/buckets");
-      close();
-    },
-  });
-  const blocked =
-    mutation.error instanceof ApiError && mutation.error.problem.code === "public_exposure_blocked";
-  if (b && blocked)
-    return (
-      <Panel title={`Edit bucket "${b.name}"`} close={close}>
-        <p role="status">
-          Not changed. The operator of this instance does not allow public buckets at the moment. The bucket
-          stays private.
-        </p>
-        <div className="actions">
-          <Button onPress={close}>Close</Button>
-        </div>
-      </Panel>
-    );
-  return (
-    <Panel title={b ? `Edit bucket "${b.name}"` : "Create bucket"} close={close} locked={mutation.isPending}>
-      <Form
-        className="stack"
-        onSubmit={(e) => {
-          e.preventDefault();
-          mutation.mutate();
-        }}
-      >
-        {!b && (
-          <Field
-            label="Bucket name"
-            spellCheck="false"
-            name="name"
-            value={name}
-            onChange={rename}
-            mono
-            isRequired
-            autoFocus
-            minLength={3}
-            maxLength={63}
-            hint="Use 3–63 lowercase letters, numbers or hyphens. Start and end with a letter or number."
-          />
-        )}
-        <div className="stack tight">
-          <small>Visibility</small>
-          <Segments
-            label="Visibility"
-            value={visibility}
-            onChange={(v) => {
-              mutation.reset();
-              set(v);
-              ack(false);
-            }}
-            options={[
-              { id: "private", label: "Private" },
-              {
-                id: "public",
-                label: "Public",
-                disabled: closed,
-                descriptionId: closed ? "public-reason" : undefined,
-              },
-            ]}
-          />
-          {(closed || blocked) && (
-            <p role="status" id="public-reason">
-              The operator of this instance does not allow public buckets at the moment.
-              {!b &&
-                (blocked
-                  ? " Create it as private. You can make it public later."
-                  : " You can make this bucket public later.")}
-            </p>
-          )}
-        </div>
-        {expose && !closed && (
-          <Notice tone="caution">
-            <Check isSelected={acknowledged} onChange={ack}>
-              I understand that anyone with an object’s URL can read it.
-            </Check>
-          </Notice>
-        )}
-        <div className="row">
-          <div className="grow">
-            <Field
-              label="Storage quota (optional)"
-              name="quota_bytes"
-              inputMode="decimal"
-              value={amount}
-              onChange={limit}
-              placeholder="Unlimited"
-            />
-          </div>
-          <Choose
-            label="Unit"
-            options={byteUnits.map((id) => ({ id, label: id }))}
-            value={unit}
-            onChange={change}
-          />
-        </div>
-        {invalidName && (
-          <Notice>
-            Use a lowercase name with 3–63 characters, beginning and ending with a letter or number.
-          </Notice>
-        )}
-        {invalid && <Notice>Enter a positive size in whole bytes or leave the quota empty.</Notice>}
-        {!blocked && <Failure error={mutation.error} permission={b ? "bucket:update" : "bucket:create"} />}
-        <div className="actions">
-          <Button onPress={close} isDisabled={mutation.isPending}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            isDisabled={!online || invalid || invalidName || (expose && (closed || !acknowledged))}
-            pending={mutation.isPending}
-          >
-            {b ? "Save changes" : "Create bucket"}
-          </Button>
-        </div>
-      </Form>
-    </Panel>
   );
 }

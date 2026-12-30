@@ -5,18 +5,27 @@ export function Submit({
   action,
   pending,
   disabled,
+  tip,
 }: {
   close: () => void;
   action: string;
   pending?: boolean;
   disabled?: boolean;
+  tip?: string;
 }) {
   return (
     <div className="actions">
+      {tip && <small id="submit-reason">{tip}</small>}
       <Button isDisabled={pending} onPress={close}>
         Cancel
       </Button>
-      <Button type="submit" variant="primary" pending={pending} isDisabled={disabled}>
+      <Button
+        type="submit"
+        variant="primary"
+        pending={pending}
+        aria-describedby={tip ? "submit-reason" : undefined}
+        isDisabled={disabled}
+      >
         {action}
       </Button>
     </div>

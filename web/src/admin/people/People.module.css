@@ -13,6 +13,17 @@
 .search button {
   margin-block-start: var(--pc-space-6);
 }
+.override {
+  display: block;
+}
+@media (min-width: 48rem) {
+  .override {
+    display: inline;
+  }
+  .override::before {
+    content: " · ";
+  }
+}
 .facts dt {
   color: var(--pc-text-secondary);
 }
@@ -27,6 +38,8 @@
     margin-block-start: 0;
   }
   .facts {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
     column-gap: var(--pc-space-3);
   }
 }
