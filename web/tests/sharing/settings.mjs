@@ -127,7 +127,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
       const option = role(p, "option", label);
       await option.waitFor();
       assert.ok(await option.isDisabled());
-      await text(p.locator(".popup"), message).waitFor();
+      await text(row(key), message).waitFor();
       await check(level + "-" + state);
       await p.keyboard.press("Escape");
     }
