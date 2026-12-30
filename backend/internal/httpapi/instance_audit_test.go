@@ -1,13 +1,17 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -421,6 +425,48 @@ func TestARecountThatStopsNamesTheAdministrator(t *testing.T) {
 	if n := in.logged(owner.org, "bucket.recount"); n != 1 {
 		t.Errorf("%d corrections are in the log of the organization, want 1", n)
 	}
+}
+
+func TestARecountIsRecordedWhenTheAdministratorLeaves(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	release := in.holds(`buckets WHERE id = $1`, owner.bucket)
+	defer release()
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	var sender sync.WaitGroup
+	sender.Go(func() {
+		admin.sendUnanswered(ctx, "POST", instanceOrganizations+"/"+owner.org+"/recount", nil)
+	})
+	in.wantWaiting(1)
+	leave()
+	sender.Wait()
+	want := "user " + admin.userID + " organization " + owner.org + ` olive Org {"finished": false, "buckets_counted": 0, "buckets_corrected": 0}`
+	in.eventually("the recount is recorded", func() bool { return in.recorded("organization.recount") == want })
+}
+
+func TestAProviderTestIsRecordedWhenTheAdministratorLeaves(t *testing.T) {
+	t.Parallel()
+	asked := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(asked)
+		<-r.Context().Done()
+	}))
+	defer silent.Close()
+	in := start(t, "PARCEL_OIDC_PRIVATE_ORIGINS="+silent.URL)
+	admin := in.firstAccount()
+	connection := must[[]byte](t)(json.Marshal(object{"kind": "oidc", "issuer": silent.URL, "client_id": openidtest.ClientID, "client_secret": openidtest.ClientSecret}))
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	var sender sync.WaitGroup
+	sender.Go(func() { admin.sendUnanswered(ctx, "POST", identityProviders+"/test", connection) })
+	<-asked
+	leave()
+	sender.Wait()
+	want := "user " + admin.userID + " identity_provider " + silent.URL + ` {"issuer": "` + silent.URL + `", "result": "unreachable", "client_id": "` + openidtest.ClientID + `"}`
+	in.eventually("the test is recorded", func() bool { return in.recorded("identity_provider.test") == want })
 }
 
 func TestDisabledAccountsAreInTheLogOnce(t *testing.T) {

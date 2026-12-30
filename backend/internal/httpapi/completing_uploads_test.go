@@ -89,9 +89,9 @@ func completing(t *testing.T) completion {
 	return completion{in, parts, owner, upload, object{"parts": []object{owner.part(upload, 1, []byte("kept"))}}}
 }
 
-func (tn tenant) sendUnanswered(ctx context.Context, method, target string, body []byte) {
-	tn.in.t.Helper()
-	if res, err := tn.http.Do(tn.request(method, target, bytes.NewReader(body), "Content-Type: application/json").WithContext(ctx)); err == nil {
+func (c *client) sendUnanswered(ctx context.Context, method, target string, body []byte) {
+	c.in.t.Helper()
+	if res, err := c.http.Do(c.request(method, target, bytes.NewReader(body), "Content-Type: application/json").WithContext(ctx)); err == nil {
 		res.Body.Close()
 	}
 }
