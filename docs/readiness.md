@@ -33,7 +33,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Built-in roles, tenant isolation | ✅ | ✅ | – | – | |
 | API keys: scopes, project limit, expiry, rotation | ✅ | ✅ | – | – | |
 | API keys for one bucket, upload-only keys | ✅ | ✅ | ✅ | – | The web app makes upload keys under Sharing. The dialog for API keys does not offer one bucket yet |
-| Audit log | ✅ | ✅ | – | – | |
+| Audit log of an organization | ✅ | ✅ | – | – | |
 | Custom roles | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)). See [ADR 0010](adr/0010-roles-teams-service-accounts.md#evidence) |
 | Project Member: a role that sees only the projects someone is given | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)) |
 | Teams and access to single projects | ✅ | ✅ | ◐ | – | Server, API and web app. Server and API were reviewed ([1](design/reviews/opus-roles-review-1.md), [2](design/reviews/opus-roles-review-2.md)) |
@@ -69,7 +69,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Sharing files of attached buckets | ✅ | ✅ | ✅ | – | Off until a project or a bucket allows it, and only for endpoints the operator trusts |
 | Lifetime limit for signed and presigned URLs | ✅ | ✅ | ✅ | – | Holds for new URLs and at every use |
 | Limits for unfinished uploads and parts of an organization, minimum speed of an upload | – | – | – | – | Until then, an organization can keep many uploads open, and a slow one holds a connection. A part that arrives after its upload ended is not counted until it stops |
-| Reading the audit log of the instance | – | – | – | – | Entries exist, without an API or page |
+| [Audit log of the instance](adr/0004-tenancy-and-authz.md#the-log-of-the-instance), for instance administrators | ◐ | ✅ | – | – | Server and API. The web app has no page for it yet |
 | [Share links](adr/0008-sharing.md): expiry, password, download limit, revoke, audit | ✅ | ✅ | ✅ | – | API, web app and the public page. Closed on a new instance, like all public sharing. New links end after 30 days. The final review confirmed the fixes of the first |
 | Own links and links of others: eight permissions, for roles and API keys | ✅ | ✅ | ✅ | – | API and web app |
 | [Sharing settings](adr/0008-sharing.md) of organizations and projects, with limits, also for signed URLs | ✅ | ✅ | ✅ | – | API and web app |
@@ -160,6 +160,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 65 rules of recovery links: who can create one, the token, expiry, the one use, what ends an open link, what the use removes, replacing its password, the audit log and the cleanup | A test failed each time |
 | The same for 10 rules of the fixes after the security review 1 of recovery links: the password of the creator, `reset_by`, a provider that is on again, and the three rules that the review found without a test | A test failed each time |
 | The same for 35 rules of ending stolen sessions: the choice on every way in, the second step, the locks, half sign-ins, the action of an administrator, the notice and the audit log | A test failed for 34. The other one is the order in which sessions are locked: without it, PostgreSQL still read them in one order here, but does not promise it |
+| The same for 62 rules of the audit log of the instance: who can read it, the filters and pages, which log an event is in, and what the events say | A test failed each time |
 | A stolen session that ends all others in a loop, against nine ways to sign in, three rounds each | The owner stayed signed in and the stolen session ended, each time. Without the choice, the owner was out each time |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
