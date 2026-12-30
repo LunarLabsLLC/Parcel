@@ -147,5 +147,5 @@ func (s *Service) DeleteExpired(ctx context.Context) error {
 	if _, err := s.pool.Exec(ctx, `DELETE FROM sign_in_method_setups WHERE expires_at < now()`); err != nil {
 		return fmt.Errorf("delete expired set-ups: %w", err)
 	}
-	return nil
+	return s.expireRecoveryLinks(ctx)
 }

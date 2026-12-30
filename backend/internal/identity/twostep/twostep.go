@@ -25,6 +25,8 @@ const (
 	Passkey          = "passkey"
 	RecoveryCode     = "recovery_code"
 
+	RecoveryLinkUsed = "account.recovery_link_use"
+
 	reset     = "account.two_step_reset"
 	waited    = "account.two_step_wait"
 	newsLasts = 30 * 24 * time.Hour
@@ -240,7 +242,7 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if on {
 		return status, nil
 	}
-	ended, err := s.lately(ctx, principal.UserID, reset)
+	ended, err := s.lately(ctx, principal.UserID, reset, RecoveryLinkUsed)
 	if ended != nil {
 		status.ResetAt = &ended.CreatedAt
 		status.NoticePending = status.NoticePending || isNew(ended.CreatedAt)
@@ -256,8 +258,8 @@ func (s *Store) SeeNotices(ctx context.Context, userID string, through time.Time
 	return nil
 }
 
-func (s *Store) lately(ctx context.Context, userID, action string) (*audit.Event, error) {
-	events, err := audit.About(ctx, s.pool, "account", userID, 1, action)
+func (s *Store) lately(ctx context.Context, userID string, actions ...string) (*audit.Event, error) {
+	events, err := audit.About(ctx, s.pool, "account", userID, 1, actions...)
 	if err != nil || len(events) == 0 || time.Since(events[0].CreatedAt) > newsLasts {
 		return nil, err
 	}

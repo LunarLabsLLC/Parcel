@@ -486,6 +486,43 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Organization" }
         default: { $ref: "#/components/responses/Problem" }
+  /auth/recovery-links/check:
+    post:
+      operationId: checkRecoveryLink
+      tags: [auth]
+      summary: Check whether a recovery link works
+      description: |
+        Says nothing about the account, by design: a page cannot name whose link it is. `404` `recovery_link_invalid` is the
+        one answer for a link that is unknown, was used, has expired, was replaced or was revoked, or that cannot work now
+        because the account is disabled or its creator is no administrator. The check does not use the link up.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RecoveryTokenRequest" }
+      responses:
+        "204": { description: The link works. }
+        default: { $ref: "#/components/responses/Problem" }
+  /auth/recovery-links/use:
+    post:
+      operationId: useRecoveryLink
+      tags: [auth]
+      summary: Set a new password with a recovery link
+      description: |
+        Works once. Sets the password, removes the authenticator app, every passkey and the recovery codes, and ends every
+        session of the account. It signs nobody in: send the person to the sign-in page, where the new password is enough.
+        After that sign-in, `reset_at` in `GET /me/two-step` is set. A link that does not work answers `404`
+        `recovery_link_invalid`, as in the check. A password that is refused answers `422` and leaves the link as it is.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UseRecoveryLinkRequest" }
+      responses:
+        "204": { description: The password is set. }
+        default: { $ref: "#/components/responses/Problem" }
   /me:
     get:
       operationId: getMe
@@ -523,7 +560,8 @@ paths:
       summary: Set or change the password and end every other session
       description: |
         An account without a password sets its first one without `current_password`, and needs a sign-in during the last
-        hour for it: `403` `recent_sign_in_required`. Providers stay connected, see `GET /me/providers`.
+        hour for it: `403` `recent_sign_in_required`. Providers stay connected, see `GET /me/providers`. A recovery link that
+        was not used stops working.
       security:
         - session: []
       requestBody:
@@ -3405,6 +3443,48 @@ paths:
       responses:
         "204": { description: Reset. }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/recovery-link:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    post:
+      operationId: createRecoveryLink
+      tags: [authentication]
+      summary: Create a recovery link for a person who cannot sign in any more
+      description: |
+        For an account whose only passkey is lost, or whose password is forgotten. Returns the link once. Parcel sends no
+        email, so the administrator hands it over. It works once, until `expires_at`, 24 hours from now, and as long as the
+        person who created it is an administrator. A new link cancels the one before, and so does a new password.
+
+        `403` `self_recovery` means that this is the account of the administrator who asks. `409` `account_disabled` means that
+        the account is disabled. `409` `provider_sign_in` means that the person signs in with a provider that is on and has no
+        password: the provider gives the account back, and `DELETE /admin/accounts/{account_id}/two-step` removes a second
+        step that is lost.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedRecoveryLink" }
+        default: { $ref: "#/components/responses/Problem" }
+    delete:
+      operationId: revokeRecoveryLink
+      tags: [authentication]
+      summary: Cancel a recovery link that was not used
+      description: |
+        Also cancels a link that cannot work now, for example because the account is disabled, so it does not come back later.
+        `404` means that no link is outstanding, or that the account does not exist. The audit log says what became of a link:
+        `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Cancelled. }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/accounts/{account_id}/organization-limit:
     parameters:
       - $ref: "#/components/parameters/AccountId"
@@ -4529,9 +4609,9 @@ components:
           type: [string, "null"]
           format: date-time
           description: |
-            When an administrator reset two-step sign-in, if that was during the last 30 days. Null while it is on, and back
-            for the rest of these days when it is turned off. Tell the person after the sign-in that follows, because they may
-            not have asked for it.
+            When an administrator reset two-step sign-in, or when a recovery link was used, if that was during the last 30
+            days. Null while two-step sign-in is on, and back for the rest of these days when it is turned off. Tell the person
+            after the sign-in that follows, because they may not have asked for it.
         notice_pending:
           type: boolean
           description: |
@@ -4699,8 +4779,8 @@ components:
     Account:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, disabled, two_step, created_at, organizations_created, organization_limit, organization_limit_override,
-         organization_limit_default]
+      required: [id, email, name, instance_admin, disabled, two_step, created_at, recovery_link_expires_at, organizations_created, organization_limit,
+         organization_limit_override, organization_limit_default]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
@@ -4709,6 +4789,12 @@ components:
         disabled: { type: boolean }
         two_step: { type: boolean }
         created_at: { type: string, format: date-time }
+        recovery_link_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When the outstanding recovery link expires. Null when there is none, and while it cannot work because the account is
+            disabled or its creator is no administrator. The link itself is never shown again.
         organizations_created:
           type: integer
           description: The organizations that this person created and that still exist, whoever owns them now. A personal workspace does not count.
@@ -4721,6 +4807,26 @@ components:
         organization_limit_default:
           type: integer
           description: The limit of the instance for everyone who has none of their own.
+    CreatedRecoveryLink:
+      type: object
+      additionalProperties: false
+      required: [url, expires_at]
+      properties:
+        url: { type: string, format: uri, description: "App link, `/recover#<token>`. The token is in the fragment so servers never log it." }
+        expires_at: { type: string, format: date-time }
+    RecoveryTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, maxLength: 256 }
+    UseRecoveryLinkRequest:
+      type: object
+      additionalProperties: false
+      required: [token, new_password]
+      properties:
+        token: { type: string, maxLength: 256 }
+        new_password: { type: string, minLength: 12, maxLength: 256 }
     SetOrganizationLimitRequest:
       type: object
       additionalProperties: false

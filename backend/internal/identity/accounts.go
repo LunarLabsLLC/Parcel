@@ -255,6 +255,8 @@ type Account struct {
 	TwoStep       bool      `json:"two_step"`
 	CreatedAt     time.Time `json:"created_at"`
 
+	RecoveryLinkExpiresAt *time.Time `json:"recovery_link_expires_at"`
+
 	OrganizationsCreated      int  `json:"organizations_created"`
 	OrganizationLimit         int  `json:"organization_limit"`
 	OrganizationLimitOverride *int `json:"organization_limit_override"`
@@ -262,6 +264,7 @@ type Account struct {
 }
 
 const accountColumns = `id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at,
+	(SELECT l.expires_at FROM recovery_links l WHERE l.user_id = users.id AND ` + recoveryLinkWorks + `),
 	organizations_created(id), coalesce(organization_limit, $1), organization_limit, $1::integer`
 
 func (s *Service) WithEmail(ctx context.Context, email string) (found []Account, err error) {
@@ -500,7 +503,8 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		return err
 	}
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := twostep.LockOwn(ctx, tx, principal); err != nil {
+		account, err := twostep.LockOwn(ctx, tx, principal)
+		if err != nil {
 			return err
 		}
 		changed, err := tx.Exec(ctx, `
@@ -517,6 +521,15 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, userID); err != nil {
 			return fmt.Errorf("end sign-in attempts: %w", err)
+		}
+		cancelled, err := cancelRecoveryLink(ctx, tx, account)
+		if err != nil {
+			return err
+		}
+		if cancelled {
+			if err := account.Record(ctx, tx, recoveryLinkRevoked, nil); err != nil {
+				return err
+			}
 		}
 		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 		if err != nil {
