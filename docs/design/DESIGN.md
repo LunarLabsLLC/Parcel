@@ -894,6 +894,7 @@ Sizes below are comfortable density; the density tokens resolve the rest.
 - Label `small` at 600, or `body` at 600 on large. Icon `sm`, or `md` on large, 8 px from the label.
 - One primary button per page region and per dialog.
 - Pending: the button keeps its width, shows a 16 px spinner in place of its icon, ignores further presses and stays focusable. A status message announces the work.
+- Without an icon, the spinner sits over the centre of the label. The label stays in place, invisible but still available to screen readers.
 - Disabled buttons use `bg-disabled` and `text-disabled`, and explain why in a tooltip or adjacent text. Prefer leaving a button enabled and explaining on press.
 - Icon-only buttons are square, have an accessible name and a tooltip.
 

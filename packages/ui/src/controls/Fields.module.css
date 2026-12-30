@@ -73,6 +73,7 @@
 }
 .check {
   position: relative;
+  border-radius: var(--pc-radius-sm);
   display: flex;
   gap: var(--pc-space-2);
   align-items: center;
