@@ -142,7 +142,7 @@ Every change writes an audit event in the same transaction, so there is no chang
 
 ### The log of the instance
 
-Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code.
+Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit-events`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code.
 
 **It needs an instance administrator who signed in during the last hour, and never works with a key.** That is the rule of every path under `/admin`, and there is a reason to keep it for reading. The log has the email address of everyone who signed in, with the IP address and the browser. An old copied cookie of an administrator must not be enough to read that. The right is checked at each request, so someone who is no longer an administrator cannot turn to the next page either.
 
@@ -179,7 +179,7 @@ These also tell the organization, as "Instance operator":
 
 - Each request costs one or two extra queries. They use primary keys and unique indexes. Caching permissions would delay revocation, so it is not done.
 - An organization role reaches every project: a developer can change files in all of them. To limit someone to some projects, give them the role Project Member and [access to these projects](0010-roles-teams-service-accounts.md#how-access-adds-up).
-- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quotas, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)). Under `/admin/audit` they read [the events of the instance](#the-log-of-the-instance), and none of an organization.
+- Instance administrators have no access to tenant content. The flag opens the paths under `/admin`, with a sign-in from the last hour and never with a key. Under `/admin/organizations` they see how much each organization stores and set its quotas, without the names of projects, buckets or files ([ADR 0011](0011-organization-quotas.md)). Under `/admin/moderation` they see the metadata of reported and flagged files, and they can block files and suspend organizations ([ADR 0007](0007-content-moderation.md)). Under `/admin/audit-events` they read [the events of the instance](#the-log-of-the-instance), and none of an organization.
 
 ## Evidence
 

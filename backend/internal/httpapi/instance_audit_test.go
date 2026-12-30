@@ -18,7 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 )
 
-const instanceAudit = "/admin/audit"
+const instanceAudit = "/admin/audit-events"
 
 func (c *client) auditPages(target string) (events []audit.Event, raw string) {
 	c.in.t.Helper()

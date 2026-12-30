@@ -424,7 +424,7 @@ func (s *Server) register() {
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
 
-	s.handle("GET /admin/audit", instanceAdmin, s.listInstanceAuditEvents)
+	s.handle("GET /admin/audit-events", instanceAdmin, s.listInstanceAuditEvents)
 
 	const organizations = "/admin/organizations"
 	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)

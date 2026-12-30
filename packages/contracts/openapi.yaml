@@ -3533,7 +3533,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
         default: { $ref: "#/components/responses/Problem" }
-  /admin/audit:
+  /admin/audit-events:
     get:
       operationId: listInstanceAuditEvents
       tags: [audit]

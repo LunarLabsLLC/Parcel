@@ -1963,7 +1963,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/admin/audit": {
+    "/admin/audit-events": {
         parameters: {
             query?: never;
             header?: never;

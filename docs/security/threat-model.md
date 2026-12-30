@@ -546,7 +546,7 @@ Every change writes its audit event in the same transaction, so a change without
 
 **Two logs.** Events of an organization are for its members with `audit:read`. Events without an organization are the [log of the instance](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance), for instance administrators.
 
-- *An administrator who looks into organizations.* `GET /admin/audit` has only events without an organization, and no filter changes that. They name no project, bucket or share link. A file is named only when it has a case, which administrators see anyway.
+- *An administrator who looks into organizations.* `GET /admin/audit-events` has only events without an organization, and no filter changes that. They name no project, bucket or share link. A file is named only when it has a case, which administrators see anyway.
 - *A stolen session, a key or a former administrator.* The log of the instance needs a sign-in from the last hour, refuses every key, and checks the right at each request, also for the next page.
 - *An administrator who denies something.* Every change under `/admin/` is in the log with their name, and so are looking up an account and testing a provider. The organization reads "Instance operator" and not the name.
 - *Secrets.* No event has a password, a code, a key, a client secret, a session or any part of a recovery link. A test records every kind of event of the instance, searches all of them for the secrets it used, and compares their content with a list in the repository. So a new field in an event is noticed.

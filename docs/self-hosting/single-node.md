@@ -221,7 +221,7 @@ The person sets a new password with it. This also removes their authenticator ap
 - If somebody else used the link and the owner can still sign in with a provider, the owner sets a new password with `POST /api/v1/me/password`. For 7 days this works without the current password, unless somebody has signed in with it. After that, create a new link.
 - `409 provider_sign_in`: this person signs in with a provider and has no password. The provider has to give the sign-in back. If they lost only the second step, reset two-step sign-in.
 
-The events of recovery links are in the [audit log of the instance](#the-audit-log-of-the-instance), the newest first: `GET /api/v1/admin/audit?action_prefix=account.recovery_link_`
+The events of recovery links are in the [audit log of the instance](#the-audit-log-of-the-instance), the newest first: `GET /api/v1/admin/audit-events?action_prefix=account.recovery_link_`
 
 | `action` | What happened |
 | --- | --- |
@@ -252,7 +252,7 @@ This is not in the audit log.
 
 ### The audit log of the instance
 
-What administrators do, and what people do with their own accounts, belongs to no organization. Instance administrators read it with `GET /api/v1/admin/audit`. The web app has no page for it yet. It needs a sign-in from the last hour and does not work with an API key.
+What administrators do, and what people do with their own accounts, belongs to no organization. Instance administrators read it with `GET /api/v1/admin/audit-events`. The web app has no page for it yet. It needs a sign-in from the last hour and does not work with an API key.
 
 | To find | Add |
 | --- | --- |
@@ -311,7 +311,7 @@ An entry includes the names below it: Parcel also connects to `<bucket>.<host>`,
 
 If you remove an entry, its public buckets and signed links stop at the next start. Members keep reading only with `PARCEL_ATTACH_ENDPOINTS=public`, and not when the address is private or plain HTTP.
 
-**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. Read it with `GET /api/v1/admin/audit?action=attachments.endpoints_update`, see [the audit log of the instance](#the-audit-log-of-the-instance).
+**Changes are recorded.** Parcel reads these settings when it starts, so a change needs a restart. When the list or `PARCEL_ATTACH_ENDPOINTS` differs from the last start, Parcel logs `trusted endpoints changed` and writes the entry `attachments.endpoints_update` to the audit log of the instance, with the time, a revision, the old and the new endpoints. The revision is a hash: the same settings always have the same one. The entry does not name a person, because Parcel cannot know who edited the configuration. Give all servers of an instance the same settings, or each start records a change. Read it with `GET /api/v1/admin/audit-events?action=attachments.endpoints_update`, see [the audit log of the instance](#the-audit-log-of-the-instance).
 
 **When a member cannot attach a bucket,** the answer says only `endpoint_unavailable`. Look for `attached storage was refused` in the log. It has the endpoint and the cause:
 
