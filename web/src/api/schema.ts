@@ -2395,6 +2395,7 @@ export interface components {
                 user_agent: string;
             } | null;
             reset_at: string | null;
+            reset_by: "administrator" | "recovery_link" | null;
             notice_pending: boolean;
         };
         Passkey: {

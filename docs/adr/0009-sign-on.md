@@ -163,7 +163,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 | Not for a disabled account | `409` `account_disabled`. A link from before does not work while the account is disabled |
 | Not for an account that only a provider opens | `409` `provider_sign_in`, see below |
 
-**Using the link** sets a new password. It also does what a reset does, because the lost passkey may have been the second step: every method, every session and every running sign-in of the account ends. It opens no session. The person signs in with the new password and sees the notice of a reset (`reset_at`) for 30 days, also when the account had no two-step sign-in. API keys, S3 keys and connected providers stay, as after a new password.
+**Using the link** sets a new password. It also does what a reset does, because the lost passkey may have been the second step: every method, every session and every running sign-in of the account ends. It opens no session. The person signs in with the new password and sees a notice for 30 days, as after a reset: `reset_at`, with `recovery_link` in `reset_by`. An account without two-step sign-in gets it too, so the notice must not say that methods were removed. API keys, S3 keys and connected providers stay, as after a new password.
 
 **An account that signs in with a provider only gets no link.** It has no password, and at least one connected provider that is on. The provider decides who the person is, so it also gives a lost sign-in back. A password would be a second way in that the provider does not know about. If such a person lost the second step, the reset is enough. When every connected provider is off, nothing else opens the account, and a link is allowed.
 

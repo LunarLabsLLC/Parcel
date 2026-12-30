@@ -512,8 +512,9 @@ paths:
       description: |
         Works once. Sets the password, removes the authenticator app, every passkey and the recovery codes, and ends every
         session of the account. It signs nobody in: send the person to the sign-in page, where the new password is enough.
-        After that sign-in, `reset_at` in `GET /me/two-step` is set. A link that does not work answers `404`
-        `recovery_link_invalid`, as in the check. A password that is refused answers `422` and leaves the link as it is.
+        After that sign-in, `GET /me/two-step` has `reset_at`, with `recovery_link` in `reset_by`. A link that does not work
+        answers `404` `recovery_link_invalid`, as in the check. A password that is refused answers `422` and leaves the link as
+        it is.
       security: []
       requestBody:
         required: true
@@ -4557,7 +4558,7 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, notice_pending]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, notice_pending]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -4614,6 +4615,13 @@ components:
             When an administrator reset two-step sign-in, or when a recovery link was used, if that was during the last 30
             days. Null while two-step sign-in is on, and back for the rest of these days when it is turned off. Tell the person
             after the sign-in that follows, because they may not have asked for it.
+        reset_by:
+          type: [string, "null"]
+          enum: [administrator, recovery_link, null]
+          description: |
+            What `reset_at` tells about. With `administrator`, two-step sign-in was reset. With `recovery_link`, somebody set a
+            new password with a link, and the account may never have had two-step sign-in. The newer one if both happened. Null
+            when `reset_at` is null.
         notice_pending:
           type: boolean
           description: |

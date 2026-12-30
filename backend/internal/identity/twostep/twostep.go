@@ -194,6 +194,7 @@ type Status struct {
 	UsedRecoveryCode bool           `json:"used_recovery_code"`
 	WrongCodes       *WrongCodes    `json:"wrong_codes"`
 	ResetAt          *time.Time     `json:"reset_at"`
+	ResetBy          *string        `json:"reset_by"`
 	NoticePending    bool           `json:"notice_pending"`
 	OtherWayIn       bool           `json:"-"`
 }
@@ -244,7 +245,11 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	}
 	ended, err := s.lately(ctx, principal.UserID, reset, RecoveryLinkUsed)
 	if ended != nil {
-		status.ResetAt = &ended.CreatedAt
+		by := "administrator"
+		if ended.Action == RecoveryLinkUsed {
+			by = "recovery_link"
+		}
+		status.ResetAt, status.ResetBy = &ended.CreatedAt, &by
 		status.NoticePending = status.NoticePending || isNew(ended.CreatedAt)
 	}
 	return status, err

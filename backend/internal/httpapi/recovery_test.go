@@ -112,7 +112,7 @@ func TestARecoveryLinkForALostPasskey(t *testing.T) {
 	b.refused(401, "invalid_credentials", "POST", "/auth/login", p.credentials())
 	b.want(200, "POST", "/auth/login", object{"email": p.email, "password": newSecret})
 	r := b.want(200, "GET", twoStep, nil)
-	if at, err := time.Parse(time.RFC3339, r.str("reset_at")); err != nil || time.Since(at) > time.Minute || r.value("on") != false || r.value("notice_pending") != true ||
+	if at, err := time.Parse(time.RFC3339, r.str("reset_at")); err != nil || time.Since(at) > time.Minute || r.value("on") != false || r.value("notice_pending") != true || r.str("reset_by") != "recovery_link" ||
 		r.value("recovery_codes") != nil || r.value("authenticator_app") != nil || len(r.items("passkeys", "id")) != 0 {
 		t.Errorf("after = %s", r.body)
 	}
@@ -129,7 +129,7 @@ func TestARecoveryLinkForALostPasskey(t *testing.T) {
 	in.invalid(token)
 	b.ip = in.visitor().ip
 	b.addsPasskey()
-	if r := b.want(200, "GET", twoStep, nil); r.value("on") != true || r.value("reset_at") != nil {
+	if r := b.want(200, "GET", twoStep, nil); r.value("on") != true || r.value("reset_at") != nil || r.value("reset_by") != nil {
 		t.Errorf("on again = %s", r.body)
 	}
 }
@@ -145,11 +145,17 @@ func TestARecoveryLinkForAForgottenPassword(t *testing.T) {
 	olive.refused(401, "unauthenticated", "GET", "/me", nil)
 	in.keyClient(key).want(200, "GET", "/orgs/"+olive.org, nil)
 	olive.want(200, "POST", "/auth/login", object{"email": olive.email, "password": newSecret})
-	if r := olive.want(200, "GET", twoStep, nil); r.value("reset_at") == nil || r.value("notice_pending") != true {
+	if r := olive.want(200, "GET", twoStep, nil); r.value("reset_at") == nil || r.value("reset_by") != "recovery_link" || r.value("notice_pending") != true {
 		t.Errorf("the person is not told: %s", r.body)
 	}
 	if got := in.recorded("account.recovery_link_use"); !strings.HasSuffix(got, `{"methods": [], "issued_by": "`+admin.userID+`"}`) {
 		t.Errorf("recorded = %s", got)
+	}
+	olive.setsUpApp()
+	admin.want(204, "DELETE", "/admin/accounts/"+olive.userID+"/two-step", nil)
+	olive.want(200, "POST", "/auth/login", object{"email": olive.email, "password": newSecret})
+	if r := olive.want(200, "GET", twoStep, nil); r.value("reset_by") != "administrator" {
+		t.Errorf("after a reset that came later: %s", r.body)
 	}
 }
 
