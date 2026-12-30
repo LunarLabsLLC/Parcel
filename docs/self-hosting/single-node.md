@@ -272,6 +272,12 @@ What administrators do, and what people do with their own accounts, belongs to n
 - **Reading it is recorded.** Each request writes an event with the administrator and the filters, also for the next page. `older_than` in the event says where that page started.
 - Events of an organization are not in it. Its own members read those under **Activity**.
 - What you change by hand in the database is in no log.
+- **When an organization is deleted, its log cannot be opened any more**, and this log does not mention it. The events are still in the database. To see who deleted organizations:
+
+  ```sh
+  docker compose exec -T postgres psql -U parcel parcel \
+    -c "SELECT created_at, actor_name, resource_name AS organization, ip FROM audit_events WHERE action = 'organization.delete' ORDER BY created_at DESC LIMIT 50"
+  ```
 
 ## S3 endpoint
 
