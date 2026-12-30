@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -309,37 +308,4 @@ func (s *Server) revokeAPIKey(rq *transport.Request) error {
 		return err
 	}
 	return rq.NoContent()
-}
-
-func (s *Server) listAuditEvents(rq *transport.Request) error {
-	page, err := rq.Page()
-	if err != nil {
-		return err
-	}
-	q := rq.URL.Query()
-	filter := audit.Filter{
-		Action: q.Get("action"), ActorID: q.Get("actor_id"), ProjectID: q.Get("project_id"),
-		ResourceType: q.Get("resource_type"), ResourceID: q.Get("resource_id"),
-	}
-	for name, id := range map[string]string{"actor_id": filter.ActorID, "project_id": filter.ProjectID, "resource_id": filter.ResourceID} {
-		if id != "" && !validate.UUID(id) {
-			return problem.InvalidField(name, "must be a UUID")
-		}
-	}
-	for name, into := range map[string]**time.Time{"since": &filter.Since, "until": &filter.Until} {
-		raw := q.Get(name)
-		if raw == "" {
-			continue
-		}
-		at, err := time.Parse(time.RFC3339, raw)
-		if err != nil {
-			return problem.InvalidField(name, "must be an RFC 3339 time such as 2026-01-31T12:00:00Z")
-		}
-		*into = &at
-	}
-	list, err := audit.List(rq.Context(), s.Pool, rq.Grant.OrgID, filter, page)
-	if err != nil {
-		return err
-	}
-	return rq.JSON(http.StatusOK, list)
 }

@@ -1963,6 +1963,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listInstanceAuditEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/authentication": {
         parameters: {
             query?: never;
@@ -3837,6 +3853,13 @@ export interface components {
         Cursor: string;
         Limit: number;
         ObjectLimit: number;
+        AuditAction: string;
+        AuditActionPrefix: string;
+        AuditActorId: string;
+        AuditResourceType: string;
+        AuditResourceId: string;
+        AuditSince: string;
+        AuditUntil: string;
         Range: string;
         CreateOnly: "*";
         ChecksumSha256: components["schemas"]["Sha256"];
@@ -6127,13 +6150,14 @@ export interface operations {
             query?: {
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
-                action?: string;
-                actor_id?: string;
+                action?: components["parameters"]["AuditAction"];
+                action_prefix?: components["parameters"]["AuditActionPrefix"];
+                actor_id?: components["parameters"]["AuditActorId"];
                 project_id?: string;
-                resource_type?: string;
-                resource_id?: string;
-                since?: string;
-                until?: string;
+                resource_type?: components["parameters"]["AuditResourceType"];
+                resource_id?: components["parameters"]["AuditResourceId"];
+                since?: components["parameters"]["AuditSince"];
+                until?: components["parameters"]["AuditUntil"];
             };
             header?: never;
             path: {
@@ -7773,6 +7797,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Account"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listInstanceAuditEvents: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+                action?: components["parameters"]["AuditAction"];
+                action_prefix?: components["parameters"]["AuditActionPrefix"];
+                actor_id?: components["parameters"]["AuditActorId"];
+                resource_type?: components["parameters"]["AuditResourceType"];
+                resource_id?: components["parameters"]["AuditResourceId"];
+                since?: components["parameters"]["AuditSince"];
+                until?: components["parameters"]["AuditUntil"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventList"];
                 };
             };
             default: components["responses"]["Problem"];
