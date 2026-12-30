@@ -26,7 +26,8 @@ const (
 	recoverySelector     = 16
 
 	recoveryLinkWorks = `l.used_at IS NULL AND l.expires_at > now()
-		AND EXISTS (SELECT 1 FROM users i WHERE i.id = l.issued_by AND i.instance_admin AND i.disabled_at IS NULL)
+		AND EXISTS (SELECT 1 FROM users i WHERE i.id = l.issued_by AND i.instance_admin AND i.disabled_at IS NULL
+			AND (i.password_changed_at IS NULL OR i.password_changed_at <= l.created_at))
 		AND EXISTS (SELECT 1 FROM users u WHERE u.id = l.user_id AND u.disabled_at IS NULL)`
 	ownerMayReplaceFor = `interval '7 days'`
 	passwordFromLink   = `EXISTS (SELECT 1 FROM recovery_links l WHERE l.user_id = users.id AND l.used_at > now() - ` + ownerMayReplaceFor + `)`

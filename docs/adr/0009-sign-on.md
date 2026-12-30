@@ -158,6 +158,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 | Works once | Of several requests at the same moment, one succeeds |
 | Ends after 24 hours | Or before: with a new link, with `DELETE` on the same path, and when the person changes the password. `expires_at` in the answer has the time, and no other field gives the 24 hours as a number |
 | Works only while its creator is an administrator | A creator who is disabled, or no administrator, stops the link |
+| Ends with a new password of its creator | Also when a recovery link sets that password. Otherwise links that somebody made with a stolen session would outlive the new password, and nothing lists open links |
 | Not for yourself | `403` `self_recovery`. The database refuses it too |
 | Not for a disabled account | `409` `account_disabled`. A link from before does not work while the account is disabled |
 | Not for an account that only a provider opens | `409` `provider_sign_in`, see below |
@@ -170,7 +171,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 
 **The recovery page does not know whose link it is.** `POST /auth/recovery-links/check` says only whether a link works. It names no account, and every link that does not work gets the same `404` `recovery_link_invalid`, whatever the reason. Otherwise a link that was found or guessed would tell whose account it opens.
 
-**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled or the creator is no administrator. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
+**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled or because of its creator. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
 
 | Event | When |
 | --- | --- |

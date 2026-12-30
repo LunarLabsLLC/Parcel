@@ -201,6 +201,15 @@ docker compose exec -T postgres psql -U parcel parcel \
 
 They create the link for you. Use it first, then take the right away again with `instance_admin = false`: the link stops working when its creator is no longer an administrator.
 
+**If somebody else had the session of an administrator**, they may have created links with it. These stop when that administrator changes the password. Signing out the other sessions does not stop them, and an administrator who signs in with a provider only has no password to change. Then delete the open links of that administrator:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "DELETE FROM recovery_links WHERE used_at IS NULL AND issued_by = (SELECT id FROM users WHERE email = 'zoe@example.com')"
+```
+
+This is not in the audit log.
+
 ## S3 endpoint
 
 With this, tools such as `aws`, `rclone` and `restic` work with Parcel buckets. [S3 compatibility](../storage/s3-compatibility.md#parcel-as-a-server) lists what they can do.

@@ -229,6 +229,35 @@ func TestRecoveryLinksThatDoNotWork(t *testing.T) {
 	in.invalid(third)
 }
 
+func TestRecoveryLinksEndWithThePasswordOfTheirCreator(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, zoe, mira, olive := in.firstAccount(), in.register("zoe", nil), in.register("mira", nil), in.register("olive", nil)
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, zoe.userID)
+	works := func(token string) {
+		t.Helper()
+		in.visitor().want(204, "POST", checkRecovery, object{"token": token})
+	}
+	another := admin.recovers(olive)
+
+	before := zoe.recovers(mira)
+	works(before)
+	zoe.want(204, "POST", "/me/password", object{"current_password": secret, "new_password": newSecret})
+	in.invalid(before)
+	if got := admin.linkOf(mira); got != nil {
+		t.Errorf("the administrator still reads %v", got)
+	}
+
+	after := zoe.recovers(mira)
+	works(after)
+	in.visitor().want(204, "POST", useRecovery, recovering(admin.recovers(zoe), secret))
+	in.invalid(after)
+	in.visitor().want(200, "POST", "/auth/login", mira.credentials())
+	works(another)
+	admin.hasNoPassword()
+	works(another)
+}
+
 func TestWhoGetsARecoveryLink(t *testing.T) {
 	t.Parallel()
 	in, admin, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
