@@ -214,6 +214,21 @@ func (s *Server) setOrganizationLimit(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, account)
 }
 
+func (s *Server) endAccountSessions(rq *transport.Request) error {
+	id, err := pathID(rq, "account_id", "account")
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(id, rq.Principal.UserID) {
+		return problem.Forbidden("self_sessions", "This is your account. End your own sessions in your settings.")
+	}
+	ended, err := s.Accounts.EndAccountSessions(rq.Context(), id)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, map[string]int64{"ended_sessions": ended})
+}
+
 func (s *Server) resetTwoStep(rq *transport.Request) error {
 	id := rq.PathValue("account_id")
 	if !validate.UUID(id) {

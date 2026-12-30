@@ -1891,6 +1891,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/accounts/{account_id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["endAccountSessions"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/accounts/{account_id}/two-step": {
         parameters: {
             query?: never;
@@ -2400,6 +2418,7 @@ export interface components {
             } | null;
             reset_at: string | null;
             reset_by: "administrator" | "recovery_link" | null;
+            sessions_ended_at: string | null;
             notice_pending: boolean;
         };
         Passkey: {
@@ -2429,7 +2448,7 @@ export interface components {
             recovery_codes: components["schemas"]["RecoveryCodes"] | null;
             ended_sessions: number;
         };
-        OtherSessionsEnded: {
+        SessionsEnded: {
             ended_sessions: number;
         };
         SeeTwoStepNoticesRequest: {
@@ -4625,7 +4644,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OtherSessionsEnded"];
+                    "application/json": components["schemas"]["SessionsEnded"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -7642,6 +7661,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    endAccountSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionsEnded"];
                 };
             };
             default: components["responses"]["Problem"];

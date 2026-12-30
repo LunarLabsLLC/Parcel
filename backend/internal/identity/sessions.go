@@ -141,6 +141,23 @@ func (s *Service) EndOtherSessions(ctx context.Context, principal authz.Principa
 	return ended, err
 }
 
+func (s *Service) EndAccountSessions(ctx context.Context, accountID string) (ended int64, err error) {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		account, err := twostep.Lock(ctx, tx, accountID)
+		if err != nil {
+			return err
+		}
+		if ended, err = account.EndSessions(ctx, tx, "", nil); err != nil {
+			return err
+		}
+		if err := account.EndSignIns(ctx, tx); err != nil {
+			return err
+		}
+		return account.Record(ctx, tx, twostep.SessionsRevoked, map[string]any{"ended_sessions": ended})
+	})
+	return ended, err
+}
+
 func endOthersAtSignIn(ctx context.Context, tx pgx.Tx, user User, session NewSession) error {
 	account := twostep.Account{ID: user.ID}
 	ended, err := account.EndSessions(ctx, tx, session.ID, nil)

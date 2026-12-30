@@ -658,7 +658,7 @@ paths:
       summary: Mark the notices about two-step sign-in as seen
       description: |
         Marks every notice up to `through`. `notice_pending` is then false in every browser, until there is a newer one.
-        `reset_at` and `wrong_codes` do not change. Can be repeated: an earlier time than before changes nothing, and a time
+        `reset_at`, `wrong_codes` and `sessions_ended_at` do not change. Can be repeated: an earlier time than before changes nothing, and a time
         in the future counts as now.
       security:
         - session: []
@@ -858,7 +858,7 @@ paths:
           description: Ended.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/OtherSessionsEnded" }
+              schema: { $ref: "#/components/schemas/SessionsEnded" }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions/{session_id}:
     parameters:
@@ -3436,6 +3436,28 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountList" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    delete:
+      operationId: endAccountSessions
+      tags: [authentication]
+      summary: End every session of a person
+      description: |
+        For a person whose session was stolen. Signs them out everywhere, and stops every sign-in that still waits for its
+        second step. The password, two-step sign-in, connected providers, API keys and S3 keys stay, so whoever knows the
+        password can sign in again. The person sees it for 30 days: `sessions_ended_at` in `GET /me/two-step`. `403`
+        `self_sessions` means that this is the account of the administrator who asks: they use `DELETE /me/sessions`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionsEnded" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/accounts/{account_id}/two-step:
     parameters:
       - $ref: "#/components/parameters/AccountId"
@@ -4574,7 +4596,8 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, notice_pending]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, sessions_ended_at,
+         notice_pending]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -4638,10 +4661,17 @@ components:
             What `reset_at` tells about. With `administrator`, two-step sign-in was reset. With `recovery_link`, somebody set a
             new password with a link, and the account may never have had two-step sign-in. The newer one if both happened. Null
             when `reset_at` is null.
+        sessions_ended_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When an administrator last ended every session of this person, if that was during the last 30 days. Does not depend
+            on two-step sign-in. Tell the person after the sign-in that follows. The ways to sign in and the keys are unchanged.
         notice_pending:
           type: boolean
           description: |
-            Whether `reset_at` or `wrong_codes` is newer than what this account marked with `POST /me/two-step/notices/seen`.
+            Whether `reset_at`, `wrong_codes` or `sessions_ended_at` is newer than what this account marked with `POST
+            /me/two-step/notices/seen`.
     Passkey:
       type: object
       additionalProperties: false
@@ -4703,7 +4733,7 @@ components:
           description: |
             Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
             those that began with a code of the old one or added it.
-    OtherSessionsEnded:
+    SessionsEnded:
       type: object
       additionalProperties: false
       required: [ended_sessions]
@@ -4718,7 +4748,7 @@ components:
           type: string
           format: date-time
           description: |
-            The later one of `reset_at` and `wrong_codes.at` on the page that was shown. Send the text as it was received: a
+            The latest of `reset_at`, `wrong_codes.at` and `sessions_ended_at` on the page that was shown. Send the text as it was received: a
             time cut to milliseconds is earlier than the notice, which then stays pending.
     SignInMethodRemoved:
       type: object
