@@ -21,6 +21,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/scan/clamav/clamavtest"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 )
@@ -140,7 +141,6 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 		"since=2020-01-02T00:00:00Z":                       "fifth fourth second third",
 		"since=2020-01-02T00:00:00.000001Z":                "fifth",
 		"since=2020-01-01T00:00:00Z&actor_id=" + admin.userID + "&action_prefix=account.look_up_": "second",
-		"project_id=" + owner.project: "",
 	} {
 		got := strings.Fields(admin.auditNames(instanceAudit + "?" + query + early))
 		slices.Sort(got)
@@ -200,6 +200,7 @@ func TestReadingTheInstanceAuditLogIsRecorded(t *testing.T) {
 	in.keyClient(owner.apiKey).refused(403, "session_required", "GET", instanceAudit, nil)
 	in.visitor().refused(401, "unauthenticated", "GET", instanceAudit, nil)
 	admin.refused(422, "validation_failed", "GET", instanceAudit+"?since=yesterday", nil)
+	admin.refused(422, "validation_failed", "GET", instanceAudit+"?project_id="+owner.project, nil).refuses("project_id")
 	owner.want(200, "GET", owner.within("/audit-events?action=bucket.create"), nil)
 	if got := in.recorded("audit.read"); got != "" {
 		t.Fatalf("recorded without a read of the log = %s", got)
@@ -214,7 +215,7 @@ func TestReadingTheInstanceAuditLogIsRecorded(t *testing.T) {
 	chosen := *paging.Encode(paging.TimeCursor{At: time.Date(2026, 3, 1, 8, 0, 1, 0, time.UTC), ID: zoe.userID})
 	admin.want(200, "GET", instanceAudit+"?limit=1&cursor="+chosen, nil)
 	zoe.want(200, "GET", instanceAudit+"?action=account.login&actor_id="+zoe.userID+"&since=2020-01-01T00:00:00Z", nil)
-	admin.want(200, "GET", instanceAudit+"?resource_type=account&resource_id="+zoe.userID+"&project_id="+owner.project+"&until=2020-01-01T00:00:00Z", nil)
+	admin.want(200, "GET", instanceAudit+"?resource_type=account&resource_id="+zoe.userID+"&until=2020-01-01T00:00:00Z", nil)
 	read := func(reader *client, filters string, olderThan ...string) string {
 		older := ""
 		for _, at := range olderThan {
@@ -225,7 +226,7 @@ func TestReadingTheInstanceAuditLogIsRecorded(t *testing.T) {
 	want := strings.Join([]string{
 		read(admin, ""), read(admin, `"action_prefix": "account."`, reached.Time.Format(time.RFC3339Nano)), read(admin, "", "2026-03-01T08:00:01Z"),
 		read(zoe, `"since": "2020-01-01T00:00:00Z", "action": "account.login", "actor_id": "`+zoe.userID+`"`),
-		read(admin, `"until": "2020-01-01T00:00:00Z", "project_id": "`+owner.project+`", "resource_id": "`+zoe.userID+`", "resource_type": "account"`),
+		read(admin, `"until": "2020-01-01T00:00:00Z", "resource_id": "`+zoe.userID+`", "resource_type": "account"`),
 	}, ", ")
 	if got := in.recorded("audit.read"); got != want {
 		t.Errorf("recorded = %s, want %s", got, want)
@@ -276,14 +277,18 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 	mira.want(204, "DELETE", "/me/providers/"+idp.id, nil)
 	mira.want(200, "DELETE", "/me/sessions", nil)
 	mira.want(204, "POST", "/me/password", object{"current_password": secret, "new_password": newSecret})
-	mira.want(200, "POST", "/auth/login", object{"email": mira.email, "password": newSecret})
+	mira.want(200, "POST", "/auth/login", ending(object{"email": mira.email, "password": newSecret}))
 	idp.registers("noor")
+	returning := in.visitor()
+	returning.wantStep("signed_in", idp.signIn(returning))
 
 	admin.want(200, "GET", "/admin/accounts?email="+mira.email, nil)
 	admin.want(200, "GET", "/admin/accounts?email=nobody@example.test", nil)
 	admin.want(200, "PUT", "/admin/accounts/"+mira.userID+"/organization-limit", object{"organization_limit": 2})
 	admin.want(200, "DELETE", "/admin/accounts/"+mira.userID+"/sessions", nil)
-	zoe.setsUpApp()
+	idp.as("subject-zoe", zoe.email, true).joins(zoe)
+	coded := zoe.setsUpApp()
+	coded.entersWith("authenticator_app", coded.fresh())
 	admin.want(204, "DELETE", "/admin/accounts/"+zoe.userID+"/two-step", nil)
 	private["a cancelled link"] = admin.recovers(zoe)
 	admin.want(204, "DELETE", recoveryLink(zoe.userID), nil)
@@ -291,6 +296,9 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 	in.exec(`UPDATE recovery_links SET expires_at = now()`)
 	private["a used link"] = admin.recovers(zoe)
 	in.visitor().want(204, "POST", useRecovery, recovering(private["a used link"], newSecret))
+	private["the password after a link"] = "chosen by zoe after the link"
+	zoe.wantStep("signed_in", idp.as("subject-zoe", zoe.email, true).signIn(zoe))
+	zoe.want(204, "POST", "/me/password", object{"new_password": private["the password after a link"]})
 	for _, link := range []string{"a cancelled link", "an expired link", "a used link"} {
 		private["the start of "+link], private["the end of "+link] = private[link][:16], private[link][16:]
 	}
@@ -338,11 +346,16 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 	admin.want(204, "DELETE", admin.suspension(owner.org), nil)
 	admin.setPolicy(object{"hash_scan_attestation": object{"service": "cloudflare_csam", "statement": "Turned on for this zone."}})
 	admin.setPolicy(object{"hash_scan_attestation": nil})
+	in.boot("PARCEL_QUOTA_NOTICE_PERCENTAGES=95,60", "PARCEL_CLAMAV_ADDR="+clamavtest.Start(t).Addr)
+	owner.want(200, "POST", "/auth/login", owner.credentials())
+	owner.put("infected", clamavtest.Marker)
+	in.scan()
 	for _, c := range []*client{admin, zoe, mira, owner.client} {
 		private["the session of "+c.email] = c.cookie("parcel_session")
 	}
 
-	admin.want(200, "GET", instanceAudit+"?action_prefix=account.&since=2020-01-01T00:00:00Z", nil)
+	next := admin.want(200, "GET", instanceAudit+"?action_prefix=account.&since=2020-01-01T00:00:00Z&limit=1", nil).str("next_cursor")
+	admin.want(200, "GET", instanceAudit+"?cursor="+next, nil)
 	events, raw := admin.auditPages(instanceAudit + "?limit=200")
 	for _, e := range events {
 		if in.count(`SELECT count(*) FROM audit_events WHERE id = $1 AND organization_id IS NULL AND project_id IS NULL`, e.ID) != 1 || e.ProjectID != nil {

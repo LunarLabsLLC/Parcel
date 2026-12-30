@@ -3549,7 +3549,8 @@ paths:
         The answer has the reads before it, not itself. If the event cannot be written, the request fails.
 
         `actor`, `resource` and `metadata` have the names to show, so no other request is needed. An account is a `resource`
-        of the type `account` with its email address as the `name`. `project_id` is always null.
+        of the type `account` with its email address as the `name`. `project_id` is always null, and as a parameter it answers
+        `422`.
       x-parcel-instance-admin: true
       security:
         - session: []

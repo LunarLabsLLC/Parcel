@@ -32,6 +32,9 @@ func (s *Server) listInstanceAuditEvents(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	if filter.ProjectID != "" {
+		return problem.InvalidField("project_id", "cannot be used here, because no event of the instance has a project")
+	}
 	list, err := audit.ReadInstance(rq.Context(), s.Pool, filter, page)
 	if err != nil {
 		return err

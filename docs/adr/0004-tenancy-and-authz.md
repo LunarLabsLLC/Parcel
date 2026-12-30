@@ -142,7 +142,7 @@ Every change writes an audit event in the same transaction, so there is no chang
 
 ### The log of the instance
 
-Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit-events`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code.
+Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit-events`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code. Only `project_id` is refused with `422`, because no event of the instance has a project.
 
 **It needs an instance administrator who signed in during the last hour, and never works with a key.** That is the rule of every path under `/admin`, and there is a reason to keep it for reading. The log has the email address of everyone who signed in, with the IP address and the browser. An old copied cookie of an administrator must not be enough to read that. The right is checked at each request, so someone who is no longer an administrator cannot turn to the next page either.
 
@@ -161,11 +161,12 @@ Added on 2026-12-30. An event has an organization or it has none. Those without 
 | Organizations | `organization.quota_update`, `organization.uploads_end`, `organization.recount` |
 | Configuration, at the start of the server | `instance.quota_update`, `attachments.endpoints_update`, `moderation.policy_update` |
 
-These also tell the organization, as "Instance operator":
+These also tell the organization, as "Instance operator" unless the table says otherwise:
 
 | Event of the instance | In the log of the organization |
 | --- | --- |
 | `organization.quota_update`, `organization.uploads_end` | The same action |
+| `instance.quota_update` for `team` or `personal` | The same action in each organization that uses this default, from "Parcel" and without an address. See [ADR 0011](0011-organization-quotas.md#a-changed-default-in-the-activity-of-organizations) |
 | `organization.recount` | `bucket.recount` for each bucket that was wrong |
 | `moderation.quarantine`, `moderation.remove`, `moderation.dismiss` | `object.quarantine`, `object.remove`, `object.release`, if the state of the file changed |
 | `moderation.suspend_owner`, `moderation.lift_suspension` | `organization.suspend`, `organization.unsuspend` |
