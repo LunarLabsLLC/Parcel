@@ -1,5 +1,4 @@
 import { type ReactNode, useRef, useState } from "react";
-import { preload } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import { useMutation } from "@tanstack/react-query";
 import { Button, Field, Form, Notice, Status } from "@parcel/ui/core";
@@ -24,18 +23,17 @@ import s from "./Stage.module.css";
 export function Logo({ word = false, large = false }: { word?: boolean; large?: boolean }) {
   usePreferences();
   const dark = contexts[document.documentElement.dataset.theme as keyof typeof contexts]?.scheme === "dark";
-  const lightMark = word ? small : mark;
-  const darkMark = word ? smallDark : reverse;
-  preload(dark ? lightMark : darkMark, { as: "image", fetchPriority: "low" });
+  const image = {
+    className: s.logo,
+    decoding: "sync",
+    width: word || large ? 96 : 48,
+    style: { aspectRatio: word ? "424 / 96" : "1" },
+  } as const;
   return (
-    <img
-      className={s.logo}
-      alt="Parcel"
-      decoding="sync"
-      width={word || large ? 96 : 48}
-      style={{ aspectRatio: word ? "424 / 96" : "1" }}
-      src={dark ? darkMark : lightMark}
-    />
+    <>
+      <img {...image} alt="Parcel" hidden={dark} src={word ? small : mark} />
+      <img {...image} alt="Parcel" hidden={!dark} src={word ? smallDark : reverse} />
+    </>
   );
 }
 function Folds() {

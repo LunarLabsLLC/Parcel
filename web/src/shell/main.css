@@ -49,6 +49,7 @@
   z-index: var(--pc-z-toast);
   pointer-events: none;
   font: var(--pc-text-small);
+  text-wrap: balance;
   overflow-wrap: anywhere;
 }
 @media (max-width: 47.9375rem) {
