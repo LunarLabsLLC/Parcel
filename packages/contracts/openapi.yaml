@@ -3544,6 +3544,9 @@ paths:
         administrator does something to an organization, this log names them, and the log of the organization says
         "Instance operator".
 
+        Each successful request writes one `audit.read` event with the administrator and the filters, also for the next page.
+        The answer has the reads before it, not itself. If the event cannot be written, the request fails.
+
         `actor`, `resource` and `metadata` have the names to show, so no other request is needed. An account is a `resource`
         of the type `account` with its email address as the `name`. `project_id` is always null.
       x-parcel-instance-admin: true
@@ -6999,7 +7002,9 @@ components:
             signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
             `sent_with` name who sent the upload and the key they used. For `account.recovery_link_use`, `issued_by` and
             `issued_by_name` say which administrator made the link. For decisions of moderation and for `account.disable` and
-            `account.enable`, `organization` has the `type`, `id` and `name` of the organization. No secret is ever in here.
+            `account.enable`, `organization` has the `type`, `id` and `name` of the organization. For `audit.read`, `filters` has
+            the filters of the request under the names of its parameters, without `cursor` and `limit`. It is empty when there
+            were none. No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
@@ -132,14 +133,14 @@ func TellOwner(ctx context.Context, tx pgx.Tx, action string, orgID, projectID s
 }
 
 type Filter struct {
-	Action       string
-	ActionPrefix string
-	ActorID      string
-	ProjectID    string
-	ResourceType string
-	ResourceID   string
-	Since        *time.Time
-	Until        *time.Time
+	Action       string     `json:"action,omitempty"`
+	ActionPrefix string     `json:"action_prefix,omitempty"`
+	ActorID      string     `json:"actor_id,omitempty"`
+	ProjectID    string     `json:"project_id,omitempty"`
+	ResourceType string     `json:"resource_type,omitempty"`
+	ResourceID   string     `json:"resource_id,omitempty"`
+	Since        *time.Time `json:"since,omitempty"`
+	Until        *time.Time `json:"until,omitempty"`
 }
 
 const columns = `id::text, action, actor_type, actor_id::text, actor_name, resource_type, resource_id::text, resource_name,
@@ -191,8 +192,16 @@ func List(ctx context.Context, db database.Querier, orgID string, f Filter, page
 		) ORDER BY created_at DESC, id DESC LIMIT $1`, f, page, orgID)
 }
 
-func ListInstance(ctx context.Context, db database.Querier, f Filter, page paging.Page) (paging.List[Event], error) {
-	return search(ctx, db, `WHERE organization_id IS NULL`+matching, f, page)
+func ReadInstance(ctx context.Context, pool *pgxpool.Pool, f Filter, page paging.Page) (list paging.List[Event], err error) {
+	err = database.InTx(ctx, pool, func(tx pgx.Tx) error {
+		if list, err = search(ctx, tx, `WHERE organization_id IS NULL`+matching, f, page); err != nil {
+			return err
+		}
+		return Record(ctx, tx, Entry{
+			Action: "audit.read", Resource: Resource{Type: "audit_log", Name: "Audit log of the instance"}, Metadata: map[string]any{"filters": f},
+		})
+	})
+	return list, err
 }
 
 func search(ctx context.Context, db database.Querier, events string, f Filter, page paging.Page, scope ...any) (paging.List[Event], error) {

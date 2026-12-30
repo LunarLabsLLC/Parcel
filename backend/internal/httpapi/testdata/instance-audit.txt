@@ -28,6 +28,7 @@ instance account.sessions_revoke | user admin | account mira@example.test | {"en
 instance account.two_step_reset | user admin | account zoe@example.test | {"methods":["authenticator_app"]}
 instance account.two_step_wait | system Parcel | account mira@example.test | {"wrong_codes":5}
 instance attachments.endpoints_update | system Parcel | server_config PARCEL_ATTACH_TRUSTED_ENDPOINTS | {"after":{"endpoints":["https://s3.example.com"],"only_trusted":true},"before":{"endpoints":[],"only_trusted":true},"revision":"*"}
+instance audit.read | user admin | audit_log Audit log of the instance | {"filters":{"action_prefix":"account.","since":"*"}}
 instance identity_provider.create | user admin | identity_provider Keycloak | {"client_id":"parcel-at-test","issuer":"<issuer>","kind":"oidc"}
 instance identity_provider.delete | user admin | identity_provider Company | {"accounts":1,"issuer":"<issuer>"}
 instance identity_provider.test | user admin | identity_provider <issuer> | {"client_id":"parcel-at-test","issuer":"<issuer>","result":"client_refused"}

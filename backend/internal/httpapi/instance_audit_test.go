@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -125,9 +126,11 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 		t.Errorf("until a time = %q", got)
 	}
 
-	all, _ := admin.auditPages(instanceAudit + "?limit=200")
+	started := time.Now().UTC().Format(time.RFC3339Nano)
+	before := "&until=" + started
+	all, _ := admin.auditPages(instanceAudit + "?limit=200" + before)
 	for _, limit := range []int{1, 2, 7} {
-		walked, _ := admin.auditPages(fmt.Sprintf("%s?limit=%d", instanceAudit, limit))
+		walked, _ := admin.auditPages(fmt.Sprintf("%s?limit=%d%s", instanceAudit, limit, before))
 		if !slices.EqualFunc(walked, all, func(a, b audit.Event) bool { return a.ID == b.ID }) {
 			t.Errorf("pages of %d hold %d events, want %d in the same order", limit, len(walked), len(all))
 		}
@@ -135,7 +138,7 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 	if !slices.IsSortedFunc(all, func(a, b audit.Event) int { return b.CreatedAt.Compare(a.CreatedAt) }) {
 		t.Error("the newest events are not first")
 	}
-	if n := in.count(`SELECT count(*) FROM audit_events WHERE organization_id IS NULL`); n != len(all) || n < 8 {
+	if n := in.count(`SELECT count(*) FROM audit_events WHERE organization_id IS NULL AND created_at < $1`, started); n != len(all) || n < 8 {
 		t.Errorf("%d events are listed, %d belong to no organization", len(all), n)
 	}
 
@@ -156,6 +159,56 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 		if got := owner.auditNames(owner.within("/audit-events?" + query)); got != want {
 			t.Errorf("in the organization, %s = %q, want %q", query, got, want)
 		}
+	}
+}
+
+func TestReadingTheInstanceAuditLogIsRecorded(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, zoe := in.firstAccount(), in.register("zoe", nil)
+	owner := in.furnished("olive")
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, zoe.userID)
+
+	owner.refused(403, "instance_admin_required", "GET", instanceAudit, nil)
+	in.keyClient(owner.apiKey).refused(403, "session_required", "GET", instanceAudit, nil)
+	in.visitor().refused(401, "unauthenticated", "GET", instanceAudit, nil)
+	admin.refused(422, "validation_failed", "GET", instanceAudit+"?since=yesterday", nil)
+	owner.want(200, "GET", owner.within("/audit-events?action=bucket.create"), nil)
+	if got := in.recorded("audit.read"); got != "" {
+		t.Fatalf("recorded without a read of the log = %s", got)
+	}
+
+	next := admin.want(200, "GET", instanceAudit+"?limit=1", nil).str("next_cursor")
+	admin.want(200, "GET", instanceAudit+"?limit=1&action_prefix=account.&cursor="+next, nil)
+	zoe.want(200, "GET", instanceAudit+"?action=account.login&actor_id="+zoe.userID+"&since=2020-01-01T00:00:00Z", nil)
+	admin.want(200, "GET", instanceAudit+"?resource_type=account&resource_id="+zoe.userID+"&project_id="+owner.project+"&until=2020-01-01T00:00:00Z", nil)
+	read := func(reader *client, filters string) string {
+		return "user " + reader.userID + ` audit_log Audit log of the instance {"filters": {` + filters + `}}`
+	}
+	want := strings.Join([]string{
+		read(admin, ""), read(admin, `"action_prefix": "account."`),
+		read(zoe, `"since": "2020-01-01T00:00:00Z", "action": "account.login", "actor_id": "`+zoe.userID+`"`),
+		read(admin, `"until": "2020-01-01T00:00:00Z", "project_id": "`+owner.project+`", "resource_id": "`+zoe.userID+`", "resource_type": "account"`),
+	}, ", ")
+	if got := in.recorded("audit.read"); got != want {
+		t.Errorf("recorded = %s, want %s", got, want)
+	}
+	if n := in.logged(nil, "audit.read"); n != 4 {
+		t.Errorf("%d reads are in the log of the instance, want 4", n)
+	}
+
+	reads := zoe.want(200, "GET", instanceAudit+"?action=audit.read", nil)
+	if got := strings.Join(reads.items("data", "actor.name"), " "); got != "admin zoe admin admin" {
+		t.Errorf("the log says that %q read it", got)
+	}
+	if slices.Contains(reads.items("data", "ip"), "") {
+		t.Error("a read has no address")
+	}
+
+	in.exec(`CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	in.exec(`CREATE TRIGGER refuse BEFORE INSERT ON audit_events FOR EACH ROW WHEN (NEW.action = 'audit.read') EXECUTE FUNCTION refuse()`)
+	if r := admin.refused(500, "internal_error", "GET", instanceAudit, nil); strings.Contains(string(r.body), zoe.email) {
+		t.Error("a read that cannot be recorded shows events")
 	}
 }
 
@@ -252,6 +305,7 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 		private["the session of "+c.email] = c.cookie("parcel_session")
 	}
 
+	admin.want(200, "GET", instanceAudit+"?action_prefix=account.&since=2020-01-01T00:00:00Z", nil)
 	events, raw := admin.auditPages(instanceAudit + "?limit=200")
 	for _, e := range events {
 		if in.count(`SELECT count(*) FROM audit_events WHERE id = $1 AND organization_id IS NULL AND project_id IS NULL`, e.ID) != 1 || e.ProjectID != nil {

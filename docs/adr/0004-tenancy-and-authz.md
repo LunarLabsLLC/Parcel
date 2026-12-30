@@ -153,6 +153,7 @@ Added on 2026-12-30. An event has an organization or it has none. Those without 
 | Administrators and people's accounts | `account.look_up`, `account.sessions_revoke`, `account.two_step_reset`, `account.recovery_link_create`, `account.recovery_link_revoke`, `account.organization_limit_update`, `account.disable`, `account.enable` |
 | People and their own account | `account.register`, `account.login`, `account.password_change`, `account.sessions_end`, `account.passkey_add`, `account.passkey_remove`, `account.authenticator_app_add`, `account.authenticator_app_remove`, `account.recovery_codes_create`, `account.provider_connect`, `account.provider_disconnect`, `account.recovery_link_use` |
 | Parcel and people's accounts | `account.two_step_wait`, `account.recovery_link_expire` |
+| Administrators who read this log | `audit.read` |
 | Sign-in providers | `identity_provider.create`, `identity_provider.update`, `identity_provider.delete`, `identity_provider.test` |
 | Moderation, decisions | `moderation.dismiss`, `moderation.quarantine`, `moderation.remove`, `moderation.suspend_owner`, `moderation.lift_suspension`, `moderation.place_hold`, `moderation.release_hold` |
 | Moderation, policy | `moderation.policy_update`, `moderation.hash_scan_attest`, `moderation.hash_scan_withdraw` |
@@ -172,7 +173,7 @@ These also tell the organization, as "Instance operator":
 - **Three actions left no record, or not the right one, until this was added.** Suspending an owner could disable accounts, and only the case said so: now each account has `account.disable` and `account.enable`, when its state really changes. The test of a sign-in provider sends a request to an address that an administrator typed: it has `identity_provider.test` with the result and without the client secret. A recount that stopped halfway had corrected buckets without the name of the administrator: now it is recorded with `finished: false`.
 - **An event can be shown without another request.** It has the names of the actor and the target, and an account has its email address. `account.recovery_link_use` has `issued_by_name`, and a decision of moderation has the organization.
 - **`action_prefix`** finds a group, such as `account.recovery_link_`. It is new in both logs. It is compared as text, so `%` and `_` mean themselves.
-- **Reading writes no event**, like everywhere else. The look-up of an account by its address stays the exception.
+- **Reading this log is recorded.** Each successful request writes `audit.read` with the administrator and the filters: `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. The next page is a request too. The event is written in the transaction of the read, so events that cannot be recorded as read are not shown. It is in this log like any other event, so administrators see who read it. Reading the log of an organization still writes no event.
 - The query orders by the organization first, although it is always null here. Without that, PostgreSQL 16 and 18 do not use the index for the order. With 600,000 events, the newest page took 0.05 ms, and 61 to 77 ms without it. A search for a rare action reads all events, and took 60 ms.
 
 ## Consequences

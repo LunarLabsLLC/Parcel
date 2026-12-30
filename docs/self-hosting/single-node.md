@@ -259,6 +259,7 @@ What administrators do, and what people do with their own accounts, belongs to n
 | Everything about one account | `?resource_type=account&resource_id={id}` |
 | Everything that one administrator did | `?actor_id={id}` |
 | Accounts that were disabled or enabled | `?action=account.disable`, `?action=account.enable` |
+| Who read this log, and what they searched for | `?action=audit.read` |
 | Decisions, reports and the policy of moderation | `?action_prefix=moderation.` |
 | Changes of the sign-in providers | `?action_prefix=identity_provider.` |
 | Changes of your configuration | `?action=instance.quota_update`, `?action=attachments.endpoints_update` |
@@ -267,6 +268,7 @@ What administrators do, and what people do with their own accounts, belongs to n
 `limit` goes up to 200, and `cursor` takes `next_cursor` from the page before. [ADR 0004](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance) lists every action.
 
 - **It has personal data:** the email address, IP address and browser of everyone who signs in. Parcel keeps it without an end. Tell the people who use your instance.
+- **Reading it is recorded.** Each request writes an event with the administrator and the filters, also for the next page.
 - Events of an organization are not in it. Its own members read those under **Activity**.
 - What you change by hand in the database is in no log.
 

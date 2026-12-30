@@ -32,7 +32,7 @@ func (s *Server) listInstanceAuditEvents(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	list, err := audit.ListInstance(rq.Context(), s.Pool, filter, page)
+	list, err := audit.ReadInstance(rq.Context(), s.Pool, filter, page)
 	if err != nil {
 		return err
 	}

@@ -161,6 +161,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 10 rules of the fixes after the security review 1 of recovery links: the password of the creator, `reset_by`, a provider that is on again, and the three rules that the review found without a test | A test failed each time |
 | The same for 35 rules of ending stolen sessions: the choice on every way in, the second step, the locks, half sign-ins, the action of an administrator, the notice and the audit log | A test failed for 34. The other one is the order in which sessions are locked: without it, PostgreSQL still read them in one order here, but does not promise it |
 | The same for 62 rules of the audit log of the instance: who can read it, the filters and pages, which log an event is in, and what the events say | A test failed each time |
+| The same for 40 rules of the recorded reads of that log: when a read is recorded, by whom and with which filters, and again who can read which log | A test failed each time |
 | A stolen session that ends all others in a loop, against nine ways to sign in, three rounds each | The owner stayed signed in and the stolen session ended, each time. Without the choice, the owner was out each time |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
