@@ -173,6 +173,25 @@ docker compose exec -T postgres psql -U parcel parcel \
 
 This is not in the audit log. Do not use it for an account without a password and without a provider: a passkey is then its only way in. It needs a recovery link.
 
+### A stolen session
+
+If someone else is signed in to an account, for example with a copied cookie, the owner signs in with the choice to end all other sessions. The web app does not have this choice yet. With the API it is `end_other_sessions`:
+
+```json
+{ "email": "mira@example.com", "password": "...", "end_other_sessions": true }
+```
+
+Send this to `POST /api/v1/auth/login`. The other sessions end at the same moment as the new one begins, so the other person cannot be faster.
+
+If the owner cannot sign in at the moment, end every session as an instance administrator:
+
+1. `GET /api/v1/admin/accounts?email=mira@example.com`
+2. `DELETE /api/v1/admin/accounts/{id}/sessions`
+
+This signs the person out everywhere, and `sessions_ended_at` in `GET /api/v1/me/two-step` tells them. It does not work for your own account.
+
+**Neither of the two removes what the other person added.** The owner should then change the password, and look at the passkeys, the connected providers and the API keys of the account.
+
 ### Lost passkey or forgotten password
 
 The reset answers `409 last_sign_in_method` when a passkey is the only way in. If that passkey is lost, or if someone forgot their password, create a recovery link. The web app has no page for this yet, neither for you nor for the person. Both use the API.
