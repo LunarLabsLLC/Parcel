@@ -9,7 +9,9 @@ import { SignInAgain } from "../providers/SignInAgain";
 import { useProviders } from "../providers/attempt";
 import { PasskeyButton } from "./PasskeyButton";
 import { supportsPasskeys } from "./passkey";
-import { recoveryMessage, switched, twoStep } from "./account";
+import { switched, twoStep } from "./account";
+import { sessionToast } from "./sessionToast";
+import { SessionChoice, Stopped } from "./Sessions";
 import { signIn } from "./Terms";
 import { Challenge } from "./Second";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +32,12 @@ export default function Recent({
 }) {
   const [disabled, setDisabled] = useState<ApiError>();
   const [second, setSecond] = useState(false);
+  const choice = useState(false);
+  const [stopped, setStopped] = useState<boolean>();
+  function restart() {
+    setSecond(false);
+    setStopped(choice[0]);
+  }
   const config = useConfig();
   const password = user.password_changed_at !== null;
   const canUse = !!config.data?.passkeys && supportsPasskeys();
@@ -44,13 +52,11 @@ export default function Recent({
     client.setQueryData(["/me"], me);
     const state = await client.fetchQuery({ ...twoStep, staleTime: 0 }).catch(() => null);
     done();
-    if (method === "recovery_code" && state?.recovery_codes)
-      window.dispatchEvent(
-        new CustomEvent("parcel-toast", { detail: recoveryMessage(state.recovery_codes) }),
-      );
+    sessionToast(state, choice[0], method === "recovery_code", expired);
   }
   function onError(error: Error) {
     if (error instanceof ApiError && error.problem.code === "account_disabled") setDisabled(error);
+    if (expired && error instanceof ApiError && error.problem.code === "sign_in_stopped") restart();
   }
   if (disabled)
     return (
@@ -61,6 +67,8 @@ export default function Recent({
   if (second)
     return (
       <Challenge
+        endOthers={choice[0]}
+        stopped={expired ? restart : undefined}
         finish={finish}
         cancel={exit}
         cancelLabel={cancelLabel}
@@ -72,7 +80,9 @@ export default function Recent({
         )}
       />
     );
-  const link = passkey ? <PasskeyButton onError={onError} link finish={finish} /> : null;
+  const link = passkey ? (
+    <PasskeyButton onError={onError} link finish={finish} endOthers={expired ? choice[0] : undefined} />
+  ) : null;
   return (
     <Dialog
       compact
@@ -94,8 +104,12 @@ export default function Recent({
         )}
       </p>
       <Offline />
+      {stopped !== undefined && <Stopped checked={stopped} />}
       {password ? (
         <LoginForm
+          key={String(stopped)}
+          choice={expired ? choice : undefined}
+          onError={expired ? onError : undefined}
           email={user.email}
           cancel={exit}
           cancelLabel={cancelLabel}
@@ -106,12 +120,17 @@ export default function Recent({
       ) : (
         <>
           {expired ? (
-            <Providers
-              onError={onError}
-              providers={config.data?.oidc_providers ?? []}
-              passkey={canUse ? finish : undefined}
-              returnTo={location.pathname + location.search}
-            />
+            <>
+              <SessionChoice choice={choice} />
+              <Providers
+                expired
+                endOthers={choice[0]}
+                onError={onError}
+                providers={config.data?.oidc_providers ?? []}
+                passkey={canUse ? finish : undefined}
+                returnTo={location.pathname + location.search}
+              />
+            </>
           ) : passkey ? (
             <PasskeyButton onError={onError} finish={finish} />
           ) : (

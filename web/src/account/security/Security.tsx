@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Button, Field, Form, Notice, Panel, Status, Time } from "@parcel/ui";
 import {
   ApiError,
   api,
+  client,
   refresh,
   useConfig,
   useOnline,
@@ -31,6 +32,10 @@ export default function Security({ user }: { user: Schema["User"] }) {
   const config = useConfig();
   const attempt = useAttempt();
   const methods = useQuery(twoStep);
+  const [endedOthers] = useState(() => client.getQueryData(["ended-others"]) === user.id);
+  useEffect(() => {
+    client.removeQueries({ queryKey: ["ended-others"] });
+  }, []);
   const [renew, setRenew] = useState(false);
   const [dialog, setDialog] = useState<Action>();
   const [message, setMessage] = useState<string | Removal>();
@@ -93,6 +98,9 @@ export default function Security({ user }: { user: Schema["User"] }) {
             state={methods.data}
             user={user}
             providers={enabled}
+            passkeys={!!config.data?.passkeys || methods.data.passkeys.length > 0}
+            showProviders={!!list.data?.data.length}
+            endedOthers={endedOthers}
             renew={() => setRenew(true)}
             disabled={busy || !online}
           />

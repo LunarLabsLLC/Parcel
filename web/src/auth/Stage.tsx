@@ -1,7 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import { preload } from "react-dom";
 import { Link } from "@tanstack/react-router";
-import { useIsMutating, useMutation } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Button, Field, Form, Notice, Status } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg?no-inline";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg?no-inline";
@@ -9,9 +9,10 @@ import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
 import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
-import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
+import { ApiError, api, clearSignIn, client, useConfig, useOnline, type Schema } from "../api/client";
 import { waitMessage, selectInput } from "./steps/Code";
-import { signedIn } from "./steps/account";
+import { rememberSignIn, signedIn } from "./steps/account";
+import { SessionChoice, Stopped, useSigningIn, type Choice } from "./steps/Sessions";
 import { signIn } from "./steps/Terms";
 import { Providers } from "./providers/Providers";
 import { Continue, useAttempt } from "./providers/attempt";
@@ -159,6 +160,7 @@ export function LoginForm({
   nextStep,
   alternative,
   repeat,
+  choice,
 }: {
   registration?: boolean;
   minimum?: number;
@@ -170,28 +172,28 @@ export function LoginForm({
   cancelLabel?: string;
   connect?: boolean;
   onError?: (error: Error, email?: string) => void;
-  nextStep?: () => void;
+  nextStep?: (email: string) => void;
   alternative?: ReactNode;
   repeat?: boolean;
+  choice?: Choice;
 }) {
   const online = useOnline();
   const { go, search, path } = usePage();
-  const startingProvider = useIsMutating({ mutationKey: ["provider-sign-in"] }) > 0;
+  const busy = useSigningIn();
   const verify = !!cancel || repeat;
   const dialog = resume && !invitation && !connect && !repeat;
   const formRef = useRef<HTMLFormElement>(null);
   const attempt = useAttempt(false);
   const auth = useMutation({
+    mutationKey: ["login"],
     onError: async (error, form) => {
       onError?.(error, String(form.get("email") ?? ""));
       if (error instanceof ApiError && error.problem.code === "second_step_required") {
-        if (nextStep) nextStep();
+        if (nextStep) nextStep(String(form.get("email")));
         else {
           if (!connect && !repeat)
-            sessionStorage.setItem(
-              "parcel.sign-in",
-              loginDestination(search.get("next"), location.origin) ?? "",
-            );
+            rememberSignIn(loginDestination(search.get("next"), location.origin) ?? "", choice?.[0]);
+          if (!verify && !invitation) client.setQueryData(["sign-in-email"], form.get("email"));
           if (path === "/login/continue") await client.invalidateQueries({ queryKey: ["/auth/attempt"] });
           else {
             await Promise.all([Continue.preload?.(), attempt.refetch()]);
@@ -216,11 +218,13 @@ export function LoginForm({
               invitation_token: invitation,
             },
           })
-        : await api.POST(connect ? "/auth/attempt/connect" : "/auth/login", { body: input });
+        : await api.POST(connect ? "/auth/attempt/connect" : "/auth/login", {
+            body: { ...input, end_other_sessions: choice?.[0] },
+          });
       if (!me) return;
       if (resume) return resume(me);
       const next = loginDestination(search.get("next"), location.origin) ?? (registration ? "/welcome" : "/");
-      await go(await signedIn(me, next), true);
+      await go(await signedIn(me, next, choice?.[0]), true);
     },
   });
   const issue = verify && auth.error instanceof ApiError ? auth.error : undefined;
@@ -234,7 +238,7 @@ export function LoginForm({
       className={s.form}
       onSubmit={(e) => {
         e.preventDefault();
-        if (startingProvider) return;
+        if (busy) return;
         const column = e.currentTarget.closest("section");
         if (column?.parentElement && !registration && !dialog) {
           const padding = parseFloat(getComputedStyle(column.parentElement).paddingBlockStart);
@@ -284,7 +288,6 @@ export function LoginForm({
         label="Password"
         labelAction={
           !registration &&
-          !email &&
           !invitation &&
           !connect &&
           !verify &&
@@ -303,6 +306,7 @@ export function LoginForm({
         isRequired
         hint={registration ? `Use at least ${minimum} characters.` : undefined}
       />
+      {choice && <SessionChoice choice={choice} />}
       {alternative}
       {setup && (
         <Field
@@ -334,7 +338,7 @@ export function LoginForm({
           type="submit"
           size={cancel ? "md" : "lg"}
           variant={dialog ? "primary" : "stage"}
-          isDisabled={!online || startingProvider}
+          isDisabled={!online || (busy && !auth.isPending)}
           pending={auth.isPending}
         >
           {connect
@@ -356,18 +360,32 @@ export function Auth({
   notice,
   recovery,
   recovered,
+  stopped,
 }: {
   register: boolean;
   notice?: ReactNode;
   recovery?: ReactNode;
   recovered?: boolean;
+  stopped?: { checked: boolean; email?: string };
 }) {
   const config = useConfig();
   const { go, search } = usePage();
   const mode = config.data?.registration;
   const create = register && mode !== "invite_only";
   const [disabled, setDisabled] = useState<{ notice?: string | null; email?: string }>();
+  const choice = useState(stopped?.checked ?? false);
+  const [restart, setRestart] = useState(stopped);
+  const [attempt, retry] = useState(0);
+  if (create || recovery) {
+    if (choice[0]) choice[1](false);
+    if (restart) setRestart(undefined);
+  }
   function onError(error: Error, email?: string) {
+    if (error instanceof ApiError && error.problem.code === "sign_in_stopped") {
+      clearSignIn();
+      setRestart({ checked: choice[0], email: email ?? restart?.email });
+      retry((n) => n + 1);
+    }
     if (error instanceof ApiError && error.problem.code === "account_disabled")
       setDisabled({ notice: error.problem.notice, email });
   }
@@ -383,7 +401,7 @@ export function Auth({
       <Result query={config}>
         {(cfg) => (
           <>
-            {notice}
+            {restart && !create ? <Stopped checked={restart.checked} /> : notice}
             {recovered && (
               <Notice tone="success">
                 Your new password is set. Sign in with it. <span className="term">Two-step</span> {signIn} is
@@ -392,7 +410,9 @@ export function Auth({
             )}
             {mode === "invite_only" && <p>New accounts need an invitation on this instance.</p>}
             <LoginForm
-              key={String(create)}
+              key={String(create) + attempt}
+              email={create ? undefined : restart?.email}
+              choice={create ? undefined : choice}
               onError={onError}
               registration={create}
               minimum={cfg.password_min_length}
@@ -400,13 +420,19 @@ export function Auth({
             />
             {mode !== "setup" && (
               <Providers
+                key={attempt}
+                endOthers={create ? undefined : choice[0]}
                 providers={cfg.oidc_providers}
                 onError={onError}
                 passkey={
                   !create && cfg.passkeys
                     ? async (me) => {
                         await go(
-                          await signedIn(me, loginDestination(search.get("next"), location.origin) ?? "/"),
+                          await signedIn(
+                            me,
+                            loginDestination(search.get("next"), location.origin) ?? "/",
+                            choice[0],
+                          ),
                           true,
                         );
                       }

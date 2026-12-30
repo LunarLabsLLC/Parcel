@@ -4,36 +4,45 @@ import { api, client, refresh, useOnline, useSingleMutation, type Schema } from 
 import { recoveryMessage, twoStep } from "../../auth/steps/account";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { device } from "./device";
-import { newestNotice, sessions } from "./description";
+import { newestNotice, sessionAdvice, sessions } from "./description";
 
 export function Events({
   state,
   user,
   providers,
+  passkeys,
+  showProviders,
+  endedOthers,
   renew,
   disabled,
 }: {
   state: Schema["TwoStepSignIn"];
   user: Schema["User"];
   providers: string[];
+  passkeys: boolean;
+  showProviders: boolean;
+  endedOthers: boolean;
   renew: () => void;
   disabled: boolean;
 }) {
   const { wrong_codes: wrong, reset_at: reset, used_recovery_code: used, recovery_codes: codes } = state;
-  const through = newestNotice(reset, wrong?.at);
+  const ended = state.sessions_ended_at;
+  const through = newestNotice(reset, wrong?.at, ended);
   useEffect(() => {
     if (!state.notice_pending || !through) return;
     void api
       .POST("/me/two-step/notices/seen", { body: { through } })
       .then(() => {
         client.setQueryData<Schema["TwoStepSignIn"]>(twoStep.queryKey, (current) =>
-          current?.reset_at === reset && current.wrong_codes?.at === wrong?.at
+          current?.reset_at === reset &&
+          current.wrong_codes?.at === wrong?.at &&
+          current.sessions_ended_at === ended
             ? { ...current, notice_pending: false }
             : current,
         );
       })
       .catch(() => {});
-  }, [state.notice_pending, through, wrong?.at, reset]);
+  }, [state.notice_pending, through, wrong?.at, reset, ended]);
   const { browser, system } = device(wrong?.user_agent ?? "");
   const password = !!user.password_changed_at;
   const names = providers.length
@@ -47,6 +56,16 @@ export function Events({
     : "check your account at " + names;
   return (
     <>
+      {endedOthers && (
+        <Notice tone="success">
+          <strong>All other sessions are signed out</strong>
+          <p>
+            This sign-in ended every other session of <bdi>{user.email}</bdi>. API keys and S3 access keys
+            still work.
+          </p>
+          <p>{sessionAdvice(password, passkeys, showProviders, true)}</p>
+        </Notice>
+      )}
       {reset && state.reset_by === "recovery_link" && (
         <Notice tone="caution">
           <strong>Someone used a recovery link</strong>
@@ -94,6 +113,14 @@ export function Events({
             {provider && (password ? " or " : "") + "signed in at " + names}. If this was not you, {action}.
             If it was you, nothing needs doing.
           </p>
+        </Notice>
+      )}
+      {ended && (
+        <Notice tone="caution">
+          <strong>An administrator signed you out everywhere</strong>
+          <p>On {date(ended, true)}. That changed none of your ways to sign in and none of your keys.</p>
+          <p>{sessionAdvice(password, passkeys, showProviders, false)}</p>
+          <p>If you did not ask for this, ask the operator of {location.host} why.</p>
         </Notice>
       )}
       {used && codes && (

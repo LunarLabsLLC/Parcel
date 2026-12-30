@@ -136,7 +136,8 @@ async function prepare(page, name) {
   }
 }
 async function check(p, label, session) {
-  if (process.env.PARCEL_TEST_TWO_STEP === "recovery") console.log(label);
+  const sessions = process.env.PARCEL_TEST_TWO_STEP === "sessions";
+  if (sessions || process.env.PARCEL_TEST_TWO_STEP === "recovery") console.log(label);
   if (screens) {
     const { sizes, variants, capture } = captures;
     const login = process.env.PARCEL_TEST_TWO_STEP === "flows" && label.startsWith("second-");
@@ -183,7 +184,15 @@ async function check(p, label, session) {
       "register-providers",
       "security",
     ].includes(label);
-    if (process.env.PARCEL_TEST_TWO_STEP === "recovery")
+    if (sessions)
+      await capture(
+        p,
+        label,
+        prepare,
+        session,
+        sizes.filter(([width]) => width !== 1024),
+      );
+    else if (process.env.PARCEL_TEST_TWO_STEP === "recovery")
       await capture(p, label, prepare, session, [...sizes, variants[0], variants[2]]);
     else if (login || !process.env.PARCEL_STAGE_SIZE)
       await capture(p, label, prepare, session, login ? [stage] : extra ? [...sizes, ...variants] : sizes);
@@ -195,9 +204,17 @@ try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
   if (suite) {
     assert.ok(
-      ["flows", "passkeys", "states", "org", "exceptions", "enforcement", "revoked", "recovery"].includes(
-        suite,
-      ),
+      [
+        "flows",
+        "passkeys",
+        "states",
+        "org",
+        "exceptions",
+        "enforcement",
+        "revoked",
+        "recovery",
+        "sessions",
+      ].includes(suite),
     );
     if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");
     const { run } = await import("./steps/" + suite + ".mjs");

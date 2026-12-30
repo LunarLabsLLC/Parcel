@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
 import { device } from "../../../src/account/security/device";
-import { newestNotice, sessions, signInMethods, requiredBy } from "../../../src/account/security/description";
+import {
+  newestNotice,
+  sessionAdvice,
+  sessions,
+  signInMethods,
+  requiredBy,
+} from "../../../src/account/security/description";
 import { showSecurity } from "../../../src/auth/steps/account";
 import type { Schema } from "../../../src/api/client";
 
@@ -33,6 +39,7 @@ test("only a pending notice or a recovery sign-in changes the sign-in destinatio
     wrong_codes: null,
     reset_at: "2026-12-26T10:00:00Z",
     reset_by: "administrator",
+    sessions_ended_at: null,
     notice_pending: false,
   };
   expect(showSecurity(state)).toBe(false);
@@ -55,4 +62,20 @@ test("acknowledgements preserve the newest timestamp including fractions of a mi
   expect(newestNotice(wrong, reset)).toBe(wrong);
   expect(newestNotice(reset, "2026-12-26T12:00:00.123Z")).toBe(reset);
   expect(newestNotice(reset, "2026-12-26T11:00:00-02:00")).toBe("2026-12-26T11:00:00-02:00");
+  const ended = "2026-12-26T12:00:00.123458Z";
+  expect(newestNotice(null, undefined, ended)).toBe(ended);
+  expect(newestNotice(reset, wrong, ended)).toBe(ended);
+  expect(newestNotice(ended, wrong, reset)).toBe(ended);
+  expect(newestNotice(reset, ended, wrong)).toBe(ended);
+  expect(newestNotice(reset, wrong, null)).toBe(wrong);
+});
+
+test("sign-out advice names only available sign-in groups", () => {
+  const full = sessionAdvice(true, true, true, true);
+  expect(full).toContain("passkey, authenticator app or sign-in provider");
+  expect(full).toEndWith("Then change your password, and revoke any key that you did not create.");
+  expect(sessionAdvice(false, false, false, false)).toBe(
+    "If someone else may have been signed in as you, remove any authenticator app on this page that you did not add.",
+  );
+  expect(sessionAdvice(false, false, true, true)).toEndWith("Then revoke any key that you did not create.");
 });

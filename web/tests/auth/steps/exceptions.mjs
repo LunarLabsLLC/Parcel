@@ -122,7 +122,7 @@ export async function run({ page, setup, check }) {
   await pending.bringToFront();
   await enter(pending, code(key, 1));
   await heading(pending, "Sign in to Parcel");
-  await text(pending, "This sign-in took too long and was stopped. Start again.").waitFor();
+  await text(pending, "This sign-in was stopped. Start again.").waitFor();
   await check(pending, "second-other-tab");
   await field(pending, "Email").fill(owner);
   await field(pending, "Password").fill(pwd);

@@ -1,4 +1,4 @@
-import { api, ApiError, client, dropAttempt, type Schema } from "../../api/client";
+import { api, ApiError, clearSignIn, client, dropAttempt, type Schema } from "../../api/client";
 
 export async function signOut() {
   const prefs = localStorage.getItem("parcel.preferences");
@@ -28,11 +28,20 @@ export function recoveryMessage(codes: NonNullable<Schema["TwoStepSignIn"]["reco
   return "You signed in with a recovery code. " + codes.left + " of " + codes.total + " are left.";
 }
 
-export async function signedIn(me: Schema["Me"], target: string) {
+export function rememberSignIn(next: string, endOthers?: boolean, expired?: boolean) {
+  clearSignIn();
+  sessionStorage.setItem("parcel.sign-in", next);
+  if (endOthers || expired)
+    sessionStorage.setItem("parcel.end-others", expired ? (endOthers ? "end-and-return" : "return") : "end");
+}
+
+export async function signedIn(me: Schema["Me"], target: string, endOthers = false) {
+  clearSignIn();
   client.clear();
   client.setQueryData(["/me"], me);
+  if (endOthers) client.setQueryData(["ended-others"], me.user.id);
   const state = await client.fetchQuery(twoStep).catch(() => null);
-  return state && showSecurity(state) ? "/account/security" : target;
+  return endOthers || (state && showSecurity(state)) ? "/account/security" : target;
 }
 
 export function switched(me: Schema["Me"]) {

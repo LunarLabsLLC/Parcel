@@ -1,6 +1,6 @@
 import { useContextMenu, useKeyboard } from "react-aria";
 import { Button } from "../controls/Button";
-import { Check } from "../controls/Choices";
+import { Check } from "../controls/Fields";
 import { ActionMenu, type Action } from "../layout/Layers";
 import {
   Virtualizer,

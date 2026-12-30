@@ -1,12 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Form, Notice } from "@parcel/ui/core";
-import { ApiError, api, dropAttempt, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import {
+  ApiError,
+  api,
+  clearSignIn,
+  client,
+  dropAttempt,
+  useOnline,
+  useSingleMutation,
+  type Schema,
+} from "../../api/client";
 import { Failure, Result } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { Auth, Stage, DisabledAccount } from "../Stage";
 import { useQuery } from "@tanstack/react-query";
 import { Code, codeValue, selectInput, waitMessage } from "./Code";
 import { signIn } from "./Terms";
+import { EndingSessions } from "./Sessions";
 import { signWithPasskey, supportsPasskeys } from "./passkey";
 import s from "../Stage.module.css";
 
@@ -16,6 +26,8 @@ type Props = {
   dialog?: (title: string, body: ReactNode, dismiss?: () => void) => ReactNode;
   cancel?: () => void;
   cancelLabel?: string;
+  endOthers?: boolean;
+  stopped?: () => void;
 };
 
 export function Challenge(props: Props) {
@@ -25,7 +37,11 @@ export function Challenge(props: Props) {
     queryFn: async ({ signal }) => (await api.GET("/auth/attempt", { signal })).data!,
   });
   const methods = attempt.data?.second_step?.methods;
+  useEffect(() => {
+    if (attempt.data && !methods && props.stopped) props.stopped();
+  }, [attempt.data, methods, props.stopped]);
   if (methods) return <Second {...props} methods={methods} />;
+  if (attempt.data && props.stopped) return null;
   const body = (
     <>
       <Result inline query={attempt}>
@@ -49,11 +65,15 @@ export function Second({
   dialog,
   cancel,
   cancelLabel = "Cancel",
+  endOthers = false,
+  stopped: restart,
 }: Props & { methods: Method[] }) {
   const { go } = usePage();
   const online = useOnline();
   const form = useRef<HTMLFormElement>(null);
   const [method, set] = useState<Method | undefined>(methods[0]);
+  const [email] = useState(() => client.getQueryData<string>(["sign-in-email"]));
+  const [checked] = useState(endOthers);
   const [help, show] = useState(false);
   const [until, wait] = useState(0);
   useEffect(() => {
@@ -80,8 +100,11 @@ export function Second({
       await finish(me, method);
     },
     onError: (error) => {
-      if (error instanceof ApiError && error.problem.code === "sign_in_stopped")
-        sessionStorage.removeItem("parcel.sign-in");
+      if (error instanceof ApiError && error.problem.code === "sign_in_stopped") {
+        clearSignIn();
+        restart?.();
+        return;
+      }
       if (error instanceof ApiError && error.problem.status === 429 && method === "authenticator_app")
         wait(error.retryAfter ?? 0);
       if (!key) selectInput(form.current, "code");
@@ -135,13 +158,7 @@ export function Second({
       {cancelLabel}
     </Button>
   );
-  if (stopped && !dialog)
-    return (
-      <Auth
-        register={false}
-        notice={<Notice tone="info">This {signIn} took too long and was stopped. Start again.</Notice>}
-      />
-    );
+  if (stopped && !dialog) return <Auth register={false} stopped={{ checked, email }} />;
   if (issue?.code === "account_disabled")
     return dialog ? (
       dialog("This account is disabled", <DisabledAccount dialog notice={issue.notice} />)
@@ -183,6 +200,7 @@ export function Second({
               submit.mutate(codeValue(e.currentTarget));
             }}
           >
+            {endOthers && <EndingSessions />}
             {!key && (
               <Code
                 busy={busy}

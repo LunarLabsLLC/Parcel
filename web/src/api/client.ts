@@ -216,7 +216,12 @@ export function useGet<T>(key: string, load: Read<T>, enabled = true) {
 }
 export async function dropAttempt(signal?: AbortSignal) {
   await api.DELETE("/auth/attempt", { signal });
+  clearSignIn();
+}
+export function clearSignIn() {
+  client.removeQueries({ queryKey: ["sign-in-email"] });
   sessionStorage.removeItem("parcel.sign-in");
+  sessionStorage.removeItem("parcel.end-others");
 }
 
 export function useConfig(monitor = false) {

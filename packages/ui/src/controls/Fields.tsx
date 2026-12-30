@@ -1,4 +1,6 @@
 import {
+  Checkbox,
+  type CheckboxProps,
   FieldError,
   Input,
   Label,
@@ -11,6 +13,21 @@ import { useState, type ReactNode } from "react";
 import { Icon, type Glyph } from "../icons";
 import { Button } from "./Button";
 import s from "./Fields.module.css";
+
+export function Check({ children, ...props }: CheckboxProps) {
+  return (
+    <Checkbox className={s.check} {...props}>
+      {(state) => (
+        <>
+          <span className={s.indicator}>
+            {state.isIndeterminate ? <Icon name="minus" /> : state.isSelected ? <Icon name="tick" /> : null}
+          </span>
+          {typeof children === "function" ? children(state) : children}
+        </>
+      )}
+    </Checkbox>
+  );
+}
 
 export function Field({
   label,

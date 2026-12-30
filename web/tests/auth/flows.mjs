@@ -8,7 +8,7 @@ const security = "/account/security";
 const label = (page, name) => page.getByLabel(name, { exact: true });
 const dialog = (page) => page.getByRole("dialog");
 const account = "kilgore@kilgore.trout";
-const stopped = "This sign-in took too long and was stopped. Start again.";
+const stopped = "This sign-in was stopped. Start again.";
 
 async function signIn(page, email, password) {
   await label(page, "Email").fill(email);

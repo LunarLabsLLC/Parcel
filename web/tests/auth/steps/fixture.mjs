@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { button, heading } from "../../sharing/fixture.mjs";
 
@@ -7,6 +8,30 @@ export const dialog = (p) => p.getByRole("dialog").last();
 export const field = (p, label) => p.getByLabel(label, { exact: true });
 export const owner = "mira@example.org";
 export const email = "jon@example.org";
+
+export async function record({ page, captures }, group, play, suffix = "") {
+  const dir = process.env.PARCEL_SCREENSHOTS;
+  assert.ok(captures && dir);
+  const width = Number(process.env.PARCEL_STAGE_SIZE ?? 1440);
+  const [, height] = captures.sizes.find(([w]) => w === width);
+  const colorScheme = process.env.PARCEL_STAGE_THEME ?? "light";
+  assert.ok(["light", "dark"].includes(colorScheme));
+  const name = group + "-" + width + "-" + colorScheme + suffix + ".webm";
+  const person = await page(true, {
+    colorScheme,
+    reducedMotion: "no-preference",
+    recordVideo: { dir, size: { width, height } },
+  });
+  const video = person.video();
+  try {
+    await play(person);
+    assert.equal(await person.evaluate(() => document.documentElement.dataset.theme), colorScheme);
+  } finally {
+    await person.context().close();
+  }
+  await video.saveAs(join(dir, name));
+  await video.delete();
+}
 
 export async function watchNotices(p) {
   await p.addInitScript(() => {
