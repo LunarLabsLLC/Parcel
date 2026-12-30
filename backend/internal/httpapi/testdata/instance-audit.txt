@@ -18,7 +18,7 @@ instance account.recovery_link_create | user admin | account zoe@example.test | 
 instance account.recovery_link_expire | system Parcel | account zoe@example.test | {}
 instance account.recovery_link_revoke | user admin | account zoe@example.test | {}
 instance account.recovery_link_use | user zoe | account zoe@example.test | {"issued_by":"*","issued_by_name":"admin","methods":[]}
-instance account.register | user admin | account admin@example.test | {"method":"password"}
+instance account.register | user admin | account admin@example.test | {"instance_admin":true,"method":"password"}
 instance account.register | user mira | account mira@example.test | {"method":"password"}
 instance account.register | user noor | account noor@provider.test | {"method":"provider","provider":"Keycloak","provider_id":"*"}
 instance account.register | user olive | account olive@example.test | {"method":"password"}

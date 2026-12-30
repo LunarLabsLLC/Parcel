@@ -7001,7 +7001,8 @@ components:
           description: |
             Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
             signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
-            `sent_with` name who sent the upload and the key they used. For `account.recovery_link_use`, `issued_by` and
+            `sent_with` name who sent the upload and the key they used. For `account.register`, `instance_admin` is `true` when the
+            first account became an administrator of the instance. For `account.recovery_link_use`, `issued_by` and
             `issued_by_name` say which administrator made the link. For decisions of moderation and for `account.disable` and
             `account.enable`, `organization` has the `type`, `id` and `name` of the organization. For `audit.read`, `filters` has
             the filters of the request under the names of its parameters. It is empty when there were none. `older_than` is the
