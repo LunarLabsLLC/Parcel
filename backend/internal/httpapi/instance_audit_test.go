@@ -170,7 +170,7 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 		target string
 	}{{admin, instanceAudit}, {owner.client, owner.within("/audit-events")}} {
 		for _, query := range []string{
-			"actor_id=me", "resource_id=me", "project_id=me", "since=yesterday", "until=2020-01-01", "limit=0", "limit=201", "cursor=e30", "cursor=" + beyondADay,
+			"actor_id=me", "resource_id=me", "project_id=me", "since=yesterday", "until=2020-01-01", "since=2026-01-01T00:00:00%2B24:00", "until=2026-01-01T00:00:00-24:00", "limit=0", "limit=201", "cursor=e30", "cursor=" + beyondADay,
 			"action=%00", "action_prefix=a%00", "resource_type=%ff", "action=" + strings.Repeat("a", 65), "action_prefix=" + strings.Repeat("a", 65),
 		} {
 			log.reader.refused(422, "validation_failed", "GET", log.target+"?"+query, nil)

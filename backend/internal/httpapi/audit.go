@@ -65,6 +65,9 @@ func auditSearch(rq *transport.Request) (audit.Filter, paging.Page, error) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339, raw)
+		if err == nil {
+			_, err = at.MarshalText()
+		}
 		if err != nil {
 			return filter, page, problem.InvalidField(name, "must be an RFC 3339 time such as 2026-01-31T12:00:00Z")
 		}
