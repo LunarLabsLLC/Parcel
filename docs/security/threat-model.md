@@ -201,6 +201,7 @@ Passwords are guessed, or a session, key or secret leaks.
 - *An administrator who helps themselves.* Nobody creates a link for their own account: the server refuses it, and so does the database. Creating a link needs a sign-in from the last hour, and API keys cannot do it.
 - *A link that comes back.* An administrator can cancel a link that cannot work now, so it does not work again when the account is enabled.
 - *A link that somebody else used.* An owner who still gets in with a provider can replace the password without knowing it, after a sign-in during the last hour. This ends with the first sign-in with that password, or after 7 days, so a stolen session gains nothing on an account whose owner uses the password.
+- *A provider that a thief connected.* Using a link disconnects no provider. The thief can still sign in with it, and can replace the new password until the owner has signed in with that password. So the guide tells the person to sign in right away and to look at the connected providers.
 - *A thief who is still signed in.* Using a link ends every session, every running sign-in, and every passkey, app and recovery code.
 - *Going around a provider.* An account that only a provider opens gets no link. A link that was created while the provider was off does not work while it is on. If the link was used before that, its password stays next to the provider.
 

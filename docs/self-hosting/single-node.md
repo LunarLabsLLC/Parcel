@@ -182,7 +182,11 @@ The reset answers `409 last_sign_in_method` when a passkey is the only way in. I
 3. Create the link: `POST /api/v1/admin/accounts/{id}/recovery-link`. The answer has `url` once. Parcel does not send it.
 4. Hand it over in a way that only this person can read. The link works once, for 24 hours.
 
-The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. Then they sign in with the new password and set two-step sign-in up again. API keys and connected providers stay.
+The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. API keys and connected providers stay. Tell the person to do this **right away**:
+
+1. Sign in with the new password. Until then, anyone who can sign in with a connected provider can replace it.
+2. Look at the connected providers in the settings of the account, and disconnect those they do not know. Whoever connected one can still sign in with it.
+3. Set two-step sign-in up again.
 
 - A new link cancels the one before. To cancel one without a new one: `DELETE /api/v1/admin/accounts/{id}/recovery-link`.
 - `recovery_link_expires_at` of the account says whether a link is outstanding. It is null while the link cannot work, for example because the account is disabled. The link itself is never shown again.
