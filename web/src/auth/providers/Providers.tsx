@@ -5,6 +5,8 @@ import { usePage } from "../../shell/location";
 import { loginDestination } from "../destination";
 import { PasskeyButton } from "../steps/PasskeyButton";
 import { supportsPasskeys } from "../steps/passkey";
+import { rememberSignIn } from "../steps/account";
+import { useSigningIn } from "../steps/Sessions";
 import s from "../Stage.module.css";
 
 export function ProviderEmail({ email }: { email: string }) {
@@ -25,6 +27,8 @@ export function Providers({
   returnTo,
   divider = !returnTo,
   passkey,
+  endOthers,
+  expired,
   onError,
 }: {
   providers: Schema["SignInProvider"][];
@@ -33,18 +37,22 @@ export function Providers({
   divider?: boolean;
   onError?: (error: Error) => void;
   passkey?: (me: Schema["Me"]) => void | Promise<void>;
+  endOthers?: boolean;
+  expired?: boolean;
 }) {
   const online = useOnline();
+  const busy = useSigningIn();
   const { search } = usePage();
   const start = useSingleMutation({
-    mutationKey: ["provider-sign-in"],
+    mutationKey: ["login"],
+    onError: (error) => onError?.(error),
     mutationFn: async (provider_id: string) => {
       const { data } = await api.POST("/auth/providers/{provider_id}/start", {
         params: { path: { provider_id } },
-        body: { invitation_token: invitation },
+        body: { invitation_token: invitation, end_other_sessions: endOthers },
       });
       const next = returnTo ?? search.get("next");
-      sessionStorage.setItem("parcel.sign-in", loginDestination(next, location.origin) ?? "");
+      rememberSignIn(loginDestination(next, location.origin) ?? "", endOthers, expired);
       location.assign(data!.authorization_url);
     },
   });
@@ -55,13 +63,15 @@ export function Providers({
     <>
       {divider && <div className={s.or}>or</div>}
       <div className={s.providers}>
-        {allow && <PasskeyButton onError={onError} finish={passkey} disabled={leaving} />}
+        {allow && (
+          <PasskeyButton onError={onError} finish={passkey} disabled={leaving} endOthers={endOthers} />
+        )}
         {providers.map(({ id, name }) => (
           <Button
             key={id}
             size="lg"
             pending={leaving && start.variables === id}
-            isDisabled={!online || (leaving && start.variables !== id)}
+            isDisabled={!online || (busy && !start.isPending) || (leaving && start.variables !== id)}
             onPress={() => start.mutate(id)}
           >
             Continue with {name}

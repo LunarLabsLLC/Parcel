@@ -39,7 +39,8 @@ export async function passkey(create: boolean, second = false, signal?: AbortSig
   return { ...credential.toJSON() };
 }
 
-export async function signWithPasskey(second: boolean, signal?: AbortSignal) {
-  const credential = await passkey(false, second, signal);
-  return (await api.POST("/auth/attempt/passkey", { body: { credential }, signal })).data!;
+export async function signWithPasskey(second: boolean, endOthers?: boolean) {
+  const credential = await passkey(false, second);
+  return (await api.POST("/auth/attempt/passkey", { body: { credential, end_other_sessions: endOthers } }))
+    .data!;
 }

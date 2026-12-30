@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
-import { api, dialog, email, field, owner, register, security } from "./fixture.mjs";
+import { api, dialog, email, field, owner, record, register, security } from "./fixture.mjs";
 
 const create = "Create recovery link";
 const replace = "Replace recovery link";
@@ -24,7 +23,7 @@ const find = async (p, mail = email) => {
   await p.locator("dl").getByText("Recovery link", { exact: true }).waitFor();
 };
 
-async function hold(p, url) {
+export async function hold(p, url) {
   const pending = Promise.withResolvers();
   const sent = p.waitForRequest(url);
   await p.route(
@@ -60,24 +59,12 @@ async function forgot(person, check) {
   assert.equal((await mark.boundingBox()).y, top);
 }
 
-async function film({ page, issue, captures }, group) {
-  const dir = process.env.PARCEL_SCREENSHOTS;
-  assert.ok(captures && dir);
-  const width = Number(process.env.PARCEL_STAGE_SIZE ?? 1440);
-  const [, height] = captures.sizes.find(([w]) => w === width);
-  const colorScheme = process.env.PARCEL_STAGE_THEME ?? "light";
-  assert.ok(["light", "dark"].includes(colorScheme));
+async function film(context, group) {
+  const { issue } = context;
   const take = Number(process.env.PARCEL_RECOVERY_TAKE ?? 1);
   const slow = group === "set-password" && take >= 9;
   const suffix = group === "set-password" ? "-" + take + (slow ? "-4x" : "") : "";
-  const name = group + "-" + width + "-" + colorScheme + suffix + ".webm";
-  const person = await page(true, {
-    colorScheme,
-    reducedMotion: "no-preference",
-    recordVideo: { dir, size: { width, height } },
-  });
-  const video = person.video();
-  try {
+  const play = async (person) => {
     if (slow) {
       const session = await person.context().newCDPSession(person);
       await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
@@ -97,13 +84,9 @@ async function film({ page, issue, captures }, group) {
       await field(person, "Email").waitFor();
       await byName(person, "Sign in with it.");
     }
-    assert.equal(await person.evaluate(() => document.documentElement.dataset.theme), colorScheme);
     await person.waitForTimeout(1000);
-  } finally {
-    await person.context().close();
-  }
-  await video.saveAs(join(dir, name));
-  await video.delete();
+  };
+  await record(context, group, play, suffix);
 }
 
 async function stage({ p, person, check, issue }) {
@@ -428,7 +411,7 @@ async function limited({ p, person, issue, check }) {
   await check(p, "create-limited");
 }
 
-async function enableDex(p, dex) {
+export async function enableDex(p, dex) {
   const { new_provider: provider } = await api(p, "/admin/authentication");
   await dex.configure(provider.redirect_url);
   const providers = "/admin/authentication/providers";

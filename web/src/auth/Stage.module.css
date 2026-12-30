@@ -103,6 +103,23 @@
 .column .form [class]:has(> input) {
   min-height: var(--pc-control-lg);
 }
+.ending {
+  text-wrap: balance;
+}
+.choice label {
+  align-items: flex-start;
+  border-radius: var(--pc-radius-sm);
+}
+.choice label > span:first-of-type {
+  margin-block-start: var(--pc-space-half);
+}
+.choice small {
+  display: block;
+  margin-block-start: var(--pc-space-1);
+}
+.column .form .choice + .submit [data-variant="stage"] {
+  margin-block-start: 0;
+}
 .column .form [data-variant="stage"] {
   margin-block-start: var(--pc-space-2);
 }

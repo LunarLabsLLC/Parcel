@@ -9,12 +9,14 @@ import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
 import Limit from "./Limit";
 import Recovery, { disabledReason, type RecoveryResult } from "./Recovery";
+import SignOut, { SignedOut } from "./SignOut";
 
 export default function People({ own }: { own: string }) {
   const online = useOnline();
   const [account, setAccount] = useState<Schema["Account"]>();
   const [limit, change] = useState(false);
-  const [result, report] = useState<RecoveryResult | "saved">();
+  const [result, report] = useState<RecoveryResult | "saved" | number>();
+  const [signingOut, setSigningOut] = useState(false);
   const [recovery, openRecovery] = useState<"create" | "revoke">();
   const [open, show] = useState(false);
   const [email, setEmail] = useState("");
@@ -47,8 +49,11 @@ export default function People({ own }: { own: string }) {
     if (find.data) name.current?.focus();
   }, [find.data]);
   useEffect(() => {
-    if (result !== "created" && result !== "revoked" && result !== "missing") return;
-    const frame = requestAnimationFrame(() => document.getElementById("make-link")?.focus());
+    const signedOut = typeof result === "number";
+    if (!signedOut && result !== "created" && result !== "revoked" && result !== "missing") return;
+    const frame = requestAnimationFrame(() =>
+      document.getElementById(signedOut ? "end-sessions" : "make-link")?.focus(),
+    );
     return () => cancelAnimationFrame(frame);
   }, [result]);
   const issue = reset.error instanceof ApiError ? reset.error.problem : undefined;
@@ -73,6 +78,7 @@ export default function People({ own }: { own: string }) {
   }
   return (
     <div className="content form">
+      {typeof result === "number" && account && <SignedOut account={account} count={result} />}
       {result === "created" && (
         <span className="sr" role="status">
           Recovery link created
@@ -227,7 +233,19 @@ export default function People({ own }: { own: string }) {
                 <Link to="/account/security">Sign-in and security</Link>.
               </p>
             ) : (
-              <>
+              <div className={"row wrap " + s.actions}>
+                <Button
+                  id="end-sessions"
+                  isDisabled={!online}
+                  tip={online ? undefined : "Connection lost."}
+                  onPress={() => {
+                    close();
+                    report(undefined);
+                    setSigningOut(true);
+                  }}
+                >
+                  Sign out everywhere
+                </Button>
                 <Button
                   isDisabled={!account.two_step || !online}
                   aria-describedby={account.two_step ? undefined : "off"}
@@ -246,7 +264,7 @@ export default function People({ own }: { own: string }) {
                 >
                   {expires ? "Replace recovery link" : "Create recovery link"}
                 </Button>
-              </>
+              </div>
             )}
             <Button
               isDisabled={!online}
@@ -263,6 +281,20 @@ export default function People({ own }: { own: string }) {
           {!mine && !account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
           {!mine && account.disabled && <small id="disabled-account">{disabledReason}</small>}
         </section>
+      )}
+      {signingOut && account && (
+        <SignOut
+          account={account}
+          close={() => setSigningOut(false)}
+          done={(status) => {
+            setSigningOut(false);
+            if (status === "self") setSelf(true);
+            else {
+              if (status === "gone") setAccount(undefined);
+              report(status);
+            }
+          }}
+        />
       )}
       {recovery && account && (
         <Recovery

@@ -23,7 +23,7 @@ export function useAttempt(enabled = true) {
 
 export function refusal(attempt: Schema["SignInAttempt"], connecting = false) {
   const name = attempt.provider?.name ?? "the provider";
-  if (!attempt.reason) return "This sign-in took too long and was stopped. Start again.";
+  if (!attempt.reason) return "This sign-in was stopped. Start again.";
   return {
     cancelled: connecting
       ? `Not connected. The sign-in at ${name} was cancelled.`

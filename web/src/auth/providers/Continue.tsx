@@ -4,6 +4,7 @@ import { Button, Field, Form, Notice } from "@parcel/ui/core";
 import {
   ApiError,
   api,
+  clearSignIn,
   client,
   dropAttempt,
   useGet,
@@ -16,7 +17,9 @@ import { usePage } from "../../shell/location";
 import { Auth, DisabledAccount, LoginForm, Stage } from "../Stage";
 import { signIn } from "../steps/Terms";
 import { Second } from "../steps/Second";
-import { signedIn } from "../steps/account";
+import { rememberSignIn, signedIn, twoStep } from "../steps/account";
+import { EndingSessions } from "../steps/Sessions";
+import { sessionToast } from "../steps/sessionToast";
 import { loginDestination } from "../destination";
 import { refusal, useAttempt } from "./attempt";
 import { ProviderEmail } from "./Providers";
@@ -24,9 +27,18 @@ import { SignInAgain } from "./SignInAgain";
 import s from "../Stage.module.css";
 
 export default function Continue({ connected }: { connected: (name: string) => void }) {
-  const attempt = useAttempt();
+  const [finishing, setFinishing] = useState(false);
+  const attempt = useAttempt(!finishing);
   const { go } = usePage();
   const [next] = useState(() => loginDestination(sessionStorage.getItem("parcel.sign-in"), location.origin));
+  const [initial] = useState(() => sessionStorage.getItem("parcel.end-others"));
+  const second = attempt.data?.step === "second_step";
+  const saved = second ? sessionStorage.getItem("parcel.end-others") : initial;
+  const returning = saved === "end-and-return" || saved === "return";
+  const carried = saved === "end" || saved === "end-and-return";
+  const choice = useState(carried);
+  const endOthers = second ? carried : choice[0];
+  const [address, setAddress] = useState<string>();
   const [linking, link] = useState(false);
   const [step, set] = useState<"choose" | "login" | "register" | "stopped">("choose");
   const online = useOnline();
@@ -37,14 +49,15 @@ export default function Continue({ connected }: { connected: (name: string) => v
       await go("/login", true);
     },
   });
-  function onError(error: Error) {
+  function onError(error: Error, email?: string) {
     if (error instanceof ApiError && error.problem.code === "sign_in_stopped") {
-      sessionStorage.removeItem("parcel.sign-in");
+      clearSignIn();
+      setAddress(email);
       set("stopped");
     }
   }
   const register = useSingleMutation({
-    onError,
+    onError: (error) => onError(error),
     mutationFn: async (name: string) => {
       const { data } = await api.POST("/auth/attempt/register", { body: { name } });
       await finish(data!, true);
@@ -53,18 +66,17 @@ export default function Continue({ connected }: { connected: (name: string) => v
   const result = attempt.data;
   const provider = result?.provider?.name;
   const navigate = useEffectEvent((to: string) => go(to, true));
+  const complete = useEffectEvent((me: Schema["Me"]) => finish(me));
   useEffect(() => {
-    if (!result || result.step === "connect") return;
-    if (result.step === "signed_in" || result.step === "none") sessionStorage.removeItem("parcel.sign-in");
+    if (finishing || !result || result.step === "connect") return;
+    if (result.step === "signed_in" || result.step === "none") clearSignIn();
     if (result.step === "signed_in") {
       const controller = new AbortController();
       void api
         .GET("/me", { signal: controller.signal })
         .then(async ({ data }) => {
-          if (!controller.signal.aborted)
-            await navigate(
-              await signedIn(data!, next?.split("?")[0] === "/login/continue" ? "/" : (next ?? "/")),
-            );
+          if (controller.signal.aborted) return;
+          await complete(data!);
         })
         .catch(() => {
           if (!controller.signal.aborted) void navigate(next ?? "/");
@@ -72,14 +84,17 @@ export default function Continue({ connected }: { connected: (name: string) => v
       return () => controller.abort();
     }
     if (result.step === "connected") void navigate("/account/security");
-  }, [result, next]);
+  }, [result, next, finishing]);
   async function finish(me: Schema["Me"], created = false) {
-    sessionStorage.removeItem("parcel.sign-in");
-    const target = await signedIn(me, next ?? (created ? "/welcome" : "/"));
+    setFinishing(true);
+    const target = next?.split("?")[0] === "/login/continue" ? "/" : (next ?? (created ? "/welcome" : "/"));
+    const end = !created && endOthers;
+    const destination = await signedIn(me, target, end);
     if (!created && (linking || result?.step === "connect") && provider) connected(provider);
-    await go(target, true);
+    await go(returning ? target : destination, true);
+    if (returning) sessionToast(client.getQueryData(twoStep.queryKey), end);
   }
-  if (!result || result.step === "signed_in" || result.step === "connected")
+  if (finishing || !result || result.step === "signed_in" || result.step === "connected")
     return (
       <Stage title="Signing in" sub={<code>{location.host}</code>}>
         <Result inline query={attempt}>
@@ -89,12 +104,19 @@ export default function Continue({ connected }: { connected: (name: string) => v
     );
   if (result.step === "second_step" && result.second_step)
     return (
-      <Second key={attempt.dataUpdatedAt} methods={result.second_step.methods} finish={(me) => finish(me)} />
+      <Second
+        key={attempt.dataUpdatedAt}
+        methods={result.second_step.methods}
+        finish={(me) => finish(me)}
+        endOthers={endOthers}
+      />
     );
   if (result.reason === "sign_in_not_recent")
     return <RepeatSignIn message={refusal(result)} returnTo={next ?? "/"} finish={finish} />;
   if (result.reason === "account_disabled") return <DisabledAccount notice={result.notice} />;
-  if (step === "stopped" || result.step !== "connect" || !result.reported || !provider)
+  if (step === "stopped" || result.step === "none")
+    return <Auth register={false} stopped={{ checked: choice[0], email: address }} />;
+  if (result.step !== "connect" || !result.reported || !provider)
     return <Auth register={false} notice={<Notice tone="info">{refusal(result)}</Notice>} />;
   const { name, email } = result.reported;
   return (
@@ -127,12 +149,14 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </p>
       )}
       {step === "register" && <p>Your new account gets this address.</p>}
+      {step === "choose" && (
+        <p>
+          This {signIn} is not connected to a Parcel account. Parcel never connects accounts by email address.
+        </p>
+      )}
+      {carried && step !== "register" && <EndingSessions />}
       {step === "choose" ? (
         <>
-          <p>
-            This {signIn} is not connected to a Parcel account. Parcel never connects accounts by email
-            address.
-          </p>
           <Button size="lg" variant="stage" onPress={() => set("login")}>
             Sign in to my Parcel account
           </Button>
@@ -147,9 +171,12 @@ export default function Continue({ connected }: { connected: (name: string) => v
       ) : step === "login" ? (
         <LoginForm
           connect
+          choice={carried ? undefined : choice}
           resume={finish}
           onError={onError}
-          nextStep={() => {
+          nextStep={(email) => {
+            rememberSignIn(next ?? "", choice[0], returning);
+            client.setQueryData(["sign-in-email"], email);
             link(true);
             void attempt.refetch();
           }}

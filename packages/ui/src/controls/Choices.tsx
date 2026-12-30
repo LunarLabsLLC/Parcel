@@ -1,5 +1,4 @@
 import {
-  Checkbox,
   ComboBox,
   FieldError,
   Input,
@@ -13,25 +12,10 @@ import {
   Button as Trigger,
   Radio,
   RadioGroup,
-  type CheckboxProps,
 } from "react-aria-components";
 import { Icon, type Glyph } from "../icons";
 import s from "./Fields.module.css";
 
-export function Check({ children, ...props }: CheckboxProps) {
-  return (
-    <Checkbox className={s.check} {...props}>
-      {(state) => (
-        <>
-          <span className={s.indicator}>
-            {state.isIndeterminate ? <Icon name="minus" /> : state.isSelected ? <Icon name="tick" /> : null}
-          </span>
-          {typeof children === "function" ? children(state) : children}
-        </>
-      )}
-    </Checkbox>
-  );
-}
 export type Choice = {
   id: string;
   label: string;
