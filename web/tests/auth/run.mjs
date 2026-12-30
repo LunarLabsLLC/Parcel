@@ -79,7 +79,7 @@ const browser = await engine.launch({
   ...(screens && { headless: false, args: ["--hide-scrollbars"] }),
 });
 const problems = [];
-async function page(second = false) {
+async function page(second = false, options = {}) {
   const [width, height, label] = second && stage ? stage : [1440, 960];
   const context = await browser.newContext({
     baseURL,
@@ -87,6 +87,7 @@ async function page(second = false) {
     viewport: { width, height },
     hasTouch: width <= 390,
     deviceScaleFactor: label === "zoom-200" ? 2 : 1,
+    ...options,
   });
   if (label === "1440-compact")
     await context.addInitScript(() =>
@@ -200,7 +201,7 @@ try {
     );
     if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");
     const { run } = await import("./steps/" + suite + ".mjs");
-    await run({ page, setup, check, expire, sql, dex });
+    await run({ page, setup, check, expire, sql, dex, captures });
   } else await signOn({ page, dex, setup, expire, check });
   assert.deepEqual(problems, []);
   console.log(engine.name(), "sign-on completed");

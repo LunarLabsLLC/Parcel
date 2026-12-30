@@ -51,13 +51,10 @@
 }
 .stage[data-recovery] .column > p {
   text-align: start;
+  animation: enter var(--pc-duration-slow) var(--pc-ease-out);
 }
 .stage[data-recovery] .heading h1:focus {
   outline: none;
-}
-.stage[data-recovery] .heading h1,
-.stage[data-recovery] .column > p {
-  animation: enter var(--pc-duration-slow) var(--pc-ease-out);
 }
 .logo {
   display: block;

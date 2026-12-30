@@ -16,8 +16,8 @@ import {
 import { AdminDenied, Failure, Offline, Unavailable, Result, PageFailure } from "../api/Feedback";
 import { Auth, Stage } from "../auth/Stage";
 import { Continue } from "../auth/providers/attempt";
+import Recover from "../auth/recovery/Recover";
 import { orgPath, usePage } from "./location";
-const Recover = lazy(() => import("../auth/recovery/Recover"));
 const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
 const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
 const Transfers = lazy(() => import("../transfers/Transfers").then((m) => ({ default: m.Transfers })));
@@ -116,18 +116,7 @@ export function App() {
     if (id) sessionStorage.removeItem("parcel.switched");
   }, [session.data]);
   if (leaving) return <Loading />;
-  if (path === "/recover")
-    return (
-      <Suspense
-        fallback={
-          <Stage recovery title="" sub={<code>{location.host}</code>}>
-            {null}
-          </Stage>
-        }
-      >
-        <Recover complete={() => setRecovered(true)} />
-      </Suspense>
-    );
+  if (path === "/recover") return <Recover complete={() => setRecovered(true)} />;
   if (path === "/invite")
     return (
       <Suspense fallback={<Loading />}>

@@ -242,7 +242,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
           !error && <Failure error={save.error} />
         )}
       </Form>
-      {session.data === null && <Navigate to="/login" replace viewTransition />}
+      {session.data === null && <Navigate to="/login" replace />}
     </>,
   );
 }

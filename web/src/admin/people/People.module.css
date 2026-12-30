@@ -39,6 +39,9 @@
 .expiry {
   color: var(--pc-text-secondary);
 }
+.expiry time {
+  border-radius: var(--pc-radius-sm);
+}
 .expiry::before {
   content: "·";
   margin-inline-end: var(--pc-space-2);

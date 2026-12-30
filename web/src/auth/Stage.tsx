@@ -1,11 +1,12 @@
 import { type ReactNode, useRef, useState } from "react";
+import { preload } from "react-dom";
 import { Link } from "@tanstack/react-router";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { Button, Field, Form, Notice, Status } from "@parcel/ui/core";
-import mark from "../../../packages/brand/logo/mark/primary.svg";
-import reverse from "../../../packages/brand/logo/mark/reverse.svg";
-import small from "../../../packages/brand/logo/small/primary.svg";
-import smallDark from "../../../packages/brand/logo/small/reverse.svg";
+import mark from "../../../packages/brand/logo/mark/primary.svg?no-inline";
+import reverse from "../../../packages/brand/logo/mark/reverse.svg?no-inline";
+import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
+import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
@@ -22,12 +23,16 @@ import s from "./Stage.module.css";
 export function Logo({ word = false, large = false }: { word?: boolean; large?: boolean }) {
   usePreferences();
   const dark = contexts[document.documentElement.dataset.theme as keyof typeof contexts]?.scheme === "dark";
+  const lightMark = word ? small : mark;
+  const darkMark = word ? smallDark : reverse;
+  preload(dark ? lightMark : darkMark, { as: "image", fetchPriority: "low" });
   return (
     <img
       className={s.logo}
       alt="Parcel"
       width={word || large ? 96 : 48}
-      src={word ? (dark ? smallDark : small) : dark ? reverse : mark}
+      style={{ aspectRatio: word ? "424 / 96" : "1" }}
+      src={dark ? darkMark : lightMark}
     />
   );
 }

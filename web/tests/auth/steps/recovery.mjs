@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { button, heading, role, text } from "../../sharing/fixture.mjs";
 import { api, dialog, email, field, owner, register, security } from "./fixture.mjs";
@@ -43,7 +44,7 @@ async function lose(route) {
   await route.abort();
 }
 
-async function stage({ p, person, check, issue }) {
+async function forgot(person, check) {
   await person.goto("/login");
   await role(person, "link", "Forgot?").waitFor();
   const mark = person.getByRole("img", { name: "Parcel", exact: true });
@@ -56,6 +57,53 @@ async function stage({ p, person, check, issue }) {
   await role(person, "link", "Back to sign-in").click();
   await heading(person, "Sign in to Parcel");
   assert.equal((await mark.boundingBox()).y, top);
+}
+
+async function film({ page, issue, captures }, group) {
+  const dir = process.env.PARCEL_SCREENSHOTS;
+  assert.ok(captures && dir);
+  const width = Number(process.env.PARCEL_STAGE_SIZE ?? 1440);
+  const [, height] = captures.sizes.find(([w]) => w === width);
+  const take = Number(process.env.PARCEL_RECOVERY_TAKE ?? 1);
+  const slow = group === "set-password" && take >= 9;
+  const suffix = group === "set-password" ? "-" + take + (slow ? "-4x" : "") : "";
+  const name = group + "-" + width + "-light" + suffix + ".webm";
+  const person = await page(true, {
+    colorScheme: "light",
+    reducedMotion: "no-preference",
+    recordVideo: { dir, size: { width, height } },
+  });
+  const video = person.video();
+  try {
+    if (slow) {
+      const session = await person.context().newCDPSession(person);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    }
+    await person.waitForTimeout(300);
+    if (group === "forgot-and-back") {
+      await forgot(person, () => person.waitForTimeout(1000));
+    } else {
+      await person.goto(await issue());
+      await newPassword(person).fill(randomUUID());
+      await person.waitForTimeout(800);
+      const pending = await hold(person, usePath);
+      await button(person, "Set password").click();
+      await pending.sent;
+      await person.waitForTimeout(500);
+      pending.release();
+      await field(person, "Email").waitFor();
+      await byName(person, "Sign in with it.");
+    }
+    await person.waitForTimeout(1000);
+  } finally {
+    await person.context().close();
+  }
+  await video.saveAs(join(dir, name));
+  await video.delete();
+}
+
+async function stage({ p, person, check, issue }) {
+  await forgot(person, check);
   const url = await issue();
   const wait = await hold(person, checkPath);
   await person.goto(url, { waitUntil: "commit" });
@@ -128,7 +176,7 @@ async function stage({ p, person, check, issue }) {
   await text(p, "None").waitFor();
 }
 
-async function manage({ p, person, check, pwd, route, expire }) {
+async function manage({ p, person, check, pwd, route, expire, focus, captures }) {
   await p.goto("/admin/organizations");
   await role(p, "link", "People").click();
   await find(p, owner);
@@ -137,6 +185,8 @@ async function manage({ p, person, check, pwd, route, expire }) {
   await check(p, "people-self");
   await find(p);
   await check(p, "people-none");
+  await focus("people-focus-create", button(p, create));
+  await focus("people-focus-limit", button(p, "Change organization limit"));
   await button(p, create).click();
   await check(p, "create-link");
   expire(true);
@@ -155,6 +205,9 @@ async function manage({ p, person, check, pwd, route, expire }) {
   assert.ok(await confirm(p, "Done").isDisabled());
   await p.keyboard.press("Escape");
   await check(p, "link-hidden");
+  await focus("link-focus-show", confirm(p, "Show"));
+  await focus("link-focus-copy", confirm(p, "Copy recovery link"), true);
+  await focus("link-focus-acknowledge", dialog(p).getByRole("checkbox"));
   await confirm(p, "Show").click();
   const link = await dialog(p).locator("output").textContent();
   assert.ok(link.startsWith(process.env.PARCEL_TEST_URL + "/recover#"));
@@ -167,8 +220,14 @@ async function manage({ p, person, check, pwd, route, expire }) {
   assert.equal((await revoked.json()).code, "recovery_link_invalid");
   await check(p, "link-shown");
   await confirm(p, "Hide").click();
-  await confirm(p, "Copy recovery link").click();
-  await text(dialog(p), "Copied").waitFor();
+  const copy = async () => {
+    const copied = text(dialog(p), "Copied");
+    await copied.waitFor({ state: "hidden" });
+    await confirm(p, "Copy recovery link").click();
+    await copied.waitFor();
+  };
+  if (captures) await captures.capture(p, "link-copied", copy);
+  else await copy();
   await p.context().setOffline(true);
   await p.waitForFunction(() => !navigator.onLine);
   await check(p, "sheet-offline");
@@ -191,12 +250,15 @@ async function manage({ p, person, check, pwd, route, expire }) {
   await button(p, replace).waitFor();
   await p.waitForFunction(() => document.activeElement?.id === "make-link");
   await check(p, "people-waiting");
+  const revokeButton = button(p, "Revoke the recovery link for " + email);
+  await focus("people-focus-replace", button(p, replace));
+  await focus("people-focus-revoke", revokeButton);
+  await focus("people-expiry-tooltip", p.locator("dl time[tabindex]"), true);
   await button(p, replace).click();
   await check(p, "replace-link");
   await confirm(p, replace).click();
   await dialog(p).getByRole("checkbox").press("Space");
   await confirm(p, "Done").click();
-  const revokeButton = button(p, "Revoke the recovery link for " + email);
   await revokeButton.click();
   await check(p, "revoke-link");
   await confirm(p, revoke).click();
@@ -215,7 +277,7 @@ async function manage({ p, person, check, pwd, route, expire }) {
   await check(person, "people-denied");
 }
 
-async function refusals({ p, sql, check }) {
+async function refusals({ p, sql, check, focus }) {
   const change = (set) => sql("UPDATE users SET " + set + " WHERE email='jon@example.org'");
   await p.goto("/admin/people");
   await find(p);
@@ -232,6 +294,7 @@ async function refusals({ p, sql, check }) {
     SELECT id, 'localhost', 'device', 'public', 0, 0, '{}', 'Office' FROM users WHERE email='jon@example.org'`);
   await find(p);
   await check(p, "people-with-passkey");
+  await focus("people-focus-reset", button(p, reset));
   await button(p, reset).click();
   await confirm(p, reset).click();
   await confirm(p, create).waitFor();
@@ -444,15 +507,26 @@ async function provider({ p, person, page, check, issue, dex }) {
   await field(guest, "Current password").waitFor();
 }
 
-export async function run({ page, setup, check, expire, sql, dex }) {
+export async function run(context) {
+  const { page, setup, captures } = context;
   const group = process.env.PARCEL_RECOVERY_CASE ?? "stage";
   const cases = { stage, manage, refusals, lostReplies, otherSession, limited, provider, inactive };
-  assert.ok(Object.hasOwn(cases, group));
   const p = await page();
   const { pwd } = await register(p, setup);
   const person = await page();
   const { user } = await register(person, undefined, group === "provider" ? "kilgore@kilgore.trout" : email);
   const route = (id) => "/admin/accounts/" + id + "/recovery-link";
   const issue = async (id = user.id) => (await api(p, route(id), undefined, "POST")).url;
-  await cases[group]({ p, person, page, check, issue, route: route(user.id), pwd, expire, sql, dex });
+  if (group === "set-password" || group === "forgot-and-back") return film({ page, issue, captures }, group);
+  assert.ok(Object.hasOwn(cases, group));
+  const focus = async (name, control, tooltip = false) => {
+    if (!captures) return;
+    await captures.capture(p, name, async () => {
+      await control.press("Shift+Tab");
+      await p.keyboard.press("Tab");
+      assert.ok(await control.evaluate((el) => el === document.activeElement));
+      if (tooltip) await p.getByRole("tooltip").waitFor();
+    });
+  };
+  await cases[group]({ ...context, p, person, issue, route: route(user.id), pwd, focus });
 }
