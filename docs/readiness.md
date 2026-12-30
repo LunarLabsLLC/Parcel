@@ -46,6 +46,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Disabled accounts learn the reason at sign-in | ✅ | ✅ | – | – | After the right password only |
 | Two-step sign-in: authenticator app, recovery codes, passkeys | ✅ | ✅ | ◐ | – | Server, API and web app. Passkeys were tested with a device in software and by hand in Chromium 154, not with a real key or phone. See [ADR 0009](adr/0009-sign-on.md#two-step-sign-in) |
 | Requiring two-step sign-in in an organization, reset by an administrator | ✅ | ✅ | ◐ | – | Server, API and web app. API keys of members without it keep working |
+| Recovery link from an administrator, for a lost passkey or a forgotten password | ◐ | ◐ | – | – | Server and API. The web app has no page for creating or opening a link. Not reviewed. See [ADR 0009](adr/0009-sign-on.md#a-recovery-link-for-a-lost-way-in) |
 
 ## Storage and sharing
 
@@ -155,6 +156,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 16 rules of the fixes after the security review 5 of quotas: requests to the storage whose sender left, completions at the same time, and files that outlive their upload | A test failed each time |
 | The same for 12 rules of the fixes after the security review 6 of quotas: the lease of a completion, and uploads that end while they are completed | A test failed each time |
 | The same for 22 rules of the fixes after the security review 7 of quotas: renewing that lease with a busy database, and files and parts that arrive late | A test failed for 21. The other one changes no result: the end of a completion would wait for a database connection one step earlier |
+| The same for 65 rules of recovery links: who can create one, the token, expiry, the one use, what ends an open link, what the use removes, replacing its password, the audit log and the cleanup | A test failed each time |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |

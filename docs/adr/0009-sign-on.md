@@ -1,7 +1,7 @@
 # ADR 0009: Sign-on
 
-- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app.
-- Date: 2026-12-27
+- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server; its pages in the web app are not.
+- Date: 2026-12-27. Added on 2026-12-29: the recovery link.
 
 ## Context
 
@@ -147,9 +147,47 @@ An instance administrator can reset the two-step sign-in of an account: `DELETE 
 
 The person sees the reset in their own settings for 30 days. The notice hides only while two-step sign-in is on, and comes back when it is turned off: otherwise someone who knows the password could remove it by adding a method and removing it again. The web app opens that page by itself only for a notice that is newer than the last one it showed (`notice_pending`). For this it sends the time of the newest notice that it drew (`POST /me/two-step/notices/seen`), so one that arrives meanwhile is not lost. This removes no notice from the page.
 
+### A recovery link for a lost way in
+
+Added on 2026-12-29. The reset refuses an account whose only way in is a passkey (`409` `last_sign_in_method`), because it would leave no way in at all. If that passkey is lost, the account needs a new way in. The same goes for a forgotten password.
+
+An instance administrator with a recent sign-in creates a link for the account: `POST /admin/accounts/{account_id}/recovery-link`. The answer has the link once, and the administrator hands it over. Parcel sends no email.
+
+| Rule | Detail |
+| --- | --- |
+| Works once | Of several requests at the same moment, one succeeds |
+| Ends after 24 hours | Or before: with a new link, with `DELETE` on the same path, and when the person changes the password. `expires_at` in the answer has the time, and no other field gives the 24 hours as a number |
+| Works only while its creator is an administrator | A creator who is disabled, or no administrator, stops the link |
+| Not for yourself | `403` `self_recovery`. The database refuses it too |
+| Not for a disabled account | `409` `account_disabled`. A link from before does not work while the account is disabled |
+| Not for an account that only a provider opens | `409` `provider_sign_in`, see below |
+
+**Using the link** sets a new password. It also does what a reset does, because the lost passkey may have been the second step: every method, every session and every running sign-in of the account ends. It opens no session. The person signs in with the new password and sees the notice of a reset (`reset_at`) for 30 days, also when the account had no two-step sign-in. API keys, S3 keys and connected providers stay, as after a new password.
+
+**An account that signs in with a provider only gets no link.** It has no password, and at least one connected provider that is on. The provider decides who the person is, so it also gives a lost sign-in back. A password would be a second way in that the provider does not know about. If such a person lost the second step, the reset is enough. When every connected provider is off, nothing else opens the account, and a link is allowed.
+
+**The token** has 256 random bits and stands in the fragment of the address, so no server and no proxy logs it. Its first 16 characters find the row. The database has those and a SHA-256 hash of the whole token, which is compared in constant time. Both public requests are limited for each client address, together with sign-in.
+
+**The recovery page does not know whose link it is.** `POST /auth/recovery-links/check` says only whether a link works. It names no account, and every link that does not work gets the same `404` `recovery_link_invalid`, whatever the reason. Otherwise a link that was found or guessed would tell whose account it opens.
+
+**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled or the creator is no administrator. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
+
+| Event | When |
+| --- | --- |
+| `account.recovery_link_create` | Created. `replaced` says whether it cancelled another link |
+| `account.recovery_link_use` | Used, with the administrator who created it and the methods that were removed |
+| `account.recovery_link_revoke` | Cancelled by an administrator, or by the person with a new password |
+| `account.recovery_link_expire` | Not used in time. Recorded by the cleanup, or earlier by a new link or a new password |
+
+**The owner can replace a password that a link set.** An account with a password and a provider can get a link. If somebody else uses it, the owner still gets in with the provider, but does not know the new password. So `POST /me/password` takes a new password without the current one, as for an account without a password: it needs a sign-in during the last hour, ends every other session, and is in the audit log with `replaced_recovery_link_password`. This ends with the first sign-in with the password, or after 7 days. `password_from_recovery_link` in `GET /me` says whether it applies.
+
+There is no check of how the session signed in, because none is needed. Using a link ends every session, and the first sign-in with the password ends this rule in the same transaction. So a session that exists while the rule applies signed in another way. The password can be replaced and not removed, as everywhere else in Parcel. If somebody has already signed in with the password, the owner needs a new link.
+
+**With a link, an administrator can enter the account.** With a reset they cannot. This is the price of a way back that needs no email. The audit log names the administrator who created a link that was used, and the address it was used from. The owner of the account notices too: their password and their sessions stop working.
+
 ### Two things at the same moment
 
-Every change locks the provider first, then the account, then connections, running sign-ins and sessions, and last the set-ups of new methods. Several accounts are locked in the order of their IDs. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods locks its own session, and stops if that has ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
+Every change locks the provider first, then the account, then connections, running sign-ins and sessions, and last the set-ups of new methods. A recovery link belongs to its account and comes after it. Several accounts are locked in the order of their IDs. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods locks its own session, and stops if that has ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
 
 ## Alternatives
 
@@ -161,6 +199,8 @@ Every change locks the provider first, then the account, then connections, runni
 | Read the email address from the UserInfo endpoint | One more request with an access token that Parcel does not need otherwise. See the consequences |
 | Accept a provider as the second step | Few providers say reliably how they checked a person. An organization that requires two steps would depend on the settings of someone else |
 | Codes by SMS or email | Parcel sends no messages, and phone numbers can be taken over |
+| Send the recovery link by email | Parcel sends no messages. Whoever reads the mailbox could take the account |
+| Never let a passkey be the only way in | It would force a password or a provider on people who chose neither, and a forgotten password would still need a way back |
 | "Remember this device" | A second secret in the browser that skips the second step. Not needed yet |
 | Stop the API keys of members without two-step sign-in | It would break builds without protecting the account. Owners can revoke the keys |
 | SAML | Much larger attack surface. Most providers that speak SAML also speak OpenID Connect |
@@ -174,7 +214,7 @@ Every change locks the provider first, then the account, then connections, runni
 - A provider that stops sending `auth_time` gives no recent sign-in any more. People who have no password then cannot manage the instance until it sends the time again.
 - Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first.
 - Passwords cannot be turned off yet.
-- Another host name in `PARCEL_PUBLIC_URL` makes every passkey useless. People then need their password or provider with a code of the app or a recovery code. Who had only a passkey cannot sign in until the old name is back.
+- Another host name in `PARCEL_PUBLIC_URL` makes every passkey useless. People then need their password or provider with a code of the app or a recovery code. Who had only a passkey cannot sign in until the old name is back, or needs a recovery link.
 - Without the old `PARCEL_SECRET_KEY`, authenticator apps stop working. Passkeys and recovery codes do not depend on it.
 - When the provider is down, people without a password cannot sign in. The page of a provider says how many that are.
 
