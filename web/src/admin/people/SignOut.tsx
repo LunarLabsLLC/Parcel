@@ -71,7 +71,7 @@ export default function SignOut({
       </p>
       <p>
         <strong>
-          It takes away no way to sign in. Whoever has {person}’s password, a passkey of theirs or their
+          It takes away no way to sign in. Whoever has {person}’s password, a passkey of theirs or their{" "}
           {signIn} at a provider gets in again, and their API keys and S3 access keys keep working.
         </strong>
       </p>
