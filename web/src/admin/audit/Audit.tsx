@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "@tanstack/react-router";
-import { Button, date, Empty, Loading, useMedia } from "@parcel/ui";
+import { Button, Copy, date, Empty, Loading, useMedia } from "@parcel/ui";
 import { EventRow } from "../../activity/Events";
 import { ApiError, useOnline } from "../../api/client";
 import { Failure } from "../../api/Feedback";
@@ -29,7 +29,10 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
   );
   const online = useOnline();
   const phone = useMedia("(max-width:47.9375rem)");
+  const short = useMedia("(height < 40rem)");
+  const single = phone || short;
   const [id, select] = useState<string>();
+  const body = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
@@ -42,8 +45,12 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
     log.open(online);
   }, [log, online]);
   useLayoutEffect(() => {
-    if (list.current && asOf) list.current.scrollTop = log.position;
-  }, [log, asOf]);
+    const scroller = single ? body.current : list.current;
+    if (scroller) scroller.scrollTop = asOf ? log.position : 0;
+  }, [log, asOf, single]);
+  function remember() {
+    log.position = (single ? body.current : list.current)?.scrollTop ?? 0;
+  }
   function open(event: Event) {
     row.current = document.getElementById(event.id)?.querySelector("button") ?? null;
     select(event.id);
@@ -83,22 +90,38 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
     void log.read("first", next);
   };
   const clear = () => apply({});
-  const status = error instanceof ApiError && error.problem.status;
-  const problem = error && (
-    <Failure
-      failure={
-        status === 422 || status === 429
-          ? undefined
-          : failed === "older"
-            ? "Older events did not load."
-            : "The events did not load."
-      }
-      error={error}
-      retry={failed && (() => void log.read(failed))}
-      clearFilters={clear}
-      readDisabled={!online}
-    />
-  );
+  const { status, request_id } = error instanceof ApiError ? error.problem : {};
+  const refused = status === 422 || status === 429;
+  const problem =
+    error &&
+    (failed === "older" && !refused ? (
+      <div role="alert" className="row wrap">
+        <span className="error">Older events did not load.</span>
+        {request_id && (
+          <span className="row">
+            <code>{request_id}</code>
+            <Copy value={request_id} label="Copy request ID" />
+          </span>
+        )}
+        <Button
+          variant="quiet"
+          size="sm"
+          tip={reason}
+          isDisabled={disabled}
+          onPress={() => void log.read("older")}
+        >
+          Try again
+        </Button>
+      </div>
+    ) : (
+      <Failure
+        failure={refused ? undefined : "The events did not load."}
+        error={error}
+        retry={failed && (() => void log.read(failed))}
+        clearFilters={clear}
+        readDisabled={!online}
+      />
+    ));
   return (
     <div className={a.layout}>
       {asOf && (
@@ -121,14 +144,14 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
           </Button>
         </Header>
       )}
-      <div className={a.body}>
+      <div className={a.body} ref={body} onScroll={single ? remember : undefined}>
         <FilterBar filters={filters} apply={apply} busy={busy} />
         <span className="sr" role="status">
           {announcement}
         </span>
         {pending === "newest" && <div className="refreshing" />}
         {pending === "first" ? (
-          <div className={"scroll " + s.skeleton}>
+          <div className={"scroll " + s.list + " " + s.skeleton}>
             <Loading layout="table" />
           </div>
         ) : !events.length ? (
@@ -136,7 +159,7 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
             {problem ||
               (!asOf ? (
                 <>
-                  <p>The events are not loaded.</p>
+                  <h3>The events are not loaded.</h3>
                   <Button tip={reason} isDisabled={disabled} onPress={() => void log.read("first")}>
                     Load events
                   </Button>
@@ -147,7 +170,7 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
                   <Button isDisabled={disabled} tip={reason} onPress={clear}>
                     Clear filters
                   </Button>
-                  <small>Events inside an organization are in that organization's own log.</small>
+                  <small>Events inside an organization are in that organization’s own log.</small>
                 </>
               ) : (
                 <Empty neutral icon="activity" title="No events yet">
@@ -157,7 +180,7 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
           </div>
         ) : (
           <>
-            <div className="scroll" ref={list} onScroll={(e) => (log.position = e.currentTarget.scrollTop)}>
+            <div className={"scroll " + s.list} ref={list} onScroll={single ? undefined : remember}>
               {days(events).map(([day, rows]) => (
                 <section key={day}>
                   <h3 className={a.day}>{date(day)}</h3>

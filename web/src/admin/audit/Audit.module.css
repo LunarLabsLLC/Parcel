@@ -82,6 +82,12 @@
 .rows code {
   font: var(--pc-text-code-small);
 }
+.title {
+  outline: none;
+}
+.criteria {
+  padding-inline-start: var(--pc-space-4);
+}
 .recorded summary {
   cursor: pointer;
   padding-block: var(--pc-space-2);
@@ -95,7 +101,6 @@
 .show.show {
   justify-content: flex-start;
   text-align: start;
-  font: var(--pc-text-small);
   padding-block: var(--pc-space-2);
 }
 .status > [role="alert"] {
@@ -113,6 +118,12 @@
     span:nth-child(5) {
       display: none;
     }
+  }
+}
+@media (max-width: 47.9375rem), (height < 40rem) {
+  .list.list {
+    flex: none;
+    overflow: visible;
   }
 }
 @media (max-width: 47.9375rem) {

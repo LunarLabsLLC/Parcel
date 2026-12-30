@@ -4,7 +4,7 @@ import { instanceActions } from "../../api/audit";
 import { useOnline } from "../../api/client";
 import { useLookup } from "../people/lookup";
 import { parameters, type Filters } from "./log";
-import { actionName, groups, targets } from "./words";
+import { actionName, groups, targetType } from "./words";
 import a from "../../activity/Activity.module.css";
 import s from "./Audit.module.css";
 
@@ -29,7 +29,7 @@ type Props = {
   busy: boolean;
 };
 export function chips(f: Filters) {
-  const type = f.resource_type && (targets[f.resource_type] ?? f.resource_type);
+  const type = targetType(f);
   const action = f.action || f.action_prefix;
   return [
     { label: action && actionName(action), clear: { action: undefined, action_prefix: undefined } },
@@ -94,16 +94,20 @@ function FormFields({ filters, apply, busy, close }: Props & { close: () => void
         {account ? (
           <>
             <small>Account</small>
-            <Button
-              icon="close"
-              aria-label={"Remove " + account.email}
-              onPress={() => {
-                find.reset();
-                setEmail("");
-              }}
-            >
-              {visibleName(account.email)}
-            </Button>
+            <div className={"row wrap " + s.chips}>
+              <Button
+                variant="quiet"
+                size="sm"
+                icon="close"
+                aria-label={"Remove " + account.email}
+                onPress={() => {
+                  find.reset();
+                  setEmail("");
+                }}
+              >
+                {visibleName(account.email)}
+              </Button>
+            </div>
             <Segments
               label="Account filter"
               value={who}

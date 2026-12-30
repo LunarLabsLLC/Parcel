@@ -1,5 +1,6 @@
 import {
   ComboBox,
+  Group,
   ListBoxSection,
   Header,
   FieldError,
@@ -162,6 +163,7 @@ export function Combo({
   placeholder?: string;
   empty?: string;
 }) {
+  const Frame = groups ? Group : "div";
   return (
     <ComboBox
       className={s.field}
@@ -172,13 +174,13 @@ export function Combo({
       menuTrigger="focus"
     >
       <Label>{label}</Label>
-      <div className={s.input}>
+      <Frame className={s.input}>
         <Input placeholder={placeholder} />
         <Trigger aria-label={onInputChange || groups ? "Show options" : "Show actors"}>
           <Icon name="arrow-down4" />
         </Trigger>
-      </div>
-      <Popover className="popup">
+      </Frame>
+      <Popover className="popup" style={groups ? { minInlineSize: "var(--trigger-width)" } : undefined}>
         <ListBox<Choice> renderEmptyState={() => empty}>
           {groups ? (
             <>

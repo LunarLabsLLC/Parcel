@@ -1,7 +1,7 @@
 import { bytes } from "@parcel/ui";
 import { actionLabel } from "../../api/audit";
 import { categories, statuses } from "../queue/model";
-import { display, titles, type Policy, type Setting } from "../policy/model";
+import { display, titles, values, type Policy, type Setting } from "../policy/model";
 import type { Event } from "./log";
 import { marks, limit, methods, removed, results, service, stamp } from "./words";
 
@@ -23,6 +23,7 @@ function value(key: string, item: unknown) {
   if (Object.hasOwn(titles, key)) return display(key as Setting, item as Policy[Setting]) ?? String(item);
   if (typeof item === "boolean") return item ? "On" : "Off";
   if (item == null) return "None";
+  if (key === "public_exposure_limit") return values[item as keyof typeof values] ?? String(item);
   if (typeof item !== "object") return String(item);
   if ("detail" in item) return String(item.detail);
   if ("statement" in item) return String(item.statement);
@@ -42,7 +43,14 @@ function changes(m: Event["metadata"]) {
       const current = after.endpoints as string[];
       fields.Added = current.filter((item) => !previous.includes(item)).join("\n");
       fields.Removed = previous.filter((item) => !current.includes(item)).join("\n");
-    } else fields[names[key] ?? key] = value(key, before[key]) + " to " + value(key, after[key]);
+    } else {
+      const from = value(key, before[key]);
+      const to = value(key, after[key]);
+      const sentence = [before[key], after[key]].some(
+        (item) => item && typeof item === "object" && !Array.isArray(item),
+      );
+      fields[names[key] ?? key] = sentence ? "Before: " + from + "\nAfter: " + to : from + " to " + to;
+    }
   }
   if (m.client_secret_changed) fields["Client secret"] = "Changed";
   if (Array.isArray(m.scanners)) fields.Scanners = m.scanners.map(scanner).join(", ") || "None";
@@ -62,9 +70,11 @@ function quotas(m: Event["metadata"]) {
   const size = (n: number | null) => (n === null ? "none" : bytes(n));
   const count = (n: number | null) => n?.toLocaleString() ?? "none";
   const counted = m.counted as Record<string, number> | undefined;
+  const change = (key: string, format: (n: number | null) => string) =>
+    format(from[key]) + (from[key] === to[key] ? ", not changed" : " to " + format(to[key]));
   return {
-    "Storage quota": size(from.quota_bytes) + " to " + size(to.quota_bytes),
-    "Object quota": count(from.quota_objects) + " to " + count(to.quota_objects),
+    "Storage quota": change("quota_bytes", size),
+    "Object quota": change("quota_objects", count),
     "Used then": counted && amounts(counted.used_bytes, counted.object_count),
   };
 }
@@ -168,7 +178,7 @@ export function facts({ action, metadata: m }: Event): Record<string, string | u
         Note: t("note"),
         "Notice to the owner": t("owner_notice"),
         "Status before": statuses[m.previous_status as keyof typeof statuses] ?? t("previous_status"),
-        "Owners' accounts disabled":
+        "Owners’ accounts disabled":
           typeof m.disable_accounts === "boolean" ? (m.disable_accounts ? "Yes" : "No") : undefined,
         "Accounts enabled": Array.isArray(m.enabled_accounts) ? m.enabled_accounts.join("\n") : undefined,
       };
@@ -193,8 +203,8 @@ export function organizationMessage(e: Event) {
   const name = (e.metadata.organization as Event["resource"] | undefined)?.name ?? e.resource.name;
   return (
     name +
-    ' reads this in its own log as "' +
+    " reads this in its own log as “" +
     actionLabel(action, e) +
-    '", by "Instance operator". No administrator is named there.'
+    "”, by “Instance operator”. No administrator is named there."
   );
 }

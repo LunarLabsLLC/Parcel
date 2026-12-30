@@ -1,27 +1,11 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { events as records } from "./audit/fixtures.mjs";
 import { instanceActions } from "../../src/api/audit";
 import { facts, organizationMessage } from "../../src/admin/audit/facts";
 import { actionName, browserName, readFilters, removed, words } from "../../src/admin/audit/words";
 import { parameters, type Event } from "../../src/admin/audit/log";
 
-const data = readFileSync(
-  new URL("../../../backend/internal/httpapi/testdata/instance-audit.txt", import.meta.url),
-  "utf8",
-);
-const events = data
-  .split("\n")
-  .filter((line) => line.startsWith("instance "))
-  .map((line) => {
-    const [action, actor, target, json] = line.substring(9).split(" | ");
-    const [type, ...name] = target.split(" ");
-    return {
-      action,
-      resource: { type, name: name.join(" "), id: "target" },
-      actor: { type: actor.split(" ")[0], name: actor.slice(actor.indexOf(" ") + 1), id: "actor" },
-      metadata: JSON.parse(json.replaceAll('"*"', '"2026-12-30T13:58:40Z"')),
-    } as Event;
-  });
+const events = records as Event[];
 const sample = (action: string) => events.find((e) => e.action === action)!;
 
 test("the instance picker covers every action the server records and every fixture renders", () => {
@@ -60,9 +44,10 @@ test("reads resolve names only from loaded events and replay only supported filt
     resource_id: "target",
   });
   expect(words({ ...e, metadata }).target).toContain(
-    "Sign-ins · by one person · about one account · older than 30 Dec 2026, 13:58:40",
+    "Sign-ins · by one person · about one account · older than 30\u00a0Dec\u00a02026, 13:58:40\u00a0UTC",
   );
   expect(words({ ...e, metadata: { filters: {} } }).target).toBe("no filter");
+  expect(words({ ...e, metadata: { filters: { resource_type: "account" } } }).target).toBe("about accounts");
 });
 test("account actions distinguish method, actor, target and absent values", () => {
   expect(removed(["authenticator_app", "passkey", "recovery_code"])).toBe(
@@ -74,6 +59,34 @@ test("account actions distinguish method, actor, target and absent values", () =
   expect(words(sample("account.organization_limit_update")).extra).toBe("default of 5 to 2");
   expect(browserName("Firefox/145.0 (Linux)")).toBe("Firefox on Linux");
   expect(browserName("unknown")).toBe("An unknown browser");
+  expect(browserName("")).toBe("");
+});
+test("rows distinguish first accounts, reports and empty results", () => {
+  expect(words(sample("account.register")).extra).toBe(
+    "password · first account, administrator of the instance",
+  );
+  expect(words(sample("moderation.case_open")).extra).toBe("from a report · Other");
+  expect(words({ ...sample("account.two_step_reset"), metadata: { methods: [] } }).extra).toBe(
+    "nothing was set up",
+  );
+  expect(words({ ...sample("identity_provider.delete"), metadata: { accounts: 0 } }).extra).toBe(
+    "no account was connected",
+  );
+  expect(
+    words({
+      ...sample("organization.recount"),
+      metadata: { buckets_counted: 6, buckets_corrected: 0, finished: false },
+    }).extra,
+  ).toBe("stopped after 6 buckets, none was wrong");
+  expect(facts(sample("organization.quota_update"))["Object quota"]).toBe("none, not changed");
+});
+test("policy changes separate sentences and use the policy's name for the sharing limit", () => {
+  const policy = facts(sample("moderation.policy_update"));
+  expect(policy.Reason).toMatch(/^Before: .*\nAfter: PARCEL_CLOUDFLARE_ATTESTATION is permitted\.$/);
+  expect(policy.Sharing).toMatch(/^Before: .*\nAfter: public_exposure is allowed/);
+  expect(policy["Public sharing limit"]).toBe("None to Without a hash check");
+  const admin = events.find((e) => e.action === "moderation.policy_update" && e.actor.type === "user")!;
+  expect(facts(admin).Attestation).toBe("Before: Turned on for this zone.\nAfter: None");
 });
 test("server configuration, issuer tests and administrator changes keep their own words", () => {
   expect(words(sample("identity_provider.test")).extra).toBe("client refused");
@@ -87,7 +100,7 @@ test("server configuration, issuer tests and administrator changes keep their ow
   expect(facts(sample("attachments.endpoints_update")).Added).toBe("https://s3.example.com");
   expect(facts(sample("organization.quota_update"))["Storage quota"]).toBe("none to 1 TiB");
   expect(organizationMessage(sample("moderation.suspend_owner"))).toContain(
-    'olive Org reads this in its own log as "Organization suspended", by "Instance operator".',
+    "olive Org reads this in its own log as “Organization suspended”, by “Instance operator”.",
   );
   expect(organizationMessage(sample("organization.recount"))).toBeUndefined();
   expect(organizationMessage(sample("moderation.quarantine"))).toBeUndefined();

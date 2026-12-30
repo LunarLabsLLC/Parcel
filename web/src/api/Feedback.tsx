@@ -215,9 +215,9 @@ export function Result<T>({
     </>
   );
 }
-export function Offline() {
+export function Offline({ hideTime = false }: { hideTime?: boolean }) {
   const online = useOnline();
-  const queries = online ? [] : client.getQueryCache().findAll({ type: "active" });
+  const queries = online || hideTime ? [] : client.getQueryCache().findAll({ type: "active" });
   const last = queries.some((q) => q.state.error && !q.state.dataUpdatedAt)
     ? 0
     : Math.max(0, ...queries.map((q) => q.state.dataUpdatedAt));

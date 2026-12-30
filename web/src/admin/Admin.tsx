@@ -262,7 +262,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
               ))}
             </nav>
           )}
-          <Offline />
+          <Offline hideTime={audit} />
           <div className="scroll stack" key={path}>
             {moderation && !id && policy.data && scanners.data && (
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />

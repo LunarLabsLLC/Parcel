@@ -25,7 +25,7 @@ async function authorize(p, pwd) {
   await heading(p, "Sign in again");
   await field(dialog(p), "Password").fill(pwd);
   await button(dialog(p), "Sign in").click();
-  await dialog(p).waitFor({ state: "hidden" });
+  await role(p, "heading", "Sign in again").waitFor({ state: "hidden" });
 }
 
 function seed(sql) {
@@ -61,6 +61,23 @@ async function requests({ p, check, pwd, sql, expire }) {
   reads(1);
   assert.deepEqual(sent[0], { limit: "100" });
   await check(p, "audit-events");
+  const picker = role(p, "combobox", "Action");
+  await picker.fill("provider");
+  await role(p, "option", "Changed sign-in provider").waitFor();
+  const focus = await p.evaluateHandle(() => {
+    const path = [];
+    const record = (event) => path.push(!event.target.closest("[aria-hidden=true]"));
+    document.addEventListener("focusin", record);
+    return () => {
+      document.removeEventListener("focusin", record);
+      return path;
+    };
+  });
+  for (const key of ["Tab", "Shift+Tab", "Shift+Tab"]) await p.keyboard.press(key);
+  await p.getByRole("listbox").waitFor({ state: "hidden" });
+  assert.deepEqual(await focus.evaluate((stop) => stop()), [true, true, true]);
+  await focus.dispose();
+  reads(1);
   await role(p, "link", "Keycloak").click();
   await heading(p, "Edit provider");
   await p.goBack();
@@ -109,6 +126,7 @@ async function requests({ p, check, pwd, sql, expire }) {
   });
   await p.context().setOffline(true);
   await disconnected(p).waitFor();
+  assert.equal(await p.getByText(/Showing data from/).count(), 0);
   assert.ok(await button(p, older).isDisabled());
   await first(p).click();
   await heading(p, "Event details");
@@ -169,6 +187,10 @@ async function requests({ p, check, pwd, sql, expire }) {
   await p.locator("li button").filter({ hasText: "older than" }).first().click();
   await p.getByText(/Events older than/).waitFor();
   await text(p, "Signed in · account.login").waitFor();
+  await p
+    .locator("code")
+    .filter({ hasText: /^account\.login$/ })
+    .waitFor();
   await check(p, "audit-read-filters");
   await text(p, "Recorded details").click();
   await p.locator("details code").filter({ hasText: "older_than" }).waitFor();
@@ -184,6 +206,8 @@ async function requests({ p, check, pwd, sql, expire }) {
   );
   await button(p, older).click();
   await text(p, "Older events did not load.").waitFor();
+  await button(p.locator(".status"), "Copy request ID").waitFor();
+  assert.ok((await p.locator(".status").boundingBox()).height <= 44);
   await check(p, "audit-later-error");
   reads(10);
   await button(p, "Try again").click();
@@ -265,6 +289,27 @@ async function interactions({ p, pwd, check, captures, expire }) {
   await p.getByRole("button", { name: /Show only events about/ }).click();
   await ready(p);
   await check(p, "audit-by-about");
+  for (const [width, height] of [
+    [390, 844],
+    [320, 780],
+    [720, 450],
+    [1152, 600],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await p.getByRole("button", { name: "Filters (5)" }).waitFor();
+    await p.waitForFunction(() => {
+      const list = document.querySelector("main li [data-instance]")?.closest(".scroll");
+      return (
+        list &&
+        getComputedStyle(list).overflowY === "visible" &&
+        list.parentElement.scrollHeight > list.parentElement.clientHeight
+      );
+    });
+    await first(p).scrollIntoViewIfNeeded();
+    await button(p, older).scrollIntoViewIfNeeded();
+    assert.ok(await button(p, older).evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight + 1));
+  }
+  await p.setViewportSize({ width: 1440, height: 960 });
   await button(p, "Clear").click();
   await ready(p);
   await action(p, "All recovery link events");
@@ -374,9 +419,9 @@ async function film(context, pwd) {
 export async function run(context) {
   const { page, setup, sql, check, captures } = context;
   const p = await page();
-  const { pwd } = await register(p, setup);
+  const { pwd, user } = await register(p, setup);
   const person = await page();
-  await register(person, undefined, email);
+  const jon = await register(person, undefined, email);
   seed(sql);
   const { new_provider } = await api(p, "/admin/authentication");
   await api(p, "/admin/authentication/providers", {
@@ -388,6 +433,21 @@ export async function run(context) {
     issuer: "https://login.example.org",
   });
   if (process.env.PARCEL_AUDIT_CASE === "film") return film(context, pwd);
+  if (process.env.PARCEL_AUDIT_CASE === "review") {
+    const { review } = await import("./audit/review.mjs");
+    return review({
+      ...context,
+      p,
+      user,
+      account: jon.user,
+      provider: new_provider.id,
+      pwd,
+      authorize,
+      ready,
+      path,
+      route,
+    });
+  }
   if (process.env.PARCEL_AUDIT_CASE === "states") {
     await p.goto(route);
     await ready(p);

@@ -99,6 +99,8 @@ async function page(second = false, options = {}) {
   return p;
 }
 async function prepare(page, name) {
+  if (name === "audit-later-error" || name === "audit-older" || name === "audit-end")
+    await page.locator(".status").scrollIntoViewIfNeeded();
   if (name === "security-second" || name === "org-second")
     await page
       .getByRole("dialog", { name: "Enter your code" })
@@ -135,7 +137,7 @@ async function prepare(page, name) {
     await page.getByRole("menu").waitFor();
   }
 }
-async function check(p, label, session) {
+async function check(p, label, session, view) {
   const sessions = process.env.PARCEL_TEST_TWO_STEP === "sessions";
   if (sessions || process.env.PARCEL_TEST_TWO_STEP === "recovery") console.log(label);
   if (screens) {
@@ -188,9 +190,9 @@ async function check(p, label, session) {
       await capture(
         p,
         label,
-        prepare,
+        view?.prepare ?? prepare,
         session,
-        sizes.filter(([width]) => width !== 1024),
+        view?.sizes ?? sizes.filter(([width]) => width !== 1024),
       );
     } else if (sessions) {
       const views = ["login", "login-checked", "login-provider", "login-provider-checked"].includes(label)

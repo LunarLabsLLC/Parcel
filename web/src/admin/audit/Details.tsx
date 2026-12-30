@@ -8,7 +8,7 @@ import { authentication } from "../access";
 import { casePath } from "../queue/model";
 import type { Event, Filters } from "./log";
 import { facts, organizationMessage } from "./facts";
-import { browserName, groups, readFilters, stamp, targets, words } from "./words";
+import { browserName, groups, readFilters, stamp, targetType, words } from "./words";
 import a from "../../activity/Activity.module.css";
 import s from "./Audit.module.css";
 
@@ -49,10 +49,10 @@ export function line(event: Event, heading = false) {
 }
 
 function Read({ event, filters }: { event: Event; filters: Filters }) {
-  const { action, action_prefix, actor_id, resource_type, resource_id, since, until, by, about } = filters;
+  const { action, action_prefix, actor_id, resource_id, since, until, by, about } = filters;
   const id = action || action_prefix;
   const name = id && (instanceActions[id] ?? groups[id]);
-  const type = resource_type && (targets[resource_type] ?? resource_type);
+  const type = targetType(filters);
   const older = event.metadata.older_than;
   const fields = {
     Action: id && (name ? name + " · " : "") + id,
@@ -66,15 +66,28 @@ function Read({ event, filters }: { event: Event; filters: Filters }) {
     From: since && stamp(since),
     Until: until && stamp(until),
   };
+  const identifiers: Record<string, string | undefined> = { Action: id, By: actor_id, About: resource_id };
+  function render(key: string, value: string) {
+    const identifier = identifiers[key];
+    return (
+      <span className="grow">
+        {visibleName(identifier ? value.slice(0, -identifier.length) : value)}
+        {identifier && <code>{visibleName(identifier)}</code>}
+      </span>
+    );
+  }
   return (
     <>
-      <h3>Filters</h3>
-      {Object.values(fields).some(Boolean) ? (
-        <EventFields fields={fields} />
-      ) : (
-        <p>None. This read had no filter.</p>
-      )}
+      <small>Filters</small>
+      <div className={"stack " + s.criteria}>
+        {Object.values(fields).some(Boolean) ? (
+          <EventFields fields={fields} render={render} />
+        ) : (
+          <p>None. This read had no filter.</p>
+        )}
+      </div>
       <EventFields
+        render={render}
         fields={{
           Page: typeof older === "string" ? "Events older than " + stamp(older) : "The newest events",
         }}
@@ -114,15 +127,21 @@ export default function Details({
     ["instance.quota_update", "attachments.endpoints_update", "moderation.policy_update"].includes(action);
   const message = organizationMessage(event);
   const link = targetPath(event);
+  const mono = words(event).mono;
   const render = (key: string, value: string) => {
     const to = key === "Case" ? casePath(value) : key === "Target" && link;
+    const code =
+      key.endsWith(" ID") ||
+      ["Issuer", "Report reference", "Accounts enabled", "Address", "Client", "Action"].includes(key) ||
+      (key === "Target" && mono) ||
+      (action === "attachments.endpoints_update" && (key === "Added" || key === "Removed"));
     if (to)
       return (
         <Link className="grow" to={to}>
-          {visibleName(value)}
+          {code ? <code>{visibleName(value)}</code> : visibleName(value)}
         </Link>
       );
-    if (key === "Actor" || ["Note", "Notice to the owner", "Statement", "Passkey name"].includes(key))
+    if (!code)
       return (
         <span className="grow">
           {visibleName(value)}
@@ -146,7 +165,7 @@ export default function Details({
   return (
     <Inspector title="Event details" close={close}>
       <div className="stack tight">
-        <h3 tabIndex={-1} ref={title}>
+        <h3 tabIndex={-1} ref={title} className={s.title}>
           {line(event, true)}
         </h3>
         <small>
@@ -155,7 +174,7 @@ export default function Details({
       </div>
       {startup && (
         <p>
-          Parcel read this from the server's configuration when it started. No administrator is named, because
+          Parcel read this from the server’s configuration when it started. No administrator is named, because
           the change was made outside Parcel.
         </p>
       )}
@@ -186,6 +205,7 @@ export default function Details({
         />
         {replay && <Read event={event} filters={replay} />}
         <EventFields
+          render={render}
           fields={{
             Address: event.ip,
             Browser: browserName(event.user_agent),

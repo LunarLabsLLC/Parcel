@@ -12,12 +12,17 @@ export const groups: Record<string, string> = {
   "organization.": "All organization events",
   "audit.": "All reads of this log",
 };
-export const targets: Record<string, string> = {
+const targets: Record<string, string> = {
   account: "account",
   identity_provider: "provider",
   moderation_case: "case",
   organization: "organization",
 };
+export function targetType({ resource_type, resource_id }: Filters) {
+  if (!resource_type) return;
+  const type = targets[resource_type];
+  return type ? (resource_id ? type : type + "s") : resource_type;
+}
 export const methods: Record<string, string> = {
   authenticator_app: "authenticator app",
   passkey: "passkey",
@@ -40,7 +45,7 @@ export const results: Record<string, string> = {
   client_not_checked: "client not confirmed",
 };
 export const service = (name: string) =>
-  name === "cloudflare_csam" ? "Cloudflare's CSAM Scanning Tool" : name;
+  name === "cloudflare_csam" ? "Cloudflare’s CSAM Scanning Tool" : name;
 export const marks = (values: number[]) => values.map((n) => n + "%").join(", ");
 export const removed = (names: string[]) =>
   names
@@ -50,8 +55,10 @@ export const removed = (names: string[]) =>
     .join(", ") || "Nothing";
 export const limit = (value: unknown, fallback: unknown) =>
   value == null ? "default of " + fallback : String(value);
-export const stamp = (value: string) => date(value) + ", " + iso(value).slice(11, 19) + "\u00a0UTC";
+export const stamp = (value: string) =>
+  date(value).replaceAll(" ", "\u00a0") + ", " + iso(value).slice(11, 19) + "\u00a0UTC";
 export function browserName(agent: string) {
+  if (!agent) return "";
   const { browser, system } = device(agent);
   return browser && system ? browser + " on " + system : "An unknown browser";
 }
@@ -76,7 +83,7 @@ export function readFilters(metadata: Event["metadata"], events: Event[]): Filte
 }
 function summary(m: Event["metadata"]) {
   const f = (m.filters ?? {}) as Filters;
-  const type = f.resource_type && (targets[f.resource_type] ?? f.resource_type);
+  const type = targetType(f);
   return (
     [
       f.action && actionName(f.action),
@@ -117,7 +124,7 @@ export function words(e: Event) {
           : m.ended_sessions + (m.ended_sessions === 1 ? " session ended" : " sessions ended"));
       break;
     case "account.two_step_reset":
-      extra = removed(m.methods as string[]);
+      extra = (m.methods as string[]).length ? removed(m.methods as string[]) : "nothing was set up";
       break;
     case "account.recovery_link_create":
       if (m.replaced) label = "Replaced recovery link";
@@ -135,7 +142,7 @@ export function words(e: Event) {
       extra =
         String(m.provider ?? m.method) +
         (m.second_step ? ", then " + (methods[String(m.second_step)] ?? m.second_step) : "") +
-        (m.instance_admin ? ", first account, administrator of the instance" : "");
+        (m.instance_admin ? " · first account, administrator of the instance" : "");
       break;
     case "account.password_change":
       if (m.replaced_recovery_link_password) extra = "replaced the password from a recovery link";
@@ -177,7 +184,10 @@ export function words(e: Event) {
       break;
     }
     case "identity_provider.delete":
-      extra = m.accounts + (m.accounts === 1 ? " account was connected" : " accounts were connected");
+      extra =
+        m.accounts === 0
+          ? "no account was connected"
+          : m.accounts + (m.accounts === 1 ? " account was connected" : " accounts were connected");
       break;
     case "identity_provider.test":
       extra = results[String(m.result)] ?? String(m.result);
@@ -202,7 +212,7 @@ export function words(e: Event) {
       extra = String(category);
       break;
     case "moderation.case_open":
-      extra = "from a " + m.source + ", " + category;
+      extra = "from a " + m.source + " · " + category;
       break;
     case "moderation.file_changed":
       extra = "now " + bytes(Number(m.size));
@@ -218,7 +228,7 @@ export function words(e: Event) {
       const n = Number(m.buckets_corrected);
       const buckets = m.buckets_counted + (m.buckets_counted === 1 ? " bucket" : " buckets");
       extra =
-        (m.finished ? (n || "none") + " of " + buckets : "stopped after " + buckets + ", " + n) +
+        (m.finished ? (n || "none") + " of " + buckets : "stopped after " + buckets + ", " + (n || "none")) +
         (n > 1 ? " were wrong" : " was wrong");
       break;
     }
@@ -235,7 +245,7 @@ export function words(e: Event) {
       break;
     default:
       if (r.type === "moderation_case" && organization)
-        extra = organization + (m.disable_accounts ? " · owners' accounts disabled" : "");
+        extra = organization + (m.disable_accounts ? " · owners’ accounts disabled" : "");
   }
   const mono =
     (r.type === "moderation_case" && action !== "moderation.lift_suspension") ||
