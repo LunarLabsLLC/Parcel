@@ -46,6 +46,11 @@ export default function People({ own }: { own: string }) {
   useEffect(() => {
     if (find.data) name.current?.focus();
   }, [find.data]);
+  useEffect(() => {
+    if (result !== "created" && result !== "revoked" && result !== "missing") return;
+    const frame = requestAnimationFrame(() => document.getElementById("make-link")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [result]);
   const issue = reset.error instanceof ApiError ? reset.error.problem : undefined;
   const locked = issue?.code === "last_sign_in_method";
   const error =
@@ -278,7 +283,6 @@ export default function People({ own }: { own: string }) {
             if (!status) return;
             report(status);
             openRecovery(undefined);
-            requestAnimationFrame(() => document.getElementById("make-link")?.focus());
           }}
         />
       )}
