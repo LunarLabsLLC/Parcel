@@ -116,7 +116,6 @@ export function App() {
     if (id) sessionStorage.removeItem("parcel.switched");
   }, [session.data]);
   if (leaving) return <Loading />;
-  if (path === "/recover") return <Recover complete={() => setRecovered(true)} />;
   if (path === "/invite")
     return (
       <Suspense fallback={<Loading />}>
@@ -129,7 +128,14 @@ export function App() {
         <Continue connected={(name) => setConnected("Connected " + name + " to your account.")} />
       </Suspense>
     );
-  if (auth) return <Auth register={path === "/register"} recovered={recovered} />;
+  if (auth)
+    return (
+      <Auth
+        register={path === "/register"}
+        recovery={path === "/recover" && <Recover complete={() => setRecovered(true)} />}
+        recovered={recovered}
+      />
+    );
   if (session.isPending) return <Loading />;
   if (!session.data && session.error)
     return (

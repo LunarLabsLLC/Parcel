@@ -5,7 +5,7 @@ import { Button, Field, Form, Notice } from "@parcel/ui/core";
 import { api, ApiError, client, useConfig, useOnline, useSingleMutation } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
-import { Stage } from "../Stage";
+import { StageHeading } from "../Stage";
 import { waitMessage } from "../steps/Code";
 import { signOut } from "../steps/account";
 import { takeRecoveryLink } from "./link";
@@ -88,9 +88,10 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
   const issue = problem instanceof ApiError ? problem : undefined;
   const limit = issue?.problem.status === 429 && issue.retryAfter ? waitMessage(issue.retryAfter) : undefined;
   const stage = (title: string, children?: ReactNode, focusTitle = false) => (
-    <Stage recovery title={title} focusTitle={focusTitle} sub={<code>{location.host}</code>}>
+    <>
+      <StageHeading title={title} focus={focusTitle} sub={<code>{location.host}</code>} />
       {children}
-    </Stage>
+    </>
   );
   if (used && (session.data || session.error))
     return stage(

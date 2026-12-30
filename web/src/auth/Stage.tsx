@@ -30,6 +30,7 @@ export function Logo({ word = false, large = false }: { word?: boolean; large?: 
     <img
       className={s.logo}
       alt="Parcel"
+      decoding="sync"
       width={word || large ? 96 : 48}
       style={{ aspectRatio: word ? "424 / 96" : "1" }}
       src={dark ? darkMark : lightMark}
@@ -53,6 +54,17 @@ function Folds() {
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
+export function StageHeading({ title, sub, focus }: { title: string; sub?: ReactNode; focus?: boolean }) {
+  useTitle(title || "Recovery link");
+  return (
+    <div className={s.heading}>
+      <h1 key={title} tabIndex={focus ? -1 : undefined} ref={focus ? focusHeading : undefined}>
+        {title || <span className="sr">Checking your link</span>}
+      </h1>
+      {sub && <p>{sub}</p>}
+    </div>
+  );
+}
 export function Stage({
   title,
   sub,
@@ -60,19 +72,16 @@ export function Stage({
   welcome = false,
   recovery = false,
   login = false,
-  focusTitle = false,
   plain = false,
 }: {
-  title: string;
+  title?: string;
   sub?: ReactNode;
   children: ReactNode;
   welcome?: boolean;
   recovery?: boolean;
   login?: boolean;
-  focusTitle?: boolean;
   plain?: boolean;
 }) {
-  useTitle(title || "Recovery link");
   const online = useOnline();
   return (
     <main className={s.stage} data-welcome={welcome || undefined} data-recovery={recovery || undefined}>
@@ -88,12 +97,7 @@ export function Stage({
         data-login={login || recovery || undefined}
       >
         <Logo large={welcome} />
-        <div className={s.heading}>
-          <h1 key={title} tabIndex={focusTitle ? -1 : undefined} ref={focusTitle ? focusHeading : undefined}>
-            {title || <span className="sr">Checking your link</span>}
-          </h1>
-          {sub && <p>{sub}</p>}
-        </div>
+        {title !== undefined && <StageHeading title={title} sub={sub} />}
         {!recovery && <Offline />}
         {children}
         {recovery && !online && (
@@ -350,10 +354,12 @@ export function LoginForm({
 export function Auth({
   register,
   notice,
+  recovery,
   recovered,
 }: {
   register: boolean;
   notice?: ReactNode;
+  recovery?: ReactNode;
   recovered?: boolean;
 }) {
   const config = useConfig();
@@ -365,6 +371,7 @@ export function Auth({
     if (error instanceof ApiError && error.problem.code === "account_disabled")
       setDisabled({ notice: error.problem.notice, email });
   }
+  if (recovery) return <Stage recovery>{recovery}</Stage>;
   if (disabled) return <DisabledAccount {...disabled} />;
   return (
     <Stage

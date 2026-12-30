@@ -14,6 +14,7 @@ const makePath = "**/api/v1/admin/accounts/*/recovery-link";
 const problem = "This recovery link does not work";
 const ready = "Set a new password";
 const recovered = "Someone used a recovery link";
+const logo = (p) => role(p, "img", "Parcel").elementHandle();
 const newPassword = (p) => field(p, "New password");
 const confirm = (p, name) => button(dialog(p), name);
 const byName = (p, name) => p.getByText(name).first().waitFor();
@@ -47,7 +48,7 @@ async function lose(route) {
 async function forgot(person, check) {
   await person.goto("/login");
   await role(person, "link", "Forgot?").waitFor();
-  const mark = person.getByRole("img", { name: "Parcel", exact: true });
+  const mark = await logo(person);
   const top = (await mark.boundingBox()).y;
   await check(person, "sign-in-forgot");
   await role(person, "link", "Forgot?").click();
@@ -64,12 +65,14 @@ async function film({ page, issue, captures }, group) {
   assert.ok(captures && dir);
   const width = Number(process.env.PARCEL_STAGE_SIZE ?? 1440);
   const [, height] = captures.sizes.find(([w]) => w === width);
+  const colorScheme = process.env.PARCEL_STAGE_THEME ?? "light";
+  assert.ok(["light", "dark"].includes(colorScheme));
   const take = Number(process.env.PARCEL_RECOVERY_TAKE ?? 1);
   const slow = group === "set-password" && take >= 9;
   const suffix = group === "set-password" ? "-" + take + (slow ? "-4x" : "") : "";
-  const name = group + "-" + width + "-light" + suffix + ".webm";
+  const name = group + "-" + width + "-" + colorScheme + suffix + ".webm";
   const person = await page(true, {
-    colorScheme: "light",
+    colorScheme,
     reducedMotion: "no-preference",
     recordVideo: { dir, size: { width, height } },
   });
@@ -94,6 +97,7 @@ async function film({ page, issue, captures }, group) {
       await field(person, "Email").waitFor();
       await byName(person, "Sign in with it.");
     }
+    assert.equal(await person.evaluate(() => document.documentElement.dataset.theme), colorScheme);
     await person.waitForTimeout(1000);
   } finally {
     await person.context().close();
@@ -135,6 +139,7 @@ async function stage({ p, person, check, issue }) {
   await person.context().setOffline(false);
   assert.ok((await input.inputValue()) === password);
   const pending = await hold(person, usePath);
+  const mark = await logo(person);
   const buttonTop = (await set.boundingBox()).y;
   await input.press("Enter");
   await pending.sent;
@@ -150,6 +155,7 @@ async function stage({ p, person, check, issue }) {
   session.release();
   await heading(person, "Sign in to Parcel");
   await byName(person, "Sign in with it.");
+  assert.ok(await mark.evaluate((el) => el.isConnected));
   await person.waitForFunction(() => document.activeElement?.name === "email");
   await check(person, "new-password-set");
   await field(person, "Email").fill(email);
