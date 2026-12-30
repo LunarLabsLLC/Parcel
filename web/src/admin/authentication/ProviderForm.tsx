@@ -88,7 +88,7 @@ export function ProviderForm({
           hint={name ? `The button reads “Continue with ${name}”.` : "Shown on the sign-in button."}
         />
         {saved ? (
-          <Field label="Kind" value={kinds[kind]} fixed />
+          <Field label="Kind" value={kinds[kind]} fixed hint="The kind cannot change after saving." />
         ) : (
           <Choose
             label="Kind"
