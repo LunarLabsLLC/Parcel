@@ -6,6 +6,7 @@ import { Failure } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { authentication } from "../access";
 
+const kinds = { oidc: "OpenID Connect", google: "Google" };
 const steps = {
   read_discovery: "Read discovery document",
   read_keys: "Read signing keys",
@@ -86,19 +87,20 @@ export function ProviderForm({
           isReadOnly={busy}
           hint={name ? `The button reads “Continue with ${name}”.` : "Shown on the sign-in button."}
         />
-        <Choose
-          label="Kind"
-          value={kind}
-          disabled={!!saved || busy}
-          options={[
-            { id: "oidc", label: "OpenID Connect" },
-            { id: "google", label: "Google" },
-          ]}
-          onChange={(value) => {
-            setKind(value === "google" ? "google" : "oidc");
-            submit.reset();
-          }}
-        />
+        {saved ? (
+          <Field label="Kind" value={kinds[kind]} isReadOnly />
+        ) : (
+          <Choose
+            label="Kind"
+            value={kind}
+            disabled={busy}
+            options={Object.entries(kinds).map(([id, label]) => ({ id, label }))}
+            onChange={(value) => {
+              setKind(value === "google" ? "google" : "oidc");
+              submit.reset();
+            }}
+          />
+        )}
         <Field
           key={kind}
           label="Issuer"
@@ -109,8 +111,7 @@ export function ProviderForm({
           maxLength={300}
           spellCheck="false"
           defaultValue={saved?.issuer ?? (kind === "google" ? "https://accounts.google.com" : "")}
-          isDisabled={!!saved || kind === "google"}
-          isReadOnly={busy}
+          isReadOnly={!!saved || kind === "google" || busy}
           hint={
             saved
               ? "The issuer cannot change after saving."
