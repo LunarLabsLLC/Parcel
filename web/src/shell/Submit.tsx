@@ -31,7 +31,15 @@ export function Submit({
     </div>
   );
 }
-export function LeaveSecret({ saved, codes = false }: { saved: boolean; codes?: boolean }) {
+export function LeaveSecret({
+  saved,
+  codes = false,
+  link = false,
+}: {
+  saved: boolean;
+  codes?: boolean;
+  link?: boolean;
+}) {
   const leave = useBlocker({
     enableBeforeUnload: !saved,
     shouldBlockFn: () => !saved,
@@ -40,7 +48,13 @@ export function LeaveSecret({ saved, codes = false }: { saved: boolean; codes?: 
   return leave.status === "blocked" ? (
     <Panel
       compact
-      title={codes ? "Leave without storing these recovery codes?" : "Leave without storing this key?"}
+      title={
+        link
+          ? "Leave without copying this link?"
+          : codes
+            ? "Leave without storing these recovery codes?"
+            : "Leave without storing this key?"
+      }
       close={leave.reset}
     >
       <p>{codes ? "They" : "It"} cannot be shown again.</p>

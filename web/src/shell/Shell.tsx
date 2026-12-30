@@ -15,19 +15,11 @@ import {
   Empty,
 } from "@parcel/ui";
 import { teamList, useNotices, accountList, useRoles } from "../organization/data";
-import {
-  useCollection,
-  ApiError,
-  api,
-  client,
-  dropAttempt,
-  useConfig,
-  useOnline,
-  type Schema,
-} from "../api/client";
+import { useCollection, useConfig, useOnline, type Schema } from "../api/client";
 import { adminTitle } from "../admin/access";
 import { AdminDenied, Denied, Failure, Offline, OperatorMessage, Owners, PageFailure } from "../api/Feedback";
 import { Logo } from "../auth/Stage";
+import { signOut } from "../auth/steps/account";
 import { orgPath, useKeys, usePage, useTitle, type Workspace } from "./location";
 import { usePreferences } from "../account/preferences";
 import { useTransfers } from "../transfers/Transfers";
@@ -167,19 +159,8 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
   useConfig(online);
   const logout = useMutation({
     mutationFn: async () => {
-      const prefs = localStorage.getItem("parcel.preferences");
       await transfers.cancelAll();
-      await Promise.all([
-        dropAttempt(),
-        api.POST("/auth/logout").catch((error) => {
-          if (!(error instanceof ApiError && error.problem.status === 401)) throw error;
-        }),
-      ]);
-      client.clear();
-      for (const key of Object.keys(localStorage))
-        if (key.startsWith("parcel.last.") || key.startsWith("parcel.view.")) localStorage.removeItem(key);
-      if (prefs) localStorage.setItem("parcel.preferences", prefs);
-      location.replace("/login");
+      await signOut();
     },
   });
   const toggleRail = () => (desktop ? collapse(!collapsed) : show(dialog === "nav" ? null : "nav"));

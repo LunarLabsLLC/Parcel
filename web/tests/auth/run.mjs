@@ -61,15 +61,11 @@ const dex = {
   },
 };
 
+function sql(statement) {
+  return services("exec", "-T", "postgres", "psql", "-U", "parcel", "-v", "ON_ERROR_STOP=1", "-c", statement);
+}
 function expire(all = false) {
-  const updated = services(
-    "exec",
-    "-T",
-    "postgres",
-    "psql",
-    "-U",
-    "parcel",
-    "-c",
+  const updated = sql(
     "UPDATE sessions SET authenticated_at = now()-interval '2 hours'" +
       (all
         ? ""
@@ -139,6 +135,7 @@ async function prepare(page, name) {
   }
 }
 async function check(p, label, session) {
+  if (process.env.PARCEL_TEST_TWO_STEP === "recovery") console.log(label);
   if (screens) {
     const { sizes, variants, capture } = captures;
     const login = process.env.PARCEL_TEST_TWO_STEP === "flows" && label.startsWith("second-");
@@ -185,7 +182,9 @@ async function check(p, label, session) {
       "register-providers",
       "security",
     ].includes(label);
-    if (login || !process.env.PARCEL_STAGE_SIZE)
+    if (process.env.PARCEL_TEST_TWO_STEP === "recovery")
+      await capture(p, label, prepare, session, [...sizes, variants[0], variants[2]]);
+    else if (login || !process.env.PARCEL_STAGE_SIZE)
       await capture(p, label, prepare, session, login ? [stage] : extra ? [...sizes, ...variants] : sizes);
   }
   if (label === "connected-toast") assert.ok(await p.getByText("Connected Dex to your account.").isVisible());
@@ -194,10 +193,14 @@ async function check(p, label, session) {
 try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
   if (suite) {
-    assert.ok(["flows", "passkeys", "states", "org", "exceptions", "enforcement", "revoked"].includes(suite));
+    assert.ok(
+      ["flows", "passkeys", "states", "org", "exceptions", "enforcement", "revoked", "recovery"].includes(
+        suite,
+      ),
+    );
     if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");
     const { run } = await import("./steps/" + suite + ".mjs");
-    await run({ page, setup, check, expire });
+    await run({ page, setup, check, expire, sql, dex });
   } else await signOn({ page, dex, setup, expire, check });
   assert.deepEqual(problems, []);
   console.log(engine.name(), "sign-on completed");

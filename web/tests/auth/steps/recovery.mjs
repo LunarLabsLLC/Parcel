@@ -1,0 +1,381 @@
+import { randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { button, heading, role, text } from "../../sharing/fixture.mjs";
+import { api, dialog, email, field, owner, register, security } from "./fixture.mjs";
+
+const create = "Create recovery link";
+const replace = "Replace recovery link";
+const revoke = "Revoke link";
+const reset = "Reset two-step sign-in";
+const checkPath = "**/api/v1/auth/recovery-links/check";
+const usePath = "**/api/v1/auth/recovery-links/use";
+const makePath = "**/api/v1/admin/accounts/*/recovery-link";
+const problem = "This recovery link does not work";
+const ready = "Set a new password";
+const newPassword = (p) => field(p, "New password");
+const confirm = (p, name) => button(dialog(p), name);
+const byName = (p, name) => p.getByText(name).first().waitFor();
+const find = async (p, mail = email) => {
+  await field(p, "Email address").fill(mail);
+  await button(p, "Find account").click();
+  await p.locator("dl").getByText("Recovery link", { exact: true }).waitFor();
+};
+
+async function hold(p, url) {
+  const pending = Promise.withResolvers();
+  const sent = p.waitForRequest(url);
+  await p.route(
+    url,
+    async (route) => {
+      await pending.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  return { release: pending.resolve, sent };
+}
+
+async function lose(route) {
+  const response = await route.fetch();
+  assert.ok(response.ok());
+  await response.dispose();
+  await route.abort();
+}
+
+async function stage({ p, person, check, issue }) {
+  await person.goto("/login");
+  await role(person, "link", "Forgot?").waitFor();
+  await check(person, "sign-in-forgot");
+  await role(person, "link", "Forgot?").click();
+  await heading(person, "Ask the operator");
+  await check(person, "ask-operator");
+  await role(person, "link", "Back to sign-in").click();
+  await heading(person, "Sign in to Parcel");
+  const url = await issue();
+  const wait = await hold(person, checkPath);
+  await person.goto(url, { waitUntil: "commit" });
+  await wait.sent;
+  assert.equal(new URL(person.url()).hash, "");
+  assert.equal(await newPassword(person).count(), 0);
+  await person.locator("h1:not(.sr)").filter({ hasText: "Checking your link" }).waitFor();
+  await check(person, "checking");
+  wait.release();
+  await heading(person, ready);
+  await person.waitForFunction(() => document.activeElement?.name === "new_password");
+  await check(person, "set-password");
+  const input = newPassword(person);
+  const set = button(person, "Set password");
+  await input.fill("short");
+  await input.press("Tab");
+  await byName(person, "This password is too short.");
+  await check(person, "too-short");
+  await input.fill("x".repeat(257));
+  await set.click();
+  await byName(person, "This password is too long.");
+  await check(person, "too-long");
+  const password = randomUUID();
+  await input.fill(password);
+  await person.context().setOffline(true);
+  await text(person, "Connection lost.").waitFor();
+  assert.ok(await set.isDisabled());
+  await check(person, "offline");
+  await person.context().setOffline(false);
+  assert.ok((await input.inputValue()) === password);
+  const pending = await hold(person, usePath);
+  await input.press("Enter");
+  await pending.sent;
+  assert.ok(await input.evaluate((el) => el.readOnly));
+  await check(person, "setting-password");
+  pending.release();
+  await heading(person, "Sign in to Parcel");
+  await byName(person, "Sign in with it.");
+  await person.waitForFunction(() => document.activeElement?.name === "email");
+  await check(person, "new-password-set");
+  await field(person, "Email").fill(email);
+  await field(person, "Password").fill(password);
+  await button(person, "Sign in").click();
+  await byName(person, /An administrator reset your/);
+  assert.equal(new URL(person.url()).pathname, security);
+  await check(person, "security-reset-after-link");
+  await button(person, "Change password").click();
+  await field(person, "Current password").waitFor();
+  await check(person, "security-current-password");
+  await person.goto(url);
+  await heading(person, problem);
+  await check(person, "used-link");
+  await person.reload();
+  await heading(person, "Ask the operator");
+  await p.goto("/admin/people");
+  await find(p);
+  await text(p, "None").waitFor();
+}
+
+async function manage({ p, person, check, pwd, route, expire }) {
+  await p.goto("/admin/organizations");
+  await role(p, "link", "People").click();
+  await find(p, owner);
+  await byName(p, /This is your account/);
+  assert.equal(await button(p, create).count(), 0);
+  await check(p, "people-self");
+  await find(p);
+  await check(p, "people-none");
+  await button(p, create).click();
+  await check(p, "create-link");
+  expire(true);
+  await confirm(p, create).click();
+  await heading(p, "Sign in again");
+  await check(p, "people-recent");
+  await field(dialog(p), "Password").fill(pwd);
+  await confirm(p, "Sign in").click();
+  await confirm(p, create).waitFor();
+  const wait = await hold(p, makePath);
+  await confirm(p, create).click();
+  await wait.sent;
+  await check(p, "creating-link");
+  wait.release();
+  await confirm(p, "Show").waitFor();
+  assert.ok(await confirm(p, "Done").isDisabled());
+  await p.keyboard.press("Escape");
+  await check(p, "link-hidden");
+  await confirm(p, "Show").click();
+  const link = await dialog(p).locator("output").textContent();
+  assert.ok(link.startsWith(process.env.PARCEL_TEST_URL + "/recover#"));
+  await api(p, route, undefined, "DELETE");
+  await check(p, "link-shown");
+  await confirm(p, "Hide").click();
+  await confirm(p, "Copy recovery link").click();
+  await text(dialog(p), "Copied").waitFor();
+  await p.context().setOffline(true);
+  await p.waitForFunction(() => !navigator.onLine);
+  await check(p, "sheet-offline");
+  await p.context().setOffline(false);
+  await api(p, "/auth/logout", {});
+  await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await byName(p, "Your session ended.");
+  await check(p, "sheet-session-ended");
+  await field(dialog(p), "Password").fill(pwd);
+  await confirm(p, "Sign in").click();
+  await confirm(p, "Show").click();
+  assert.ok((await dialog(p).locator("output").textContent()) === link);
+  await confirm(p, "Hide").click();
+  await p.evaluate(() => history.back());
+  await heading(p, "Leave without copying this link?");
+  await check(p, "link-leave");
+  await confirm(p, "Cancel").click();
+  await dialog(p).getByRole("checkbox").press("Space");
+  await confirm(p, "Done").click();
+  await button(p, replace).waitFor();
+  await p.waitForFunction(() => document.activeElement?.id === "make-link");
+  await check(p, "people-waiting");
+  await button(p, replace).click();
+  await check(p, "replace-link");
+  await confirm(p, replace).click();
+  await dialog(p).getByRole("checkbox").press("Space");
+  await confirm(p, "Done").click();
+  const revokeButton = button(p, "Revoke the recovery link for " + email);
+  await revokeButton.click();
+  await check(p, "revoke-link");
+  await confirm(p, revoke).click();
+  await byName(p, "It no longer works.");
+  await p.waitForFunction(() => document.activeElement?.id === "make-link");
+  await check(p, "revoked");
+  await api(p, route, undefined, "POST");
+  await find(p);
+  await api(p, route, undefined, "DELETE");
+  await revokeButton.click();
+  await confirm(p, revoke).click();
+  await byName(p, "No link was revoked.");
+  await check(p, "revoke-missing");
+  await person.goto("/admin/people");
+  await heading(person, "Permission required");
+  await check(person, "people-denied");
+}
+
+async function refusals({ p, sql, check }) {
+  const change = (set) => sql("UPDATE users SET " + set + " WHERE email='jon@example.org'");
+  await p.goto("/admin/people");
+  await find(p);
+  change("disabled_at=now()");
+  await button(p, create).click();
+  await confirm(p, create).click();
+  await byName(dialog(p), "Nothing was changed.");
+  await check(p, "disabled-refused");
+  await confirm(p, "Cancel").click();
+  assert.ok(await button(p, create).isDisabled());
+  await check(p, "disabled");
+  change("disabled_at=NULL, password_hash=NULL, password_changed_at=NULL");
+  sql(`INSERT INTO passkeys (user_id, host, credential_id, public_key, flags, sign_count, transports, name)
+    SELECT id, 'localhost', 'device', 'public', 0, 0, '{}', 'Office' FROM users WHERE email='jon@example.org'`);
+  await find(p);
+  await button(p, reset).click();
+  await confirm(p, reset).click();
+  await confirm(p, create).waitFor();
+  await check(p, "passkey-only");
+  await confirm(p, create).click();
+  await confirm(p, create).waitFor();
+  sql(`WITH provider AS (
+    INSERT INTO identity_providers (id,kind,name,issuer,client_id,sealed_client_secret,enabled)
+    VALUES (gen_random_uuid(),'oidc','Office','https://id.example.org','parcel','unused',true) RETURNING id
+  )
+  INSERT INTO user_identities (user_id,provider_id,subject,email)
+    SELECT users.id, provider.id, 'jon', users.email FROM provider, users WHERE users.email='jon@example.org'`);
+  await confirm(p, create).click();
+  await confirm(p, reset).waitFor();
+  await check(p, "provider-only");
+  await confirm(p, reset).click();
+  await confirm(p, reset).waitFor();
+  await confirm(p, "Cancel").click();
+  sql("INSERT INTO users (email, name) VALUES ('gone@example.org', 'Lee North')");
+  await find(p, "gone@example.org");
+  await button(p, create).click();
+  sql("DELETE FROM users WHERE email='gone@example.org'");
+  await confirm(p, create).click();
+  await text(p, "This account no longer exists.").waitFor();
+  await check(p, "person-gone");
+}
+
+async function lostReplies({ p, person, issue, route, check }) {
+  await p.goto("/admin/people");
+  await find(p);
+  const keys = [];
+  p.on("request", (r) => {
+    if (r.url().endsWith("/recovery-link") && r.method() === "POST")
+      keys.push(r.headers()["idempotency-key"]);
+  });
+  await button(p, create).click();
+  await p.route(makePath, lose, { times: 1 });
+  await confirm(p, create).click();
+  await byName(dialog(p), "The request got no answer.");
+  await check(p, "create-unanswered");
+  await confirm(p, "Try again").click();
+  await byName(dialog(p), "A recovery link was created");
+  assert.ok(keys[0] && keys[0] === keys[1]);
+  await check(p, "create-already-issued");
+  await confirm(p, replace).click();
+  await confirm(p, "Show").waitFor();
+  assert.notEqual(keys[1], keys[2]);
+  await dialog(p).getByRole("checkbox").press("Space");
+  await confirm(p, "Done").click();
+  const link = await issue();
+  await person.route(checkPath, (r) => r.abort(), { times: 1 });
+  await person.goto(link);
+  await heading(person, "Cannot reach " + new URL(link).host);
+  await check(person, "cannot-reach");
+  await button(person, "Try again").click();
+  await heading(person, ready);
+  await api(p, route, undefined, "DELETE");
+  await newPassword(person).fill(randomUUID());
+  await button(person, "Set password").click();
+  await heading(person, problem);
+  await check(person, "stopped-before-use");
+  await person.goto(await issue());
+  await newPassword(person).fill(randomUUID());
+  await person.route(usePath, lose, { times: 1 });
+  await button(person, "Set password").click();
+  await byName(person, "Your password may be set already.");
+  await check(person, "use-unanswered");
+  await button(person, "Set password").click();
+  await byName(person, "Your first try may have set the password.");
+  await check(person, "used-after-lost-answer");
+}
+
+async function otherSession({ p, person, issue, check }) {
+  await p.goto(await issue());
+  await newPassword(p).fill(randomUUID());
+  await button(p, "Set password").click();
+  await byName(p, "This browser is signed in as");
+  await check(p, "another-account");
+  await role(p, "link", "Stay signed in").click();
+  await p.waitForURL((url) => url.pathname !== "/recover");
+  await p.goto(await issue());
+  await newPassword(p).fill(randomUUID());
+  await button(p, "Set password").click();
+  await button(p, "Sign out").click();
+  await heading(p, "Sign in to Parcel");
+  assert.equal((await person.request.get("/api/v1/me")).status(), 401);
+  assert.equal((await p.request.get("/api/v1/me")).status(), 401);
+}
+
+async function limited({ p, person, issue, check }) {
+  const url = await issue();
+  await person.goto(url);
+  await heading(person, ready);
+  const data = { token: new URL(url).hash.slice(1) };
+  const reachLimit = async () => {
+    for (let i = 0; i < 15; i++) {
+      const res = await p.request.post("/api/v1/auth/recovery-links/check", {
+        data,
+        headers: { Origin: new URL(url).origin },
+      });
+      if (res.status() === 429) return;
+      assert.equal(res.status(), 204);
+    }
+    assert.fail("Expected the sign-in limit");
+  };
+  await reachLimit();
+  await newPassword(person).fill(randomUUID());
+  await button(person, "Set password").click();
+  await byName(person, "Too many attempts.");
+  await check(person, "use-limited");
+  await reachLimit();
+  await person.goto(url);
+  await heading(person, "Checking your link");
+  await byName(person, "Too many attempts.");
+  await check(person, "check-limited");
+  await p.goto("/admin/people");
+  await find(p);
+  await button(p, replace).click();
+  await reachLimit();
+  await confirm(p, replace).click();
+  await byName(p, "Too many attempts.");
+  await check(p, "create-limited");
+}
+
+async function provider({ p, person, page, check, issue, dex }) {
+  const { new_provider: provider } = await api(p, "/admin/authentication");
+  await dex.configure(provider.redirect_url);
+  const providers = "/admin/authentication/providers";
+  await api(p, providers, {
+    id: provider.id,
+    name: "Dex",
+    kind: "oidc",
+    issuer: dex.issuer,
+    client_id: dex.id,
+    client_secret: dex.secret,
+  });
+  await api(p, providers + "/" + provider.id, { enabled: true }, "PATCH");
+  await person.goto(security);
+  await button(person, "Connect").click();
+  await text(person, "Connected Dex.").waitFor();
+  const guest = await page();
+  await guest.goto(await issue());
+  await newPassword(guest).fill(randomUUID());
+  await button(guest, "Set password").click();
+  await byName(guest, "Sign in with it.");
+  await button(guest, "Continue with Dex").click();
+  await byName(guest, /An administrator reset your/);
+  assert.equal((await api(guest, "/me")).user.password_from_recovery_link, true);
+  await button(guest, "Change password").click();
+  await newPassword(guest).waitFor();
+  assert.equal(await field(guest, "Current password").count(), 0);
+  await check(guest, "security-replace-password");
+  await newPassword(guest).fill(randomUUID());
+  await confirm(guest, "Change password").click();
+  await text(guest, "Password changed.").waitFor();
+  assert.equal((await api(guest, "/me")).user.password_from_recovery_link, false);
+  await button(guest, "Change password").click();
+  await field(guest, "Current password").waitFor();
+}
+
+export async function run({ page, setup, check, expire, sql, dex }) {
+  const group = process.env.PARCEL_RECOVERY_CASE ?? "stage";
+  const cases = { stage, manage, refusals, lostReplies, otherSession, limited, provider };
+  assert.ok(Object.hasOwn(cases, group));
+  const p = await page();
+  const { pwd } = await register(p, setup);
+  const person = await page();
+  const { user } = await register(person, undefined, group === "provider" ? "kilgore@kilgore.trout" : email);
+  const route = "/admin/accounts/" + user.id + "/recovery-link";
+  const issue = async () => (await api(p, route, undefined, "POST")).url;
+  await cases[group]({ p, person, page, check, issue, route, pwd, expire, sql, dex });
+}

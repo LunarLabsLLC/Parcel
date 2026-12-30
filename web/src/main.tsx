@@ -7,8 +7,12 @@ import { client } from "./api/client";
 import { PageFailure } from "./api/Feedback";
 import { parseQuery, encodeQuery } from "./shell/search";
 import { App } from "./shell/App";
+import { captureRecoveryLink } from "./auth/recovery/link";
 import "./shell/main.css";
 
+captureRecoveryLink();
+window.addEventListener("popstate", captureRecoveryLink);
+window.addEventListener("hashchange", captureRecoveryLink);
 const root = createRootRoute({ component: App, errorComponent: PageFailure });
 const routes = [
   "/",
@@ -16,6 +20,7 @@ const routes = [
   "/login/continue",
   "/register",
   "/invite",
+  "/recover",
   "/account/appearance",
   "/account/security",
   "/welcome",

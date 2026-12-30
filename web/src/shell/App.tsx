@@ -17,6 +17,7 @@ import { AdminDenied, Failure, Offline, Unavailable, Result, PageFailure } from 
 import { Auth, Stage } from "../auth/Stage";
 import { Continue } from "../auth/providers/attempt";
 import { orgPath, usePage } from "./location";
+const Recover = lazy(() => import("../auth/recovery/Recover"));
 const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
 const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
 const Transfers = lazy(() => import("../transfers/Transfers").then((m) => ({ default: m.Transfers })));
@@ -53,7 +54,7 @@ export function App() {
   const lastWorkspace = useRef("/");
   const admin = path === "/admin" || path.startsWith("/admin/");
   useEffect(() => {
-    if (!admin && !["/login", "/login/continue", "/register", "/invite"].includes(path))
+    if (!admin && !["/login", "/login/continue", "/register", "/invite", "/recover"].includes(path))
       lastWorkspace.current = path + (search.size ? "?" + search : "");
   }, [path, admin, search]);
   const [leaving, leave] = useState(false);
@@ -69,8 +70,10 @@ export function App() {
     window.addEventListener("parcel-expired", show);
     return () => window.removeEventListener("parcel-expired", show);
   }, []);
-  const auth = path === "/login" || path === "/login/continue" || path === "/register";
+  const auth = path === "/login" || path === "/login/continue" || path === "/register" || path === "/recover";
+  const [recovered, setRecovered] = useState(false);
   useEffect(() => {
+    if (path !== "/login") setRecovered(false);
     if (!auth) return;
     document.documentElement.dataset.scope = "sign-in";
     const reset = () => document.documentElement.style.removeProperty("--sign-in-offset");
@@ -113,6 +116,18 @@ export function App() {
     if (id) sessionStorage.removeItem("parcel.switched");
   }, [session.data]);
   if (leaving) return <Loading />;
+  if (path === "/recover")
+    return (
+      <Suspense
+        fallback={
+          <Stage recovery title="" sub={<code>{location.host}</code>}>
+            {null}
+          </Stage>
+        }
+      >
+        <Recover complete={() => setRecovered(true)} />
+      </Suspense>
+    );
   if (path === "/invite")
     return (
       <Suspense fallback={<Loading />}>
@@ -125,7 +140,7 @@ export function App() {
         <Continue connected={(name) => setConnected("Connected " + name + " to your account.")} />
       </Suspense>
     );
-  if (auth) return <Auth register={path === "/register"} />;
+  if (auth) return <Auth register={path === "/register"} recovered={recovered} />;
   if (session.isPending) return <Loading />;
   if (!session.data && session.error)
     return (

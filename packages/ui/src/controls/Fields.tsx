@@ -14,6 +14,7 @@ import s from "./Fields.module.css";
 
 export function Field({
   label,
+  labelAction,
   hint,
   icon,
   hiddenLabel,
@@ -26,6 +27,7 @@ export function Field({
   ...props
 }: TextFieldProps & {
   label: ReactNode;
+  labelAction?: ReactNode;
   hint?: string;
   icon?: Glyph;
   hiddenLabel?: boolean;
@@ -45,7 +47,14 @@ export function Field({
       type={visible ? "text" : props.type}
       className={s.field}
     >
-      <Label className={hiddenLabel ? "sr" : undefined}>{label}</Label>
+      {labelAction ? (
+        <div className="row">
+          <Label className="grow">{label}</Label>
+          {labelAction}
+        </div>
+      ) : (
+        <Label className={hiddenLabel ? "sr" : undefined}>{label}</Label>
+      )}
       <div className={s.input}>
         {icon && <Icon name={icon} />}
         {rows ? (

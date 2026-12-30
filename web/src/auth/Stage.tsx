@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
-import { Button, Field, Form, Status } from "@parcel/ui/core";
+import { Button, Field, Form, Notice, Status } from "@parcel/ui/core";
 import mark from "../../../packages/brand/logo/mark/primary.svg";
 import reverse from "../../../packages/brand/logo/mark/reverse.svg";
 import small from "../../../packages/brand/logo/small/primary.svg";
@@ -43,22 +44,30 @@ function Folds() {
     </svg>
   );
 }
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
 export function Stage({
   title,
   sub,
   children,
   welcome = false,
+  recovery = false,
+  focusTitle = false,
   plain = false,
 }: {
   title: string;
   sub?: ReactNode;
   children: ReactNode;
   welcome?: boolean;
+  recovery?: boolean;
+  focusTitle?: boolean;
   plain?: boolean;
 }) {
-  useTitle(title);
+  useTitle(title || "Recovery link");
+  const online = useOnline();
   return (
-    <main className={s.stage} data-welcome={welcome || undefined}>
+    <main className={s.stage} data-welcome={welcome || undefined} data-recovery={recovery || undefined}>
       {!plain && (
         <div className={s.folds}>
           <Folds />
@@ -68,11 +77,23 @@ export function Stage({
       <section className={s.column} data-plain={plain || undefined}>
         <Logo large={welcome} />
         <div className={s.heading}>
-          <h1>{title}</h1>
+          <h1
+            key={title}
+            tabIndex={focusTitle ? -1 : undefined}
+            ref={focusTitle ? focusHeading : undefined}
+            className={title ? undefined : "sr"}
+          >
+            {title || "Checking your link"}
+          </h1>
           {sub && <p>{sub}</p>}
         </div>
-        <Offline />
+        {!recovery && <Offline />}
         {children}
+        {recovery && !online && (
+          <p className="error" role="status">
+            Connection lost.
+          </p>
+        )}
       </section>
     </main>
   );
@@ -250,6 +271,18 @@ export function LoginForm({
           if (wrong || retryAt) auth.reset();
         }}
         label="Password"
+        labelAction={
+          !registration &&
+          !email &&
+          !invitation &&
+          !connect &&
+          !verify &&
+          !resume && (
+            <Link to="/recover" viewTransition>
+              Forgot?
+            </Link>
+          )
+        }
         name="password"
         autoFocus={!!email && !registration}
         type="password"
@@ -307,7 +340,15 @@ export function LoginForm({
     </Form>
   );
 }
-export function Auth({ register, notice }: { register: boolean; notice?: ReactNode }) {
+export function Auth({
+  register,
+  notice,
+  recovered,
+}: {
+  register: boolean;
+  notice?: ReactNode;
+  recovered?: boolean;
+}) {
   const config = useConfig();
   const { go, search } = usePage();
   const mode = config.data?.registration;
@@ -321,12 +362,18 @@ export function Auth({ register, notice }: { register: boolean; notice?: ReactNo
   return (
     <Stage
       title={create ? (mode === "setup" ? "Set up Parcel" : "Create your account") : "Sign in to Parcel"}
+      recovery={recovered}
       sub={<code>{location.host}</code>}
     >
       <Result query={config}>
         {(cfg) => (
           <>
             {notice}
+            {recovered && (
+              <Notice tone="success">
+                Your new password is set. Sign in with it. Two-step sign-in is off for this account now.
+              </Notice>
+            )}
             {mode === "invite_only" && <p>New accounts need an invitation on this instance.</p>}
             <LoginForm
               key={String(create)}
