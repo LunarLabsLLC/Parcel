@@ -13,7 +13,8 @@ info:
     `Authorization: Bearer pcl_...` with an API key. When both are present the `Authorization` header wins.
 
     **Cross-site requests.** Unsafe requests authenticated by cookie are rejected with `cross_origin_request`
-    when the browser reports another origin. No CSRF token is needed.
+    when the browser reports another origin. No CSRF token is needed. Under `/admin`, reading from another site is rejected
+    too.
 
     **References.** `{org}`, `{project}` and `{bucket}` accept the UUID or the slug (the name, for buckets).
 

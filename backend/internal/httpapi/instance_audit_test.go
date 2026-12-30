@@ -81,6 +81,26 @@ func TestTheInstanceAuditLogIsForAdministrators(t *testing.T) {
 	admin.refused(403, "recent_sign_in_required", "GET", instanceAudit, nil)
 }
 
+func TestAnotherSiteCannotReadAsAnAdministrator(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	for action, target := range map[string]string{"audit.read": instanceAudit + "?action=account.login", "account.look_up": "/admin/accounts?email=" + admin.email} {
+		for _, site := range []string{"cross-site", "same-site"} {
+			admin.refused(403, "cross_origin_request", "GET", target, nil, "Sec-Fetch-Site: "+site)
+		}
+		if got := in.recorded(action); got != "" {
+			t.Errorf("another site recorded %s = %s", action, got)
+		}
+		admin.want(200, "GET", target, nil, "Sec-Fetch-Site: none")
+		admin.want(200, "GET", target, nil, "Sec-Fetch-Site: same-origin")
+		admin.want(200, "GET", target, nil)
+		if n := in.logged(nil, action); n != 3 {
+			t.Errorf("%d of 3 reads recorded %s", n, action)
+		}
+	}
+}
+
 func TestSearchingTheInstanceAuditLog(t *testing.T) {
 	t.Parallel()
 	in := start(t)

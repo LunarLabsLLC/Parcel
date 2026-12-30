@@ -134,6 +134,9 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		if err := s.crossOrigin.Check(req); err != nil {
 			return crossOriginRequest()
 		}
+		if site := req.Header.Get("Sec-Fetch-Site"); r.access.audience == administrators && (site == "cross-site" || site == "same-site") {
+			return crossOriginRequest()
+		}
 	}
 	rq := &transport.Request{Request: req, W: w}
 	if r.access.audience == everyone {
