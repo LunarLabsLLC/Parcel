@@ -458,7 +458,7 @@ func TestAnAdministratorResetsTwoStepSignIn(t *testing.T) {
 	p.signs(b, b.challenge("/auth/passkey")).is(401, "passkey_refused")
 	p.want(200, "POST", "/auth/login", app.credentials())
 	r := p.want(200, "GET", twoStep, nil)
-	if at, err := time.Parse(time.RFC3339, r.str("reset_at")); err != nil || time.Since(at) > time.Minute || r.value("on") != false || r.value("recovery_codes") != nil {
+	if at, err := time.Parse(time.RFC3339, r.str("reset_at")); err != nil || time.Since(at) > time.Minute || r.value("on") != false || r.value("recovery_codes") != nil || r.value("reset_by") != "administrator" {
 		t.Errorf("after = %s", r.body)
 	}
 	recorded := in.text(`SELECT actor_id::text || ' ' || resource_id::text || ' ' || metadata::text FROM audit_events WHERE action = 'account.two_step_reset'`)

@@ -25,9 +25,11 @@ const (
 	recoveryLinkLifetime = 24 * time.Hour
 	recoverySelector     = 16
 
+	onlyProviderOpens = `u.password_hash IS NULL AND can_sign_in_without(u.id, NULL, NULL)`
 	recoveryLinkWorks = `l.used_at IS NULL AND l.expires_at > now()
-		AND EXISTS (SELECT 1 FROM users i WHERE i.id = l.issued_by AND i.instance_admin AND i.disabled_at IS NULL)
-		AND EXISTS (SELECT 1 FROM users u WHERE u.id = l.user_id AND u.disabled_at IS NULL)`
+		AND EXISTS (SELECT 1 FROM users i WHERE i.id = l.issued_by AND i.instance_admin AND i.disabled_at IS NULL
+			AND (i.password_changed_at IS NULL OR i.password_changed_at <= l.created_at))
+		AND EXISTS (SELECT 1 FROM users u WHERE u.id = l.user_id AND u.disabled_at IS NULL AND NOT (` + onlyProviderOpens + `))`
 	ownerMayReplaceFor = `interval '7 days'`
 	passwordFromLink   = `EXISTS (SELECT 1 FROM recovery_links l WHERE l.user_id = users.id AND l.used_at > now() - ` + ownerMayReplaceFor + `)`
 )
@@ -47,8 +49,8 @@ func (s *Service) CreateRecoveryLink(ctx context.Context, issuerID, accountID st
 		account := twostep.Account{ID: accountID}
 		var disabled, atProvider bool
 		err := tx.QueryRow(ctx, `
-			SELECT email, disabled_at IS NOT NULL, password_hash IS NULL AND can_sign_in_without(id, NULL, NULL)
-			FROM users WHERE id = $1 FOR NO KEY UPDATE`, accountID).Scan(&account.Email, &disabled, &atProvider)
+			SELECT u.email, u.disabled_at IS NOT NULL, `+onlyProviderOpens+`
+			FROM users u WHERE u.id = $1 FOR NO KEY UPDATE`, accountID).Scan(&account.Email, &disabled, &atProvider)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return problem.NotFound("account")

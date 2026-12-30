@@ -182,13 +182,31 @@ The reset answers `409 last_sign_in_method` when a passkey is the only way in. I
 3. Create the link: `POST /api/v1/admin/accounts/{id}/recovery-link`. The answer has `url` once. Parcel does not send it.
 4. Hand it over in a way that only this person can read. The link works once, for 24 hours.
 
-The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. Then they sign in with the new password and set two-step sign-in up again. API keys and connected providers stay.
+The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. API keys and connected providers stay. Tell the person to do this **right away**:
+
+1. Sign in with the new password. Until then, anyone who can sign in with a connected provider can replace it.
+2. Look at the connected providers in the settings of the account, and disconnect those they do not know. Whoever connected one can still sign in with it.
+3. Set two-step sign-in up again.
 
 - A new link cancels the one before. To cancel one without a new one: `DELETE /api/v1/admin/accounts/{id}/recovery-link`.
 - `recovery_link_expires_at` of the account says whether a link is outstanding. It is null while the link cannot work, for example because the account is disabled. The link itself is never shown again.
-- The audit log says what became of a link: `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`.
+- The audit log says what became of a link, see below.
 - If somebody else used the link and the owner can still sign in with a provider, the owner sets a new password with `POST /api/v1/me/password`. For 7 days this works without the current password, unless somebody has signed in with it. After that, create a new link.
 - `409 provider_sign_in`: this person signs in with a provider and has no password. The provider has to give the sign-in back. If they lost only the second step, reset two-step sign-in.
+
+The events of recovery links belong to no organization, so no request and no page shows them. Read them in the database, the newest first:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "SELECT created_at, action, actor_name, resource_name AS account, ip, metadata FROM audit_events WHERE action LIKE 'account.recovery_link_%' ORDER BY created_at DESC LIMIT 50"
+```
+
+| `action` | What happened |
+| --- | --- |
+| `account.recovery_link_create` | `actor_name` created the link |
+| `account.recovery_link_use` | It was used from `ip`. `issued_by` is the ID of the administrator who created it |
+| `account.recovery_link_revoke` | An administrator cancelled it, or the person changed the password |
+| `account.recovery_link_expire` | Nobody used it in time |
 
 Until the page exists, the person sends `token`, the part of `url` after `#`, and `new_password` to `POST /api/v1/auth/recovery-links/use`.
 
@@ -200,6 +218,15 @@ docker compose exec -T postgres psql -U parcel parcel \
 ```
 
 They create the link for you. Use it first, then take the right away again with `instance_admin = false`: the link stops working when its creator is no longer an administrator.
+
+**If somebody else had the session of an administrator**, they may have created links with it. These stop when that administrator changes the password. Signing out the other sessions does not stop them, and an administrator who signs in with a provider only has no password to change. Then delete the open links of that administrator:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "DELETE FROM recovery_links WHERE used_at IS NULL AND issued_by = (SELECT id FROM users WHERE email = 'zoe@example.com')"
+```
+
+This is not in the audit log.
 
 ## S3 endpoint
 

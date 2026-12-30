@@ -494,7 +494,7 @@ paths:
       description: |
         Says nothing about the account, by design: a page cannot name whose link it is. `404` `recovery_link_invalid` is the
         one answer for a link that is unknown, was used, has expired, was replaced or was revoked, or that cannot work now
-        because the account is disabled or its creator is no administrator. The check does not use the link up.
+        because the account is disabled, because of its creator or because of a provider. The check does not use the link up.
       security: []
       requestBody:
         required: true
@@ -512,8 +512,9 @@ paths:
       description: |
         Works once. Sets the password, removes the authenticator app, every passkey and the recovery codes, and ends every
         session of the account. It signs nobody in: send the person to the sign-in page, where the new password is enough.
-        After that sign-in, `reset_at` in `GET /me/two-step` is set. A link that does not work answers `404`
-        `recovery_link_invalid`, as in the check. A password that is refused answers `422` and leaves the link as it is.
+        After that sign-in, `GET /me/two-step` has `reset_at`, with `recovery_link` in `reset_by`. A link that does not work
+        answers `404` `recovery_link_invalid`, as in the check. A password that is refused answers `422` and leaves the link as
+        it is.
       security: []
       requestBody:
         required: true
@@ -3454,12 +3455,13 @@ paths:
       description: |
         For an account whose only passkey is lost, or whose password is forgotten. Returns the link once. Parcel sends no
         email, so the administrator hands it over. It works once, until `expires_at`, 24 hours from now, and as long as the
-        person who created it is an administrator. A new link cancels the one before, and so does a new password.
+        person who created it is an administrator and keeps the same password. A new link cancels the one before, and so does
+        a new password of the account.
 
         `403` `self_recovery` means that this is the account of the administrator who asks. `409` `account_disabled` means that
         the account is disabled. `409` `provider_sign_in` means that the person signs in with a provider that is on and has no
         password: the provider gives the account back, and `DELETE /admin/accounts/{account_id}/two-step` removes a second
-        step that is lost.
+        step that is lost. A link that was created while the provider was off does not work while it is on.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -4556,7 +4558,7 @@ components:
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, notice_pending]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, notice_pending]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -4613,6 +4615,13 @@ components:
             When an administrator reset two-step sign-in, or when a recovery link was used, if that was during the last 30
             days. Null while two-step sign-in is on, and back for the rest of these days when it is turned off. Tell the person
             after the sign-in that follows, because they may not have asked for it.
+        reset_by:
+          type: [string, "null"]
+          enum: [administrator, recovery_link, null]
+          description: |
+            What `reset_at` tells about. With `administrator`, two-step sign-in was reset. With `recovery_link`, somebody set a
+            new password with a link, and the account may never have had two-step sign-in. The newer one if both happened. Null
+            when `reset_at` is null.
         notice_pending:
           type: boolean
           description: |
@@ -4795,7 +4804,7 @@ components:
           format: date-time
           description: |
             When the outstanding recovery link expires. Null when there is none, and while it cannot work because the account is
-            disabled or its creator is no administrator. The link itself is never shown again.
+            disabled, because of its creator or because of a provider, see `createRecoveryLink`. The link itself is never shown again.
         organizations_created:
           type: integer
           description: The organizations that this person created and that still exist, whoever owns them now. A personal workspace does not count.

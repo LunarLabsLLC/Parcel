@@ -158,19 +158,20 @@ An instance administrator with a recent sign-in creates a link for the account: 
 | Works once | Of several requests at the same moment, one succeeds |
 | Ends after 24 hours | Or before: with a new link, with `DELETE` on the same path, and when the person changes the password. `expires_at` in the answer has the time, and no other field gives the 24 hours as a number |
 | Works only while its creator is an administrator | A creator who is disabled, or no administrator, stops the link |
+| Ends with a new password of its creator | Also when a recovery link sets that password. Otherwise links that somebody made with a stolen session would outlive the new password, and nothing lists open links. A link created at the same moment as the password change can survive it, a gap that the [threat model](../security/threat-model.md) records |
 | Not for yourself | `403` `self_recovery`. The database refuses it too |
 | Not for a disabled account | `409` `account_disabled`. A link from before does not work while the account is disabled |
 | Not for an account that only a provider opens | `409` `provider_sign_in`, see below |
 
-**Using the link** sets a new password. It also does what a reset does, because the lost passkey may have been the second step: every method, every session and every running sign-in of the account ends. It opens no session. The person signs in with the new password and sees the notice of a reset (`reset_at`) for 30 days, also when the account had no two-step sign-in. API keys, S3 keys and connected providers stay, as after a new password.
+**Using the link** sets a new password. It also does what a reset does, because the lost passkey may have been the second step: every method, every session and every running sign-in of the account ends. It opens no session. The person signs in with the new password and sees a notice for 30 days, as after a reset: `reset_at`, with `recovery_link` in `reset_by`. An account without two-step sign-in gets it too, so the notice must not say that methods were removed. API keys, S3 keys and connected providers stay, as after a new password.
 
-**An account that signs in with a provider only gets no link.** It has no password, and at least one connected provider that is on. The provider decides who the person is, so it also gives a lost sign-in back. A password would be a second way in that the provider does not know about. If such a person lost the second step, the reset is enough. When every connected provider is off, nothing else opens the account, and a link is allowed.
+**An account that signs in with a provider only gets no link.** It has no password, and at least one connected provider that is on. The provider decides who the person is, so it also gives a lost sign-in back. A password would be a second way in that the provider does not know about. If such a person lost the second step, the reset is enough. When every connected provider is off, nothing else opens the account, and a link is allowed. It stops working while one of them is on again. A password that a link set before that stays.
 
 **The token** has 256 random bits and stands in the fragment of the address, so no server and no proxy logs it. Its first 16 characters find the row. The database has those and a SHA-256 hash of the whole token, which is compared in constant time. Both public requests are limited for each client address, together with sign-in.
 
 **The recovery page does not know whose link it is.** `POST /auth/recovery-links/check` says only whether a link works. It names no account, and every link that does not work gets the same `404` `recovery_link_invalid`, whatever the reason. Otherwise a link that was found or guessed would tell whose account it opens.
 
-**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled or the creator is no administrator. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
+**The administrator sees only a link that works.** `recovery_link_expires_at` of the account is null when there is no link, and also while a link cannot work, because the account is disabled, because of its creator, or because only a provider opens the account now. `DELETE` cancels such a link too, so it does not come back when the account is enabled again. What became of a link is in the audit log:
 
 | Event | When |
 | --- | --- |
