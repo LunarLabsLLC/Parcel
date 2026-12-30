@@ -4234,7 +4234,9 @@ components:
       name: since
       in: query
       schema: { type: string, format: date-time }
-      description: Events at this time or later.
+      description: |
+        Events at this time or later. The time of an event is the start of its transaction, so an event can appear after newer
+        ones. A reader that follows the log asks again for the last few minutes and skips the IDs it already has.
     AuditUntil:
       name: until
       in: query
