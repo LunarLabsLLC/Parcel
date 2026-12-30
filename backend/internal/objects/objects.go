@@ -29,6 +29,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
 
@@ -134,10 +135,13 @@ type Service struct {
 	contentURL string
 	maxUpload  int64
 	log        *slog.Logger
+
+	Pace Pace
 }
 
 func New(pool *pgxpool.Pool, bucketService *buckets.Service, policyStore *policy.Store, driver storage.Driver, contentURL string, maxUpload int64, log *slog.Logger) *Service {
-	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log}
+	return &Service{pool: pool, buckets: bucketService, policy: policyStore, driver: driver, contentURL: contentURL, maxUpload: maxUpload, log: log,
+		Pace: Pace{Report: 5 * time.Second, Renewal: 5 * time.Minute, Lease: uploadLease, Progress: 1 << 20}}
 }
 
 const columns = `o.id::text, o.key, o.size, o.content_type, o.etag, encode(o.checksum_sha256, 'hex'), o.checksum_type,
@@ -396,6 +400,7 @@ type Upload struct {
 	SHA256       []byte
 	MaxSize      int64
 	Condition
+	Sender
 	ClientChecksum func() *ClientChecksum
 }
 
@@ -433,34 +438,58 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 	if err := p.CheckDeclaredType(contentType); err != nil {
 		return Object{}, false, err
 	}
-	limit, err := s.limitFor(ctx, loc, p, existing.Size, u.MaxSize)
+	limit, err := s.limitFor(ctx, loc, p, u.MaxSize)
 	if err != nil {
 		return Object{}, false, err
 	}
 	if u.Length > limit.bytes {
 		return Object{}, false, limit.exceeded
 	}
-	source := bufio.NewReaderSize(&limitedReader{source: u.Body, limit: limit}, 32<<10)
+	limited := &limitedReader{source: u.Body, limit: limit}
+	source := bufio.NewReaderSize(limited, 32<<10)
 	head, err := source.Peek(policy.SniffBytes)
-	if err != nil && !errors.Is(err, io.EOF) {
+	if errors.Is(err, io.EOF) {
+		u.Length = limited.read
+	} else if err != nil {
 		return Object{}, false, uploadFailure(err)
 	}
 	if err := p.CheckContent(head); err != nil {
 		return Object{}, false, err
 	}
-	storageKey := newStorageKey(loc)
-	if _, err := s.pool.Exec(ctx, `INSERT INTO storage_cleanup (storage_key, not_before) VALUES ($1, $2)`, storageKey, time.Now().Add(uploadLease)); err != nil {
-		return Object{}, false, fmt.Errorf("lease storage key: %w", err)
+	most := limit.bytes
+	if u.Length >= 0 {
+		most = u.Length
 	}
+	room := s.reserve(loc, u.Key, nil, most, u.Sender)
+	if limit.reserved {
+		if u.Length >= 0 {
+			err = room.cover(ctx, u.Length)
+		} else {
+			err = room.follow(ctx, limited.read)
+		}
+		if err != nil {
+			return Object{}, false, err
+		}
+		limited.follow = func(read int64) error { return room.follow(ctx, read) }
+	}
+	storageKey := newStorageKey(loc)
+	var written storage.Written
 	defer func() {
 		if err != nil {
-			s.discard(ctx, storageKey)
+			room.release(ctx, leftover{storageKey: storageKey, bytes: written.Size, notBefore: time.Now()})
 		}
 	}()
+	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, reservation: room.id, notBefore: time.Now().Add(uploadLease)}); err != nil {
+		return Object{}, false, err
+	}
 	digest := md5.New()
-	written, err := s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
+	defer room.keep(ctx)()
+	written, err = s.driver.Put(ctx, storageKey, storage.VerifySHA256(io.TeeReader(source, digest), u.SHA256))
 	if err != nil {
 		return Object{}, false, uploadFailure(err)
+	}
+	if err := s.countUnpublished(ctx, storageKey, written.Size); err != nil {
+		return Object{}, false, err
 	}
 	var clientChecksum *ClientChecksum
 	if u.ClientChecksum != nil {
@@ -470,7 +499,12 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 		key: u.Key, contentType: contentType, cacheControl: u.CacheControl, metadata: u.Metadata, condition: u.Condition, storageKey: storageKey,
 		size: written.Size, checksum: written.SHA256[:], checksumType: checksumFull, etag: `"` + hex.EncodeToString(digest.Sum(nil)) + `"`,
 		clientChecksum: clientChecksum,
-		settle:         func(ctx context.Context, tx pgx.Tx) error { return releaseLease(ctx, tx, storageKey) },
+		settle: func(ctx context.Context, tx pgx.Tx) (buckets.Usage, error) {
+			if err := releaseLease(ctx, tx, storageKey); err != nil {
+				return buckets.Usage{}, err
+			}
+			return room.take(ctx, tx)
+		},
 	})
 }
 
@@ -482,7 +516,7 @@ type commit struct {
 	checksum, completedFrom                          []byte
 	clientChecksum                                   *ClientChecksum
 	condition                                        Condition
-	settle                                           func(context.Context, pgx.Tx) error
+	settle                                           func(context.Context, pgx.Tx) (freed buckets.Usage, err error)
 }
 
 func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Object, created bool, err error) {
@@ -500,7 +534,8 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := errors.Join(p.CheckDeclaredType(c.contentType), p.CheckSize(c.size)); err != nil {
 			return err
 		}
-		if err := c.settle(ctx, tx); err != nil {
+		usage, err := c.settle(ctx, tx)
+		if err != nil {
 			return err
 		}
 		previous, err := s.find(ctx, tx, loc, c.key, "FOR UPDATE")
@@ -511,14 +546,14 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage := buckets.Usage{Used: c.size - previous.Size}
+		usage.Used, usage.Deleting = c.size-previous.Size, previous.Size
 		if created {
 			usage.Objects = 1
 		} else {
 			if previous.Moderation == policy.Quarantined {
 				return policy.Blocked()
 			}
-			if err := retire(ctx, tx, previous.storageKey); err != nil {
+			if err := retire(ctx, tx, loc, previous); err != nil {
 				return err
 			}
 		}
@@ -637,10 +672,10 @@ func (s *Service) remove(ctx context.Context, loc Location, key string, storageK
 		if object.Moderation == policy.Quarantined {
 			return policy.Blocked()
 		}
-		if err := buckets.AdjustUsage(ctx, tx, loc.BucketID, buckets.Usage{Used: -object.Size, Objects: -1}); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, loc.BucketID, object.ID, object.Size); err != nil {
 			return err
 		}
-		if err := retire(ctx, tx, object.storageKey); err != nil {
+		if err := retire(ctx, tx, loc, object); err != nil {
 			return err
 		}
 		return record(ctx, tx, "object.delete", loc, object, map[string]any{"size": object.Size})
@@ -674,9 +709,10 @@ func newStorageKey(loc Location) string {
 type byteLimit struct {
 	bytes    int64
 	exceeded error
+	reserved bool
 }
 
-func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, freed, requested int64) (byteLimit, error) {
+func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, requested int64) (byteLimit, error) {
 	limit := byteLimit{bytes: s.maxUpload, exceeded: problem.New(http.StatusRequestEntityTooLarge, "upload_too_large",
 		fmt.Sprintf("One request can carry at most %d bytes. Use a multipart upload for larger files.", s.maxUpload))}
 	if requested > 0 && requested < limit.bytes {
@@ -686,13 +722,14 @@ func (s *Service) limitFor(ctx context.Context, loc Location, p policy.Policy, f
 	if p.MaxObjectBytes != nil && *p.MaxObjectBytes < limit.bytes {
 		limit = byteLimit{bytes: *p.MaxObjectBytes, exceeded: p.CheckSize(*p.MaxObjectBytes + 1)}
 	}
-	remaining, limited, err := s.buckets.Remaining(ctx, loc.BucketID)
+	room, limited, err := quotas.Storage(ctx, s.pool, loc.BucketID)
 	if err != nil {
 		return byteLimit{}, err
 	}
-	if limited && remaining+freed < limit.bytes {
-		limit = byteLimit{bytes: remaining + freed, exceeded: buckets.QuotaExceeded()}
+	if room != nil && max(0, room.Left) < limit.bytes {
+		limit = byteLimit{bytes: max(0, room.Left), exceeded: room.Exceeded}
 	}
+	limit.reserved = limited
 	return limit, nil
 }
 
@@ -700,6 +737,7 @@ type limitedReader struct {
 	source io.Reader
 	limit  byteLimit
 	read   int64
+	follow func(read int64) error
 }
 
 func (l *limitedReader) Read(p []byte) (int, error) {
@@ -707,6 +745,11 @@ func (l *limitedReader) Read(p []byte) (int, error) {
 	l.read += int64(n)
 	if l.read > l.limit.bytes {
 		return 0, l.limit.exceeded
+	}
+	if l.follow != nil && (err == nil || errors.Is(err, io.EOF)) {
+		if err := l.follow(l.read); err != nil {
+			return 0, err
+		}
 	}
 	return n, err
 }
@@ -717,8 +760,6 @@ func uploadFailure(err error) error {
 		return problem.New(http.StatusUnprocessableEntity, "checksum_mismatch", "The uploaded bytes do not match X-Checksum-Sha256.")
 	case errors.Is(err, storage.ErrNoSpace):
 		return problem.New(http.StatusInsufficientStorage, "storage_full", "The storage backend is full.")
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		return problem.New(http.StatusBadRequest, "upload_interrupted", "The upload ended before all bytes arrived.")
 	default:
 		return err
 	}

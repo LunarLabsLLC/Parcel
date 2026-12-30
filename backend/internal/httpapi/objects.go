@@ -113,7 +113,7 @@ func (s *Server) uploadObject(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	object, created, err := s.receiveObject(rq, loc, rq.URL.Query().Get("key"), 0)
+	object, created, err := s.receiveObject(rq, loc, objects.Upload{Key: rq.URL.Query().Get("key"), Sender: objects.Sender{StillAllowed: rq.StillAllowed}})
 	if err != nil {
 		return err
 	}
@@ -123,19 +123,15 @@ func (s *Server) uploadObject(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, object)
 }
 
-func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, key string, maxSize int64) (objects.Object, bool, error) {
-	sha, err := expectedChecksum(rq)
-	if err != nil {
+func (s *Server) receiveObject(rq *transport.Request, loc objects.Location, u objects.Upload) (object objects.Object, created bool, err error) {
+	if u.SHA256, err = expectedChecksum(rq); err != nil {
 		return objects.Object{}, false, err
 	}
-	condition, err := createCondition(rq)
-	if err != nil {
+	if u.Condition, err = createCondition(rq); err != nil {
 		return objects.Object{}, false, err
 	}
-	return s.Objects.Put(rq.Context(), loc, objects.Upload{
-		Key: key, Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"),
-		Condition: condition, SHA256: sha, MaxSize: maxSize,
-	})
+	u.Body, u.Length, u.ContentType = rq.Stream(), rq.ContentLength, rq.Header.Get("Content-Type")
+	return s.Objects.Put(rq.Context(), loc, u)
 }
 
 func createCondition(rq *transport.Request) (objects.Condition, error) {
@@ -340,7 +336,7 @@ func (s *Server) uploadPart(rq *transport.Request) error {
 		return err
 	}
 	part, err := s.Objects.PutPart(rq.Context(), loc, rq.PathValue("upload_id"), objects.Part{
-		Number: number, Body: rq.Stream(), Length: rq.ContentLength, SHA256: sha,
+		Number: number, Body: rq.Stream(), Length: rq.ContentLength, SHA256: sha, Sender: objects.Sender{StillAllowed: rq.StillAllowed},
 	})
 	if err != nil {
 		return err

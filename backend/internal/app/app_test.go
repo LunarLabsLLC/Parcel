@@ -51,6 +51,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 		"PARCEL_DATABASE_URL": databasetest.New(t).Config().ConnString(),
 		"PARCEL_SECRET_KEY":   strings.Repeat("k", 32),
 		"PARCEL_STORAGE_PATH": t.TempDir(),
+		"PARCEL_REGISTRATION": "open",
 	}
 	cfg, err := config.Load(func(name string) (string, bool) { v, ok := env[name]; return v, ok })
 	if err != nil {
@@ -67,7 +68,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 		writer.Close()
 	}()
 	addresses := map[string]string{}
-	announced := ""
+	announced, warned := "", false
 	lines := bufio.NewScanner(logs)
 	for len(addresses) < 2 && lines.Scan() {
 		var line struct {
@@ -78,6 +79,7 @@ func TestRunServesObservesAndStops(t *testing.T) {
 			t.Fatal(err)
 		}
 		announced += line.SetupToken
+		warned = warned || strings.Contains(line.Msg, "registration stays closed") && strings.Contains(line.Msg, "PARCEL_ORGANIZATION_QUOTA_BYTES and PARCEL_ORGANIZATION_QUOTA_OBJECTS")
 		if line.Msg == "listening" {
 			addresses[line.Server] = "http://" + line.Addr
 		}
@@ -89,11 +91,14 @@ func TestRunServesObservesAndStops(t *testing.T) {
 	if len(announced) < 20 {
 		t.Errorf("no setup token was announced for an empty instance")
 	}
+	if !warned {
+		t.Error("nothing says that registration stays closed without limits")
+	}
 	if status, body := get(t, addresses["api"]+"/readyz", ""); status != http.StatusOK {
 		t.Errorf("readyz = %d %s", status, body)
 	}
-	if status, _ := get(t, addresses["api"]+"/api/v1/auth/config", "localhost:8080"); status != http.StatusOK {
-		t.Errorf("API = %d", status)
+	if status, body := get(t, addresses["api"]+"/api/v1/auth/config", "localhost:8080"); status != http.StatusOK || !strings.Contains(body, `"registration":"setup"`) {
+		t.Errorf("API = %d %s", status, body)
 	}
 	if status, _ := get(t, addresses["api"]+"/metrics", "localhost:8080"); status != http.StatusNotFound {
 		t.Errorf("the public listener serves metrics: %d", status)

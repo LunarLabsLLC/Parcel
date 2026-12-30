@@ -64,7 +64,7 @@ func oneS3Key(rows pgx.Rows, err error) (S3Key, error) {
 
 func (s *Service) AuthenticateS3(ctx context.Context, accessKeyID string, verify func(secret string) error) (authz.Principal, error) {
 	var p authz.Principal
-	key := authz.APIKeyPrincipal{S3: true}
+	key := authz.APIKeyPrincipal{PublicID: accessKeyID, S3: true}
 	p.APIKey = &key
 	var sealed []byte
 	var stale bool

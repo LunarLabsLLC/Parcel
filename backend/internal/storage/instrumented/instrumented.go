@@ -48,6 +48,10 @@ func (d *Driver) observe(ctx context.Context, operation string, fn func(context.
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
 		outcome = "not_found"
+	case errors.Is(err, storage.ErrInUse):
+		outcome = "in_use"
+	case errors.Is(err, storage.ErrPartStays):
+		outcome = "part_stays"
 	case errors.Is(err, context.Canceled):
 		outcome = "canceled"
 	case err != nil:
@@ -83,8 +87,8 @@ func (d *Driver) Size(ctx context.Context, key string) (size int64, err error) {
 	return size, err
 }
 
-func (d *Driver) Delete(ctx context.Context, key string) error {
-	return d.observe(ctx, "delete", func(ctx context.Context) error { return d.next.Delete(ctx, key) })
+func (d *Driver) Delete(ctx context.Context, key string, cutReaders bool) error {
+	return d.observe(ctx, "delete", func(ctx context.Context) error { return d.next.Delete(ctx, key, cutReaders) })
 }
 
 func (d *Driver) CreateMultipart(ctx context.Context, key string) (id string, err error) {
@@ -117,6 +121,10 @@ func (d *Driver) AbortMultipart(ctx context.Context, key, uploadID string) error
 	return d.observe(ctx, "abort_multipart", func(ctx context.Context) error {
 		return d.next.AbortMultipart(ctx, key, uploadID)
 	})
+}
+
+func (d *Driver) DeleteTemporary(ctx context.Context) error {
+	return d.observe(ctx, "delete_temporary", d.next.DeleteTemporary)
 }
 
 func (d *Driver) Check(ctx context.Context) error {

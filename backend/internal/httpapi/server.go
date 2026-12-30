@@ -41,6 +41,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
@@ -48,6 +49,8 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/webapp"
 )
+
+const unreadBody = 5 * time.Second
 
 type Services struct {
 	Pool          *pgxpool.Pool
@@ -60,6 +63,7 @@ type Services struct {
 	Access        *access.Service
 	APIKeys       *apikeys.Service
 	KeyNotices    *notices.Service
+	Quotas        *quotas.Service
 	Buckets       *buckets.Service
 	Objects       *objects.Service
 	Shares        *shares.Service
@@ -221,6 +225,9 @@ func (s *Server) observe(next http.HandlerFunc) http.Handler {
 				}
 			}
 			s.finish(r, recorder, info, start)
+			if r.ContentLength != 0 {
+				_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(unreadBody))
+			}
 			if cause != nil && recorder.Bytes > 0 {
 				panic(http.ErrAbortHandler)
 			}

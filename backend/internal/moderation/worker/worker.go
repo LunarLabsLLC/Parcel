@@ -250,7 +250,7 @@ func (w *Worker) settle(ctx context.Context, j job, v verdict) (result string, e
 		if state == policy.Quarantined {
 			action = "object.quarantine"
 		}
-		return cases.TellOwner(ctx, tx, action, orgID, projectID, audit.Resource{Type: "object", ID: &j.ObjectID, Name: j.Key},
+		return audit.TellOwner(ctx, tx, action, orgID, projectID, audit.Resource{Type: "object", ID: &j.ObjectID, Name: j.Key},
 			map[string]any{"bucket": bucketName, "bucket_id": j.BucketID, "notice": nil})
 	})
 	return result, err

@@ -257,3 +257,116 @@ func TestRolesMadeByHandDoNotStopTheUpgrade(t *testing.T) {
 		t.Error("a custom role can have the key of Project Member")
 	}
 }
+
+func TestOrganizationsKeepTheirRoomWithTheQuotasMigration(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0017")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id)
+		INSERT INTO buckets (organization_id, project_id, name, visibility, quota_bytes, used_bytes, reserved_bytes, object_count)
+		SELECT organization_id, id, name, 'private', 1000, 700, 50, 3 FROM project, unnest(ARRAY['one', 'two']) name`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT concat_ws(' ', (SELECT count(*) FROM organization_quotas WHERE quota_bytes IS NULL AND quota_objects IS NULL), (SELECT count(*) FROM upload_reservations),
+			(SELECT string_agg(concat_ws('/', quota_bytes, coalesce(quota_objects, 0), used_bytes, reserved_bytes, object_count, reserved_objects), ' ') FROM buckets))`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1 0 1000/0/700/50/3/0 1000/0/700/50/3/0"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
+
+func TestTheAuditLogTellsWhoCreatedAnOrganization(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0018")
+	if _, err := pool.Exec(t.Context(), `
+		INSERT INTO roles (key, name, permissions) VALUES ('owner', 'Owner', '{org:read}'), ('admin', 'Admin', '{org:read}');
+		WITH person AS (INSERT INTO users (email, name) VALUES ('olive@example.test', 'Olive'), ('nora@example.test', 'Nora') RETURNING id, name),
+			org AS (INSERT INTO organizations (slug, name, kind, personal_user_id)
+				SELECT v.slug, v.creator, v.kind, CASE WHEN v.kind = 'personal' THEN p.id END
+				FROM (VALUES ('own', 'Olive', 'team'), ('handed', 'Olive', 'team'), ('unknown', 'Pia', 'team'), ('home', 'Olive', 'personal')) v (slug, creator, kind)
+				LEFT JOIN person p ON p.name = v.creator RETURNING id, slug, name),
+			member AS (INSERT INTO memberships (organization_id, user_id, role_id)
+				SELECT o.id, p.id, r.id FROM org o CROSS JOIN person p JOIN roles r ON r.organization_id IS NULL
+					AND r.key = CASE WHEN o.slug = 'handed' AND p.name = 'Olive' THEN 'admin' ELSE 'owner' END)
+		INSERT INTO audit_events (organization_id, actor_type, actor_id, actor_name, action, resource_type, resource_name)
+		SELECT o.id, 'user', p.id, p.name, 'organization.create', 'organization', o.name FROM org o JOIN person p ON p.name = o.name`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', o.slug, coalesce(u.name, 'nobody')), ', ' ORDER BY o.slug)
+			|| (SELECT string_agg(concat_ws(' ', '', name, organizations_created(id)), '' ORDER BY name) FROM users)
+		FROM organizations o LEFT JOIN users u ON u.id = o.created_by`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "handed Olive, home Olive, own Olive, unknown nobody Nora 0 Olive 2"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
+
+func TestUnfinishedUploadsCountAfterTheUpgrade(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0019")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team'), ('other', 'Other', 'team') RETURNING id, slug),
+			quota AS (INSERT INTO organization_quotas (organization_id, quota_bytes) SELECT id, 5000 FROM org WHERE slug = 'acme'),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id),
+			bucket AS (INSERT INTO buckets (organization_id, project_id, name, visibility)
+				SELECT organization_id, id, name, 'private' FROM project, unnest(ARRAY['one', 'two']) name RETURNING id, organization_id, name),
+			reservation AS (INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, bytes, expires_at)
+				SELECT id::text, organization_id, id, 5, now() FROM bucket)
+		INSERT INTO multipart_uploads (organization_id, bucket_id, key, content_type, metadata, storage_key, storage_upload_id, expires_at)
+		SELECT organization_id, id, 'a', 'text/plain', '{}', id::text || n, 'x', now() FROM bucket, generate_series(1, 3) n WHERE name = 'one'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', o.slug, b.name, b.reserved_objects, coalesce(q.quota_bytes, 0), (SELECT sum(r.objects) FROM upload_reservations r WHERE r.bucket_id = b.id)), ', ' ORDER BY o.slug, b.name)
+		FROM buckets b JOIN organizations o ON o.id = b.organization_id JOIN organization_quotas q ON q.organization_id = o.id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "acme one 3 5000 0, acme two 0 5000 0, other one 3 0 0, other two 0 0 0"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
+
+func TestPartsUnderWayEndWithTheUpgrade(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0023")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id),
+			bucket AS (INSERT INTO buckets (organization_id, project_id, name, visibility, reserved_bytes, reserved_objects)
+				SELECT organization_id, id, name, 'private', bytes, 2 FROM project, (VALUES ('one', 137), ('two', 7)) v (name, bytes) RETURNING id, organization_id, name),
+			reservation AS (INSERT INTO upload_reservations (storage_key, organization_id, bucket_id, bytes, objects, expires_at)
+				SELECT id::text, organization_id, id, 7, 1, now() FROM bucket)
+		INSERT INTO multipart_uploads (organization_id, bucket_id, key, content_type, metadata, storage_key, storage_upload_id, expires_at, pending_bytes)
+		SELECT organization_id, id, 'a', 'text/plain', '{}', id::text || n, 'x', now(), n * 10 FROM bucket, generate_series(1, 4) n WHERE name = 'one'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT string_agg(concat_ws(' ', b.name, b.reserved_bytes, b.reserved_objects, r.bytes, r.objects), ', ' ORDER BY b.name)
+		FROM buckets b JOIN upload_reservations r ON r.bucket_id = b.id AND r.project_id = b.project_id`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "one 37 2 7 1, two 7 2 7 1"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}

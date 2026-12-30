@@ -132,7 +132,7 @@ func notKeptHere() error {
 }
 
 func tellAboutFile(ctx context.Context, tx pgx.Tx, action string, c Case, notice *string) error {
-	return TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
+	return audit.TellOwner(ctx, tx, action, c.Organization.ID, c.File.ProjectID, audit.Resource{Type: "object", ID: &c.File.ID, Name: c.Key},
 		map[string]any{"bucket": c.File.BucketName, "bucket_id": c.BucketID, "notice": notice})
 }
 
@@ -206,7 +206,7 @@ func remove(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM objects WHERE storage_key = $1`, c.File.storageKey); err != nil {
 			return fmt.Errorf("remove object: %w", err)
 		}
-		if err := buckets.AdjustUsage(ctx, tx, c.BucketID, buckets.Usage{Used: -c.File.Size, Objects: -1}); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, c.BucketID, c.File.ID, c.File.Size); err != nil {
 			return err
 		}
 		if _, err := Detach(ctx, tx, c.File.storageKey); err != nil {

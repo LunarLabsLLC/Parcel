@@ -14,21 +14,23 @@ S3 appears in Parcel in three places. Do not mix them up:
 | --- | --- |
 | `HeadBucket` | Startup and `/readyz` |
 | `PutObject` | Uploads |
-| `GetObject` with `Range` | Downloads |
+| `GetObject` with `Range` and `If-Match` | Downloads, in ranges of up to 8 MiB |
 | `HeadObject` | Size of a stored file |
 | `DeleteObject` | Cleanup |
-| `CreateMultipartUpload`, `UploadPart`, `CompleteMultipartUpload`, `AbortMultipartUpload` | Large files |
+| `CreateMultipartUpload`, `UploadPart`, `ListParts`, `CompleteMultipartUpload`, `AbortMultipartUpload` | Large files. `ListParts` finds parts that the client left out, and Parcel overwrites them with a single byte |
 
-The credentials need these rights on one bucket and nothing else. On AWS that is `s3:ListBucket` for `HeadBucket`, and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` and `s3:AbortMultipartUpload` on its objects.
+One download gets at most 8 MiB for each answer time of the storage: 219 MiB/s were measured when it answers after 20 ms, and 102 MiB/s after 60 ms. That matters only for a fast line to distant storage.
+
+The credentials need these rights on one bucket and nothing else. On AWS that is `s3:ListBucket` for `HeadBucket`, and `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` and `s3:ListMultipartUploadParts` on its objects.
 
 ### Tested servers
 
-Tested means that the driver suite and the full path through the HTTP API passed on 2026-12-27.
+Tested means that the driver suite and the full path through the HTTP API passed on 2026-12-29.
 
 | Server | Version | Result |
 | --- | --- | --- |
 | RustFS | 1.0.6 | Passed |
-| Garage | 2.5.0 | Passed |
+| Garage | 2.5.0 | Passed. Deleted data [stays for about 10 minutes](#rules-for-the-bucket) |
 | Versity S3 Gateway | 1.11.0 | Passed, part of the regular test run |
 | MinIO (Chainguard build) | RELEASE.2026-12-21 | Passed. The upstream project is archived |
 | Amazon S3, Cloudflare R2, Ceph RGW, SeaweedFS | | Not tested. Their documentation lists every operation above |
@@ -40,6 +42,8 @@ Notes for single services are in [ADR 0002](../adr/0002-storage-abstraction.md#c
 - Give Parcel its own bucket or its own prefix (`PARCEL_S3_PREFIX`), and let nothing else write there.
 - Turn off versioning, or deleted files keep using space.
 - Do not add lifecycle rules that delete objects. PostgreSQL would still list them.
+- With MinIO, set `MINIO_API_DELETE_CLEANUP_INTERVAL=5s` on its server and leave free space on its disk. MinIO moves deleted and replaced files and parts to a trash, and quotas do not count it. By default it empties the trash every 5 minutes, and sending one part again and again put 1 GB there in 12 seconds. With the setting, the same took up to 500 MB and was gone 3 seconds later. MinIO follows it from its sixth minute on.
+- With Garage, leave free space on its disk. It deletes the blocks of deleted and replaced files and parts about 10 minutes later, and quotas do not count them. 16 uploads that each left out a part of 50 MiB put 839 MB there for these minutes.
 - Abort rules for unfinished multipart uploads are safe from eight days up. Parcel ends its own after seven.
 
 ### Check another server
@@ -52,6 +56,8 @@ go test ./backend/internal/storage/s3/
 ```
 
 The test creates a bucket named `parcel-test` unless `PARCEL_TEST_S3_BUCKET` names one, so use a test account.
+
+A server may keep data that its API does not show. If you can read its disk, set `PARCEL_TEST_S3_DISK` to the directory that has the buckets, and run `go test ./backend/internal/httpapi/ -run TestAFinishedFileHidesNoParts` too. This one also needs a PostgreSQL in `PARCEL_TEST_DATABASE_URL`.
 
 ## Attached buckets
 
@@ -196,7 +202,13 @@ Everything else answers `501 NotImplemented`. So do parameters and headers that 
 - **Moderation and sharing apply.** A quarantined file answers `AccessDenied`. A presigned URL that reads, lists or copies counts as a signed link: it works only while the instance [allows signed links](../self-hosting/single-node.md#share-files-publicly). That includes `ListBuckets`, `ListMultipartUploads` and questions about a bucket, such as `HeadBucket`. For one file, `GET`, `HEAD` and the tags answer `503` until a waiting scan is done, and `NoSuchKey` when the file is blocked or under review. Presigned uploads, with `ListParts`, and deletions keep working. Requests signed in the header are reads by a member.
 - **A bucket of another organization answers `NoSuchBucket`,** the same as a missing one.
 - **One range for each request.** A `GET` with several ranges answers `200` with the whole file.
-- **A part needs room before it arrives.** Its announced length counts against the quota from the start. Replacing a part needs room for both until the new one is accepted.
+- **An upload needs room before it arrives.** The announced length of a part, an object or a copy counts against the quotas of the bucket, the project and the organization from the start, and so does the file itself. Replacing a part or an object needs room for both. Deleted and replaced objects count until they are gone from the disk, five to six minutes later, or up to an hour while someone downloads them.
+- **A full bucket, project or organization answers `403 QuotaExceeded`.** The message says which one is full, and whether it is the size or the number of files. A multipart upload counts as one file from its start. Amazon S3 has no such error; clients show it and do not try again.
+- **An upload has to go on.** A request that sends less than 1 MiB in 5 minutes, or nothing for a minute, or that takes longer than 24 hours, answers `400 RequestTimeout`. This does not count for the rest of a body that is smaller, and only applies to parts and where a quota holds. If someone who manages the quotas ends the upload, the answer is `403 AccessDenied` with that reason.
+- **One presigned URL can receive three uploads at the same time.** More answer `503 SlowDown`. This also applies only to parts and where a quota holds.
+- **An upload can have one part below 5 MiB.** A second one answers `400 InvalidArgument` as soon as it is sent. Amazon S3 accepts it and refuses to complete the upload. Uploading the small part again works, also with another size.
+- **The same part twice at the same time.** While one request stores a part, another one with the same number answers `503 SlowDown`, and the client tries again. Amazon S3 takes both and keeps the later one. If Parcel stops while it stores a part, its number stays taken for up to 15 minutes. aws-cli tries three times within two seconds and then fails with `AWS_ERROR_S3_SLOW_DOWN`. Start the upload again: a new one works at once.
+- **Parts and completing do not overlap.** Completing answers `503 SlowDown` while a part of the upload is being stored, and a part does while the upload is being completed.
 - **Completing twice at the same time.** While one request completes an upload, another one with a different list of parts answers `OperationAborted`. The same list gets the same answer, also later, until the file is replaced.
 - **Object keys follow Parcel's rules:** no leading `/`, no `.` or `..` as a path segment, no control characters.
 - **ACLs:** only `private` and `bucket-owner-full-control` are accepted, and both change nothing. Bucket visibility decides who can read.

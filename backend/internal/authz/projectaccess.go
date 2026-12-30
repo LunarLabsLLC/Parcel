@@ -31,6 +31,16 @@ func (g Grant) OnlyProjectsOf() *string {
 	return &actorID
 }
 
+func (g Grant) ReadsProjects() (every bool, onlyOf string) {
+	if g.Permissions.Has(ProjectRead) {
+		return true, ""
+	}
+	if g.WithAccess(Set{ProjectRead}).Has(ProjectRead) {
+		return false, g.ActorID()
+	}
+	return false, ""
+}
+
 func (g Grant) WithAccess(projectAccess Set) Set {
 	return g.with(projectAccess).Permissions
 }

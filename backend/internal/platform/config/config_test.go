@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,6 +58,10 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_CLOUDFLARE_ATTESTATION":   "yes",
 		"PARCEL_ATTACH_TRUSTED_ENDPOINTS": "https://s3.example.com, https://key:hunter2@storage.internal",
 		"PARCEL_OIDC_PRIVATE_ORIGINS":     "https://id.example.com/realms/main",
+
+		"PARCEL_ORGANIZATION_QUOTA_BYTES":  "0",
+		"PARCEL_PERSONAL_QUOTA_OBJECTS":    "1.5",
+		"PARCEL_ORGANIZATIONS_PER_ACCOUNT": "10001",
 	}))
 	if err == nil {
 		t.Fatal("expected an error")
@@ -66,7 +71,8 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 		"PARCEL_REGISTRATION", "PARCEL_TRUSTED_PROXIES", "PARCEL_SECRET_KEY_PREVIOUS", "PARCEL_SESSION_TTL",
 		"PARCEL_CLAMAV_ADDR", "PARCEL_HASH_PROVIDER", "PARCEL_PUBLIC_EXPOSURE", "PARCEL_CLOUDFLARE_ATTESTATION",
 		"PARCEL_ATTACH_ENDPOINTS", "PARCEL_ATTACH_TRUSTED_ENDPOINTS has an entry, number 2,",
-		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,",
+		"PARCEL_OIDC_PRIVATE_ORIGINS has an entry, number 1,", "PARCEL_ORGANIZATION_QUOTA_BYTES",
+		"PARCEL_PERSONAL_QUOTA_OBJECTS", "PARCEL_ORGANIZATIONS_PER_ACCOUNT",
 	} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error does not mention %s:\n%v", name, err)
@@ -125,5 +131,41 @@ func TestSecretFromFile(t *testing.T) {
 	}
 	if _, err := Load(env(map[string]string{"PARCEL_SECRET_KEY_FILE": path})); err == nil {
 		t.Error("setting both the value and the file must fail")
+	}
+}
+
+func TestQuotaNoticesAlwaysIncludeTheQuotaItself(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string][]int32{"": {75, 90, 100}, "80": {80, 100}, " 95, 50,95 ,100": {50, 95, 100}, "100": {100}, ",": {75, 90, 100}} {
+		if c, err := Load(env(map[string]string{"PARCEL_QUOTA_NOTICE_PERCENTAGES": value})); err != nil || !slices.Equal(c.QuotaNotices, want) {
+			t.Errorf("%q = %v: %v", value, c.QuotaNotices, err)
+		}
+	}
+	for _, value := range []string{"0", "101", "-5", "7.5", "75%", "75;90", "all"} {
+		if _, err := Load(env(map[string]string{"PARCEL_QUOTA_NOTICE_PERCENTAGES": value})); err == nil || !strings.Contains(err.Error(), "PARCEL_QUOTA_NOTICE_PERCENTAGES must be") {
+			t.Errorf("%q is accepted: %v", value, err)
+		}
+	}
+}
+
+func TestPersonalWorkspacesFallBackToTheQuotaOfOrganizations(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		variables              map[string]string
+		organization, personal Quota
+	}{
+		{nil, Quota{}, Quota{}},
+		{map[string]string{"ORGANIZATION_QUOTA_BYTES": "50"}, Quota{Bytes: 50}, Quota{Bytes: 50}},
+		{map[string]string{"ORGANIZATION_QUOTA_BYTES": "50", "ORGANIZATION_QUOTA_OBJECTS": "4", "PERSONAL_QUOTA_BYTES": "9"}, Quota{50, 4}, Quota{9, 4}},
+		{map[string]string{"PERSONAL_QUOTA_OBJECTS": "3"}, Quota{}, Quota{Objects: 3}},
+	} {
+		variables := map[string]string{}
+		for name, value := range tc.variables {
+			variables["PARCEL_"+name] = value
+		}
+		c, err := Load(env(variables))
+		if err != nil || c.OrganizationQuota != tc.organization || c.PersonalQuota != tc.personal {
+			t.Errorf("%v = %v and %v: %v", tc.variables, c.OrganizationQuota, c.PersonalQuota, err)
+		}
 	}
 }

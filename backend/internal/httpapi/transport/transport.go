@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -29,6 +30,8 @@ type Request struct {
 	W         http.ResponseWriter
 	Principal authz.Principal
 	Grant     authz.Grant
+
+	StillAllowed func() error
 }
 
 type Handler func(rq *Request) error
@@ -65,11 +68,22 @@ func (rq *Request) AllowLongResponse() {
 }
 
 func (rq *Request) Stream() io.Reader {
-	return &idleReader{source: rq.Body, controller: http.NewResponseController(rq.W)}
+	return &idleReader{source: Sent{rq.Body}, w: rq.W, controller: http.NewResponseController(rq.W)}
+}
+
+type Sent struct{ io.Reader }
+
+func (s Sent) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		err = problem.New(http.StatusBadRequest, "upload_interrupted", "The upload ended before all bytes arrived.")
+	}
+	return n, err
 }
 
 type idleReader struct {
 	source     io.Reader
+	w          http.ResponseWriter
 	controller *http.ResponseController
 }
 
@@ -78,7 +92,12 @@ func (r *idleReader) Read(p []byte) (int, error) {
 	if err := errors.Join(r.controller.SetReadDeadline(now.Add(idleTransfer)), r.controller.SetWriteDeadline(now.Add(longResponse))); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return 0, err
 	}
-	return r.source.Read(p)
+	n, err := r.source.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		r.w.Header().Set("Connection", "close")
+		err = problem.New(http.StatusRequestTimeout, "upload_timeout", "Nothing arrived for a minute. Check the connection and send it again.")
+	}
+	return n, err
 }
 
 func Decode[T any](rq *Request) (T, error) {

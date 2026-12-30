@@ -340,6 +340,7 @@ func TestAnOrganizationWithCustomRolesCanBeDeleted(t *testing.T) {
 	owner.want(204, "DELETE", owner.at("/objects?key=secret.txt"), nil)
 	owner.want(204, "DELETE", owner.at(""), nil)
 	owner.want(204, "DELETE", owner.within("/projects/app"), nil)
+	in.sweep()
 	owner.want(204, "DELETE", owner.within(""), nil)
 	for table, sum := range in.fingerprint(owner.org) {
 		if table != "audit_events" && !strings.HasPrefix(sum, "0:") {

@@ -43,9 +43,9 @@ func (d Driver) Size(ctx context.Context, key string) (int64, error) {
 	return d.Attached.size(ctx, key)
 }
 
-func (d Driver) Delete(ctx context.Context, key string) error {
+func (d Driver) Delete(ctx context.Context, key string, cutReaders bool) error {
 	if !strings.HasPrefix(key, KeyPrefix) {
-		return d.Driver.Delete(ctx, key)
+		return d.Driver.Delete(ctx, key, cutReaders)
 	}
 	return nil
 }

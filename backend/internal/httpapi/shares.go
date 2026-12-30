@@ -360,7 +360,8 @@ func (s *Server) sentFile(rq *transport.Request) (objects.Upload, error) {
 	if err != nil {
 		return objects.Upload{}, err
 	}
-	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), Condition: objects.Condition{CreateOnly: true}, SHA256: sha}
+	upload := objects.Upload{Body: rq.Stream(), Length: rq.ContentLength, ContentType: rq.Header.Get("Content-Type"), Condition: objects.Condition{CreateOnly: true}, SHA256: sha,
+		Sender: objects.Sender{StillAllowed: rq.StillAllowed}}
 	name := rq.URL.Query().Get("filename")
 	mediaType, _, _ := mime.ParseMediaType(upload.ContentType)
 	if mediaType == "multipart/form-data" {
@@ -368,7 +369,7 @@ func (s *Server) sentFile(rq *transport.Request) (objects.Upload, error) {
 		if err != nil {
 			return objects.Upload{}, err
 		}
-		upload.Body, upload.Length, upload.ContentType = part, -1, part.Header.Get("Content-Type")
+		upload.Body, upload.Length, upload.ContentType = transport.Sent{Reader: part}, -1, part.Header.Get("Content-Type")
 		mediaType = ""
 		if name == "" && part.FileName() != "" {
 			name = path.Base(strings.ReplaceAll(part.FileName(), `\`, "/"))
@@ -403,6 +404,9 @@ func formFile(rq *transport.Request, most int64) (*multipart.Part, error) {
 	}
 	if errors.Is(err, io.EOF) {
 		return nil, problem.InvalidField("file", "is required")
+	}
+	if refusal, known := errors.AsType[*problem.Error](err); known {
+		return nil, refusal
 	}
 	return nil, problem.New(http.StatusBadRequest, "malformed_form", "The form cannot be read.")
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
@@ -47,22 +48,23 @@ type User struct {
 const userColumns = `id::text, email, name, instance_admin, created_at, password_changed_at`
 
 type Service struct {
-	pool         *pgxpool.Pool
-	hasher       *password.Hasher
-	registration config.Registration
-	setupToken   string
-	sessionTTL   time.Duration
-	providers    *providers.Store
-	openid       *openid.Client
-	twoStep      *twostep.Store
-	passkeys     *passkeys.Store
-	log          *slog.Logger
-	claimed      atomic.Bool
+	pool          *pgxpool.Pool
+	organizations *tenancy.Service
+	hasher        *password.Hasher
+	registration  config.Registration
+	setupToken    string
+	sessionTTL    time.Duration
+	providers     *providers.Store
+	openid        *openid.Client
+	twoStep       *twostep.Store
+	passkeys      *passkeys.Store
+	log           *slog.Logger
+	claimed       atomic.Bool
 }
 
-func New(pool *pgxpool.Pool, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, twoStep *twostep.Store, keys *passkeys.Store, log *slog.Logger) *Service {
+func New(pool *pgxpool.Pool, organizations *tenancy.Service, registration config.Registration, setupToken string, sessionTTL time.Duration, store *providers.Store, client *openid.Client, twoStep *twostep.Store, keys *passkeys.Store, log *slog.Logger) *Service {
 	return &Service{
-		pool: pool, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
+		pool: pool, organizations: organizations, hasher: password.NewHasher(), registration: registration, setupToken: setupToken, sessionTTL: sessionTTL,
 		providers: store, openid: client, twoStep: twoStep, passkeys: keys, log: log,
 	}
 }
@@ -89,7 +91,19 @@ func (s *Service) RegistrationMode(ctx context.Context) (string, error) {
 	if !claimed {
 		return RegistrationSetup, nil
 	}
-	return string(s.registration), nil
+	registration, _, err := s.EffectiveRegistration(ctx, s.pool)
+	return string(registration), err
+}
+
+func (s *Service) EffectiveRegistration(ctx context.Context, db database.Querier) (effective config.Registration, missing []string, err error) {
+	if s.registration != config.RegistrationOpen {
+		return s.registration, []string{}, nil
+	}
+	missing, err = quotas.MissingForOpenRegistration(ctx, db)
+	if err != nil || len(missing) > 0 {
+		return config.RegistrationInviteOnly, missing, err
+	}
+	return config.RegistrationOpen, missing, nil
 }
 
 type Registration struct {
@@ -155,7 +169,7 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, b
 	if err != nil {
 		return User{}, NewSession{}, err
 	}
-	if _, err := tenancy.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
+	if _, err := s.organizations.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
 		return User{}, NewSession{}, err
 	}
 	if in.invitation != nil {
@@ -187,7 +201,7 @@ func (s *Service) mayRegister(ctx context.Context, in newAccount) error {
 		}
 	case mode == string(config.RegistrationOpen):
 	case in.invitation != nil:
-		preview, err := tenancy.New(s.pool).PreviewInvitation(ctx, in.invitation)
+		preview, err := s.organizations.PreviewInvitation(ctx, in.invitation)
 		if err != nil {
 			return err
 		}
@@ -208,7 +222,11 @@ func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, in newAccount) (Use
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users)`).Scan(&first); err != nil {
 		return User{}, fmt.Errorf("check for accounts: %w", err)
 	}
-	if !first && in.setupToken != "" && in.invitation == nil && s.registration != config.RegistrationOpen {
+	registration, _, err := s.EffectiveRegistration(ctx, tx)
+	if err != nil {
+		return User{}, err
+	}
+	if !first && in.setupToken != "" && in.invitation == nil && registration != config.RegistrationOpen {
 		return User{}, problem.Forbidden("registration_closed", "This instance was already set up.")
 	}
 	return oneUser(tx.Query(ctx, `
@@ -236,7 +254,15 @@ type Account struct {
 	Disabled      bool      `json:"disabled"`
 	TwoStep       bool      `json:"two_step"`
 	CreatedAt     time.Time `json:"created_at"`
+
+	OrganizationsCreated      int  `json:"organizations_created"`
+	OrganizationLimit         int  `json:"organization_limit"`
+	OrganizationLimitOverride *int `json:"organization_limit_override"`
+	OrganizationLimitDefault  int  `json:"organization_limit_default"`
 }
+
+const accountColumns = `id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at,
+	organizations_created(id), coalesce(organization_limit, $1), organization_limit, $1::integer`
 
 func (s *Service) WithEmail(ctx context.Context, email string) (found []Account, err error) {
 	var fields validate.Fields
@@ -245,8 +271,7 @@ func (s *Service) WithEmail(ctx context.Context, email string) (found []Account,
 		return nil, err
 	}
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id::text, email, name, instance_admin, disabled_at IS NOT NULL, uses_two_step(id), created_at FROM users WHERE email = $1`, email)
+		rows, err := tx.Query(ctx, `SELECT `+accountColumns+` FROM users WHERE email = $2`, s.organizations.PerAccount(), email)
 		if err != nil {
 			return fmt.Errorf("find account: %w", err)
 		}
@@ -260,6 +285,37 @@ func (s *Service) WithEmail(ctx context.Context, email string) (found []Account,
 		return audit.Record(ctx, tx, looked)
 	})
 	return found, err
+}
+
+func (s *Service) SetOrganizationLimit(ctx context.Context, accountID string, limit *int) (account Account, err error) {
+	if !validate.UUID(accountID) {
+		return Account{}, problem.NotFound("account")
+	}
+	if limit != nil && (*limit < 0 || *limit > 10_000) {
+		return Account{}, problem.InvalidField("organization_limit", "must be a whole number from 0 to 10000, or null for the default")
+	}
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		var before *int
+		err := tx.QueryRow(ctx, `SELECT organization_limit FROM users WHERE id = $1 FOR NO KEY UPDATE`, accountID).Scan(&before)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return problem.NotFound("account")
+		}
+		if err != nil {
+			return fmt.Errorf("read organization limit: %w", err)
+		}
+		rows, err := tx.Query(ctx, `UPDATE users SET organization_limit = $3, updated_at = now() WHERE id = $2 RETURNING `+accountColumns, s.organizations.PerAccount(), accountID, limit)
+		if err != nil {
+			return fmt.Errorf("set organization limit: %w", err)
+		}
+		if account, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Account]); err != nil {
+			return fmt.Errorf("set organization limit: %w", err)
+		}
+		return audit.Record(ctx, tx, audit.Entry{
+			Action: "account.organization_limit_update", Resource: audit.Resource{Type: "account", ID: &account.ID, Name: account.Email},
+			Metadata: map[string]any{"from": before, "to": limit, "default": s.organizations.PerAccount()},
+		})
+	})
+	return account, err
 }
 
 type SignIn struct {

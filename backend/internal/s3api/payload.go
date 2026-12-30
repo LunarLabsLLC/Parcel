@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api/checksum"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api/fault"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
@@ -77,6 +78,9 @@ func (c *call) decode(into any) error {
 	}
 	raw, err := io.ReadAll(io.LimitReader(p, maxXMLBytes+1))
 	if _, ok := errors.AsType[*fault.Fault](err); ok {
+		return err
+	}
+	if _, ok := errors.AsType[*problem.Error](err); ok {
 		return err
 	}
 	if err != nil {

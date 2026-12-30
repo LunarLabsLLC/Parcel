@@ -36,7 +36,7 @@ func (in *instance) furnished(name string) tenant {
 
 func tenantRoutes(in *instance) []httpapi.Route {
 	routes := slices.DeleteFunc(in.app.API.Routes(), func(r httpapi.Route) bool { return !r.Tenant })
-	if len(routes) < 89 {
+	if len(routes) < 90 {
 		in.t.Fatalf("only %d tenant routes found", len(routes))
 	}
 	return routes
@@ -134,6 +134,8 @@ func attack(tn tenant, r httpapi.Route) any {
 		return object{"max_key_lifetime_days": 30}
 	case "PUT two-step":
 		return object{"required": false}
+	case "PATCH quota":
+		return object{"quota_bytes": 1}
 	case "PATCH {org}", "PATCH {project}":
 		return object{"name": "Defaced"}
 	}
@@ -147,8 +149,9 @@ func (in *instance) fingerprint(org string) map[string]string {
 		"organizations": "id = $1", "projects": "organization_id = $1", "memberships": "organization_id = $1",
 		"invitations": "organization_id = $1", "api_keys": "organization_id = $1", "s3_access_keys": "organization_id = $1", "bucket_attachments": "organization_id = $1", "share_links": "organization_id = $1", "share_settings": "organization_id = $1", "buckets": "organization_id = $1",
 		"roles": "organization_id = $1", "teams": "organization_id = $1", "team_members": "organization_id = $1", "service_accounts": "organization_id = $1", "project_access": "organization_id = $1",
-		"objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
+		"organization_quotas": "organization_id = $1", "upload_reservations": "organization_id = $1", "objects": "organization_id = $1", "multipart_uploads": "organization_id = $1", "audit_events": "organization_id = $1",
 		"multipart_parts": "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
+		"unsaved_parts":   "upload_id IN (SELECT id FROM multipart_uploads WHERE organization_id = $1)",
 	} {
 		var sum string
 		err := in.pool.QueryRow(in.t.Context(), fmt.Sprintf(
@@ -263,7 +266,7 @@ func TestRolesAreEnforcedOnEveryRoute(t *testing.T) {
 	viewer, developer, admin := owner.join("vera", "viewer"), owner.join("dave", "developer"), owner.join("ada", "admin")
 	viewerCan := authz.Set{authz.OrgRead, authz.MemberRead, authz.ProjectRead, authz.BucketRead, authz.ObjectRead}
 	developerCannot := authz.Set{authz.OrgUpdate, authz.OrgDelete, authz.MemberManage, authz.APIKeyRevoke, authz.AuditRead, authz.ProjectDelete, authz.BucketDelete, authz.SharesSettingsManage,
-		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage}
+		authz.RoleManage, authz.TeamManage, authz.ProjectGrant, authz.ServiceAccountManage, authz.QuotaManage}
 	member := owner.join("pia", "project-member")
 	untouched := in.fingerprint(owner.org)
 	for _, r := range tenantRoutes(in) {

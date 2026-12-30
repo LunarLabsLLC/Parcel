@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
@@ -22,7 +23,8 @@ const (
 	tempDir      = "tmp"
 	endedSuffix  = ".ended"
 
-	removeAttempts = 10
+	raceAttempts   = 10
+	abandonedAfter = 24 * time.Hour
 )
 
 var uploadIDPattern = regexp.MustCompile(`^[A-Z2-7]{26}$`)
@@ -50,6 +52,7 @@ func New(dir string) (*Driver, error) {
 	if err := d.Check(context.Background()); err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
+	_ = d.deleteTemporary(0)
 	return d, nil
 }
 
@@ -70,7 +73,7 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 	if err := errors.Join(ctx.Err(), storage.ValidateKey(key)); err != nil {
 		return nil, err
 	}
-	f, err := d.root.Open(path.Join(objectsDir, key))
+	f, err := d.openToRead(path.Join(objectsDir, key))
 	if err != nil {
 		return nil, translate(err)
 	}
@@ -78,12 +81,59 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 		return nil, errors.Join(err, f.Close())
 	}
 	if length == storage.ToEnd {
-		return f, nil
+		info, err := f.Stat()
+		if err != nil {
+			return nil, errors.Join(err, f.Close())
+		}
+		length = info.Size() - offset
 	}
-	return struct {
-		io.Reader
-		io.Closer
-	}{io.LimitReader(f, length), f}, nil
+	return &storedObject{file: f, left: length}, nil
+}
+
+type storedObject struct {
+	file *os.File
+	left int64
+}
+
+func (o *storedObject) Read(p []byte) (int, error) {
+	if o.left <= 0 {
+		return 0, io.EOF
+	}
+	n, err := o.file.Read(p[:min(int64(len(p)), o.left)])
+	o.left -= int64(n)
+	if err == io.EOF {
+		if stat, failed := statOf(o.file); failed == nil && stat.Nlink == 0 {
+			return n, storage.ErrGone
+		}
+	}
+	return n, err
+}
+
+func (o *storedObject) Close() error {
+	return o.file.Close()
+}
+
+func (d *Driver) openToRead(name string) (*os.File, error) {
+	for range raceAttempts {
+		f, err := d.root.Open(name)
+		if err != nil {
+			return nil, err
+		}
+		err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH)
+		stat, failed := statOf(f)
+		if err = errors.Join(err, failed); err == nil && stat.Nlink > 0 {
+			return f, nil
+		}
+		if err = errors.Join(err, f.Close()); err != nil {
+			return nil, fmt.Errorf("lock stored object: %w", err)
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
+func statOf(f *os.File) (stat syscall.Stat_t, err error) {
+	err = syscall.Fstat(int(f.Fd()), &stat)
+	return stat, err
 }
 
 func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
@@ -100,14 +150,44 @@ func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
 	return info.Size(), nil
 }
 
-func (d *Driver) Delete(ctx context.Context, key string) error {
+func (d *Driver) Delete(ctx context.Context, key string, cutReaders bool) error {
 	if err := errors.Join(ctx.Err(), storage.ValidateKey(key)); err != nil {
 		return err
 	}
-	if err := d.root.Remove(path.Join(objectsDir, key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	name := path.Join(objectsDir, key)
+	f, err := d.root.OpenFile(name, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open stored object to delete it: %w", err)
+	}
+	defer f.Close()
+	locked := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if !cutReaders && errors.Is(locked, syscall.EWOULDBLOCK) {
+		return storage.ErrInUse
+	}
+	if !cutReaders && locked != nil {
+		return fmt.Errorf("lock stored object: %w", locked)
+	}
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("delete stored object: %w", err)
 	}
+	if locked == nil {
+		return nil
+	}
+	if err := cut(f); err != nil {
+		return fmt.Errorf("cut stored object: %w", err)
+	}
 	return nil
+}
+
+func cut(f *os.File) error {
+	stat, err := statOf(f)
+	if err != nil || stat.Nlink > 0 {
+		return err
+	}
+	return f.Truncate(0)
 }
 
 func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error) {
@@ -210,7 +290,7 @@ func (d *Driver) endUpload(uploadID string) error {
 }
 
 func (d *Driver) removeEnded(uploadID string) (err error) {
-	for range removeAttempts {
+	for range raceAttempts {
 		if err = d.root.RemoveAll(path.Join(multipartDir, uploadID+endedSuffix)); !errors.Is(err, syscall.ENOTEMPTY) {
 			return err
 		}
@@ -233,6 +313,43 @@ func (d *Driver) claim(uploadID string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+func (d *Driver) DeleteTemporary(context.Context) error {
+	return d.deleteTemporary(abandonedAfter)
+}
+
+func (d *Driver) deleteTemporary(idle time.Duration) error {
+	entries, err := fs.ReadDir(d.root.FS(), tempDir)
+	if err != nil {
+		return fmt.Errorf("list temporary files: %w", err)
+	}
+	for _, entry := range entries {
+		err = errors.Join(err, d.deleteAbandoned(path.Join(tempDir, entry.Name()), idle))
+	}
+	return err
+}
+
+func (d *Driver) deleteAbandoned(name string, idle time.Duration) error {
+	f, err := d.root.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open temporary file: %w", err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("look at temporary file: %w", err)
+	}
+	if time.Since(info.ModTime()) < idle || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return nil
+	}
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("delete temporary file: %w", err)
+	}
+	return nil
+}
+
 func (d *Driver) Check(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -241,7 +358,10 @@ func (d *Driver) Check(ctx context.Context) error {
 	if err := d.root.WriteFile(name, []byte("ok"), 0o600); err != nil {
 		return fmt.Errorf("storage directory is not writable: %w", translate(err))
 	}
-	return d.root.Remove(name)
+	if err := d.root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("storage directory is not writable: %w", err)
+	}
+	return nil
 }
 
 func (d *Driver) appendPart(ctx context.Context, w io.Writer, uploadID string, part storage.Part) error {
@@ -277,16 +397,19 @@ func (d *Driver) writeAtomic(name string, write func(io.Writer) (storage.Written
 			_ = d.root.Remove(temp)
 		}
 	}()
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return written, fmt.Errorf("lock temporary file: %w", err)
+	}
 	if written, err = write(f); err != nil {
 		return written, translate(err)
 	}
 	if err = f.Sync(); err != nil {
 		return written, translate(err)
 	}
-	if err = f.Close(); err != nil {
+	if err = d.root.Rename(temp, name); err != nil {
 		return written, translate(err)
 	}
-	if err = d.root.Rename(temp, name); err != nil {
+	if err = f.Close(); err != nil {
 		return written, translate(err)
 	}
 	return written, translate(d.syncDir(path.Dir(name)))

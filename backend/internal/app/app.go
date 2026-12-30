@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,6 +39,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/sealing"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/telemetry"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/s3api"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/shares/settings"
@@ -63,6 +65,7 @@ type App struct {
 	attachments *attached.Service
 	idempotency *idempotency.Store
 	keyNotices  *notices.Service
+	storage     storage.Driver
 }
 
 func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver storage.Driver, links buckets.LinkPolicy, log *slog.Logger, reg prometheus.Registerer) (*App, error) {
@@ -119,17 +122,23 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	if err != nil {
 		return nil, err
 	}
+	quotaService := quotas.New(pool, quotas.Defaults{Organization: quotas.FromConfig(cfg.OrganizationQuota), Personal: quotas.FromConfig(cfg.PersonalQuota)}, cfg.QuotaNotices)
+	if err := quotaService.Start(ctx); err != nil {
+		return nil, err
+	}
+	organizations := tenancy.New(pool, cfg.OrganizationsPerAccount)
 	twoStep := twostep.New(pool, vault, cfg.PublicURL, passkeys.Host(cfg.PublicURL), log)
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
-		accounts:    identity.New(pool, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
+		accounts:    identity.New(pool, organizations, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
 		scans:       scans,
 		attachments: attachments,
 		idempotency: idempotency.New(pool),
 		keyNotices:  notices.New(pool),
+		storage:     driver,
 	}
 	authorizer, keys := authz.New(pool), apikeys.New(pool, vault)
 	shareService := shares.New(pool, signer, policyStore, links, contentURL, cfg.SecureContent())
@@ -148,7 +157,8 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 		Providers:     identityProviders,
 		TwoStep:       twoStep,
 		Passkeys:      keyStore,
-		Tenancy:       tenancy.New(pool),
+		Tenancy:       organizations,
+		Quotas:        quotaService,
 		Access:        access.New(pool),
 		APIKeys:       keys,
 		KeyNotices:    a.keyNotices,
@@ -205,8 +215,10 @@ func (a *App) SyncAttached(ctx context.Context) {
 func (a *App) Maintain(ctx context.Context) {
 	for name, task := range map[string]func(context.Context) error{
 		"expire multipart uploads": a.objects.ExpireMultipart,
+		"expire reserved space":    a.objects.ExpireReservations,
 		"expire kept evidence":     a.objects.ExpireEvidence,
 		"clean storage":            a.objects.CleanUp,
+		"delete temporary files":   a.storage.DeleteTemporary,
 		"delete expired sessions":  a.accounts.DeleteExpired,
 		"delete idempotency keys":  a.idempotency.DeleteExpired,
 		"note keys that end soon":  a.keyNotices.Give,
@@ -272,6 +284,9 @@ func (a *App) announce(ctx context.Context, cfg config.Config) error {
 	}
 	if !cfg.ContentIsolated() {
 		a.log.WarnContext(ctx, "PARCEL_CONTENT_URL is not a separate origin; uploaded files are only served as downloads")
+	}
+	if missing := cfg.MissingForOpenRegistration(); len(missing) > 0 {
+		a.log.WarnContext(ctx, "registration stays closed although PARCEL_REGISTRATION is open, because new organizations would have no limit; set "+strings.Join(missing, " and "), "missing", missing)
 	}
 	p, err := a.policy.Current(ctx)
 	if err != nil {

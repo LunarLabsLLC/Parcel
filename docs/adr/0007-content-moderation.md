@@ -321,7 +321,7 @@ Two administrators can work at the same time, and a page can be old. A decision 
 
 Deleting at once would destroy evidence and make mistakes permanent.
 
-- If the owner deletes or replaces a file with an open case, the reported version is kept for the retention time.
+- If the owner deletes or replaces a file with an open case, the reported version is kept for the retention time. It counts toward the [quotas of the organization](0011-organization-quotas.md#deleted-files-count-until-they-are-gone) until the case is decided, and for nobody after that.
 - After that, Parcel deletes it. A legal hold stops this.
 - Kept files stay in the same storage as all others. They are not encrypted separately, and they are part of backups.
 

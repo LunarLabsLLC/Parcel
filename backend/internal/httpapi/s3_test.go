@@ -56,7 +56,7 @@ type signing struct {
 
 var presigned = signing{expires: time.Minute}
 
-func (c s3Client) sign(s signing, method, path, body string, headers ...string) response {
+func (c s3Client) prepare(s signing, method, path, body string, headers ...string) *http.Request {
 	c.in.t.Helper()
 	req := c.request(method, s3Origin+path, strings.NewReader(body), headers...)
 	sum := sha256.Sum256([]byte(body))
@@ -82,7 +82,12 @@ func (c s3Client) sign(s signing, method, path, body string, headers ...string) 
 	if err != nil {
 		c.in.t.Fatal(err)
 	}
-	return c.deliver(req)
+	return req
+}
+
+func (c s3Client) sign(s signing, method, path, body string, headers ...string) response {
+	c.in.t.Helper()
+	return c.deliver(c.prepare(s, method, path, body, headers...))
 }
 
 func (c *client) deliver(req *http.Request) response {
@@ -451,7 +456,7 @@ func TestS3Multipart(t *testing.T) {
 
 	small := must[*s3.CreateMultipartUploadOutput](t)(client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: aws.String("small")}))
 	at := "/files/small?uploadId=" + *small.UploadId
-	one, two := key.okS3("PUT", at+"&partNumber=1", "a").Header.Get("ETag"), key.okS3("PUT", at+"&partNumber=2", "b").Header.Get("ETag")
+	one, two := key.okS3("PUT", at+"&partNumber=1", "a").Header.Get("ETag"), key.okS3("PUT", at+"&partNumber=2", string(first)).Header.Get("ETag")
 	key.refusedS3(400, "EntityTooSmall", signing{}, "POST", at, "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>"+one+
 		"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>"+two+"</ETag></Part></CompleteMultipartUpload>")
 	key.refusedS3(400, "InvalidArgument", signing{}, "PUT", at+"&partNumber=10001", "a")
@@ -539,12 +544,12 @@ func TestS3UploadsRespectQuotaAndPolicy(t *testing.T) {
 	in := start(t, "PARCEL_MAX_UPLOAD_BYTES=1048576")
 	admin := in.firstAccount()
 	alice := in.tenant("alice")
-	alice.want(200, "PATCH", alice.at(""), object{"quota_bytes": 100})
+	alice.limitBucket(object{"quota_bytes": 100})
 	key := alice.s3(authz.S3Scopes, nil, nil)
 	key.okS3("PUT", "/files/ok", strings.Repeat("x", 60))
 	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/more", strings.Repeat("x", 60))
 	key.refusedS3(403, "QuotaExceeded", signing{}, "PUT", "/files/copy", "", "X-Amz-Copy-Source: /files/ok")
-	alice.want(200, "PATCH", alice.at(""), object{"quota_bytes": nil})
+	alice.limitBucket(object{"quota_bytes": nil})
 	key.refusedS3(400, "EntityTooLarge", signing{}, "PUT", "/files/huge", strings.Repeat("x", 1<<20+1))
 	admin.want(200, "PATCH", "/admin/moderation/policy", object{
 		"expected_updated_at": admin.want(200, "GET", "/admin/moderation/policy", nil).str("updated_at"), "blocked_content_types": []string{"text/html"},
@@ -574,7 +579,7 @@ func TestConditionalCompleteAssemblesNothingItRefuses(t *testing.T) {
 	alice.put("big", "in the way")
 	key := alice.s3(authz.S3Scopes, nil, nil)
 	at := strings.Replace(key.multipart("big"), "partNumber=1&", "", 1)
-	parts, tags := map[int]string{1: strings.Repeat("1", 100), 2: strings.Repeat("2", 100), 3: strings.Repeat("3", 100)}, map[int]string{}
+	parts, tags := map[int]string{1: strings.Repeat("1", partSize), 2: strings.Repeat("2", partSize), 3: strings.Repeat("3", 100)}, map[int]string{}
 	upload := func(number int) {
 		t.Helper()
 		tags[number] = key.okS3("PUT", fmt.Sprintf("%s&partNumber=%d", at, number), parts[number]).Header.Get("ETag")
@@ -588,7 +593,7 @@ func TestConditionalCompleteAssemblesNothingItRefuses(t *testing.T) {
 	key.refusedS3(412, "PreconditionFailed", signing{}, "POST", at, list(1), `If-Match: "another"`)
 	upload(3)
 
-	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size <> 100) NOT VALID`)
+	in.exec(`ALTER TABLE objects ADD CONSTRAINT outage CHECK (size < 100) NOT VALID`)
 	key.refusedS3(500, "InternalError", signing{}, "POST", at, list(1))
 	in.exec(`ALTER TABLE objects DROP CONSTRAINT outage`)
 	key.refusedS3(409, "OperationAborted", signing{}, "POST", at, list(2))

@@ -196,6 +196,23 @@ func (s *Server) findAccounts(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, paging.Whole(found))
 }
 
+func (s *Server) setOrganizationLimit(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		Limit transport.Optional[int] `json:"organization_limit"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	if !in.Limit.Set {
+		return problem.InvalidField("organization_limit", "is required; null means the default")
+	}
+	account, err := s.Accounts.SetOrganizationLimit(rq.Context(), rq.PathValue("account_id"), in.Limit.Value)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, account)
+}
+
 func (s *Server) resetTwoStep(rq *transport.Request) error {
 	id := rq.PathValue("account_id")
 	if !validate.UUID(id) {

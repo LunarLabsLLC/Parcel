@@ -8,7 +8,9 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
@@ -19,6 +21,8 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/storage"
 )
+
+const afterSender = 10 * time.Minute
 
 type Config struct {
 	Endpoint     string
@@ -32,6 +36,8 @@ type Config struct {
 }
 
 type Driver struct {
+	RangeTime time.Duration
+
 	client *s3.Client
 	cfg    Config
 }
@@ -56,14 +62,14 @@ func New(ctx context.Context, cfg Config) (*Driver, error) {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
 	})
-	return &Driver{client: client, cfg: cfg}, nil
+	return &Driver{RangeTime: rangeTime, client: client, cfg: cfg}, nil
 }
 
 func (d *Driver) Put(ctx context.Context, key string, r io.Reader) (storage.Written, error) {
 	if err := storage.ValidateKey(key); err != nil {
 		return storage.Written{}, err
 	}
-	return d.spool(ctx, r, func(f *os.File, size int64) error {
+	return d.spool(ctx, r, func(ctx context.Context, f *os.File, size int64) error {
 		_, err := d.client.PutObject(ctx, &s3.PutObjectInput{
 			Bucket:        &d.cfg.Bucket,
 			Key:           d.key(key),
@@ -78,11 +84,15 @@ func (d *Driver) Open(ctx context.Context, key string, offset, length int64) (io
 	if err := storage.ValidateKey(key); err != nil {
 		return nil, err
 	}
+	if length > 0 {
+		o := &download{driver: d, ctx: ctx, key: d.key(key), offset: offset, end: offset + length}
+		if err := o.next(); err != nil {
+			return nil, err
+		}
+		return o, nil
+	}
 	in := &s3.GetObjectInput{Bucket: &d.cfg.Bucket, Key: d.key(key)}
-	switch {
-	case length > 0:
-		in.Range = aws.String(fmt.Sprintf("bytes=%d-%d", offset, offset+length-1))
-	case offset > 0:
+	if offset > 0 {
 		in.Range = aws.String(fmt.Sprintf("bytes=%d-", offset))
 	}
 	out, err := d.client.GetObject(ctx, in)
@@ -103,7 +113,7 @@ func (d *Driver) Size(ctx context.Context, key string) (int64, error) {
 	return aws.ToInt64(out.ContentLength), nil
 }
 
-func (d *Driver) Delete(ctx context.Context, key string) error {
+func (d *Driver) Delete(ctx context.Context, key string, _ bool) error {
 	if err := storage.ValidateKey(key); err != nil {
 		return err
 	}
@@ -118,6 +128,8 @@ func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error
 	if err := storage.ValidateKey(key); err != nil {
 		return "", err
 	}
+	ctx, stop := outlive(ctx)
+	defer stop()
 	out, err := d.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: &d.cfg.Bucket, Key: d.key(key)})
 	if err != nil {
 		return "", translate(err)
@@ -127,7 +139,7 @@ func (d *Driver) CreateMultipart(ctx context.Context, key string) (string, error
 
 func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, r io.Reader) (storage.Part, storage.Written, error) {
 	part := storage.Part{Number: number}
-	written, err := d.spool(ctx, r, func(f *os.File, size int64) error {
+	written, err := d.spool(ctx, r, func(ctx context.Context, f *os.File, size int64) error {
 		out, err := d.client.UploadPart(ctx, &s3.UploadPartInput{
 			Bucket:        &d.cfg.Bucket,
 			Key:           d.key(key),
@@ -146,10 +158,37 @@ func (d *Driver) PutPart(ctx context.Context, key, uploadID string, number int, 
 }
 
 func (d *Driver) DeletePart(context.Context, string, string, storage.Part) error {
+	return storage.ErrPartStays
+}
+
+func (d *Driver) shrinkLeftOut(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	pages := s3.NewListPartsPaginator(d.client, &s3.ListPartsInput{Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return translate(err)
+		}
+		for _, found := range page.Parts {
+			_, listed := slices.BinarySearchFunc(parts, int(aws.ToInt32(found.PartNumber)), func(part storage.Part, number int) int { return part.Number - number })
+			if listed || aws.ToInt64(found.Size) <= 1 {
+				continue
+			}
+			if _, err := d.client.UploadPart(ctx, &s3.UploadPartInput{
+				Bucket: &d.cfg.Bucket, Key: d.key(key), UploadId: &uploadID, PartNumber: found.PartNumber, Body: strings.NewReader("0"), ContentLength: aws.Int64(1),
+			}); err != nil {
+				return translate(err)
+			}
+		}
+	}
 	return nil
 }
 
 func (d *Driver) CompleteMultipart(ctx context.Context, key, uploadID string, parts []storage.Part) error {
+	ctx, stop := outlive(ctx)
+	defer stop()
+	if err := d.shrinkLeftOut(ctx, key, uploadID, parts); err != nil {
+		return err
+	}
 	completed := make([]types.CompletedPart, 0, len(parts))
 	for _, part := range parts {
 		completed = append(completed, types.CompletedPart{ETag: aws.String(part.ETag), PartNumber: aws.Int32(int32(part.Number))})
@@ -182,15 +221,28 @@ func (d *Driver) key(key string) *string {
 	return aws.String(path.Join(d.cfg.Prefix, key))
 }
 
-func (d *Driver) spool(ctx context.Context, r io.Reader, send func(f *os.File, size int64) error) (written storage.Written, err error) {
+func (d *Driver) DeleteTemporary(context.Context) error {
+	return nil
+}
+
+func outlive(sender context.Context) (ctx context.Context, stop func()) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(sender))
+	stays := context.AfterFunc(sender, func() { time.AfterFunc(afterSender, cancel) })
+	return ctx, func() {
+		stays()
+		cancel()
+	}
+}
+
+func (d *Driver) spool(ctx context.Context, r io.Reader, send func(ctx context.Context, f *os.File, size int64) error) (written storage.Written, err error) {
 	f, err := os.CreateTemp(d.cfg.SpoolDir, "parcel-spool-*")
 	if err != nil {
 		return written, fmt.Errorf("create spool file: %w", err)
 	}
-	defer func() {
-		f.Close()
-		os.Remove(f.Name())
-	}()
+	defer f.Close()
+	if err = os.Remove(f.Name()); err != nil {
+		return written, fmt.Errorf("unlink spool file: %w", err)
+	}
 	if written, err = storage.CopyHashed(ctx, f, r); err != nil {
 		if errors.Is(err, syscall.ENOSPC) {
 			return written, fmt.Errorf("%w: spool directory: %w", storage.ErrNoSpace, err)
@@ -200,7 +252,9 @@ func (d *Driver) spool(ctx context.Context, r io.Reader, send func(f *os.File, s
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return written, err
 	}
-	return written, translate(send(f, written.Size))
+	ctx, stop := outlive(ctx)
+	defer stop()
+	return written, translate(send(ctx, f, written.Size))
 }
 
 func translate(err error) error {
@@ -211,8 +265,10 @@ func translate(err error) error {
 	switch code := api.ErrorCode(); {
 	case slices.Contains([]string{"NoSuchKey", "NotFound"}, code):
 		return storage.ErrNotFound
-	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder"}, code):
+	case slices.Contains([]string{"NoSuchUpload", "InvalidPart", "InvalidPartOrder", "EntityTooSmall"}, code):
 		return fmt.Errorf("%w: %s", storage.ErrInvalidUpload, code)
+	case code == "PreconditionFailed":
+		return ErrChanged
 	default:
 		return err
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/validate"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/quotas"
 )
 
 const (
@@ -35,6 +36,7 @@ type Organization struct {
 	CreatedAt time.Time `json:"created_at"`
 
 	RequiresTwoStep bool `json:"requires_two_step"`
+	quotas.Standing
 }
 
 type RoleRef struct {
@@ -52,20 +54,57 @@ type OrganizationAccess struct {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool       *pgxpool.Pool
+	perAccount int
 }
 
-func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func New(pool *pgxpool.Pool, perAccount int) *Service {
+	return &Service{pool: pool, perAccount: perAccount}
+}
+
+func (s *Service) PerAccount() int {
+	return s.perAccount
+}
+
+type CreationLimit struct {
+	Created int `json:"created"`
+	Limit   int `json:"limit"`
+}
+
+func (l CreationLimit) reached() error {
+	noun, way := "organizations that still exist", "Delete one, or ask"
+	if l.Created == 1 {
+		noun = "organization that still exists"
+	}
+	if l.Limit == 0 {
+		way = "Ask"
+	} else if l.Created > l.Limit {
+		way = fmt.Sprintf("Delete %d, or ask", l.Created-l.Limit+1)
+	}
+	return problem.Conflict("organization_limit_reached",
+		fmt.Sprintf("You created %d %s, and your limit is %d. %s the operator of this instance for more.", l.Created, noun, l.Limit, way))
+}
+
+func (s *Service) created(ctx context.Context, db database.Querier, userID string) (own CreationLimit, err error) {
+	err = db.QueryRow(ctx, `SELECT organizations_created(id), coalesce(organization_limit, $2) FROM users WHERE id = $1`, userID, s.perAccount).Scan(&own.Created, &own.Limit)
+	if err != nil {
+		return own, fmt.Errorf("count organizations of the account: %w", err)
+	}
+	return own, nil
+}
+
+func (s *Service) CreationLimit(ctx context.Context, userID string) (CreationLimit, error) {
+	return s.created(ctx, s.pool, userID)
 }
 
 const orgColumns = `o.id::text, o.slug, o.name, o.kind,
 	EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.organization_id = o.id),
-	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL`
+	(SELECT s.notice FROM organization_suspensions s WHERE s.organization_id = o.id), o.created_at, o.two_step_required_at IS NOT NULL,
+	` + quotas.StandingOfOrganization
 
 func scanOrg(row pgx.CollectableRow) (Organization, error) {
 	var o Organization
-	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep)
+	return o, row.Scan(&o.ID, &o.Slug, &o.Name, &o.Kind, &o.Suspended, &o.Notice, &o.CreatedAt, &o.RequiresTwoStep, &o.Standing)
 }
 
 func (s *Service) ListOrganizations(ctx context.Context, p authz.Principal, page paging.Page) (paging.List[Organization], error) {
@@ -114,7 +153,7 @@ func (s *Service) AccessOf(ctx context.Context, p authz.Principal) ([]Organizati
 	access, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizationAccess, error) {
 		var a OrganizationAccess
 		err := row.Scan(&a.Organization.ID, &a.Organization.Slug, &a.Organization.Name, &a.Organization.Kind,
-			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep,
+			&a.Organization.Suspended, &a.Organization.Notice, &a.Organization.CreatedAt, &a.Organization.RequiresTwoStep, &a.Organization.Standing,
 			&a.Role.ID, &a.Role.Key, &a.Role.Name, &a.Permissions, &a.TwoStepSetupNeeded)
 		if p.APIKey != nil {
 			a.Permissions = a.Permissions.Intersect(p.APIKey.Scopes).Intersect(authz.Scopes)
@@ -162,7 +201,16 @@ func (s *Service) CreateOrganization(ctx context.Context, userID, name, slug str
 	}
 	var org Organization
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		var err error
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+			return fmt.Errorf("lock account: %w", err)
+		}
+		own, err := s.created(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if own.Created >= own.Limit {
+			return own.reached()
+		}
 		if org, err = insertOrg(ctx, tx, userID, name, slug, KindTeam); err != nil {
 			return err
 		}
@@ -179,24 +227,19 @@ func slugTaken() error {
 }
 
 func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string) (Organization, error) {
-	rows, err := tx.Query(ctx, `
-		INSERT INTO organizations AS o (slug, name, kind, personal_user_id)
-		VALUES ($1, $2, $3, CASE WHEN $3 = 'personal' THEN $4::uuid END)
-		RETURNING `+orgColumns, slug, name, kind, ownerID)
-	if err != nil {
+	var id string
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO organizations (slug, name, kind, created_by, personal_user_id)
+		VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'personal' THEN $4::uuid END)
+		RETURNING id::text`, slug, name, kind, ownerID).Scan(&id); err != nil {
 		return Organization{}, fmt.Errorf("create organization: %w", err)
 	}
-	org, err := pgx.CollectExactlyOneRow(rows, scanOrg)
-	if err != nil {
-		return Organization{}, fmt.Errorf("create organization: %w", err)
-	}
-	_, err = tx.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		INSERT INTO memberships (organization_id, user_id, role_id)
-		SELECT $1, $2, id FROM roles WHERE organization_id IS NULL AND key = $3`, org.ID, ownerID, authz.RoleOwner)
-	if err != nil {
+		SELECT $1, $2, id FROM roles WHERE organization_id IS NULL AND key = $3`, id, ownerID, authz.RoleOwner); err != nil {
 		return Organization{}, fmt.Errorf("add owner: %w", err)
 	}
-	return org, nil
+	return getOrg(ctx, tx, id)
 }
 
 func reserved(slug string) bool {
@@ -210,7 +253,7 @@ func reserved(slug string) bool {
 
 var notSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-func CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email string) (Organization, error) {
+func (s *Service) CreatePersonalWorkspace(ctx context.Context, tx pgx.Tx, userID, name, email string) (Organization, error) {
 	local, _, _ := strings.Cut(email, "@")
 	base := strings.Trim(notSlug.ReplaceAllString(local, "-"), "-")
 	if len(base) > 36 {
@@ -260,6 +303,13 @@ func (s *Service) DeleteOrganization(ctx context.Context, orgID string) error {
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM organizations WHERE id = $1`, orgID); err != nil {
 			return fmt.Errorf("delete organization: %w", err)
+		}
+		var left bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM counted_buckets WHERE organization_id = $1)`, orgID).Scan(&left); err != nil {
+			return fmt.Errorf("find what is left of the organization: %w", err)
+		}
+		if left && org.State != quotas.NoLimit {
+			return problem.Conflict("organization_not_empty", "Parcel is still receiving or deleting files of this organization. Try again in a few minutes. If this stays, ask the operator of this instance.")
 		}
 		return recordOrg(ctx, tx, "organization.delete", org)
 	})

@@ -223,6 +223,13 @@ func (c *Claim) Query() url.Values {
 	return c.query
 }
 
+func (c *Claim) Link() string {
+	if !c.Presigned {
+		return ""
+	}
+	return hex.EncodeToString(c.signature)
+}
+
 func (c *Claim) Verify(r *http.Request, secret string) error {
 	key := []byte("AWS4" + secret)
 	for _, part := range []string{c.day, c.region, "s3", terminator} {

@@ -58,7 +58,7 @@ func suspendOwner(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 	if _, err := tx.Exec(ctx, `UPDATE moderation_cases SET updated_at = now() WHERE id = $1`, c.ID); err != nil {
 		return fmt.Errorf("mark case as changed: %w", err)
 	}
-	return TellOwner(ctx, tx, "organization.suspend", c.Organization.ID, "",
+	return audit.TellOwner(ctx, tx, "organization.suspend", c.Organization.ID, "",
 		audit.Resource{Type: "organization", ID: &c.Organization.ID, Name: c.Organization.Name}, map[string]any{"notice": a.OwnerNotice})
 }
 
@@ -133,7 +133,7 @@ func (s *Service) LiftSuspension(ctx context.Context, orgID string, expectedCrea
 			map[string]any{"organization_id": orgID, "enabled_accounts": enabled}); err != nil {
 			return err
 		}
-		return TellOwner(ctx, tx, "organization.unsuspend", orgID, "",
+		return audit.TellOwner(ctx, tx, "organization.unsuspend", orgID, "",
 			audit.Resource{Type: "organization", ID: &orgID, Name: lifted.OrganizationName}, nil)
 	})
 }

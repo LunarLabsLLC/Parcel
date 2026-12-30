@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -58,6 +59,16 @@ type Config struct {
 	Moderation        Moderation
 	Attachments       Attachments
 	OIDCPrivate       []string
+
+	OrganizationQuota       Quota
+	PersonalQuota           Quota
+	QuotaNotices            []int32
+	OrganizationsPerAccount int
+}
+
+type Quota struct {
+	Bytes   int64
+	Objects int64
 }
 
 type Attachments struct {
@@ -89,6 +100,20 @@ type S3 struct {
 	AccessKey    string
 	SecretKey    Secret
 	UsePathStyle bool
+}
+
+func (c Config) MissingForOpenRegistration() []string {
+	missing := []string{}
+	if c.Registration != RegistrationOpen {
+		return missing
+	}
+	if c.OrganizationQuota.Bytes == 0 {
+		missing = append(missing, "PARCEL_ORGANIZATION_QUOTA_BYTES")
+	}
+	if c.OrganizationQuota.Objects == 0 {
+		missing = append(missing, "PARCEL_ORGANIZATION_QUOTA_OBJECTS")
+	}
+	return missing
 }
 
 func (c Config) ContentIsolated() bool {
@@ -137,7 +162,12 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		RateLimit:         float64(l.integer("PARCEL_RATE_LIMIT_PER_SECOND", 100, 1, 100000)),
 		LogLevel:          l.level("PARCEL_LOG_LEVEL"),
 		LogFormat:         l.oneOf("PARCEL_LOG_FORMAT", "json", "text"),
+
+		OrganizationQuota:       l.quota("PARCEL_ORGANIZATION_QUOTA", Quota{}),
+		QuotaNotices:            l.percentages("PARCEL_QUOTA_NOTICE_PERCENTAGES", 75, 90, 100),
+		OrganizationsPerAccount: int(l.integer("PARCEL_ORGANIZATIONS_PER_ACCOUNT", 5, 0, 10_000)),
 	}
+	c.PersonalQuota = l.quota("PARCEL_PERSONAL_QUOTA", c.OrganizationQuota)
 	c.ContentURL = c.PublicURL
 	if l.str("PARCEL_CONTENT_URL", "") != "" {
 		c.ContentURL = l.origin("PARCEL_CONTENT_URL", "")
@@ -226,6 +256,30 @@ func (l *loader) integer(name string, fallback, low, high int64) int64 {
 		return fallback
 	}
 	return v
+}
+
+func (l *loader) quota(name string, fallback Quota) Quota {
+	return Quota{
+		Bytes:   l.integer(name+"_BYTES", fallback.Bytes, 1, math.MaxInt64),
+		Objects: l.integer(name+"_OBJECTS", fallback.Objects, 1, math.MaxInt64),
+	}
+}
+
+func (l *loader) percentages(name string, fallback ...int32) []int32 {
+	found := []int32{100}
+	for _, item := range l.list(name) {
+		percent, err := strconv.ParseInt(item, 10, 32)
+		if err != nil || percent < 1 || percent > 100 {
+			l.fail(name, "must be whole numbers from 1 to 100, such as 75,90,100")
+			return fallback
+		}
+		found = append(found, int32(percent))
+	}
+	if len(found) == 1 {
+		return fallback
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 
 func (l *loader) boolean(name string, fallback bool) bool {

@@ -198,7 +198,13 @@ func (s *Server) receiveSigned(w http.ResponseWriter, r *http.Request, loc objec
 		return problem.Forbidden("content_type_mismatch", "This link only accepts Content-Type "+claims.ContentType+".")
 	}
 	rq := &transport.Request{Request: r.WithContext(audit.WithSignedURL(r.Context(), signer)), W: w}
-	object, created, err := s.receiveObject(rq, loc, claims.Key, claims.MaxSize)
+	object, created, err := s.receiveObject(rq, loc, objects.Upload{Key: claims.Key, MaxSize: claims.MaxSize, Sender: objects.Sender{
+		Link: s.Signer.Query(claims).Encode(),
+		StillAllowed: func() error {
+			_, err := s.checkSigner(r.Context(), loc, claims)
+			return err
+		},
+	}})
 	if err != nil {
 		return err
 	}
