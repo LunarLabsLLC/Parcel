@@ -252,7 +252,7 @@ export default function Organizations() {
                     />
                   </Suspense>
                 ) : dialog.mode === "count" ? (
-                  <ScopedPanel title={'Count the use of "' + dialog.row.name + '" again?'} close={close}>
+                  <ScopedPanel title={"Count the use of “" + dialog.row.name + "” again?"} close={close}>
                     <p>
                       Parcel counts each bucket of {dialog.row.name} again. Uploads to a bucket wait while it
                       is counted. This is for numbers that are wrong after a change by hand in the database.

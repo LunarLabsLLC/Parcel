@@ -45,7 +45,7 @@ export default function ChangeExpiry({
   return (
     <Panel
       compact
-      title={'Link expiry of "' + visibleName(item.name) + '"'}
+      title={"Link expiry of “" + visibleName(item.name) + "”"}
       locked={job.isPending}
       close={close}
     >

@@ -30,7 +30,7 @@ export default function AccountAction({
   const revoked = all.filter((k) => k.revoked_at).length;
   return (
     <Confirm
-      title={(remove ? "Delete service account" : action) + ' "' + a.name + '"?'}
+      title={(remove ? "Delete service account" : action) + " “" + a.name + "”?"}
       action={action + " service account"}
       close={close}
       primary={enable}

@@ -247,7 +247,7 @@ export function Buckets({ w }: { w: Workspace }) {
       </Result>
       {dialog?.mode === "delete" && b ? (
         b.object_count ? (
-          <Panel title={`Bucket "${b.name}" is not empty`} close={close}>
+          <Panel title={`Bucket “${b.name}” is not empty`} close={close}>
             <p>
               Delete the {b.object_count} objects ({bytes(b.used_bytes)}) before deleting this bucket.
             </p>
@@ -260,7 +260,7 @@ export function Buckets({ w }: { w: Workspace }) {
         ) : (
           <Confirm
             close={close}
-            title={`Delete bucket "${b.name}"?`}
+            title={`Delete bucket “${b.name}”?`}
             action="Delete bucket"
             run={async () => {
               await api.DELETE("/orgs/{org}/projects/{project}/buckets/{bucket}", {

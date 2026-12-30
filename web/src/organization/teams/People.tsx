@@ -46,8 +46,8 @@ export function People({ team, scope }: Props) {
     (_, { person: m, mark }) => {
       undo.offer(
         mark
-          ? m.name + (m.lead ? " no longer leads " : " now leads ") + '"' + team.name + '"'
-          : "Removed " + m.name + ' from "' + team.name + '"',
+          ? m.name + (m.lead ? " no longer leads " : " now leads ") + "“" + team.name + "”"
+          : "Removed " + m.name + " from “" + team.name + "”",
         async () => {
           if (mark) await lead(m.user_id, m.lead);
           else await api.PUT(endpoint, { params: params(m.user_id) });
@@ -124,7 +124,7 @@ export function People({ team, scope }: Props) {
       {add && <Add team={team} scope={scope} close={() => show(false)} />}
       {leave && (
         <Confirm
-          title={(leave === "lead" ? 'Step down as lead of "' : 'Leave "') + team.name + '"?'}
+          title={(leave === "lead" ? "Step down as lead of “" : "Leave “") + team.name + "”?"}
           plain={leave === "lead"}
           action={leave === "lead" ? "Step down" : "Leave team"}
           close={() => ask(undefined)}
@@ -245,7 +245,7 @@ function Add({ scope, team, close }: Props & { close: () => void }) {
         )}
         {!!team.project_count && (
           <p className="small muted">
-            They get this team's access to {amount(team.project_count, "project")} with their next request.
+            They get this team’s access to {amount(team.project_count, "project")} with their next request.
           </p>
         )}
         <small>

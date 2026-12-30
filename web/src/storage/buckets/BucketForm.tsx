@@ -77,7 +77,7 @@ export default function BucketForm({
     mutation.error instanceof ApiError && mutation.error.problem.code === "public_exposure_blocked";
   if (b && blocked)
     return (
-      <Panel title={`Edit bucket "${b.name}"`} close={close}>
+      <Panel title={`Edit bucket “${b.name}”`} close={close}>
         <p role="status">
           Not changed. The operator of this instance does not allow public buckets at the moment. The bucket
           stays private.
@@ -88,7 +88,7 @@ export default function BucketForm({
       </Panel>
     );
   return (
-    <Panel title={b ? `Edit bucket "${b.name}"` : "Create bucket"} close={close} locked={mutation.isPending}>
+    <Panel title={b ? `Edit bucket “${b.name}”` : "Create bucket"} close={close} locked={mutation.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {

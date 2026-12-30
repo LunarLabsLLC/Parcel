@@ -39,20 +39,20 @@ test("a level's limit never becomes the inherited option", () => {
     effective: { ...base.effective, default_expires_in_seconds: 604800, visibility: "password" },
   };
   expect(inheritance("default_expires_in_seconds", project, "Acme", parent)).toEqual({
-    first: "Parcel's default: 1 day",
-    reason: "Shortened to this project's longest lifetime, 7 days.",
+    first: "Parcel’s default: 1 day",
+    reason: "Shortened to this project’s longest lifetime, 7 days.",
   });
   expect(inheritance("visibility", project, "Acme", parent)).toEqual({
-    first: "Acme's value: Anyone with the link",
+    first: "Acme’s value: Anyone with the link",
     reason: "This project requires a password.",
   });
-  expect(inheritance("default_expires_in_seconds", project, "Acme").first).toBe("Acme's value");
+  expect(inheritance("default_expires_in_seconds", project, "Acme").first).toBe("Acme’s value");
   const org = {
     ...project,
     sources: { default_expires_in_seconds: "organization", visibility: "organization" } as const,
   };
   expect(inheritance("default_expires_in_seconds", org)).toEqual({
-    first: "Parcel's default",
+    first: "Parcel’s default",
     reason: "Shortened to the longest lifetime, 7 days.",
   });
   expect(inheritance("visibility", org).reason).toBe(
@@ -156,6 +156,6 @@ test("Activity names administrative actions and reports only the rules that chan
       after: { password_protected: true },
     },
   };
-  expect(actionLabel(event.action, event)).toBe("Edited someone else's share link");
+  expect(actionLabel(event.action, event)).toBe("Edited someone else’s share link");
   expect(sharingChanges(event)).toEqual({ Owner: "Jon", Bucket: "design", Password: "Changed" });
 });

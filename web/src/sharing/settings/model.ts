@@ -80,11 +80,11 @@ export function display(key: Rule, value: Value, items?: Bucket[]): string {
 const lifetime = (n: number) => (n === 31536000 ? "1 year" : (period(n) ?? String(n)));
 export function inheritance(key: Rule, view: View, organization?: string, parent?: View) {
   if (key === "default_bucket_id") return { first: "None" };
-  if (key === "share_attached_files") return { first: "Parcel's default: Members only" };
+  if (key === "share_attached_files") return { first: "Parcel’s default: Members only" };
   const atLevel = organization ? "project" : "organization";
   const inherited = parent ?? (view.sources[key] === atLevel ? undefined : view);
   const source =
-    organization && inherited?.sources[key] !== "default" ? organization + "'s value" : "Parcel's default";
+    organization && inherited?.sources[key] !== "default" ? organization + "’s value" : "Parcel’s default";
   const first = inherited ? source + ": " + display(key, inherited.effective[key]) : source;
   if (view.settings[key] != null || view.sources[key] !== atLevel) return { first };
   if (key === "default_expires_in_seconds")
@@ -92,7 +92,7 @@ export function inheritance(key: Rule, view: View, organization?: string, parent
       first,
       reason:
         (organization
-          ? "Shortened to this project's longest lifetime, "
+          ? "Shortened to this project’s longest lifetime, "
           : "Shortened to the longest lifetime, ") +
         display(key, view.effective[key]) +
         ".",

@@ -246,7 +246,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
         )}
         {reason && <small>{reason}</small>}
         {ignored && w && (
-          <small>This project's own value, {display(key, savedValue, items)}, is not used.</small>
+          <small>This project’s own value, {display(key, savedValue, items)}, is not used.</small>
         )}
         {key === "max_expires_in_seconds" &&
           (!w ? (
@@ -369,7 +369,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
                         ) : from === "project" ? (
                           <span className={s.project}>This project</span>
                         ) : (
-                          "Parcel's default"
+                          "Parcel’s default"
                         )}
                       </td>
                     </>
@@ -408,7 +408,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
       )}
       {confirm && (
         <Panel
-          title={"Save the sharing " + kind + ' of "' + name + '"?'}
+          title={"Save the sharing " + kind + " of “" + name + "”?"}
           close={() => {
             show(false);
             job.reset();
@@ -431,8 +431,8 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
                   <td>
                     {patch[key] === null && key !== "default_bucket_id"
                       ? w && key !== "share_attached_files"
-                        ? org.name + "'s value"
-                        : "Parcel's default"
+                        ? org.name + "’s value"
+                        : "Parcel’s default"
                       : display(key, patch[key]!, items)}
                     {(looser || stops) && (
                       <Status tone="caution" icon="warning">
@@ -453,7 +453,7 @@ function Editor({ member, w, edit, view, parent, items, fetching, bucketError, r
             </p>
             <p>A key that asks for a longer lifetime gets the longest one instead.</p>
             <p>
-              An upload tool that asks for more than the new rules allow is refused and shows Parcel's
+              An upload tool that asks for more than the new rules allow is refused and shows Parcel’s
               message.
             </p>
           </div>

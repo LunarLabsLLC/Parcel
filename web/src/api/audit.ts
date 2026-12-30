@@ -106,6 +106,6 @@ export function actionLabel(
     event?.metadata.administrative === true &&
     ["share.update", "share.revoke", "share.restore"].includes(action)
   )
-    return actions[action].replace("share link", "someone else's share link");
+    return actions[action].replace("share link", "someone else’s share link");
   return actions[action] ?? action.replaceAll(/[._]/g, " ").replace(/^./, (c) => c.toUpperCase());
 }

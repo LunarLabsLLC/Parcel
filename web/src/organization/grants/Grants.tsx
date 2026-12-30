@@ -232,7 +232,7 @@ export function GrantTable(props: Props) {
       )}
       {remove && (
         <Confirm
-          title={"Remove " + target(remove).name + "'s access to \"" + at(remove).name + '"?'}
+          title={`Remove ${target(remove).name}’s access to “${at(remove).name}”?`}
           action="Remove access"
           close={() => ask(undefined)}
           failure={(e) => refused(e)}

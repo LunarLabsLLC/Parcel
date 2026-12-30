@@ -27,7 +27,7 @@ export default function Rotate({ w, item, close }: { w: Workspace; item: Key; cl
       </Reveal>
     );
   return (
-    <Panel title={'Rotate API key "' + visibleName(item.name) + '"?'} close={close} locked={job.isPending}>
+    <Panel title={"Rotate API key “" + visibleName(item.name) + "”?"} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {

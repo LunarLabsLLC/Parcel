@@ -58,7 +58,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await row("visibility").getByRole("button").click();
   const inherited = p.getByRole("option").first();
   await inherited.waitFor();
-  assert.equal(await inherited.textContent(), "Acme's value: Anyone with the link and the password");
+  assert.equal(await inherited.textContent(), "Acme’s value: Anyone with the link and the password");
   await check("settings-visibility-inherited");
   await p.keyboard.press("Escape");
   await choose("max_expires_in_seconds", "7 days");
@@ -85,11 +85,11 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   assert.equal(await text(p, "Sharing settings saved").count(), 0);
   await text(
     row("default_expires_in_seconds"),
-    "Shortened to this project's longest lifetime, 7 days.",
+    "Shortened to this project’s longest lifetime, 7 days.",
   ).waitFor();
   assert.ok(
     (await row("default_expires_in_seconds").getByRole("button").textContent()).includes(
-      "Parcel's default: 30 days",
+      "Parcel’s default: 30 days",
     ),
   );
   await check("settings-changed");
@@ -157,7 +157,7 @@ export async function settingsFlow(p, { origin, org, root, base, b, api, get }, 
   await p.goto(project);
   await text(p, "This instance allows at most 30 days.").waitFor();
   await text(p, "This project requires a password.").waitFor();
-  await text(p, "Shortened to this project's longest lifetime, 7 days.").waitFor();
+  await text(p, "Shortened to this project’s longest lifetime, 7 days.").waitFor();
   await check("settings-stricter");
   await checkOptions("settings");
   await p.context().setOffline(true);

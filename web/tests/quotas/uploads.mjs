@@ -335,7 +335,7 @@ export async function runningStates(
   await button(p, "End uploads").click();
   await dialog(p).waitFor();
   assert.deepEqual(await dialog(p).locator("code").allTextContents(), [rows[0].used_key.prefix]);
-  assert.match(await dialog(p).innerText(), /, "backup" first\./);
+  assert.match(await dialog(p).innerText(), /, “backup” first\./);
   await snap("running-mixed-prefixes-fixture", true);
   await submit("Cancel");
   await p.unroute(list);

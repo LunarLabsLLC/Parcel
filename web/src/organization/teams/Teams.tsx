@@ -198,7 +198,7 @@ export default function Teams({ id, ...scope }: Scope & { id?: string }) {
       )}
       {remove && (
         <Confirm
-          title={'Delete team "' + remove.name + '"?'}
+          title={"Delete team “" + remove.name + "”?"}
           action="Delete team"
           close={() => ask(undefined)}
           failure={(e) => refused(e, "team")}
