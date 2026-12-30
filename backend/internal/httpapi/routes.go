@@ -241,6 +241,8 @@ func (s *Server) register() {
 	s.handle("POST /auth/logout", sessionUser, s.logout)
 	s.handle("POST /auth/invitations/preview", public, s.previewInvitation, throttled)
 	s.handle("POST /auth/invitations/accept", sessionUser, s.acceptInvitation, throttled)
+	s.handle("POST /auth/recovery-links/check", public, s.checkRecoveryLink, throttled)
+	s.handle("POST /auth/recovery-links/use", public, s.useRecoveryLink, throttled)
 
 	const provider = "/auth/providers/{provider_id}"
 	s.handle("POST "+provider+"/start", public, s.startSignIn, throttled)
@@ -417,6 +419,8 @@ func (s *Server) register() {
 
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
 	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
+	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.createRecoveryLink, throttled, returnsSecretOnce)
+	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
 
 	const organizations = "/admin/organizations"

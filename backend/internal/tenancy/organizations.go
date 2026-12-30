@@ -245,7 +245,7 @@ func insertOrg(ctx context.Context, tx pgx.Tx, ownerID, name, slug, kind string)
 func reserved(slug string) bool {
 	switch slug {
 	case "account", "admin", "api", "app", "assets", "docs", "healthz", "help", "invite", "login", "logout", "metrics", "orgs",
-		"readyz", "register", "report", "repository", "settings", "setup", "static", "support", "v1", "v2", "welcome":
+		"readyz", "recover", "register", "report", "repository", "settings", "setup", "static", "support", "v1", "v2", "welcome":
 		return true
 	}
 	return false

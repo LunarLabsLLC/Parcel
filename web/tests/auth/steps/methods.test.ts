@@ -32,6 +32,7 @@ test("only a pending notice or a recovery sign-in changes the sign-in destinatio
     used_recovery_code: false,
     wrong_codes: null,
     reset_at: "2026-12-26T10:00:00Z",
+    reset_by: "administrator",
     notice_pending: false,
   };
   expect(showSecurity(state)).toBe(false);

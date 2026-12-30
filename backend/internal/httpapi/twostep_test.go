@@ -349,7 +349,7 @@ func TestTheOwnerLearnsAboutWrongCodes(t *testing.T) {
 
 func TestEveryStepIsLimited(t *testing.T) {
 	t.Parallel()
-	in, _ := startWithPasskeys(t)
+	in, admin := startWithPasskeys(t)
 	mira := in.register("mira", nil)
 	for _, step := range []struct {
 		by   *client
@@ -365,6 +365,9 @@ func TestEveryStepIsLimited(t *testing.T) {
 		{mira, recoveryCodes, nil},
 		{mira, "/me/passkeys/challenge", nil},
 		{mira, "/me/passkeys", object{"name": "Laptop", "credential": object{}}},
+		{in.visitor(), checkRecovery, object{"token": "unknown"}},
+		{in.visitor(), useRecovery, recovering("unknown", newSecret)},
+		{admin, recoveryLink(mira.userID), nil},
 	} {
 		step.by.ip = in.visitor().ip
 		step.by.limited(step.path, step.body)

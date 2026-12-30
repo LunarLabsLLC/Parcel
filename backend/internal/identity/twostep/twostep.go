@@ -25,6 +25,8 @@ const (
 	Passkey          = "passkey"
 	RecoveryCode     = "recovery_code"
 
+	RecoveryLinkUsed = "account.recovery_link_use"
+
 	reset     = "account.two_step_reset"
 	waited    = "account.two_step_wait"
 	newsLasts = 30 * 24 * time.Hour
@@ -192,6 +194,7 @@ type Status struct {
 	UsedRecoveryCode bool           `json:"used_recovery_code"`
 	WrongCodes       *WrongCodes    `json:"wrong_codes"`
 	ResetAt          *time.Time     `json:"reset_at"`
+	ResetBy          *string        `json:"reset_by"`
 	NoticePending    bool           `json:"notice_pending"`
 	OtherWayIn       bool           `json:"-"`
 }
@@ -240,9 +243,13 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if on {
 		return status, nil
 	}
-	ended, err := s.lately(ctx, principal.UserID, reset)
+	ended, err := s.lately(ctx, principal.UserID, reset, RecoveryLinkUsed)
 	if ended != nil {
-		status.ResetAt = &ended.CreatedAt
+		by := "administrator"
+		if ended.Action == RecoveryLinkUsed {
+			by = "recovery_link"
+		}
+		status.ResetAt, status.ResetBy = &ended.CreatedAt, &by
 		status.NoticePending = status.NoticePending || isNew(ended.CreatedAt)
 	}
 	return status, err
@@ -256,8 +263,8 @@ func (s *Store) SeeNotices(ctx context.Context, userID string, through time.Time
 	return nil
 }
 
-func (s *Store) lately(ctx context.Context, userID, action string) (*audit.Event, error) {
-	events, err := audit.About(ctx, s.pool, "account", userID, 1, action)
+func (s *Store) lately(ctx context.Context, userID string, actions ...string) (*audit.Event, error) {
+	events, err := audit.About(ctx, s.pool, "account", userID, 1, actions...)
 	if err != nil || len(events) == 0 || time.Since(events[0].CreatedAt) > newsLasts {
 		return nil, err
 	}
@@ -294,22 +301,29 @@ func (s *Store) Reset(ctx context.Context, accountID string) error {
 		if !account.UsesIt {
 			return off("This account does not use two-step sign-in.")
 		}
-		methods := []string{}
-		err = tx.QueryRow(ctx, `
-			SELECT array_agg(method ORDER BY method) FROM (
-				SELECT $2::text AS method FROM authenticator_apps WHERE user_id = $1 UNION SELECT $3::text FROM passkeys WHERE user_id = $1
-			) held`, account.ID, AuthenticatorApp, Passkey).Scan(&methods)
+		methods, err := account.RemoveMethods(ctx, tx)
 		if err != nil {
-			return fmt.Errorf("read methods: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `SELECT reset_two_step($1)`, account.ID); err != nil {
-			return fmt.Errorf("reset two-step sign-in: %w", err)
+			return err
 		}
 		if err := account.KeepsAWayIn(ctx, tx, s.passkeyHost, "A passkey is the only way to sign in to this account, so resetting it would lock the person out."); err != nil {
 			return err
 		}
 		return account.Record(ctx, tx, reset, map[string]any{"methods": methods})
 	})
+}
+
+func (a Account) RemoveMethods(ctx context.Context, tx pgx.Tx) (methods []string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT coalesce(array_agg(method ORDER BY method), '{}') FROM (
+			SELECT $2::text AS method FROM authenticator_apps WHERE user_id = $1 UNION SELECT $3::text FROM passkeys WHERE user_id = $1
+		) held`, a.ID, AuthenticatorApp, Passkey).Scan(&methods)
+	if err != nil {
+		return nil, fmt.Errorf("read methods: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT reset_two_step($1)`, a.ID); err != nil {
+		return nil, fmt.Errorf("reset two-step sign-in: %w", err)
+	}
+	return methods, nil
 }
 
 func (a Account) KeepsAWayIn(ctx context.Context, tx pgx.Tx, passkeyHost, refusal string) error {

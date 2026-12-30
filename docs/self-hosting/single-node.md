@@ -155,7 +155,7 @@ Things to know:
 Everyone can add an authenticator app or a passkey to their own account, in the web app under **Sign-in and security**. Nothing has to be configured.
 
 - **Passkeys need `https` and a host name** in `PARCEL_PUBLIC_URL`, or `localhost`. With an IP address or plain HTTP, only authenticator apps are offered.
-- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password or provider, and a code. Those who have only a passkey cannot sign in, and those who have used all recovery codes need a reset, see below. With the old host name the passkeys work again.
+- **Choose the host name before people add passkeys.** They stop working when it changes. People then need their password or provider, and a code. Those who have only a passkey cannot sign in, and those who have used all recovery codes need a reset, see below. A person with only a passkey can get a recovery link. With the old host name the passkeys work again.
 - The clock of the server must be right. A code is accepted for at most 30 seconds before and after its time.
 - After five wrong codes an account has to wait, longer each time. Recovery codes and passkeys still work.
 
@@ -171,7 +171,62 @@ docker compose exec -T postgres psql -U parcel parcel \
   -c "SELECT reset_two_step(id) FROM users WHERE email = 'mira@example.com'"
 ```
 
-This is not in the audit log. Do not use it for an account without a password and without a provider: a passkey is then its only way in.
+This is not in the audit log. Do not use it for an account without a password and without a provider: a passkey is then its only way in. It needs a recovery link.
+
+### Lost passkey or forgotten password
+
+The reset answers `409 last_sign_in_method` when a passkey is the only way in. If that passkey is lost, or if someone forgot their password, create a recovery link. The web app has no page for this yet, neither for you nor for the person. Both use the API.
+
+1. Make sure that the person is who they say. **Whoever has the link can take the account.**
+2. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
+3. Create the link: `POST /api/v1/admin/accounts/{id}/recovery-link`. The answer has `url` once. Parcel does not send it.
+4. Hand it over in a way that only this person can read. The link works once, for 24 hours.
+
+The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. API keys and connected providers stay. Tell the person to do this **right away**:
+
+1. Sign in with the new password. Until then, anyone who can sign in with a connected provider can replace it.
+2. Look at the connected providers in the settings of the account, and disconnect those they do not know. Whoever connected one can still sign in with it.
+3. Set two-step sign-in up again.
+
+- A new link cancels the one before. To cancel one without a new one: `DELETE /api/v1/admin/accounts/{id}/recovery-link`.
+- `recovery_link_expires_at` of the account says whether a link is outstanding. It is null while the link cannot work, for example because the account is disabled. The link itself is never shown again.
+- The audit log says what became of a link, see below.
+- If somebody else used the link and the owner can still sign in with a provider, the owner sets a new password with `POST /api/v1/me/password`. For 7 days this works without the current password, unless somebody has signed in with it. After that, create a new link.
+- `409 provider_sign_in`: this person signs in with a provider and has no password. The provider has to give the sign-in back. If they lost only the second step, reset two-step sign-in.
+
+The events of recovery links belong to no organization, so no request and no page shows them. Read them in the database, the newest first:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "SELECT created_at, action, actor_name, resource_name AS account, ip, metadata FROM audit_events WHERE action LIKE 'account.recovery_link_%' ORDER BY created_at DESC LIMIT 50"
+```
+
+| `action` | What happened |
+| --- | --- |
+| `account.recovery_link_create` | `actor_name` created the link |
+| `account.recovery_link_use` | It was used from `ip`. `issued_by` is the ID of the administrator who created it |
+| `account.recovery_link_revoke` | An administrator cancelled it, or the person changed the password |
+| `account.recovery_link_expire` | Nobody used it in time |
+
+Until the page exists, the person sends `token`, the part of `url` after `#`, and `new_password` to `POST /api/v1/auth/recovery-links/use`.
+
+You cannot create a link for your own account. If you are the only administrator and lost your passkey, make a second person administrator for a moment:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "UPDATE users SET instance_admin = true WHERE email = 'zoe@example.com'"
+```
+
+They create the link for you. Use it first, then take the right away again with `instance_admin = false`: the link stops working when its creator is no longer an administrator.
+
+**If somebody else had the session of an administrator**, they may have created links with it. These stop when that administrator changes the password. Signing out the other sessions does not stop them, and an administrator who signs in with a provider only has no password to change. Then delete the open links of that administrator:
+
+```sh
+docker compose exec -T postgres psql -U parcel parcel \
+  -c "DELETE FROM recovery_links WHERE used_at IS NULL AND issued_by = (SELECT id FROM users WHERE email = 'zoe@example.com')"
+```
+
+This is not in the audit log.
 
 ## S3 endpoint
 
