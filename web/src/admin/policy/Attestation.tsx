@@ -187,7 +187,8 @@ export function Attestation({
             <NoteField
               label="Statement"
               isRequired
-              isReadOnly={pending || !give}
+              fixed={!give}
+              isReadOnly={pending}
               value={statement}
               onChange={(v) => {
                 write(v);

@@ -36,6 +36,7 @@ export function Field({
   icon,
   hiddenLabel,
   concealed,
+  fixed,
   mono,
   rows,
   error,
@@ -49,6 +50,7 @@ export function Field({
   icon?: Glyph;
   hiddenLabel?: boolean;
   concealed?: boolean;
+  fixed?: boolean;
   mono?: boolean;
   rows?: number;
   error?: string;
@@ -60,6 +62,8 @@ export function Field({
   return (
     <TextField
       {...props}
+      isReadOnly={fixed || props.isReadOnly}
+      data-fixed={fixed || undefined}
       isInvalid={error ? true : props.isInvalid}
       type={visible ? "text" : props.type}
       className={s.field}

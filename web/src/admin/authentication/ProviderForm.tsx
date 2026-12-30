@@ -88,7 +88,7 @@ export function ProviderForm({
           hint={name ? `The button reads “Continue with ${name}”.` : "Shown on the sign-in button."}
         />
         {saved ? (
-          <Field label="Kind" value={kinds[kind]} isReadOnly />
+          <Field label="Kind" value={kinds[kind]} fixed />
         ) : (
           <Choose
             label="Kind"
@@ -111,7 +111,8 @@ export function ProviderForm({
           maxLength={300}
           spellCheck="false"
           defaultValue={saved?.issuer ?? (kind === "google" ? "https://accounts.google.com" : "")}
-          isReadOnly={!!saved || kind === "google" || busy}
+          fixed={!!saved || kind === "google"}
+          isReadOnly={busy}
           hint={
             saved
               ? "The issuer cannot change after saving."
@@ -154,7 +155,7 @@ export function ProviderForm({
           label="Redirect address"
           rows={2}
           value={redirect_url}
-          isReadOnly
+          fixed
           mono
           hint="Enter this address at the provider."
         >

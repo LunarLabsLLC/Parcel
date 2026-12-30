@@ -270,7 +270,7 @@ export function LoginForm({
           type="email"
           autoFocus={!registration && !email}
           defaultValue={email}
-          isReadOnly={!!invitation}
+          fixed={!!invitation}
           autoComplete="username"
           spellCheck="false"
           maxLength={254}

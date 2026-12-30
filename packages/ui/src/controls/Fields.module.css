@@ -54,7 +54,7 @@
     padding-inline-end: var(--pc-space-1);
   }
 }
-.field[data-readonly] .input {
+.field[data-fixed] .input {
   background: var(--pc-bg-sunken);
 }
 .field[data-disabled] .input {
