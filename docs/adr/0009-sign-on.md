@@ -202,7 +202,7 @@ Added on 2026-12-30. Someone with an old stolen session could end every other se
 
 - It is off unless the request has it. People use several devices, so a sign-in must not sign them out elsewhere unasked.
 - **Only a complete sign-in ends sessions.** The server keeps the choice with the running sign-in until the second step is done. So with two-step sign-in, someone who knows only the password cannot sign the owner out.
-- **`DELETE /me/sessions` leaves a running sign-in with this choice alone.** Otherwise the loop of the thief would stop every sign-in between the password and the second step. This gives nobody more than they had: the second step is still missing, and they could begin again. A new password, a reset, an administrator who ends the sessions, and another complete sign-in with the choice do stop it.
+- **`DELETE /me/sessions` leaves a running sign-in with this choice alone.** Otherwise the loop of the thief would stop every sign-in between the password and the second step. The exemption is limited: such a sign-in still needs the second step, it ends 10 minutes after it began, and a complete sign-in of the owner with the choice stops it. A new password, a reset and an administrator who ends the sessions stop it too.
 - Such a sign-in ends every other running sign-in that waits for its second step. One of two at the same moment stays signed in: the later one, or with a second step the one that finishes first.
 - The audit log has `account.sessions_end` with `at_sign_in` and the number of sessions, next to `account.login`.
 
