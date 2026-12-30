@@ -380,23 +380,25 @@ func TestTwoAccountsThatSwapBrowsers(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	in.firstAccount()
-	mira, zoe := in.register("mira", nil), in.register("zoe", nil)
-	ofMira, ofZoe := mira.signsIn(), zoe.signsIn()
-	mira.signsIn()
-	zoe.signsIn()
-	release := in.holds(`sessions WHERE token_hash <> ALL (ARRAY[sha256(convert_to($1, 'UTF8')), sha256(convert_to($2, 'UTF8'))]) AND user_id IN ($3, $4)`,
-		ofMira.cookie("parcel_session"), ofZoe.cookie("parcel_session"), mira.userID, zoe.userID)
-	var running sync.WaitGroup
-	var first, second response
-	running.Go(func() { first = ofZoe.send("POST", "/auth/login", ending(mira.credentials())) })
-	running.Go(func() { second = ofMira.send("POST", "/auth/login", ending(zoe.credentials())) })
-	in.wantWaiting(2)
-	release()
-	running.Wait()
-	first.is(200, "")
-	second.is(200, "")
-	if ofZoe.signedInAs() != mira.userID || ofMira.signedInAs() != zoe.userID || in.sessionsLeft(mira.userID) != 1 || in.sessionsLeft(zoe.userID) != 1 {
-		t.Error("the browsers did not swap their accounts")
+	for _, place := range []string{"00000000", "ffffffff"} {
+		mira, zoe := in.register("mira-"+place, nil), in.register("zoe-"+place, nil)
+		ofMira, ofZoe := mira.signsIn(), zoe.signsIn()
+		mira.signsIn()
+		zoe.signsIn()
+		in.exec(`UPDATE sessions SET id = overlay(id::text placing $1::text from 1)::uuid WHERE id IN ($2, $3)`, place, ofMira.sessionID(), ofZoe.sessionID())
+		release := in.holds(`sessions WHERE user_id IN ($1, $2) AND id::text NOT LIKE $3 || '%'`, mira.userID, zoe.userID, place)
+		var running sync.WaitGroup
+		var first, second response
+		running.Go(func() { first = ofZoe.send("POST", "/auth/login", ending(mira.credentials())) })
+		running.Go(func() { second = ofMira.send("POST", "/auth/login", ending(zoe.credentials())) })
+		in.wantWaiting(2)
+		release()
+		running.Wait()
+		first.is(200, "")
+		second.is(200, "")
+		if ofZoe.signedInAs() != mira.userID || ofMira.signedInAs() != zoe.userID || in.sessionsLeft(mira.userID) != 1 || in.sessionsLeft(zoe.userID) != 1 {
+			t.Error("the browsers did not swap their accounts")
+		}
 	}
 }
 

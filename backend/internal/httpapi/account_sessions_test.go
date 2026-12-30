@@ -55,6 +55,13 @@ func TestAnAdministratorEndsTheSessionsOfAPerson(t *testing.T) {
 	if r := b.want(200, "GET", twoStep, nil); r.value("notice_pending") != false || r.str("sessions_ended_at") != at {
 		t.Errorf("after it was seen = %s", r.body)
 	}
+	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id)
+		VALUES ('account.two_step_wait', 'system', 'Parcel', 'account', $1)`, olive.userID)
+	r = b.want(200, "GET", twoStep, nil)
+	if r.value("notice_pending") != true || r.str("sessions_ended_at") != at {
+		t.Errorf("after wrong codes = %s", r.body)
+	}
+	b.want(204, "POST", twoStep+"/notices/seen", object{"through": r.str("wrong_codes.at")})
 	if r := admin.want(200, "DELETE", sessionsOf(olive.userID), nil); r.value("ended_sessions") != 1.0 {
 		t.Errorf("ended = %s", r.body)
 	}
