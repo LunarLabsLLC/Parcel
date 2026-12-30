@@ -76,7 +76,11 @@ func (s *Service) Act(ctx context.Context, caseID string, a Action) (Detail, err
 		return Detail{}, err
 	}
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if err := buckets.Lock(ctx, tx, seen.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+		if seen.File == nil {
+			if err := buckets.Lock(ctx, tx, seen.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+				return err
+			}
+		} else if err := buckets.LockAlsoDeleted(ctx, tx, seen.Organization.ID, seen.File.ProjectID, seen.BucketID); err != nil {
 			return err
 		}
 		c, err := find(ctx, tx, caseID, "FOR UPDATE OF c")
@@ -86,9 +90,20 @@ func (s *Service) Act(ctx context.Context, caseID string, a Action) (Detail, err
 		if !c.UpdatedAt.Equal(*a.ExpectedUpdatedAt) {
 			return caseChanged()
 		}
+		before, err := underReview(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
 		if err := map[string]func(context.Context, pgx.Tx, Case, Action) error{
 			Dismiss: s.dismiss, Quarantine: quarantine, Remove: remove, SuspendOwner: suspendOwner, PlaceHold: placeHold, ReleaseHold: releaseHold,
 		}[a.Kind](ctx, tx, c, a); err != nil {
+			return err
+		}
+		after, err := underReview(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		if err := buckets.RecordUsage(ctx, tx, c.BucketID, buckets.Usage{Deleting: after - before}); err != nil {
 			return err
 		}
 		return record(ctx, tx, "moderation."+a.Kind, c.ID, c.Key,
@@ -206,10 +221,10 @@ func remove(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM objects WHERE storage_key = $1`, c.File.storageKey); err != nil {
 			return fmt.Errorf("remove object: %w", err)
 		}
-		if err := buckets.RemoveFile(ctx, tx, c.BucketID, c.File.ID, c.File.Size); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, c.BucketID, c.File.ID, c.File.Size, 0); err != nil {
 			return err
 		}
-		if _, err := Detach(ctx, tx, c.File.storageKey); err != nil {
+		if _, _, err := Detach(ctx, tx, c.File.storageKey); err != nil {
 			return err
 		}
 	}

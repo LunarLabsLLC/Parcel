@@ -479,7 +479,7 @@ func (s *Service) Put(ctx context.Context, loc Location, u Upload) (object Objec
 			room.release(ctx, leftover{storageKey: storageKey, bytes: written.Size, notBefore: time.Now()})
 		}
 	}()
-	if err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, reservation: room.id, notBefore: time.Now().Add(uploadLease)}); err != nil {
+	if _, err := enqueueCleanup(ctx, s.pool, loc, leftover{storageKey: storageKey, reservation: room.id, notBefore: time.Now().Add(uploadLease)}); err != nil {
 		return Object{}, false, err
 	}
 	digest := md5.New()
@@ -546,16 +546,18 @@ func (s *Service) commit(ctx context.Context, loc Location, c commit) (object Ob
 		if err := c.condition.check(previous, !created); err != nil {
 			return err
 		}
-		usage.Used, usage.Deleting = c.size-previous.Size, previous.Size
+		usage.Used = c.size - previous.Size
 		if created {
 			usage.Objects = 1
 		} else {
 			if previous.Moderation == policy.Quarantined {
 				return policy.Blocked()
 			}
-			if err := retire(ctx, tx, loc, previous); err != nil {
+			deleting, err := retire(ctx, tx, loc, previous)
+			if err != nil {
 				return err
 			}
+			usage.Deleting += deleting
 		}
 		if err := buckets.AdjustUsage(ctx, tx, loc.BucketID, usage); err != nil {
 			return err
@@ -672,10 +674,11 @@ func (s *Service) remove(ctx context.Context, loc Location, key string, storageK
 		if object.Moderation == policy.Quarantined {
 			return policy.Blocked()
 		}
-		if err := buckets.RemoveFile(ctx, tx, loc.BucketID, object.ID, object.Size); err != nil {
+		deleting, err := retire(ctx, tx, loc, object)
+		if err != nil {
 			return err
 		}
-		if err := retire(ctx, tx, loc, object); err != nil {
+		if err := buckets.RemoveFile(ctx, tx, loc.BucketID, object.ID, object.Size, deleting); err != nil {
 			return err
 		}
 		return record(ctx, tx, "object.delete", loc, object, map[string]any{"size": object.Size})

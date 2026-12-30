@@ -33,6 +33,7 @@ export function sharingChanges({ action, metadata, resource }: Event) {
   } else if (action === "bucket.recount") {
     change("used_bytes", "Storage", (v) => format("bytes", Number(v)));
     change("reserved_bytes", "Storage held by uploads", (v) => format("bytes", Number(v)));
+    change("deleting_bytes", "Storage of deleted objects", (v) => format("bytes", Number(v)));
     change("object_count", "Objects", (v) => format("objects", Number(v)));
     change("reserved_objects", "Objects held by uploads", (v) => format("objects", Number(v)));
   } else if (action.endsWith(".quota_notice")) {

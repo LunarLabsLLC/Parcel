@@ -75,7 +75,7 @@ instance moderation.suspend_owner | user admin | moderation_case suspended | {"d
 instance organization.quota_update | user admin | organization olive Org | {"counted":{"deleting_bytes":0,"object_count":5,"reserved_bytes":0,"reserved_objects":0,"used_bytes":95},"from":{"quota_bytes":null,"quota_objects":null},"to":{"quota_bytes":1099511627776,"quota_objects":null}}
 instance organization.recount | user admin | organization olive Org | {"buckets_corrected":1,"buckets_counted":1,"finished":true}
 instance organization.uploads_end | user admin | organization olive Org | {"held_bytes":5000,"held_objects":1,"uploads":1}
-organization bucket.recount | system Instance operator | bucket files | {"after":{"object_count":5,"reserved_bytes":0,"reserved_objects":0,"used_bytes":95},"before":{"object_count":5,"reserved_bytes":0,"reserved_objects":0,"used_bytes":7}}
+organization bucket.recount | system Instance operator | bucket files | {"after":{"deleting_bytes":0,"object_count":5,"reserved_bytes":0,"reserved_objects":0,"used_bytes":95},"before":{"deleting_bytes":0,"object_count":5,"reserved_bytes":0,"reserved_objects":0,"used_bytes":7}}
 organization object.quarantine | system Instance operator | object infected | {"bucket":"files","bucket_id":"*","notice":null}
 organization object.quarantine | system Instance operator | object kept | {"bucket":"files","bucket_id":"*","notice":null}
 organization object.remove | system Instance operator | object removed | {"bucket":"files","bucket_id":"*","notice":null}

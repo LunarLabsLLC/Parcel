@@ -115,6 +115,22 @@ func (in *instance) addsUp() {
 				+ (SELECT coalesce(sum(objects), 0) FROM upload_reservations WHERE bucket_id = b.id)`); wrong != "" {
 		in.t.Errorf("wrong numbers: %s", wrong)
 	}
+	if wrong := in.text(`
+		WITH waiting AS (
+			SELECT organization_id, project_id, bucket_id, bytes FROM storage_cleanup c WHERE NOT EXISTS (SELECT 1 FROM upload_reservations r WHERE r.id = c.reservation_id)
+			UNION ALL
+			SELECT organization_id, project_id, bucket_id, size FROM moderation_cases WHERE status = 'open' AND detached_at IS NOT NULL AND content_deleted_at IS NULL
+		), kept AS (
+			SELECT organization_id, project_id, id, deleting_bytes FROM buckets
+			UNION ALL
+			SELECT organization_id, project_id, id, deleting_bytes FROM deleted_buckets
+		)
+		SELECT coalesce(string_agg(format('%s: %s in the sum, %s in the rows', coalesce(k.id, w.bucket_id), k.deleting_bytes, w.bytes), '; '), '') FROM kept k
+		FULL JOIN (SELECT organization_id, project_id, bucket_id, sum(bytes) AS bytes FROM waiting GROUP BY 1, 2, 3 HAVING sum(bytes) > 0) w
+			ON w.bucket_id = k.id AND w.organization_id = k.organization_id AND w.project_id = k.project_id
+		WHERE coalesce(k.deleting_bytes, 0) <> coalesce(w.bytes, 0) OR k.deleting_bytes = 0 AND NOT EXISTS (SELECT 1 FROM buckets b WHERE b.id = k.id)`); wrong != "" {
+		in.t.Errorf("wrong sums of deleted files: %s", wrong)
+	}
 }
 
 func (in *instance) adds() {

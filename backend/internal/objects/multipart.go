@@ -459,10 +459,13 @@ func (s *Service) CompleteMultipart(ctx context.Context, loc Location, uploadID 
 			if upload, err = findUpload(ctx, tx, loc, uploadID, "FOR UPDATE"); err != nil {
 				return buckets.Usage{}, err
 			}
-			if err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, notBefore: time.Now()}); err != nil {
+			deleting, err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, notBefore: time.Now()})
+			if err != nil {
 				return buckets.Usage{}, err
 			}
-			return dropUpload(ctx, tx, upload)
+			usage, err := dropUpload(ctx, tx, upload)
+			usage.Deleting = deleting
+			return usage, err
 		},
 	})
 	return object, err
@@ -550,8 +553,8 @@ func abandon(ctx context.Context, tx pgx.Tx, loc Location, upload MultipartUploa
 	if err != nil {
 		return err
 	}
-	usage.Deleting = -usage.Reserved
-	if err := enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, bytes: usage.Deleting, notBefore: time.Now()}); err != nil {
+	usage.Deleting, err = enqueueCleanup(ctx, tx, loc, leftover{storageKey: upload.storageKey, uploadID: &upload.storageUploadID, bytes: -usage.Reserved, notBefore: time.Now()})
+	if err != nil {
 		return err
 	}
 	return buckets.AdjustUsage(ctx, tx, loc.BucketID, usage)

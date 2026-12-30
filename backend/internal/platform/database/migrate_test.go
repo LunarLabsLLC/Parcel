@@ -1,10 +1,12 @@
 package database_test
 
 import (
+	"context"
 	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/sync/errgroup"
@@ -368,5 +370,94 @@ func TestPartsUnderWayEndWithTheUpgrade(t *testing.T) {
 	}
 	if want := "one 37 2 7 1, two 7 2 7 1"; got != want {
 		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
+
+func TestWaitingFilesCountAfterTheUpgrade(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0035")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id),
+			bucket AS (INSERT INTO buckets (organization_id, project_id, name, visibility)
+				SELECT organization_id, id, name, 'private' FROM project, unnest(ARRAY['one', 'two', 'three']) name RETURNING id, organization_id, project_id, name),
+			reservation AS (INSERT INTO upload_reservations (id, organization_id, project_id, bucket_id, bytes, objects, expires_at)
+				SELECT '00000000-0000-0000-0000-00000000000a', organization_id, project_id, id, 5, 1, now() FROM bucket WHERE name = 'one'),
+			place AS (SELECT id, organization_id, project_id, name FROM bucket
+				UNION ALL SELECT '00000000-0000-0000-0000-000000000001', organization_id, id, 'gone' FROM project),
+			waiting AS (INSERT INTO storage_cleanup (storage_key, not_before, bytes, organization_id, project_id, bucket_id, reservation_id)
+				SELECT v.storage_key, now(), v.bytes, p.organization_id, p.project_id, p.id, v.reservation::uuid
+				FROM (VALUES ('one', 'a', 10, NULL), ('one', 'b', 20, NULL), ('one', 'arriving', 40, '00000000-0000-0000-0000-00000000000a'),
+					('one', 'lost', 80, '00000000-0000-0000-0000-00000000000b'), ('two', 'c', 0, NULL), ('gone', 'd', 300, NULL)) v (bucket, storage_key, bytes, reservation)
+				JOIN place p ON p.name = v.bucket),
+			nameless AS (INSERT INTO storage_cleanup (storage_key, not_before) VALUES ('old', now()))
+		INSERT INTO moderation_cases (status, category, source, bucket_id, object_key, organization_id, organization_name, project_id, bucket_name, object_id, size,
+			content_type, checksum_sha256, checksum_type, storage_key, detached_at, content_deleted_at)
+		SELECT v.status, 'illegal', 'report', p.id, v.key, p.organization_id, 'Acme', p.project_id, p.name, gen_random_uuid(), v.size, 'text/plain', '', 'full', v.key, v.detached, v.deleted
+		FROM (VALUES ('one', 'open', 'e', 1000, now(), NULL), ('one', 'removed', 'f', 2000, now(), NULL), ('one', 'open', 'g', 4000, NULL, NULL),
+			('one', 'open', 'h', 8000, now(), now()), ('gone', 'open', 'i', 16000, now(), NULL)) v (bucket, status, key, size, detached, deleted)
+		JOIN place p ON p.name = v.bucket`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := pool.QueryRow(t.Context(), `
+		SELECT concat_ws(', ', (SELECT string_agg(name || ' ' || deleting_bytes, ', ' ORDER BY name) FROM buckets),
+			(SELECT string_agg(d.id || ' ' || d.deleting_bytes || CASE WHEN p.organization_id = d.organization_id THEN '' ELSE ' elsewhere' END, ', ')
+				FROM deleted_buckets d JOIN projects p ON p.id = d.project_id),
+			(SELECT 'all ' || sum(deleting_bytes) FROM counted_buckets), (SELECT count(*) FROM storage_cleanup WHERE reservation_id IS NOT NULL))`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "one 1110, three 0, two 0, 00000000-0000-0000-0000-000000000001 16300, all 17410, 1"; got != want {
+		t.Errorf("after the upgrade: %s, want %s", got, want)
+	}
+}
+
+func TestTheUpgradeCountsAFileThatIsBeingDeleted(t *testing.T) {
+	t.Parallel()
+	pool := upgradedTo(t, "0035")
+	if _, err := pool.Exec(t.Context(), `
+		WITH org AS (INSERT INTO organizations (slug, name, kind) VALUES ('acme', 'Acme', 'team') RETURNING id),
+			project AS (INSERT INTO projects (organization_id, slug, name) SELECT id, 'app', 'App' FROM org RETURNING id, organization_id)
+		INSERT INTO buckets (organization_id, project_id, name, visibility) SELECT organization_id, id, 'files', 'private' FROM project`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM buckets FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	var group errgroup.Group
+	group.Go(func() error {
+		_, err := database.Migrate(t.Context(), pool)
+		return err
+	})
+	for waits, deadline := false, time.Now().Add(10*time.Second); !waits; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the upgrade did not wait for the bucket")
+		}
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `
+		INSERT INTO storage_cleanup (storage_key, not_before, bytes, organization_id, project_id, bucket_id)
+		SELECT 'a', now(), 100, organization_id, project_id, id FROM buckets`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	var waiting int
+	if err := pool.QueryRow(t.Context(), `SELECT deleting_bytes FROM buckets`).Scan(&waiting); err != nil || waiting != 100 {
+		t.Errorf("%d bytes are counted, %v", waiting, err)
 	}
 }

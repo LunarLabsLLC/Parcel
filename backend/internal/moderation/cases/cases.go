@@ -412,19 +412,32 @@ func Open(ctx context.Context, tx pgx.Tx, o Opening) (string, error) {
 	return id, record(ctx, tx, "moderation.case_open", id, o.Key, map[string]any{"category": o.Category, "source": o.Source, "findings": findings})
 }
 
-func Detach(ctx context.Context, tx pgx.Tx, storageKey string) (held bool, err error) {
-	kept, err := tx.Exec(ctx, `
-		UPDATE moderation_cases SET detached_at = now(),
-			retain_until = now() + CASE WHEN status = 'dismissed' THEN interval '0'
-				ELSE make_interval(days => (SELECT retention_days FROM moderation_policy)) END
-		WHERE storage_key = $1 AND detached_at IS NULL AND EXISTS (
-			SELECT 1 FROM moderation_cases a
-			WHERE a.storage_key = $1 AND a.detached_at IS NULL AND (a.status IN ('open', 'quarantined') OR a.legal_hold)
-		)`, storageKey)
+func Detach(ctx context.Context, tx pgx.Tx, storageKey string) (kept bool, underReview int64, err error) {
+	err = tx.QueryRow(ctx, `
+		WITH kept AS (
+			UPDATE moderation_cases SET detached_at = now(),
+				retain_until = now() + CASE WHEN status = 'dismissed' THEN interval '0'
+					ELSE make_interval(days => (SELECT retention_days FROM moderation_policy)) END
+			WHERE storage_key = $1 AND detached_at IS NULL AND EXISTS (
+				SELECT 1 FROM moderation_cases a
+				WHERE a.storage_key = $1 AND a.detached_at IS NULL AND (a.status IN ('open', 'quarantined') OR a.legal_hold)
+			)
+			RETURNING status, size
+		)
+		SELECT count(*) > 0, coalesce(sum(size) FILTER (WHERE status = 'open'), 0)::bigint FROM kept`, storageKey).Scan(&kept, &underReview)
 	if err != nil {
-		return false, fmt.Errorf("keep file for moderation: %w", err)
+		return false, 0, fmt.Errorf("keep file for moderation: %w", err)
 	}
-	return kept.RowsAffected() > 0, nil
+	return kept, underReview, nil
+}
+
+func underReview(ctx context.Context, tx pgx.Tx, caseID string) (bytes int64, err error) {
+	if err := tx.QueryRow(ctx, `
+		SELECT coalesce(sum(size), 0)::bigint FROM moderation_cases
+		WHERE id = $1 AND status = 'open' AND detached_at IS NOT NULL AND content_deleted_at IS NULL`, caseID).Scan(&bytes); err != nil {
+		return 0, fmt.Errorf("read the size of a kept file: %w", err)
+	}
+	return bytes, nil
 }
 
 func Lose(ctx context.Context, tx pgx.Tx, storageKeys []string) error {
@@ -475,40 +488,55 @@ func Follow(ctx context.Context, tx pgx.Tx, replaced []Replacement) error {
 	return Lose(ctx, tx, before)
 }
 
-type ExpiredFile struct {
-	StorageKey string
-	OrgID      string
-	ProjectID  string
-	BucketID   string
-	Size       int64
-}
-
-func Expire(ctx context.Context, tx pgx.Tx) ([]ExpiredFile, error) {
-	if _, err := tx.Exec(ctx, `
+func ForgetReporters(ctx context.Context, db database.Querier) error {
+	if _, err := db.Exec(ctx, `
 		UPDATE abuse_reports r SET reporter_name = NULL, reporter_email = NULL, copyright_signature = NULL
 		FROM moderation_cases c
 		WHERE c.id = r.case_id AND NOT c.legal_hold AND (r.reporter_name IS NOT NULL OR r.reporter_email IS NOT NULL OR r.copyright_signature IS NOT NULL)
 			AND c.resolved_at < now() - make_interval(days => (SELECT retention_days FROM moderation_policy))
 			AND c.status IN ('dismissed', 'removed')`); err != nil {
-		return nil, fmt.Errorf("forget reporters: %w", err)
+		return fmt.Errorf("forget reporters: %w", err)
 	}
+	return nil
+}
+
+const expired = `c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL AND NOT c.legal_hold AND c.retain_until <= now() AND NOT EXISTS (
+	SELECT 1 FROM moderation_cases other
+	WHERE other.storage_key = c.storage_key AND other.detached_at IS NOT NULL AND other.content_deleted_at IS NULL
+		AND (other.legal_hold OR other.retain_until > now()))`
+
+type Holder struct{ OrgID, ProjectID, BucketID string }
+
+func HoldersOfExpired(ctx context.Context, db database.Querier) ([]Holder, error) {
+	rows, err := db.Query(ctx, `SELECT DISTINCT c.organization_id::text, c.project_id::text, c.bucket_id::text FROM moderation_cases c WHERE `+expired)
+	if err != nil {
+		return nil, fmt.Errorf("find expired files: %w", err)
+	}
+	holders, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Holder])
+	if err != nil {
+		return nil, fmt.Errorf("find expired files: %w", err)
+	}
+	return holders, nil
+}
+
+type ExpiredFile struct {
+	StorageKey  string
+	Size        int64
+	UnderReview int64
+}
+
+func Expire(ctx context.Context, tx pgx.Tx, bucketID string) ([]ExpiredFile, error) {
 	rows, err := tx.Query(ctx, `
-		UPDATE moderation_cases c SET content_deleted_at = now()
-		WHERE c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL AND NOT c.legal_hold AND c.retain_until <= now() AND NOT EXISTS (
-			SELECT 1 FROM moderation_cases other
-			WHERE other.storage_key = c.storage_key AND other.detached_at IS NOT NULL AND other.content_deleted_at IS NULL
-				AND (other.legal_hold OR other.retain_until > now())
-		)
-		RETURNING c.storage_key, c.organization_id::text, c.project_id::text, c.bucket_id::text, c.size`)
+		WITH expired AS (UPDATE moderation_cases c SET content_deleted_at = now() WHERE c.bucket_id = $1 AND `+expired+` RETURNING c.storage_key, c.size, c.status)
+		SELECT storage_key, max(size), coalesce(sum(size) FILTER (WHERE status = 'open'), 0)::bigint FROM expired GROUP BY storage_key`, bucketID)
 	if err != nil {
 		return nil, fmt.Errorf("expire kept files: %w", err)
 	}
-	expired, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ExpiredFile])
+	files, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ExpiredFile])
 	if err != nil {
 		return nil, fmt.Errorf("expire kept files: %w", err)
 	}
-	slices.SortFunc(expired, func(a, b ExpiredFile) int { return cmp.Compare(a.StorageKey, b.StorageKey) })
-	return slices.CompactFunc(expired, func(a, b ExpiredFile) bool { return a.StorageKey == b.StorageKey }), nil
+	return files, nil
 }
 
 type Summary struct {

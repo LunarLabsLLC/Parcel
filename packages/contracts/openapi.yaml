@@ -3770,8 +3770,9 @@ paths:
       tags: [quotas]
       summary: Count the use of an organization again
       description: |
-        For use after an accident, such as a change by hand in the database. It counts files, parts and reserved room of one
-        bucket after the other and corrects wrong numbers. Uploads to the bucket that is being counted wait.
+        For use after an accident, such as a change by hand in the database. It counts files, parts, reserved room and deleted
+        files of one bucket after the other and corrects wrong numbers. Uploads to the bucket that is being counted wait.
+        Buckets that were deleted count too while their files are still on the disk.
       x-parcel-instance-admin: true
       security:
         - session: []
