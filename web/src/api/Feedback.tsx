@@ -87,7 +87,9 @@ export function Failure({
   login = false,
   failure,
   clearFilters,
+  readDisabled,
 }: {
+  readDisabled?: boolean;
   login?: boolean;
   failure?: string;
   clearFilters?: () => void;
@@ -151,12 +153,12 @@ export function Failure({
         )}
         <div className="row">
           {refused ? (
-            <Button size="sm" onPress={clearFilters}>
+            <Button size="sm" isDisabled={readDisabled} onPress={clearFilters}>
               Clear filters
             </Button>
           ) : (
             retry && (
-              <Button size="sm" onPress={retry}>
+              <Button size="sm" isDisabled={readDisabled} onPress={retry}>
                 Try again
               </Button>
             )

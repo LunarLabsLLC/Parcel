@@ -184,7 +184,15 @@ async function check(p, label, session) {
       "register-providers",
       "security",
     ].includes(label);
-    if (sessions) {
+    if (label.startsWith("audit-")) {
+      await capture(
+        p,
+        label,
+        prepare,
+        session,
+        sizes.filter(([width]) => width !== 1024),
+      );
+    } else if (sessions) {
       const views = ["login", "login-checked", "login-provider", "login-provider-checked"].includes(label)
         ? [...sizes, variants[0], variants[2]]
         : sizes.filter(([width]) => width !== 1024);
@@ -199,7 +207,10 @@ async function check(p, label, session) {
 }
 try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
-  if (suite) {
+  if (suite === "audit") {
+    const { run } = await import("../admin/instance.mjs");
+    await run({ page, setup, check, expire, sql, captures });
+  } else if (suite) {
     assert.ok(
       [
         "flows",

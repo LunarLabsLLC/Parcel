@@ -22,6 +22,7 @@ import { usePreferences } from "../../account/preferences";
 import { fileTile } from "../../storage/object/State";
 import { moderation } from "../access";
 import { useQueue } from "../queue/useQueue";
+import { instanceActions } from "../../api/audit";
 import { categories, casePath, caseKeys, neighbours, nextOpen, statuses } from "../queue/model";
 import { Severity, Source, State } from "../queue/Labels";
 import { Decisions } from "./Decision";
@@ -29,18 +30,6 @@ import { isAttached } from "./decisions";
 import s from "./Case.module.css";
 
 type Detail = Schema["ModerationCaseDetail"];
-const names: Record<string, string> = {
-  "moderation.case_open": "Opened case",
-  "moderation.report": "Received report",
-  "moderation.dismiss": "Dismissed case",
-  "moderation.quarantine": "Quarantined object",
-  "moderation.remove": "Removed object",
-  "moderation.suspend_owner": "Suspended organization",
-  "moderation.place_hold": "Placed legal hold",
-  "moderation.release_hold": "Released legal hold",
-  "moderation.lift_suspension": "Lifted suspension",
-  "moderation.file_changed": "Object changed at its source",
-};
 function breakable(value: string, parts: RegExp) {
   return Array.from(visibleName(value).matchAll(parts), (part) => (
     <Fragment key={part.index}>
@@ -384,7 +373,7 @@ function Evidence({ c }: { c: Detail }) {
               <span className="row">
                 {actor(e)} {visibleName(e.actor.name)}
               </span>
-              <b>{names[e.action] ?? e.action}</b>
+              <b>{instanceActions[e.action] ?? e.action}</b>
             </div>
             {typeof e.metadata.note === "string" && (
               <p>
