@@ -26,6 +26,7 @@ const (
 	RecoveryCode     = "recovery_code"
 
 	RecoveryLinkUsed = "account.recovery_link_use"
+	SessionsRevoked  = "account.sessions_revoke"
 
 	reset     = "account.two_step_reset"
 	waited    = "account.two_step_wait"
@@ -91,7 +92,7 @@ func (a Account) MethodAdded(ctx context.Context, tx pgx.Tx, principal authz.Pri
 	if a.UsesIt {
 		return Added{}, nil
 	}
-	ended, err := a.EndSessions(ctx, tx, principal, nil)
+	ended, err := a.EndSessions(ctx, tx, principal.SessionID, nil)
 	if err != nil {
 		return Added{}, err
 	}
@@ -104,7 +105,7 @@ type Removed struct {
 }
 
 func (a Account) MethodRemoved(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID string) (Removed, error) {
-	ended, err := a.EndSessions(ctx, tx, principal, &methodID)
+	ended, err := a.EndSessions(ctx, tx, principal.SessionID, &methodID)
 	if err != nil {
 		return Removed{}, err
 	}
@@ -141,12 +142,12 @@ func (a Account) EndSignIns(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 
-func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, principal authz.Principal, methodID *string) (live int64, err error) {
+func (a Account) EndSessions(ctx context.Context, tx pgx.Tx, keep string, methodID *string) (live int64, err error) {
 	err = tx.QueryRow(ctx, `
 		WITH ended AS (
-			DELETE FROM sessions WHERE user_id = $1 AND id <> $2 AND ($3::uuid IS NULL OR $3 = ANY (second_step_method_ids))
+			DELETE FROM sessions WHERE user_id = $1 AND id IS DISTINCT FROM nullif($2, '')::uuid AND ($3::uuid IS NULL OR $3 = ANY (second_step_method_ids))
 			RETURNING expires_at > now() AND last_seen_at > $4 AS live
-		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, principal.SessionID, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
+		) SELECT count(*) FILTER (WHERE live) FROM ended`, a.ID, keep, methodID, time.Now().Add(-authz.IdleTimeout)).Scan(&live)
 	if err != nil {
 		return 0, fmt.Errorf("end other sessions: %w", err)
 	}
@@ -195,6 +196,7 @@ type Status struct {
 	WrongCodes       *WrongCodes    `json:"wrong_codes"`
 	ResetAt          *time.Time     `json:"reset_at"`
 	ResetBy          *string        `json:"reset_by"`
+	SessionsEndedAt  *time.Time     `json:"sessions_ended_at"`
 	NoticePending    bool           `json:"notice_pending"`
 	OtherWayIn       bool           `json:"-"`
 }
@@ -239,6 +241,14 @@ func (s *Store) Status(ctx context.Context, principal authz.Principal) (Status, 
 	if wrong != nil {
 		status.NoticePending = isNew(wrong.CreatedAt)
 		status.WrongCodes = &WrongCodes{At: wrong.CreatedAt, IP: wrong.IP, UserAgent: wrong.UserAgent}
+	}
+	revoked, err := s.lately(ctx, principal.UserID, SessionsRevoked)
+	if err != nil {
+		return status, err
+	}
+	if revoked != nil {
+		status.NoticePending = status.NoticePending || isNew(revoked.CreatedAt)
+		status.SessionsEndedAt = &revoked.CreatedAt
 	}
 	if on {
 		return status, nil

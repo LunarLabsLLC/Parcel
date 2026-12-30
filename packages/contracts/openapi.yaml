@@ -215,6 +215,10 @@ paths:
         When the account uses two-step sign-in, the right password answers `401` `second_step_required`, sets a cookie and
         opens no session. Go to the second step: `GET /auth/attempt` then answers `second_step` with the methods of this
         account. The second step comes before `account_disabled`.
+
+        With `end_other_sessions` the sign-in also ends every other session of the account, at the same moment as it opens the
+        new one. Someone with an old session can therefore not end the new one first. Parcel keeps the choice until the second
+        step is done, and ends nothing before that.
       security: []
       requestBody:
         required: true
@@ -251,6 +255,8 @@ paths:
         Navigate to `authorization_url` in the same browser. `502` `provider_unavailable` means that the provider did not answer.
         With an `invitation_token` the person joins that organization when they arrive, and may create an account even when
         registration is by invitation. The invitation is for one email address: the account must have the same one.
+        `end_other_sessions` works as in `POST /auth/login`. Parcel keeps it until the person is signed in, also through the
+        steps `connect` and `second_step`.
 
         A browser that is signed in begins a repeated sign-in: Parcel asks the provider to check the person again (`max_age`).
       security: []
@@ -326,7 +332,8 @@ paths:
         Only in the step `connect`. The answers for a wrong password and for a disabled account are those of `POST /auth/login`,
         and wrong passwords can be corrected. `409` `sign_in_stopped` means that 10 minutes have passed: start again. `409`
         `provider_already_connected` means that this account is connected to another sign-in at the same provider. `401`
-        `second_step_required` works as in `POST /auth/login`: the provider is connected after the second step.
+        `second_step_required` works as in `POST /auth/login`: the provider is connected after the second step. The other
+        sessions end when `end_other_sessions` was true here or in `POST /auth/providers/{provider_id}/start`.
       security: []
       requestBody:
         required: true
@@ -413,7 +420,8 @@ paths:
       description: |
         For the challenge of `POST /auth/attempt/passkey/challenge` and of `POST /auth/passkey/challenge`. `401` `passkey_refused`
         means that the passkey is unknown, belongs to another account or did not prove itself. Ask for a new challenge to try
-        again. `409` `sign_in_stopped` means that there is no open challenge.
+        again. `409` `sign_in_stopped` means that there is no open challenge. As a second step, the choice that was made with
+        the password or the provider holds without `end_other_sessions` here.
       security: []
       requestBody:
         required: true
@@ -650,7 +658,7 @@ paths:
       summary: Mark the notices about two-step sign-in as seen
       description: |
         Marks every notice up to `through`. `notice_pending` is then false in every browser, until there is a newer one.
-        `reset_at` and `wrong_codes` do not change. Can be repeated: an earlier time than before changes nothing, and a time
+        `reset_at`, `wrong_codes` and `sessions_ended_at` do not change. Can be repeated: an earlier time than before changes nothing, and a time
         in the future counts as now.
       security:
         - session: []
@@ -841,7 +849,8 @@ paths:
       summary: End all other sessions
       description: |
         Ends every session of this account except the one that sends the request. A sign-in of this account that still waits
-        for its second step stops too.
+        for its second step stops too, unless it began with `end_other_sessions`. Otherwise someone with an old session could
+        stop the sign-in that is about to end it.
       security:
         - session: []
       responses:
@@ -849,7 +858,7 @@ paths:
           description: Ended.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/OtherSessionsEnded" }
+              schema: { $ref: "#/components/schemas/SessionsEnded" }
         default: { $ref: "#/components/responses/Problem" }
   /me/sessions/{session_id}:
     parameters:
@@ -3427,6 +3436,29 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AccountList" }
         default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/sessions:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    delete:
+      operationId: endAccountSessions
+      tags: [authentication]
+      summary: End every session of a person
+      description: |
+        For a person whose session was stolen. Signs them out everywhere, and stops every sign-in that still waits for its
+        second step. The password, two-step sign-in, connected providers, API keys and S3 keys stay, so whoever knows the
+        password can sign in again. The person sees it for 30 days: `sessions_ended_at` in `GET /me/two-step`. `403`
+        `self_sessions` means that this is the account of the administrator who asks: they use `DELETE /me/sessions`, or sign
+        in with `end_other_sessions` if someone else has a session of theirs.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "200":
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionsEnded" }
+        default: { $ref: "#/components/responses/Problem" }
   /admin/accounts/{account_id}/two-step:
     parameters:
       - $ref: "#/components/parameters/AccountId"
@@ -4433,6 +4465,11 @@ components:
       properties:
         email: { type: string, maxLength: 254 }
         password: { type: string, maxLength: 256 }
+        end_other_sessions: { $ref: "#/components/schemas/EndOtherSessions" }
+    EndOtherSessions:
+      type: boolean
+      default: false
+      description: Whether this sign-in also ends every other session of the account. API keys and S3 keys go on working.
     SignInProvider:
       type: object
       additionalProperties: false
@@ -4445,6 +4482,7 @@ components:
       additionalProperties: false
       properties:
         invitation_token: { type: string }
+        end_other_sessions: { $ref: "#/components/schemas/EndOtherSessions" }
     ProviderDeparture:
       type: object
       additionalProperties: false
@@ -4555,10 +4593,12 @@ components:
       required: [credential]
       properties:
         credential: { $ref: "#/components/schemas/PasskeyCredential" }
+        end_other_sessions: { $ref: "#/components/schemas/EndOtherSessions" }
     TwoStepSignIn:
       type: object
       additionalProperties: false
-      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, notice_pending]
+      required: [on, authenticator_app, passkeys, recovery_codes, required_by, used_recovery_code, wrong_codes, reset_at, reset_by, sessions_ended_at,
+         notice_pending]
       properties:
         on: { type: boolean, description: Whether a password or a provider needs a second step. One method is enough to turn it on. }
         authenticator_app:
@@ -4622,10 +4662,17 @@ components:
             What `reset_at` tells about. With `administrator`, two-step sign-in was reset. With `recovery_link`, somebody set a
             new password with a link, and the account may never have had two-step sign-in. The newer one if both happened. Null
             when `reset_at` is null.
+        sessions_ended_at:
+          type: [string, "null"]
+          format: date-time
+          description: |
+            When an administrator last ended every session of this person, if that was during the last 30 days. Does not depend
+            on two-step sign-in. Tell the person after the sign-in that follows. The ways to sign in and the keys are unchanged.
         notice_pending:
           type: boolean
           description: |
-            Whether `reset_at` or `wrong_codes` is newer than what this account marked with `POST /me/two-step/notices/seen`.
+            Whether `reset_at`, `wrong_codes` or `sessions_ended_at` is newer than what this account marked with `POST
+            /me/two-step/notices/seen`.
     Passkey:
       type: object
       additionalProperties: false
@@ -4687,7 +4734,7 @@ components:
           description: |
             Turning two-step sign-in on ends the other sessions, because they began without a second step. Replacing the app ends
             those that began with a code of the old one or added it.
-    OtherSessionsEnded:
+    SessionsEnded:
       type: object
       additionalProperties: false
       required: [ended_sessions]
@@ -4702,7 +4749,7 @@ components:
           type: string
           format: date-time
           description: |
-            The later one of `reset_at` and `wrong_codes.at` on the page that was shown. Send the text as it was received: a
+            The latest of `reset_at`, `wrong_codes.at` and `sessions_ended_at` on the page that was shown. Send the text as it was received: a
             time cut to milliseconds is earlier than the notice, which then stays pending.
     SignInMethodRemoved:
       type: object

@@ -418,6 +418,7 @@ func (s *Server) register() {
 	s.handle("POST "+identityProviders+"/{provider_id}/test", instanceAdmin, s.testSavedIdentityProvider)
 
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
+	s.handle("DELETE /admin/accounts/{account_id}/sessions", instanceAdmin, s.endAccountSessions)
 	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
 	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.createRecoveryLink, throttled, returnsSecretOnce)
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)

@@ -117,7 +117,7 @@ func (s *Store) ConfirmApp(ctx context.Context, principal authz.Principal, code 
 			return err
 		}
 		if replaced != nil {
-			if added.EndedSessions, err = account.EndSessions(ctx, tx, principal, replaced); err != nil {
+			if added.EndedSessions, err = account.EndSessions(ctx, tx, principal.SessionID, replaced); err != nil {
 				return err
 			}
 		}

@@ -1,7 +1,7 @@
 # ADR 0009: Sign-on
 
 - Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server; its pages in the web app are not.
-- Date: 2026-12-27. Added on 2026-12-29: the recovery link.
+- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session), on the server only.
 
 ## Context
 
@@ -104,7 +104,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 
 - **One place decides.** Every way in ends in the same function. It locks the account, and opens no session while the second step is missing. An invitation and a new connection to a provider wait for it too.
 - `POST /auth/login` then answers `401` `second_step_required` and sets the cookie of a running sign-in, as for a provider. `GET /auth/attempt` names the methods. The web app shows the step at `/login/continue`.
-- A running sign-in lasts 10 minutes. A new password, a reset, ending all other sessions, disconnecting the provider and turning the provider off end it. So does every other sign-in or registration in the same browser.
+- A running sign-in lasts 10 minutes. A new password, a reset, ending all other sessions ([with one exception](#ending-a-stolen-session)), disconnecting the provider and turning the provider off end it. So does every other sign-in or registration in the same browser.
 - Whether an account is disabled is told only after the second step.
 
 **Authenticator apps** use [TOTP](https://www.rfc-editor.org/rfc/rfc6238) with six digits and 30 seconds. An account has one app, and confirming a new one replaces it.
@@ -186,9 +186,40 @@ There is no check of how the session signed in, because none is needed. Using a 
 
 **With a link, an administrator can enter the account.** With a reset they cannot. This is the price of a way back that needs no email. The audit log names the administrator who created a link that was used, and the address it was used from. The owner of the account notices too: their password and their sessions stop working.
 
+### Ending a stolen session
+
+Added on 2026-12-30. Someone with an old stolen session could end every other session in a loop, and with them each session that the owner opened. The owner needs a session to end the stolen one or to change the password, so a person who clicks never got the thief out. There are now two ways.
+
+**At sign-in.** With `end_other_sessions`, a sign-in ends every other session of the account in the transaction that opens the new one. No request of the thief can get between the two. The thief cannot do the same, because a sign-in needs more than a copied cookie.
+
+| Way in | Where the choice is made |
+| --- | --- |
+| Password | `POST /auth/login` |
+| Passkey alone | `POST /auth/attempt/passkey`, with the answer of the device |
+| Provider | `POST /auth/providers/{provider_id}/start` |
+| Connecting a provider with the password | There, or in `POST /auth/attempt/connect` |
+| Second step | The choice of the first step holds. A passkey as the second step can also bring it |
+
+- It is off unless the request has it. People use several devices, so a sign-in must not sign them out elsewhere unasked.
+- **Only a complete sign-in ends sessions.** The server keeps the choice with the running sign-in until the second step is done. So with two-step sign-in, someone who knows only the password cannot sign the owner out.
+- **`DELETE /me/sessions` leaves a running sign-in with this choice alone.** Otherwise the loop of the thief would stop every sign-in between the password and the second step. The exemption is limited: such a sign-in still needs the second step, it ends 10 minutes after it began, and a complete sign-in of the owner with the choice stops it. A new password, a reset and an administrator who ends the sessions stop it too.
+- Such a sign-in ends every other running sign-in that waits for its second step. One of two at the same moment stays signed in: the later one, or with a second step the one that finishes first.
+- The audit log has `account.sessions_end` with `at_sign_in` and the number of sessions, next to `account.login`.
+
+**By an administrator.** `DELETE /admin/accounts/{account_id}/sessions` ends every session of a person and every sign-in that waits for its second step.
+
+- It needs a sign-in from the last hour, like everything under `/admin/`.
+- Administrators cannot use it for their own account (`403` `self_sessions`). They have `DELETE /me/sessions`, and the choice at sign-in.
+- The audit log has `account.sessions_revoke` with the administrator and the number of sessions.
+- The person sees it for 30 days: `sessions_ended_at` in `GET /me/two-step`, which also counts for `notice_pending`. It is not part of `reset_at`, because no way to sign in changed, and it shows while two-step sign-in is on.
+
+**Both end sessions only, and no keys.** API keys, S3 keys, keys of service accounts and signed URLs go on working, because a build must not stop when a browser is signed out. A key is revoked by itself. A service account has no sessions, so its ID answers `404`. The password, passkeys, authenticator app, connected providers and an open recovery link stay too. Whoever added one of them with the stolen session still has it, so the owner should look at them after the sign-in.
+
 ### Two things at the same moment
 
 Every change locks the provider first, then the account, then connections, running sign-ins and sessions, and last the set-ups of new methods. A recovery link belongs to its account and comes after it. Several accounts are locked in the order of their IDs. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods locks its own session, and stops if that has ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
+
+A sign-in that ends other sessions takes the account for itself, so other sign-ins and changes of this account wait for it. It locks all sessions that it ends in the order of their IDs. One of them can belong to another account: the session that the browser had before.
 
 ## Alternatives
 
@@ -202,6 +233,8 @@ Every change locks the provider first, then the account, then connections, runni
 | Codes by SMS or email | Parcel sends no messages, and phone numbers can be taken over |
 | Send the recovery link by email | Parcel sends no messages. Whoever reads the mailbox could take the account |
 | Never let a passkey be the only way in | It would force a password or a provider on people who chose neither, and a forgotten password would still need a way back |
+| Ask for a recent sign-in before a session can end others | A session stolen within the last hour could still do it, and someone who lost a phone would have to sign in again before they can sign it out |
+| End all other sessions at every sign-in | People use several devices at once |
 | "Remember this device" | A second secret in the browser that skips the second step. Not needed yet |
 | Stop the API keys of members without two-step sign-in | It would break builds without protecting the account. Owners can revoke the keys |
 | SAML | Much larger attack surface. Most providers that speak SAML also speak OpenID Connect |

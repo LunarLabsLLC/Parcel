@@ -72,9 +72,9 @@ func awaitSecondStep(ctx context.Context, tx pgx.Tx, userID string, by arrival) 
 		providerID, subject, email = &by.connects.providerID, &by.connects.subject, &by.connects.email
 	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO sign_in_attempts (token_hash, stage, method, user_id, provider_id, subject, email, invitation_hash, expires_at, authenticated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		token.Hash(next.Token), stepSecondStep, by.method, userID, providerID, subject, email, by.invitation, next.ExpiresAt, by.authenticatedAt)
+		INSERT INTO sign_in_attempts (token_hash, stage, method, user_id, provider_id, subject, email, invitation_hash, ends_other_sessions, expires_at, authenticated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		token.Hash(next.Token), stepSecondStep, by.method, userID, providerID, subject, email, by.invitation, by.endsOthers, next.ExpiresAt, by.authenticatedAt)
 	if err != nil {
 		return NewAttempt{}, fmt.Errorf("wait for the second step: %w", err)
 	}
@@ -95,7 +95,7 @@ func (s *Service) FinishWithCode(ctx context.Context, attemptSecret, method, cod
 
 func (s *Service) finish(ctx context.Context, attemptSecret, userID string, proved arrival) (in SignIn, err error) {
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		a, by, err := s.useAttempt(ctx, tx, attemptSecret, &userID, stepSecondStep, stagePasskey)
+		a, by, err := s.useAttempt(ctx, tx, attemptSecret, &userID, proved.endsOthers, stepSecondStep, stagePasskey)
 		if err != nil {
 			return err
 		}
@@ -141,7 +141,7 @@ func (s *Service) StartSecondStepWithPasskey(ctx context.Context, attemptSecret 
 	return options, nil
 }
 
-func (s *Service) FinishWithPasskey(ctx context.Context, attemptSecret string, credential json.RawMessage, replacedSession string) (SignIn, error) {
+func (s *Service) FinishWithPasskey(ctx context.Context, attemptSecret string, credential json.RawMessage, endsOthers bool, replacedSession string) (SignIn, error) {
 	answer, err := passkeys.Read(credential)
 	if err != nil {
 		return SignIn{}, err
@@ -165,5 +165,5 @@ func (s *Service) FinishWithPasskey(ctx context.Context, attemptSecret string, c
 		return SignIn{}, err
 	}
 	secondStep := twostep.Passkey
-	return s.finish(ctx, attemptSecret, userID, arrival{secondStep: &secondStep, methodID: &passkeyID, replaces: replacedSession})
+	return s.finish(ctx, attemptSecret, userID, arrival{secondStep: &secondStep, methodID: &passkeyID, endsOthers: endsOthers, replaces: replacedSession})
 }

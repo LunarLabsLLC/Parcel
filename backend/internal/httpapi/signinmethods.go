@@ -58,12 +58,13 @@ func (s *Server) startSecondStepWithPasskey(rq *transport.Request) error {
 
 func (s *Server) finishSignInWithPasskey(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
-		Credential json.RawMessage `json:"credential"`
+		Credential       json.RawMessage `json:"credential"`
+		EndOtherSessions bool            `json:"end_other_sessions"`
 	}](rq)
 	if err != nil {
 		return err
 	}
-	signedIn, err := s.Accounts.FinishWithPasskey(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Credential, s.cookieValue(rq.Request, sessionCookie))
+	signedIn, err := s.Accounts.FinishWithPasskey(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Credential, in.EndOtherSessions, s.cookieValue(rq.Request, sessionCookie))
 	return s.enter(rq, signedIn, err)
 }
 
@@ -211,6 +212,21 @@ func (s *Server) setOrganizationLimit(rq *transport.Request) error {
 		return err
 	}
 	return rq.JSON(http.StatusOK, account)
+}
+
+func (s *Server) endAccountSessions(rq *transport.Request) error {
+	id, err := pathID(rq, "account_id", "account")
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(id, rq.Principal.UserID) {
+		return problem.Forbidden("self_sessions", "This is your account. End your own sessions in your settings.")
+	}
+	ended, err := s.Accounts.EndAccountSessions(rq.Context(), id)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, map[string]int64{"ended_sessions": ended})
 }
 
 func (s *Server) resetTwoStep(rq *transport.Request) error {

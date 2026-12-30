@@ -35,12 +35,13 @@ func (s *Server) depart(rq *transport.Request, address string, attempt identity.
 
 func (s *Server) startSignIn(rq *transport.Request) error {
 	in, err := transport.Decode[struct {
-		InvitationToken string `json:"invitation_token"`
+		InvitationToken  string `json:"invitation_token"`
+		EndOtherSessions bool   `json:"end_other_sessions"`
 	}](rq)
 	if err != nil {
 		return err
 	}
-	address, attempt, err := s.Accounts.StartSignIn(rq.Context(), rq.PathValue("provider_id"), in.InvitationToken, s.cookieValue(rq.Request, sessionCookie))
+	address, attempt, err := s.Accounts.StartSignIn(rq.Context(), rq.PathValue("provider_id"), in.InvitationToken, in.EndOtherSessions, s.cookieValue(rq.Request, sessionCookie))
 	if err != nil {
 		return err
 	}
@@ -88,7 +89,7 @@ func (s *Server) dropSignInAttempt(rq *transport.Request) error {
 
 func (s *Server) connectWithPassword(rq *transport.Request) error {
 	return s.withPassword(rq, func(in passwordSignIn, replaced string) (identity.SignIn, error) {
-		return s.Accounts.ConnectWithPassword(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Email, in.Password, replaced)
+		return s.Accounts.ConnectWithPassword(rq.Context(), s.cookieValue(rq.Request, attemptCookie), in.Email, in.Password, in.EndOtherSessions, replaced)
 	})
 }
 
