@@ -13,7 +13,9 @@ export type Workspace = {
   can: (p: Schema["Permission"]) => boolean;
 };
 export function orgPath(org: Membership["organization"]) {
-  return /^(admin|login|register|api|orgs|account|invite|welcome|setup)$/.test(org.slug) ? org.id : org.slug;
+  return /^(admin|login|register|recover|api|orgs|account|invite|welcome|setup)$/.test(org.slug)
+    ? org.id
+    : org.slug;
 }
 export const projectPath = (w: Workspace) => ({ org: w.org, project: w.project.id });
 export const policyPath = (org: Membership["organization"]) => "/" + orgPath(org) + "/-/sharing";
@@ -26,7 +28,9 @@ export function usePage() {
       to: to.split("?")[0],
       search: to.includes("?") ? parseQuery(to.slice(to.indexOf("?") + 1)) : {},
       replace,
-      viewTransition: ["/welcome", "/register", "/login", "/login/continue"].includes(location.pathname),
+      viewTransition: ["/welcome", "/register", "/login", "/login/continue", "/recover"].includes(
+        location.pathname,
+      ),
     });
   const update = (values: Record<string, string | string[] | undefined>, replace = true) => {
     const next = new URLSearchParams(search);

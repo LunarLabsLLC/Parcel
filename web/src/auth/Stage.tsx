@@ -1,15 +1,18 @@
 import { type ReactNode, useRef, useState } from "react";
+import { preload } from "react-dom";
+import { Link } from "@tanstack/react-router";
 import { useIsMutating, useMutation } from "@tanstack/react-query";
-import { Button, Field, Form, Status } from "@parcel/ui/core";
-import mark from "../../../packages/brand/logo/mark/primary.svg";
-import reverse from "../../../packages/brand/logo/mark/reverse.svg";
-import small from "../../../packages/brand/logo/small/primary.svg";
-import smallDark from "../../../packages/brand/logo/small/reverse.svg";
+import { Button, Field, Form, Notice, Status } from "@parcel/ui/core";
+import mark from "../../../packages/brand/logo/mark/primary.svg?no-inline";
+import reverse from "../../../packages/brand/logo/mark/reverse.svg?no-inline";
+import small from "../../../packages/brand/logo/small/primary.svg?no-inline";
+import smallDark from "../../../packages/brand/logo/small/reverse.svg?no-inline";
 import { contexts } from "@parcel/tokens/accent.json";
 import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
 import { waitMessage, selectInput } from "./steps/Code";
 import { signedIn } from "./steps/account";
+import { signIn } from "./steps/Terms";
 import { Providers } from "./providers/Providers";
 import { Continue, useAttempt } from "./providers/attempt";
 import { loginDestination } from "./destination";
@@ -20,12 +23,17 @@ import s from "./Stage.module.css";
 export function Logo({ word = false, large = false }: { word?: boolean; large?: boolean }) {
   usePreferences();
   const dark = contexts[document.documentElement.dataset.theme as keyof typeof contexts]?.scheme === "dark";
+  const lightMark = word ? small : mark;
+  const darkMark = word ? smallDark : reverse;
+  preload(dark ? lightMark : darkMark, { as: "image", fetchPriority: "low" });
   return (
     <img
       className={s.logo}
       alt="Parcel"
+      decoding="sync"
       width={word || large ? 96 : 48}
-      src={word ? (dark ? smallDark : small) : dark ? reverse : mark}
+      style={{ aspectRatio: word ? "424 / 96" : "1" }}
+      src={dark ? darkMark : lightMark}
     />
   );
 }
@@ -43,36 +51,60 @@ function Folds() {
     </svg>
   );
 }
+function focusHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
+export function StageHeading({ title, sub, focus }: { title: string; sub?: ReactNode; focus?: boolean }) {
+  useTitle(title || "Recovery link");
+  return (
+    <div className={s.heading}>
+      <h1 key={title} tabIndex={focus ? -1 : undefined} ref={focus ? focusHeading : undefined}>
+        {title || <span className="sr">Checking your link</span>}
+      </h1>
+      {sub && <p>{sub}</p>}
+    </div>
+  );
+}
 export function Stage({
   title,
   sub,
   children,
   welcome = false,
+  recovery = false,
+  login = false,
   plain = false,
 }: {
-  title: string;
+  title?: string;
   sub?: ReactNode;
   children: ReactNode;
   welcome?: boolean;
+  recovery?: boolean;
+  login?: boolean;
   plain?: boolean;
 }) {
-  useTitle(title);
+  const online = useOnline();
   return (
-    <main className={s.stage} data-welcome={welcome || undefined}>
+    <main className={s.stage} data-welcome={welcome || undefined} data-recovery={recovery || undefined}>
       {!plain && (
         <div className={s.folds}>
           <Folds />
           <Folds />
         </div>
       )}
-      <section className={s.column} data-plain={plain || undefined}>
+      <section
+        className={s.column}
+        data-plain={plain || undefined}
+        data-login={login || recovery || undefined}
+      >
         <Logo large={welcome} />
-        <div className={s.heading}>
-          <h1>{title}</h1>
-          {sub && <p>{sub}</p>}
-        </div>
-        <Offline />
+        {title !== undefined && <StageHeading title={title} sub={sub} />}
+        {!recovery && <Offline />}
         {children}
+        {recovery && !online && (
+          <p className="error" role="status">
+            Connection lost.
+          </p>
+        )}
       </section>
     </main>
   );
@@ -250,6 +282,18 @@ export function LoginForm({
           if (wrong || retryAt) auth.reset();
         }}
         label="Password"
+        labelAction={
+          !registration &&
+          !email &&
+          !invitation &&
+          !connect &&
+          !verify &&
+          !resume && (
+            <Link to="/recover" viewTransition>
+              Forgot?
+            </Link>
+          )
+        }
         name="password"
         autoFocus={!!email && !registration}
         type="password"
@@ -307,7 +351,17 @@ export function LoginForm({
     </Form>
   );
 }
-export function Auth({ register, notice }: { register: boolean; notice?: ReactNode }) {
+export function Auth({
+  register,
+  notice,
+  recovery,
+  recovered,
+}: {
+  register: boolean;
+  notice?: ReactNode;
+  recovery?: ReactNode;
+  recovered?: boolean;
+}) {
   const config = useConfig();
   const { go, search } = usePage();
   const mode = config.data?.registration;
@@ -317,16 +371,25 @@ export function Auth({ register, notice }: { register: boolean; notice?: ReactNo
     if (error instanceof ApiError && error.problem.code === "account_disabled")
       setDisabled({ notice: error.problem.notice, email });
   }
+  if (recovery) return <Stage recovery>{recovery}</Stage>;
   if (disabled) return <DisabledAccount {...disabled} />;
   return (
     <Stage
       title={create ? (mode === "setup" ? "Set up Parcel" : "Create your account") : "Sign in to Parcel"}
+      recovery={recovered}
+      login={!create}
       sub={<code>{location.host}</code>}
     >
       <Result query={config}>
         {(cfg) => (
           <>
             {notice}
+            {recovered && (
+              <Notice tone="success">
+                Your new password is set. Sign in with it. <span className="term">Two-step</span> {signIn} is
+                off for this account now.
+              </Notice>
+            )}
             {mode === "invite_only" && <p>New accounts need an invitation on this instance.</p>}
             <LoginForm
               key={String(create)}

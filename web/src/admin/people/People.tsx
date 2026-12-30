@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button, Field, Form, Notice, Status, Time, visibleName } from "@parcel/ui";
+import { Button, date, Field, Form, Hint, Notice, Status, Time, visibleName } from "@parcel/ui";
 import { ApiError, api, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
@@ -8,12 +8,14 @@ import { ProviderEmail } from "../../auth/providers/Providers";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
 import Limit from "./Limit";
+import Recovery, { disabledReason, type RecoveryResult } from "./Recovery";
 
 export default function People({ own }: { own: string }) {
   const online = useOnline();
   const [account, setAccount] = useState<Schema["Account"]>();
   const [limit, change] = useState(false);
-  const [result, report] = useState<"gone" | "saved">();
+  const [result, report] = useState<RecoveryResult | "saved">();
+  const [recovery, openRecovery] = useState<"create" | "revoke">();
   const [open, show] = useState(false);
   const [email, setEmail] = useState("");
   const [self, setSelf] = useState(false);
@@ -44,6 +46,11 @@ export default function People({ own }: { own: string }) {
   useEffect(() => {
     if (find.data) name.current?.focus();
   }, [find.data]);
+  useEffect(() => {
+    if (result !== "created" && result !== "revoked" && result !== "missing") return;
+    const frame = requestAnimationFrame(() => document.getElementById("make-link")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [result]);
   const issue = reset.error instanceof ApiError ? reset.error.problem : undefined;
   const locked = issue?.code === "last_sign_in_method";
   const error =
@@ -56,8 +63,32 @@ export default function People({ own }: { own: string }) {
     show(false);
     reset.reset();
   };
+  const expires = account?.recovery_link_expires_at;
+  const minutes = expires ? Math.ceil((Date.parse(expires) - Date.now()) / 60000) : 0;
+  const mine = account?.id === own || self;
+  function begin(action: "create" | "revoke") {
+    close();
+    report(undefined);
+    openRecovery(action);
+  }
   return (
     <div className="content form">
+      {result === "created" && (
+        <span className="sr" role="status">
+          Recovery link created
+        </span>
+      )}
+      {result === "revoked" && account && (
+        <Notice tone="success">
+          Revoked the recovery link for <ProviderEmail email={account.email} />. It no longer works.
+        </Notice>
+      )}
+      {result === "missing" && (
+        <Notice tone="caution">
+          No link was revoked. It was used or replaced already, or it had expired. Find the account again to
+          see how it stands.
+        </Notice>
+      )}
       {result === "saved" && account && (
         <Notice tone="success">
           {account.organization_limit_override === null ? (
@@ -141,6 +172,40 @@ export default function People({ own }: { own: string }) {
             <dd>{account.disabled ? <Status>Disabled</Status> : <Status tone="success">Active</Status>}</dd>
             <dt>Two-step sign-in</dt>
             <dd>{account.two_step ? <Status tone="success">On</Status> : <Status>Off</Status>}</dd>
+            <dt>Recovery link</dt>
+            <dd className={s.link}>
+              {expires ? (
+                <>
+                  <Status tone="info" icon="refresh-circle">
+                    Not used yet
+                  </Status>
+                  <span className={s.expiry}>
+                    expires{" "}
+                    <Hint
+                      label={new Intl.RelativeTimeFormat("en").format(
+                        minutes >= 60 ? Math.ceil(minutes / 60) : minutes,
+                        minutes >= 60 ? "hour" : "minute",
+                      )}
+                    >
+                      <time dateTime={expires}>{date(expires, true)}</time>
+                    </Hint>
+                  </span>
+                  {!mine && (
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      aria-label={"Revoke the recovery link for " + account.email}
+                      isDisabled={!online}
+                      onPress={() => begin("revoke")}
+                    >
+                      Revoke link
+                    </Button>
+                  )}
+                </>
+              ) : (
+                "None"
+              )}
+            </dd>
             <dt>Instance administrator</dt>
             <dd>{account.instance_admin ? "Yes" : "No"}</dd>
             <dt>Organizations created</dt>
@@ -155,23 +220,33 @@ export default function People({ own }: { own: string }) {
               <Time value={account.created_at} day />
             </dd>
           </dl>
-          <div className="row wrap">
-            {account.id === own || self ? (
+          <div className={"row wrap " + s.actions}>
+            {mine ? (
               <p>
-                This is your account. Change your own {twoStepSignIn} in{" "}
+                This is your account. Change your own password and {twoStepSignIn} in{" "}
                 <Link to="/account/security">Sign-in and security</Link>.
               </p>
             ) : (
-              <div className="row wrap">
+              <>
                 <Button
                   isDisabled={!account.two_step || !online}
                   aria-describedby={account.two_step ? undefined : "off"}
-                  onPress={() => show(true)}
+                  onPress={() => {
+                    report(undefined);
+                    show(true);
+                  }}
                 >
                   <span>Reset {twoStepSignIn}</span>
                 </Button>
-                {!account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
-              </div>
+                <Button
+                  id="make-link"
+                  isDisabled={account.disabled || !online}
+                  aria-describedby={account.disabled ? "disabled-account" : undefined}
+                  onPress={() => begin("create")}
+                >
+                  {expires ? "Replace recovery link" : "Create recovery link"}
+                </Button>
+              </>
             )}
             <Button
               isDisabled={!online}
@@ -185,7 +260,30 @@ export default function People({ own }: { own: string }) {
               Change organization limit
             </Button>
           </div>
+          {!mine && !account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
+          {!mine && account.disabled && <small id="disabled-account">{disabledReason}</small>}
         </section>
+      )}
+      {recovery && account && (
+        <Recovery
+          account={account}
+          revoke={recovery === "revoke"}
+          self={() => {
+            setSelf(true);
+            openRecovery(undefined);
+          }}
+          close={() => openRecovery(undefined)}
+          reset={() => {
+            openRecovery(undefined);
+            show(true);
+          }}
+          update={(next, status) => {
+            setAccount(next);
+            if (!status) return;
+            report(status);
+            openRecovery(undefined);
+          }}
+        />
       )}
       {limit && account && (
         <Limit
@@ -234,7 +332,11 @@ export default function People({ own }: { own: string }) {
             <Button isDisabled={reset.isPending} onPress={close}>
               Cancel
             </Button>
-            {!locked && (
+            {locked ? (
+              <Button isDisabled={!online || account.disabled} onPress={() => begin("create")}>
+                {expires ? "Replace recovery link" : "Create recovery link"}
+              </Button>
+            ) : (
               <Button
                 variant="confirm"
                 isDisabled={!online}

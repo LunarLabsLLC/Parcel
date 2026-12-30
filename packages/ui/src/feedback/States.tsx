@@ -1,6 +1,6 @@
 import { Focusable, Tooltip, TooltipTrigger } from "react-aria-components";
 import button from "../controls/Button.module.css";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Icon, Tile, type Glyph } from "../icons";
 import s from "./States.module.css";
 
@@ -145,14 +145,15 @@ export function Meter({
       <span style={{ width: pct(held) }} />
     </div>
   );
-  return tooltip ? (
+  return tooltip ? <Hint label={label}>{meter}</Hint> : meter;
+}
+export function Hint({ label, children }: ComponentProps<typeof Focusable> & { label: string }) {
+  return (
     <TooltipTrigger delay={600}>
-      <Focusable>{meter}</Focusable>
+      <Focusable>{children}</Focusable>
       <Tooltip placement="bottom start" className={button.tip}>
         {label}
       </Tooltip>
     </TooltipTrigger>
-  ) : (
-    meter
   );
 }

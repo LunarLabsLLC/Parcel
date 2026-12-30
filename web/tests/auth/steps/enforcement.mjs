@@ -133,6 +133,7 @@ export async function run({ page, setup, check }) {
   assert.equal(acknowledged.status(), 204);
   const reset = await api(other, "/me/two-step");
   assert.ok(reset.reset_at);
+  assert.equal(reset.reset_by, "administrator");
   assert.deepEqual(await other.evaluate(() => window.receipt), { through: reset.reset_at });
   assert.equal(reset.notice_pending, false);
   await check(other, "security-reset");
@@ -144,7 +145,9 @@ export async function run({ page, setup, check }) {
   await returning.context().close();
   const app = await api(other, "/me/two-step/authenticator-app", {});
   await api(other, "/me/two-step/authenticator-app/confirm", { code: code(app.key) });
-  assert.equal((await api(other, "/me/two-step")).reset_at, null);
+  const secured = await api(other, "/me/two-step");
+  assert.equal(secured.reset_at, null);
+  assert.equal(secured.reset_by, null);
   await other.reload();
   await button(other, "Actions for authenticator app").click();
   assert.equal(await text(other, "An administrator reset your two-step sign-in").count(), 0);
@@ -153,6 +156,7 @@ export async function run({ page, setup, check }) {
   await text(other, "An administrator reset your two-step sign-in").waitFor();
   const returned = await api(other, "/me/two-step");
   assert.equal(returned.reset_at, reset.reset_at);
+  assert.equal(returned.reset_by, "administrator");
   assert.equal(returned.notice_pending, false);
   await check(other, "security-reset-returned");
   await p.goto("/acme/-/security");

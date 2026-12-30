@@ -17,6 +17,7 @@ export async function run({ page, setup, check }) {
   await show(p, security, "/me/two-step", {
     ...state,
     reset_at: now,
+    reset_by: "administrator",
     wrong_codes: { at: now, ip: null, user_agent: "Unrecognized" },
   });
   await p.getByText(/tell the operator/).waitFor();

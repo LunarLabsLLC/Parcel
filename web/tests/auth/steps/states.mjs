@@ -131,6 +131,7 @@ export async function run({ page, setup, check }) {
     {
       ...details,
       reset_at: "2026-12-20T14:02:00.123455Z",
+      reset_by: "administrator",
       wrong_codes: { ...wrong_codes, at: newest },
       notice_pending: true,
     },

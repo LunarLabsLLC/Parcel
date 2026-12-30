@@ -16,6 +16,7 @@ import {
 import { AdminDenied, Failure, Offline, Unavailable, Result, PageFailure } from "../api/Feedback";
 import { Auth, Stage } from "../auth/Stage";
 import { Continue } from "../auth/providers/attempt";
+import Recover from "../auth/recovery/Recover";
 import { orgPath, usePage } from "./location";
 const Welcome = lazy(() => import("../auth/Welcome").then((m) => ({ default: m.Welcome })));
 const Invite = lazy(() => import("../auth/Invite").then((m) => ({ default: m.Invite })));
@@ -53,7 +54,7 @@ export function App() {
   const lastWorkspace = useRef("/");
   const admin = path === "/admin" || path.startsWith("/admin/");
   useEffect(() => {
-    if (!admin && !["/login", "/login/continue", "/register", "/invite"].includes(path))
+    if (!admin && !["/login", "/login/continue", "/register", "/invite", "/recover"].includes(path))
       lastWorkspace.current = path + (search.size ? "?" + search : "");
   }, [path, admin, search]);
   const [leaving, leave] = useState(false);
@@ -69,8 +70,10 @@ export function App() {
     window.addEventListener("parcel-expired", show);
     return () => window.removeEventListener("parcel-expired", show);
   }, []);
-  const auth = path === "/login" || path === "/login/continue" || path === "/register";
+  const auth = path === "/login" || path === "/login/continue" || path === "/register" || path === "/recover";
+  const [recovered, setRecovered] = useState(false);
   useEffect(() => {
+    if (path !== "/login") setRecovered(false);
     if (!auth) return;
     document.documentElement.dataset.scope = "sign-in";
     const reset = () => document.documentElement.style.removeProperty("--sign-in-offset");
@@ -125,7 +128,14 @@ export function App() {
         <Continue connected={(name) => setConnected("Connected " + name + " to your account.")} />
       </Suspense>
     );
-  if (auth) return <Auth register={path === "/register"} />;
+  if (auth)
+    return (
+      <Auth
+        register={path === "/register"}
+        recovery={path === "/recover" && <Recover complete={() => setRecovered(true)} />}
+        recovered={recovered}
+      />
+    );
   if (session.isPending) return <Loading />;
   if (!session.data && session.error)
     return (

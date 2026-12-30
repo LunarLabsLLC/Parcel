@@ -1,4 +1,19 @@
-import { api, client, type Schema } from "../../api/client";
+import { api, ApiError, client, dropAttempt, type Schema } from "../../api/client";
+
+export async function signOut() {
+  const prefs = localStorage.getItem("parcel.preferences");
+  await Promise.all([
+    dropAttempt(),
+    api.POST("/auth/logout").catch((error) => {
+      if (!(error instanceof ApiError && error.problem.status === 401)) throw error;
+    }),
+  ]);
+  client.clear();
+  for (const key of Object.keys(localStorage))
+    if (key.startsWith("parcel.last.") || key.startsWith("parcel.view.")) localStorage.removeItem(key);
+  if (prefs) localStorage.setItem("parcel.preferences", prefs);
+  location.replace("/login");
+}
 
 export const twoStep = {
   queryKey: ["/me/two-step"],

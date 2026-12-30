@@ -22,7 +22,6 @@ import { Creator, Expiration } from "../links/Label";
 import { ChangeExpiry, Lifetime, mayChange, keyDuration } from "../../access/LinkExpiry";
 import { policyErrors, useRules, type Rules } from "../rules";
 import { projectPath, type UploadOptions } from "../model";
-import { setupFile } from "./setup";
 import s from "../../access/Access.module.css";
 import styles from "./Tools.module.css";
 const Rotate = lazy(() => import("./Rotate"));
@@ -79,6 +78,7 @@ function Setup({ w, closed, items, rules }: Props & { items: Bucket[]; rules: Ru
         });
         reveal({ file: { name: filename + ".sxcu", content: JSON.stringify(config.data, null, 2) } });
       } else {
+        const { setupFile } = await import("./setup");
         const key = await api.POST("/orgs/{org}/api-keys", {
           params: { path: { org: w.org } },
           body: {

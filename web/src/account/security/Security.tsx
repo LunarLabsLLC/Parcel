@@ -35,13 +35,14 @@ export default function Security({ user }: { user: Schema["User"] }) {
   const [dialog, setDialog] = useState<Action>();
   const [message, setMessage] = useState<string | Removal>();
   const changed = user.password_changed_at;
+  const needsCurrent = !!changed && !user.password_from_recovery_link;
   const label = changed ? "Change password" : "Add password";
   const save = useSingleMutation({
     mutationFn: async (action: Provider | FormData) => {
       if (action instanceof FormData) {
         await api.POST("/me/password", {
           body: {
-            current_password: changed ? String(action.get("current_password")) : undefined,
+            current_password: needsCurrent ? String(action.get("current_password")) : undefined,
             new_password: String(action.get("new_password")),
           },
         });
@@ -90,7 +91,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
         {methods.data && (
           <Events
             state={methods.data}
-            password={!!changed}
+            user={user}
             providers={enabled}
             renew={() => setRenew(true)}
             disabled={busy || !online}
@@ -234,7 +235,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
               <Result query={config} inline layout="form">
                 {({ password_min_length }) => (
                   <>
-                    <PasswordFields current={!!changed} minimum={password_min_length} />
+                    <PasswordFields current={needsCurrent} minimum={password_min_length} />
                     <p className="small muted">
                       This signs you out of every other session.
                       {enabled.length
