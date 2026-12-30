@@ -179,9 +179,9 @@ func (s *Service) UseRecoveryLink(ctx context.Context, secret, next string) erro
 		if err != nil {
 			return err
 		}
-		var issuerID string
-		err = tx.QueryRow(ctx, `UPDATE recovery_links l SET used_at = now() WHERE l.user_id = $1 AND l.token_hash = $2 AND `+recoveryLinkWorks+` RETURNING l.issued_by::text`,
-			account.ID, token.Hash(secret)).Scan(&issuerID)
+		var issuerID, issuerName string
+		err = tx.QueryRow(ctx, `UPDATE recovery_links l SET used_at = now() WHERE l.user_id = $1 AND l.token_hash = $2 AND `+recoveryLinkWorks+`
+			RETURNING l.issued_by::text, (SELECT i.name FROM users i WHERE i.id = l.issued_by)`, account.ID, token.Hash(secret)).Scan(&issuerID, &issuerName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return recoveryLinkInvalid()
 		}
@@ -197,6 +197,6 @@ func (s *Service) UseRecoveryLink(ctx context.Context, secret, next string) erro
 		if err != nil {
 			return err
 		}
-		return recordAccount(ctx, tx, twostep.RecoveryLinkUsed, user, map[string]any{"issued_by": issuerID, "methods": methods})
+		return recordAccount(ctx, tx, twostep.RecoveryLinkUsed, user, map[string]any{"issued_by": issuerID, "issued_by_name": issuerName, "methods": methods})
 	})
 }

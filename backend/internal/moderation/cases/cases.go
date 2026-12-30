@@ -97,6 +97,13 @@ type Owner struct {
 	Suspended bool    `json:"suspended"`
 }
 
+func (o *Owner) resource() *audit.Resource {
+	if o == nil {
+		return nil
+	}
+	return &audit.Resource{Type: "organization", ID: &o.ID, Name: o.Name}
+}
+
 type Reach struct {
 	Members     policy.Access `json:"members"`
 	PublicLink  policy.Access `json:"public_link"`

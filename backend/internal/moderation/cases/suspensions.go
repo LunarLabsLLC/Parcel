@@ -58,8 +58,35 @@ func suspendOwner(ctx context.Context, tx pgx.Tx, c Case, a Action) error {
 	if _, err := tx.Exec(ctx, `UPDATE moderation_cases SET updated_at = now() WHERE id = $1`, c.ID); err != nil {
 		return fmt.Errorf("mark case as changed: %w", err)
 	}
+	disabled, err := tx.Query(ctx, `
+		SELECT u.id::text, u.email FROM organization_suspensions s JOIN users u ON u.id = ANY (s.disabled_accounts)
+		WHERE s.organization_id = $1 AND u.disabled_at = now() ORDER BY u.id`, c.Organization.ID)
+	if err != nil {
+		return fmt.Errorf("read disabled accounts: %w", err)
+	}
+	if _, err := recordAccounts(ctx, tx, "account.disable", disabled, c.ID, c.Organization); err != nil {
+		return err
+	}
 	return audit.TellOwner(ctx, tx, "organization.suspend", c.Organization.ID, "",
 		audit.Resource{Type: "organization", ID: &c.Organization.ID, Name: c.Organization.Name}, map[string]any{"notice": a.OwnerNotice})
+}
+
+func recordAccounts(ctx context.Context, tx pgx.Tx, action string, changed pgx.Rows, caseID string, owned *Owner) ([]string, error) {
+	accounts, err := pgx.CollectRows(changed, pgx.RowToStructByPos[struct{ ID, Email string }])
+	if err != nil {
+		return nil, fmt.Errorf("read changed accounts: %w", err)
+	}
+	ids := make([]string, len(accounts))
+	for i, account := range accounts {
+		ids[i] = account.ID
+		if err := audit.Record(ctx, tx, audit.Entry{
+			Action: action, Resource: audit.Resource{Type: "account", ID: &account.ID, Name: account.Email},
+			Metadata: map[string]any{"case_id": caseID, "organization": owned.resource()},
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
 }
 
 const selectSuspensions = `
@@ -121,16 +148,17 @@ func (s *Service) LiftSuspension(ctx context.Context, orgID string, expectedCrea
 		rows, err = tx.Query(ctx, `
 			UPDATE users u SET disabled_at = NULL WHERE id = ANY($1::text[]::uuid[])
 				AND NOT EXISTS (SELECT 1 FROM organization_suspensions s WHERE u.id = ANY (s.disabled_accounts))
-			RETURNING id::text`, lifted.DisabledAccounts)
+			RETURNING id::text, email`, lifted.DisabledAccounts)
 		if err != nil {
 			return fmt.Errorf("enable accounts: %w", err)
 		}
-		enabled, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		organization := &Owner{ID: orgID, Name: lifted.OrganizationName}
+		enabled, err := recordAccounts(ctx, tx, "account.enable", rows, lifted.CaseID, organization)
 		if err != nil {
-			return fmt.Errorf("enable accounts: %w", err)
+			return err
 		}
 		if err := record(ctx, tx, "moderation.lift_suspension", lifted.CaseID, lifted.OrganizationName,
-			map[string]any{"organization_id": orgID, "enabled_accounts": enabled}); err != nil {
+			map[string]any{"organization_id": orgID, "organization": organization.resource(), "enabled_accounts": enabled}); err != nil {
 			return err
 		}
 		return audit.TellOwner(ctx, tx, "organization.unsuspend", orgID, "",

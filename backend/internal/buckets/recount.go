@@ -21,25 +21,28 @@ func (s *Service) Recount(ctx context.Context, orgID, orgName string) (counted, 
 	if err != nil {
 		return 0, 0, fmt.Errorf("list buckets to count: %w", err)
 	}
+	var stopped error
 	for _, id := range ids {
 		wrong, err := s.recount(ctx, orgID, id)
 		if errors.Is(err, problem.NotFound("bucket")) {
 			continue
 		}
 		if err != nil {
-			return counted, corrected, err
+			stopped = err
+			break
 		}
 		counted++
 		if wrong {
 			corrected++
 		}
 	}
-	return counted, corrected, database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	ctx = context.WithoutCancel(ctx)
+	return counted, corrected, errors.Join(stopped, database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		return audit.Record(ctx, tx, audit.Entry{
 			Action: "organization.recount", Resource: audit.Resource{Type: "organization", ID: &orgID, Name: orgName},
-			Metadata: map[string]any{"buckets_counted": counted, "buckets_corrected": corrected},
+			Metadata: map[string]any{"buckets_counted": counted, "buckets_corrected": corrected, "finished": stopped == nil},
 		})
-	})
+	}))
 }
 
 func (u Usage) terms() map[string]int64 {

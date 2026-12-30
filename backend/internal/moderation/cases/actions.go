@@ -92,7 +92,7 @@ func (s *Service) Act(ctx context.Context, caseID string, a Action) (Detail, err
 			return err
 		}
 		return record(ctx, tx, "moderation."+a.Kind, c.ID, c.Key,
-			map[string]any{"note": a.Note, "owner_notice": a.OwnerNotice, "disable_accounts": a.DisableAccounts, "previous_status": c.Status})
+			map[string]any{"note": a.Note, "owner_notice": a.OwnerNotice, "disable_accounts": a.DisableAccounts, "previous_status": c.Status, "organization": c.Organization.resource()})
 	})
 	if conflict := caseChanged(); errors.Is(err, conflict) {
 		current, err := s.Get(ctx, caseID)
