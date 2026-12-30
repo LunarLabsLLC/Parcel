@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.34 |
+| Version | 0.35 |
 | Last reviewed | 2026-12-30 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
@@ -308,7 +308,7 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/:org/:project/storage/-/attach` | Attach a bucket ([section 15.29](#1529-attached-buckets)) |
 | `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general`. **0.22.** `:team` and `:account` are the server's IDs. `:role` is the role's key: `owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID. No key is `create`, so `roles/create` is the page that makes a role |
 | `/:org/:project/access`, `/access/create`, `/access/people` | **0.22.** Access of a project: the keys, the page that creates one, and who has access ([section 15.34](#1534-teams-and-project-access)) |
-| `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)) |
+| `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)). **0.35.** `/account/sessions` is Sessions ([section 15.40](#1540-ending-sessions)) |
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
 | `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route. **0.33.** And create a recovery link for it ([section 15.39](#1539-recovery-link)) |
@@ -347,7 +347,7 @@ Phase 2 adds settings at three levels. Each lives at exactly one, and the other 
 | A project's sharing settings: its bucket for quick shares, its own values where the organization allows, and stricter limits | Members with `shares.settings.manage` on the project | Project, Sharing, Settings (section 15.37) | Everyone who creates links reads the tab, and each dialog starts from it |
 | How long the links of one key live | The key's creator, or a member with `shares.settings.manage` | The key ([section 15.13](#1513-api-credentials)) | The column "Links expire" of the upload keys |
 | What a device uploads: the bucket, and file names, folder and whether a link is made where they differ from the project's settings | Whoever sets the device up, with `api_key:create` and `shares.create`, inside the settings above | Project, Sharing, Upload tools. A choice that differs is written into the device's set-up file | The key in the list of credentials, with its bucket |
-| A person's password, passkeys, authenticator app and connected providers | That person | Account, Sign-in and security | An owner sees only whether two-step sign-in is on. **0.19.** An instance administrator can reset a person's two-step sign-in and nothing more, on the page People ([section 15.38](#1538-people)), and the person is told. **0.33.** The administrator can also create a recovery link, with which the person sets a new password themselves ([section 15.39](#1539-recovery-link)). The administrator never sets or reads a password |
+| A person's password, passkeys, authenticator app and connected providers | That person | Account, Sign-in and security | An owner sees only whether two-step sign-in is on. **0.19.** An instance administrator can reset a person's two-step sign-in and nothing more, on the page People ([section 15.38](#1538-people)), and the person is told. **0.33.** The administrator can also create a recovery link, with which the person sets a new password themselves ([section 15.39](#1539-recovery-link)). The administrator never sets or reads a password. **0.35.** The administrator can also sign a person out everywhere, which changes none of these, and the person is told ([section 15.40](#1540-ending-sessions)) |
 
 Rules:
 
@@ -784,6 +784,8 @@ The eight from `shield-security` to `slash` were confirmed against the server fo
 
 **0.33.** Version 0.33 adds no icon. A recovery link that waits takes `refresh-circle`, the icon of "In progress" in [section 6.4](#64-accent-and-status-never-share-a-shape), and its sheet takes `copy` and `copy-success`. No button of [section 15.39](#1539-recovery-link) has an icon of its own. These three, with `tick-circle`, `warning`, `danger`, `shield-security` and `arrow-right3`, were looked up on the server again on 29 Dec 2026.
 
+**0.35.** Version 0.35 adds no icon. "Sign out all other sessions" on the page Sessions takes `logout`, as the same button of [section 15.31](#1531-sign-in-and-security) does, and no other button that [section 15.40](#1540-ending-sessions) adds has an icon. Its callouts take `tick-circle`, `warning` and `info-circle`. These four and `danger` were looked up on the server again on 30 Dec 2026, `logout` in linear and the others in bold.
+
 Status icons are listed in [section 6.4](#64-accent-and-status-never-share-a-shape).
 
 ### 9.5 System glyphs
@@ -1118,7 +1120,7 @@ No feature is complete until each of these exists and has been captured in a scr
 | **Permission denied** | The person may not see or do this | On `403`: says which permission is missing and who can grant it (the organization's owners, by name), and offers a way back. On `404` the server does not say whether the thing exists, so the page uses the neutral not-found text of the [feasibility review, section 3.6](reviews/opus-feasibility.md#36-errors) and names no permission. Both are neutral states in the page's own layout with a status icon and word, never a danger callout on a blank page |
 | **Not configured** | The feature needs setup that has not been done | Says what is missing and links to where it is set: "No edge nodes are connected. Add one in Instance, Edge." Never sample data |
 | **Offline** | The browser is offline or the API cannot be reached | A caution callout under the page header: "Connection lost. Showing data from 14:02. Reconnecting…" Loaded data stays readable and is marked as stale. Controls that write are disabled with that reason. Transfers pause and resume on their own |
-| **Session expired** | The session ended | A dialog over the current page asks to sign in again and then returns to the same place with unsent form input kept. The page underneath keeps what it showed and adds no error of its own; the dialog is the only message, with the email address filled in. **0.20.** Its title is "Sign in again" and its sentence is "Your session ended. Sign in to continue." That is true of a session that ran out and of one that was ended from another place, where "expired" was true of the first alone. The dialog follows [section 15.23](#1523-sign-in-again-for-instance-administration) in its order, its second step and its passkey link, and it never opens another page |
+| **Session expired** | The session ended | A dialog over the current page asks to sign in again and then returns to the same place with unsent form input kept. The page underneath keeps what it showed and adds no error of its own; the dialog is the only message, with the email address filled in. **0.20.** Its title is "Sign in again" and its sentence is "Your session ended. Sign in to continue." That is true of a session that ran out and of one that was ended from another place, where "expired" was true of the first alone. The dialog follows [section 15.23](#1523-sign-in-again-for-instance-administration) in its order, its second step and its passkey link, and it never opens another page. **0.35.** Under its field the dialog has the box "Sign out all other sessions" of [section 15.40](#1540-ending-sessions): a person whose session keeps ending reads this dialog and no other page |
 | **Sign-in too old** | A page of the instance scope answers `403` `recent_sign_in_required`, because the sign-in is older than one hour | A dialog over the page asks for the password again and then continues in the same place, with typed input kept. See [section 15.23](#1523-sign-in-again-for-instance-administration) |
 | **Read only** | The instance or bucket is in read-only mode, or the quota is exhausted | A callout states it. Write actions are disabled with the reason |
 | **Pending** | A change was sent and is not yet confirmed | The row shows the new value with a spinner. On failure it reverts and shows the error on the row |
@@ -1275,6 +1277,7 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 - **First run.** On an instance with no account yet, registration asks for the setup token together with the first account's details, and links to the self-hosting guide for where the operator finds it.
 - States: instance unreachable ("Cannot reach storage.acme.dev"), registration by invitation only (says so and offers sign-in), invitation expired or already used, too many attempts (says when to try again).
 - **0.33. Recover access.** "Forgot?" beside the password field is a link to `/recover`. Parcel sends no email, so that page asks for no address: it says that the operator can give a recovery link. A person who has such a link sets a new password on the same page and then signs in here. Both are in [section 15.39](#1539-recovery-link).
+- **0.35. Sign out all other sessions.** One checkbox stands under the password field and before every button of the form. A sign-in with it ends every other session of the account in the moment it opens its own, whether it finishes with the password, a passkey or a provider. It is unticked on every load. The box, the sentence at the second step, the result and the callout of a stopped sign-in are in [section 15.40](#1540-ending-sessions).
 - One quiet link, "Report a file", sits at the foot of the column on the sign-in screen and leads to the report page ([section 15.20](#1520-report-a-file)). It is the way to the operator for someone who has only the instance's address.
 
 **Single sign-on.** Phase 2. The settings are in [section 15.30](#1530-single-sign-on).
@@ -1289,7 +1292,7 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 | --- | --- |
 | The person cancelled at the provider | Sign-in with Keycloak was cancelled. |
 | The provider did not answer, or answered with an error | Keycloak did not answer. Try again, or sign in another way. |
-| The attempt is older than the server allows, or is not the one this browser started | This sign-in took too long and was stopped. Start again. |
+| The attempt is older than the server allows, or is not the one this browser started | This sign-in took too long and was stopped. Start again. **0.35.** The callout of [section 15.40](#1540-ending-sessions) takes its place, and names both causes of a stopped sign-in |
 | The account is disabled | The disabled state below, as after a password |
 | The provider reported no verified email address | **0.15.** Verify your email address at Keycloak and try again. |
 | The account is connected to another sign-in at that provider already | **0.15.** This account is already connected to another sign-in at Keycloak. |
@@ -1358,7 +1361,7 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 | Wrong recovery code | "That recovery code did not work, or was used before." |
 | The passkey prompt was closed or failed | "No passkey was used." The stage button stays |
 | Too many attempts | "Too many attempts. Try again at 14:04.", the time from `Retry-After`. **0.19.** Only the codes of the authenticator app wait. "Use a passkey" and "Use a recovery code" stay and work meanwhile |
-| The step took longer than the server allows | The sign-in form, with "This sign-in took too long and was stopped. Start again." |
+| The step took longer than the server allows | The sign-in form, with "This sign-in took too long and was stopped. Start again." **0.35.** `409` `sign_in_stopped` is also the answer when another session ended this sign-in. The callout of [section 15.40](#1540-ending-sessions) takes the place of the sentence, and names both causes |
 
 - After a sign-in with a recovery code, Sign-in and security opens with a `caution` callout: "You signed in with a recovery code. 6 of 10 are left." **0.20.** This is the sign-in from the sign-in screen. A recovery code that is used inside a sign-in-again dialog gets a toast in its place ([section 15.23](#1523-sign-in-again-for-instance-administration)).
 - **0.19.** Sign-in and security opens in the same way after the sign-in that follows two events the person may not know of: an administrator reset their two-step sign-in, or somebody entered wrong codes until the account had to wait. Both notices, and the rule for showing each one once, are in [section 15.31](#1531-sign-in-and-security). **0.20.** The server keeps that rule now: the page opens only while `notice_pending` is true, so a notice opens it once for the account and not once in each tab or browser.
@@ -1981,7 +1984,7 @@ Token   ••••••••••••••••••••••••
 
 - **Profile.** Name and email.
 - **Sign-in and security.** Change password, two-step sign-in with an authenticator app, passkeys, recovery codes and connected sign-in providers. Each group appears when the server offers it. [Section 15.31](#1531-sign-in-and-security).
-- **Sessions.** Table of sessions: device and browser, address, signed in, last active, expires, with "This device" marked. Sign out any other session.
+- **Sessions.** Table of sessions: device and browser, address, signed in, last active, expires, with "This device" marked. Sign out any other session. **0.35.** Briefed in [section 15.40](#1540-ending-sessions), with the steps for a person who thinks that someone else is signed in. The row of the session that asks reads "This browser".
 - **Appearance.** Theme with live previews, each a small sample carrying its own `data-theme`; the system pairing of a day and a night theme; accent presets and a custom colour; density; motion. It lives at `/account/appearance`, reached from the account menu at the foot of the sidebar and from the command palette, never under a project's Settings, and it says that these choices are kept in this browser.
 - **Accessibility.** Single-key shortcuts on or off, and a link to the shortcut list.
 
@@ -2009,7 +2012,7 @@ Instance administration affects every organization. It must be impossible to mis
 | Storage | Drivers and their backends: type, endpoint, capacity used and free, object count, status. Credentials are write-only fields. Integrity and garbage-collection jobs with last run and result |
 | Edge | Edge nodes: name, region, version, status, last heartbeat, load. Enrolment of a new node shows the exact command with a one-time token |
 | Organizations | Every organization: name, owner, projects, storage used against quota, status. Suspend with a reason that members will see. Quota editing. **0.28.** Suspending is built in Moderation, and this page changes what an organization is allowed and counts again, no more. The list, the quotas and the instance's defaults are briefed in [section 15.36](#1536-usage-and-quotas) |
-| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin. **0.19.** The contract has one part of this: finding one account by its email address and resetting its two-step sign-in. That part is briefed in [section 15.38](#1538-people) and ships alone. The list and the other actions wait for the contract. **0.33.** The contract gains a recovery link for a person who forgot their password or lost their only passkey ([section 15.39](#1539-recovery-link)). **0.28.** The result also says how many organizations the person can create, with an action that changes it ([section 15.36](#1536-usage-and-quotas)) |
+| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin. **0.19.** The contract has one part of this: finding one account by its email address and resetting its two-step sign-in. That part is briefed in [section 15.38](#1538-people) and ships alone. The list and the other actions wait for the contract. **0.33.** The contract gains a recovery link for a person who forgot their password or lost their only passkey ([section 15.39](#1539-recovery-link)). **0.28.** The result also says how many organizations the person can create, with an action that changes it ([section 15.36](#1536-usage-and-quotas)). **0.35.** And an action that signs a person out everywhere ([section 15.40](#1540-ending-sessions)) |
 | Moderation | Reported and flagged objects, decisions, suspensions, scanners and the policy. [Section 15.19](#1519-moderation). The only page of this scope in the contract today |
 | Authentication | Sign-in methods, registration policy, password and session policy, single sign-on providers. Methods and providers are briefed in [section 15.30](#1530-single-sign-on). **0.28.** The registration policy is one line that is read only, with the reason when Parcel keeps registration closed ([section 15.36](#1536-usage-and-quotas)) |
 | Mail and notifications | Delivery settings with a "Send test message" that reports the real result |
@@ -3216,7 +3219,7 @@ Password
 
 - **Phone.** A sheet from the bottom edge with its buttons pinned above the safe area.
 - **Accessibility.** The dialog is modal. Its title is its name and the sentence is its description. The error is tied to the field and announced.
-- **Not here:** a choice to be asked less often, a countdown, a lock on the entry points, a second kind of session. The hour is fixed by the server.
+- **Not here:** a choice to be asked less often, a countdown, a lock on the entry points, a second kind of session. The hour is fixed by the server. **0.35.** And no box "Sign out all other sessions": the person here is signed in and has the page Sessions. The session-ended dialog of section 13 has the box ([section 15.40](#1540-ending-sessions)).
 
 ### 15.24 Restricted objects of a project
 
@@ -4351,7 +4354,7 @@ Each code signs you in once, if you lose your phone or your passkey. They cannot
   - **Reset**, while `reset_at` is set. On an account without a password the last line is "If you did not ask for this, tell the operator of storage.acme.dev. Then set up two-step sign-in again." It gives no address (open decision 11). The server clears the notice when two-step sign-in is on again, or after 30 days. **0.33.** A recovery link that was used sets `reset_at` too. **0.34.** `reset_by` says which of the two happened. The notice here is for `administrator`. A link that was used has its own notice, "Someone used a recovery link", with the same tone, place and lifetime ([section 15.39](#1539-recovery-link)). **0.21.** It hides the notice only while two-step sign-in is on. If the person turns it off again within the 30 days, `reset_at` is set again and the callout returns with the same date and words. Otherwise whoever signs in first after a reset could add a method, remove it and so take the message away from the owner. A notice that was marked as shown stays marked, so its return does not open the page by itself a second time.
   - **Wrong codes**, while `wrong_codes` is set. The server keeps it for 30 days. The third line follows what the account has: "They had already entered your password.", "They had already signed in at Keycloak.", or "They had already entered your password or signed in at Keycloak.", with "change your password now", "check your account at Keycloak" or both. The address is in `code`, and the words "at" and the address are absent while `ip` is null.
   - **The device is never the text that was sent.** `user_agent` comes from whoever tried, so it could be written to read like a message from Parcel. The interface shows the browser and the system it recognises in it, "Firefox on Linux", and "an unknown browser" for everything else. The raw value is shown nowhere on this page.
-  - The order is fixed: the reset, the wrong codes, then the recovery-code notice of section 15.1. **0.21.** The reset and the wrong codes can stand on the page at the same time, each in its own callout.
+  - The order is fixed: the reset, the wrong codes, then the recovery-code notice of section 15.1. **0.21.** The reset and the wrong codes can stand on the page at the same time, each in its own callout. **0.35.** A third notice, "An administrator signed you out everywhere", stands after the wrong codes while `sessions_ended_at` is set. It shows with two-step sign-in on and off, it counts for `notice_pending`, and `through` is the newest of the three times. Its words and its rules are in [section 15.40](#1540-ending-sessions).
   - **After the sign-in.** **0.20.** The server keeps what was shown, and the browser remembers nothing. 0.19 kept that memory in the browser, which showed one notice once in each browser. `GET /me/two-step` carries `notice_pending`: true while a reset or a wait after wrong codes has not been shown to the account. The interface reads it once after each sign-in from the sign-in screen. While it is true, Sign-in and security opens in place of the page that was asked for.
   - **Marking a notice as shown.** When the page has drawn the callouts, the interface tells the server so with one request, and `notice_pending` is false from then on, in every tab and every browser. So a notice opens the page by itself once for the account. The same request is sent when the person opens the page by themselves while a notice is pending: they have read it. If the request fails, nothing is shown, and the page may open once more after the next sign-in. The callouts stay on the page for their 30 days either way. **0.21.** The request is `POST /me/two-step/notices/seen`, and it sends `through`: the time of the newest notice the page drew, the later of `reset_at` and the time of the wrong codes among the callouts on the screen. The server marks the notices up to that time and none after it, so a notice that is saved a moment later stays pending. `through` is the exact string the server gave for that time, sent back as it came: the interface compares the two times only to pick the later one, and never rounds, converts or writes the value anew. Where both notices stand on the page, one request with the later of the two marks both. A page that drew no notice sends nothing.
   - **What needs no such memory.** `used_recovery_code` belongs to the session that began with the code, so the recovery-code notice opens the page after that sign-in and at no other time. A sign-in-again dialog opens the page for none of the three ([section 15.23](#1523-sign-in-again-for-instance-administration)).
@@ -6046,7 +6049,7 @@ Created                12 Nov 2026
 - **Find.** One field and the primary button "Find account". `Enter` sends it. The search is for the whole address and nothing else: no list, no suggestions, no search while typing. Every request is recorded, and a partial search would show which addresses have accounts.
 - **One request for one press.** The address is never part of the route, and the page never looks an account up by itself: not when it loads, not on a reload, not when the window gets focus again and not after an error. A reload shows the empty form. The field asks the browser not to save or offer earlier entries, so that it builds no list of the people an administrator looked up. The result is dropped on leaving the page.
 - **The result** is the name in `title-3` with the address under it, then four facts: "Status" ("Active", `success`, `tick-circle`, or "Disabled", neutral, `minus-circle`), "Two-step sign-in" ("On", `success`, `tick-circle`, or "Off", neutral, `minus-circle`), "Instance administrator" ("Yes" or "No") and "Created". It shows nothing else about the person's sign-in: not the methods, not the devices, not the number of recovery codes and not the last sign-in. A reset needs none of it.
-- **The action** is "Reset two-step sign-in", a secondary button under the facts. It is the only action of the page. **0.28.** A fifth fact and a second action, for how many organizations the person can create, are briefed in [section 15.36](#1536-usage-and-quotas). **0.33.** A sixth fact and a third action, for a recovery link, are briefed in [section 15.39](#1539-recovery-link).
+- **The action** is "Reset two-step sign-in", a secondary button under the facts. It is the only action of the page. **0.28.** A fifth fact and a second action, for how many organizations the person can create, are briefed in [section 15.36](#1536-usage-and-quotas). **0.33.** A sixth fact and a third action, for a recovery link, are briefed in [section 15.39](#1539-recovery-link). **0.35.** A fourth action, "Sign out everywhere", is briefed in [section 15.40](#1540-ending-sessions). It stands first in the row and adds no fact.
 
 ```text
 ▮ Instance administration · storage.acme.dev
@@ -6072,7 +6075,7 @@ Jon Abel sees a notice about this reset when they next sign in.
 | --- | --- |
 | The account does not use two-step sign-in | The button is disabled, and beside it: "This account does not use two-step sign-in." Where the result was older than the truth, `409` `two_step_off` closes the dialog with the same sentence, and the fact reads "Off" |
 | `409` `last_sign_in_method` | The dialog stays and shows a `danger` callout with the server's sentence: "A passkey is the only way to sign in to this account, so resetting it would lock the person out." Under it: "Nothing was changed." The confirming button is absent. The result does not say this in advance, because the account does not carry it. **0.33.** The dialog now offers the way that works: the secondary button "Create recovery link" beside "Cancel", which closes this dialog and opens the confirmation of [section 15.39](#1539-recovery-link) |
-| The account is the administrator's own | The button is absent. In its place: "This is your account. Change your own two-step sign-in in Sign-in and security.", with the link. A reset would end the session that asks for it. The server also refuses it with `403 self_reset`. **0.33.** "Create recovery link" is absent too, and the sentence names both: "This is your account. Change your own password and two-step sign-in in Sign-in and security." |
+| The account is the administrator's own | The button is absent. In its place: "This is your account. Change your own two-step sign-in in Sign-in and security.", with the link. A reset would end the session that asks for it. The server also refuses it with `403 self_reset`. **0.33.** "Create recovery link" is absent too, and the sentence names both: "This is your account. Change your own password and two-step sign-in in Sign-in and security." **0.35.** "Sign out everywhere" is absent as well, and the sentence goes on: "and sign out your other sessions in Sessions." ([section 15.40](#1540-ending-sessions)) |
 | Nobody has this address | Under the field, in `small`: "No account has the address jon@acme.dev." The address is the one that was typed, as text. An earlier result is removed |
 | `404` at the reset | The account was deleted meanwhile. The dialog closes, the result is removed, and a `caution` callout reads "This account no longer exists." |
 | Recent sign-in needed | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration), over the form or over the confirmation. The search and the reset are never sent again by themselves: the administrator presses the button once more |
@@ -6104,6 +6107,8 @@ Parcel has no other way back in. So the link is also what a person gets who forg
 | Knows the password and lost the second step | Reset two-step sign-in ([section 15.38](#1538-people)) | The password, and a connected provider |
 | Forgot the password, or lost a passkey that was the only way to sign in | Create recovery link | A connected provider, and nothing else |
 | Signs in with a provider alone and lost the second step | Reset two-step sign-in. The server refuses a link for this account | The provider |
+
+**0.35.** A third action, "Sign out everywhere", is for a person whose session may be in someone else's hands. It takes away no way to sign in ([section 15.40](#1540-ending-sessions)).
 
 **On the page People**
 
@@ -6321,6 +6326,353 @@ You can create a new link at any time.
 
 **Not here:** an email, and a field for an address on the recovery page; a link that a person creates for themselves; a choice of lifetime; a countdown; a list of links or of what became of them (question 56); the address of the account on the recovery page; and a sign-in by the link itself.
 
+### 15.40 Ending sessions
+
+**0.35.** **Question:** Someone else may be signed in as me. How do I get them out, and who can do it when I cannot? **Templates:** Stage, List in the account scope, and Form in the instance scope. **Routes:** `/login`, `/account/sessions`, `/account/security` and `/admin/people`. Phase 2. Issue #62.
+
+A copied session cookie is a whole sign-in for as long as it lives. Whoever holds one can end every other session of the account, again and again, and with them each session that the owner opens. The owner needs a session to end the copied one, so "Sign out all other sessions" never got that person out. The server has two ways that do, and a third thing tells the person afterwards. This section gives each one a place.
+
+| Who acts | What | Where |
+| --- | --- | --- |
+| The owner of the account | A sign-in that ends every other session in the moment it opens its own | The box "Sign out all other sessions" on the sign-in screen and in the session-ended dialog |
+| The owner, while nobody ends their session | Ends one session, or all the others | The page Sessions, with four steps for a person who thinks that someone else is signed in |
+| An administrator of the instance | Ends every session of one person | "Sign out everywhere" on the page People |
+| Parcel, afterwards | Tells the person that an administrator did so | A notice on Sign-in and security, for 30 days |
+
+**The contract.** This section follows `packages/contracts/openapi.yaml` at `a41257d` of the branch `feat/end-sessions`, the part "Ending a stolen session" of [ADR 0009](../adr/0009-sign-on.md#ending-a-stolen-session), and finding S1 of the security review `docs/design/reviews/opus-end-sessions-review-1.md`. The contract's names are used as they are: `end_other_sessions` on `login`, `startProviderSignIn`, `connectWithPassword` and `finishSignInWithPasskey`; `endAccountSessions` on `/admin/accounts/{account_id}/sessions`; `listSessions`, `endOtherSessions` and `revokeSession` under `/me/sessions`; `sessions_ended_at` and `notice_pending` of `GET /me/two-step`; and the codes `sign_in_stopped`, `self_sessions`, `recent_sign_in_required` and `instance_admin_required`. Question 57 lists what the contract does not say.
+
+**What ends and what stays.** It is the same for all three acts, and every result in this section says it in one sentence.
+
+| Ends | Stays |
+| --- | --- |
+| Every session of the account, in every browser. The owner's two acts leave the session that asks | The password, every passkey, the authenticator app, the recovery codes and every connected provider |
+| A sign-in of the account that waits for its second step. The owner's "Sign out all other sessions" leaves one that began with the box | API keys, S3 access keys, the keys of service accounts and signed URLs. An open recovery link stays open |
+
+So ending sessions gets someone out who holds a copied session. It does not get someone out who knows the password or who added a passkey, and it ends no key that they created. No sentence in the product says that nobody else is signed in, and none says that an account is safe.
+
+**Words.** A person is "signed out", and the things are "sessions". "Sign out all other sessions" is the owner's act: it is the button of [section 15.31](#1531-sign-in-and-security), and the box at sign-in has the same four words. "Sign out everywhere" is the administrator's act, which ends the person's every session. The interface never says "revoke", "terminate", "kill" or "force" for a session, and never "stolen", "hacked", "hijacked" or "compromised". It says what a person can see for themselves: "you keep getting signed out" and "someone else may be signed in as you".
+
+**The choice at sign-in**
+
+```text
+                     [ Folio 48 ]
+                  Sign in to Parcel
+                   storage.acme.dev
+
+      Email
+      [                                    ]
+      Password                      Forgot?
+      [                               Show ]
+
+      ☐ Sign out all other sessions
+        Use this if you keep getting signed out, or
+        if someone else may be signed in as you.
+
+      [ Sign in                      │ → ]
+      ─────────────── or ───────────────
+      [ Sign in with a passkey             ]
+      [ Continue with Keycloak             ]
+```
+
+- **One checkbox** of [section 11.2](#112-fields), under the password field and above the stage button, with `space-4` above it and under its hint. It is unticked on every load. No page ticks it for the person, and nothing keeps it between two visits: people use several devices, and a sign-in must not sign them out elsewhere unasked.
+- **The label says what the press does**, in `small` and `text-primary`: "Sign out all other sessions". **The hint says when**, in `caption` and `text-secondary`, under the label and aligned with its text: "Use this if you keep getting signed out, or if someone else may be signed in as you."
+- **Two readers.** A person with no such worry reads the hint's first words, finds that they do not apply and leaves the box: it costs them two lines and no decision. A person whose session keeps ending finds their own words first, before the cause, which they may not know. Neither has to guess what the box is for, and neither is told that anything is wrong.
+- **It belongs to the sign-in and not to the password.** The box stands before every button of the form in reading order and in tab order, and its value goes with whichever one is pressed. On a form without password fields ([section 15.1](#151-authentication), not built) it is the first control, above the buttons.
+
+| Way in | The choice travels with | What follows |
+| --- | --- | --- |
+| Password, on an account without a second step | `POST /auth/login` | "Signing in", then the result below |
+| Password, then the second step | `POST /auth/login`. The server keeps it with the running sign-in | The second step with the line below. The other sessions end when that step is passed, and not before |
+| "Sign in with a passkey" | `POST /auth/attempt/passkey`, with the answer of the device | "Signing in", then the result |
+| "Continue with Keycloak" | `POST /auth/providers/{provider_id}/start`, before the browser leaves | Back on `/login/continue`: the connect step or the second step with the line, or the result |
+| The password form of the connect step | The start at the provider, or `POST /auth/attempt/connect` | The second step with the line, or the result |
+
+- **Where the box stands:** the sign-in form of the sign-in screen, the form "Sign in to your Parcel account" of the connect step, and the session-ended dialog, below. **Where it does not:** a form that creates an account, the sign-in of an invitation, the recovery page, and every dialog and page that asks a signed-in person to sign in again ([section 15.23](#1523-sign-in-again-for-instance-administration)). Those have one job each, and the person there has the page Sessions.
+- **Keyboard.** After the password field come "Show", the box and the stage button. `Space` ticks it. `Enter` in a field sends the form with the box as it is. A password manager that fills and sends the form sends it unticked.
+- **A wrong password, a disabled account and a wait after too many attempts end nothing**, and the box keeps its tick, as the fields keep their text.
+
+**A sign-in that carries the choice**
+
+```text
+                     [ Folio 48 ]
+                   Enter your code
+                   storage.acme.dev
+
+      When you are signed in, all other
+      sessions are signed out.
+
+      Code from your authenticator app
+      [ 123 456                        ]
+      [ Continue                 │ → ]
+
+      Use a passkey
+      Use a recovery code
+      I cannot use any of these
+```
+
+- **One sentence**, in `small` and `text-secondary`, above the field: "When you are signed in, all other sessions are signed out." It stands above the field because it says what the press does, as the sentence of the recovery page does ([section 15.39](#1539-recovery-link)). It is on "Enter your code", "Use your passkey", "Enter a recovery code", the connect step and "Sign in to your Parcel account". It is absent on "Create your account", because a new account has no other session.
+- **It is a sentence and never a control.** The server keeps the choice until the sign-in is complete, and nothing takes it back. "Cancel" drops the sign-in and returns to the form, with the box unticked.
+- **The second step has no box.** The server would take the choice with a passkey there and with nothing else, and a sign-in that reached this step without it could be stopped on the way. A person who wants it cancels and begins again with the box.
+- **Nothing has ended yet.** Only a complete sign-in ends sessions, so the sentence is about what will happen. A wrong code ends nothing.
+- **How the page knows.** `GET /auth/attempt` does not say whether a sign-in carries the choice (question 57 (a)). The tab that sent it keeps one word beside the destination, which it already keeps for the way to a provider and back. The word is no secret. It is removed when the sign-in ends, is stopped or is cancelled. A tab that lost it shows no sentence and no result, and the sign-in ends the other sessions all the same.
+- **On the connect step**, a sign-in that began with the box shows the sentence on "Sign in to your Parcel account", and no box. One that began without it has the box there.
+
+**After the sign-in**
+
+```text
+✓ All other sessions are signed out
+  This sign-in ended every other session of mira@example.org. API keys and S3 access keys
+  still work.
+  If someone else was signed in as you, remove any passkey, authenticator app or sign-in
+  provider on this page that you did not add. Then change your password, and revoke any
+  key that you did not create.
+```
+
+- **Sign-in and security opens** in place of the page that was asked for, after "Signing in", as it does after a recovery code ([section 15.1](#151-authentication)). A `success` callout stands at the top of the page, above every notice.
+- **Why that page.** A person who ticked the box has said that someone else may be signed in. Whoever was signed in could have added a way in, and that way is still there. The page lists every one of them, and it has "Change password". A person who ticked the box for another reason reads one callout and goes on.
+- **It names no number.** The answer of a sign-in has none (question 57 (b)), and the sentence is true for no session and for ten.
+- **The second paragraph follows the account.** It names the password only on an account that has one, and a kind of method only where the page shows its group. "revoke any key that you did not create" has no link, because a person's keys are in more than one place.
+- **It is the result of the person's own act**, and not a notice. It is drawn once, from the tab's word, and is gone after a reload. Nothing is marked on the server.
+- **Inside the session-ended dialog** no page opens, as [section 15.23](#1523-sign-in-again-for-instance-administration) rules. When the dialog has closed, a toast says "All other sessions are signed out. Sessions, in your account, says what to check next." It is text alone, as the toast after a recovery code is.
+
+**A sign-in that was stopped**
+
+```text
+                     [ Folio 48 ]
+                  Sign in to Parcel
+                   storage.acme.dev
+
+      ⓘ This sign-in was stopped. Start again.
+        It took too long, or someone who is signed in
+        to your account stopped it. If you did not take
+        long, tick "Sign out all other sessions" below.
+        A sign-in with that box cannot be stopped from
+        another session, and it signs them all out.
+
+      Email
+      [ mira@example.org                   ]
+      Password                      Forgot?
+      [                               Show ]
+
+      ☐ Sign out all other sessions
+        …
+```
+
+- **When.** A step answers `409` `sign_in_stopped`, or `GET /auth/attempt` answers `none` on `/login/continue`. The stage returns to the sign-in form with an `info` callout above the fields, where the lines of [section 15.1](#151-authentication) stand.
+- **One code, two causes.** The server's sentence is "This sign-in took too long and was stopped. Start again." It is also the answer when another session ended every other session between the password and the second step, which is exactly what a person meets whose session is in someone else's hands. The answer does not say which (question 57 (c)), and the page keeps no clock. So the callout names both causes, and it never reads "took too long" alone.
+- **The stopped sign-in had no box:** the five sentences above. The box is unticked, and the callout never ticks it: most stopped sign-ins did take too long, and a tick would then sign a person out on their other devices for nothing.
+- **The stopped sign-in had the box:** "This sign-in was stopped. Start again." alone, and the box keeps the person's tick. Another session cannot stop such a sign-in, so the page has nothing to suggest.
+- **A tab that lost its word** shows the five sentences. A suggestion too many costs one reading.
+- The address stays where the page still has it. The password is never kept. Focus starts in the first empty field, and the callout is announced.
+- This takes the place of "This sign-in took too long and was stopped. Start again." in both tables of section 15.1.
+
+**The session-ended dialog**
+
+```text
+Sign in again
+Your session ended. Sign in to continue.
+
+Account      mira@example.org
+Password
+[                                        Show ]
+
+☐ Sign out all other sessions
+  Use this if you keep getting signed out, or if someone else may be signed in as you.
+
+Use a passkey
+
+                                                              [ Sign in ]
+```
+
+- **Why here.** On an account without a second step, a sign-in under attack is complete and ends a second later. That person never reads `sign_in_stopped`. They read this dialog, again and again. So the way out stands in it.
+- **Order.** The title, the sentence, the field, the box, the links to the other methods, and the buttons last. The box stands under the field and before the links, because it goes with whichever way finishes the sign-in. This is the order of [section 15.23](#1523-sign-in-again-for-instance-administration) with one line more.
+- The label and the hint are those of the sign-in screen, word for word. A second step inside the dialog shows the sentence "When you are signed in, all other sessions are signed out." above its field. A second step that is stopped there returns to the dialog's first step, with the callout of "A sign-in that was stopped" above the field.
+- **After it** the dialog closes onto its page, with the toast of "After the sign-in".
+- **Not in the other dialogs.** The dialogs that ask a signed-in person for a recent sign-in, in the instance scope, in the account and in the organization, have no box. That person's session is alive, and they have the page Sessions.
+
+**Sessions**
+
+**Question:** Where am I signed in, and how do I get someone else out? **Template:** List, in the account scope. **Route:** `/account/sessions`. [Section 15.17](#1517-account) names this page in one line, and it is not built.
+
+```text
+Account / Sessions                                                [ Sign out all other sessions ]
+
+Browser               Address          Signed in             Last active    Expires
+Firefox on Linux      203.0.113.7      30 Dec 2026, 09:12    Now            6 Jan 2027    This browser
+Safari on macOS       198.51.100.24    27 Dec 2026, 18:40    2 h ago        3 Jan 2027        Sign out
+An unknown browser    –                12 Dec 2026, 07:03    18 days ago    1 Jan 2027        Sign out
+──────────────────────────────────────────────────────────────────────────────────────────────────
+3 sessions
+
+If someone else may be signed in as you
+1. Sign out all other sessions, with the button above.
+2. In Sign-in and security, change your password. Remove any passkey, authenticator app or
+   sign-in provider that you did not add.
+3. Revoke any API key and S3 access key that you did not create. Signing out ends no key.
+4. If you are signed out again right away, sign in again and tick "Sign out all other sessions"
+   on the sign-in screen. That signs everyone else out in the moment you are signed in. If you
+   still cannot stay signed in, ask the operator of storage.acme.dev to sign you out everywhere.
+```
+
+- **The table** follows `listSessions`, newest first, in the server's order. Its headers are not sort controls.
+- **Browser** is the browser and the system that the interface recognises in `user_agent`, or "An unknown browser", by the rule of [section 15.31](#1531-sign-in-and-security): the value comes from whoever signed in, and the raw text is shown nowhere. **Address** is `ip` in `code`, and an en dash while it is null. **Signed in** is `created_at` as an absolute time, because a person compares it with where they were. **Last active** is `last_seen_at`, relative, with the absolute time in the tooltip. **Expires** is `expires_at` as a date.
+- **The row of the session that asks** has the tag "This browser" at its end and no button. Section 15.17 said "This device": a session belongs to one browser, and a second browser on the same device has a row of its own.
+- **"Sign out"** is a quiet button at the end of every other row, and it is always there, not on hover alone. It asks nothing first and sends `revokeSession`. The row leaves, and a toast says "Signed out Safari on macOS." It has no Undo, because a session cannot come back.
+- **"Sign out all other sessions"** is the primary button of the page, with `logout`, and it stays enabled with one row too: the list can be older than the truth. It asks nothing first, for the reasons of section 15.31: its label says what happens, and nothing is lost but a sign-in elsewhere. It sends `endOtherSessions`. The result is a `success` callout under the page header, in the sentences of section 15.31: "3 other sessions were signed out.", "1 other session was signed out." or "No other session was signed in." A second sentence follows each: "API keys and S3 access keys still work."
+- **The four steps** stand under the table, after `space-8` and one hairline, with the heading in `title-3` and an ordered list in `body` of at most 72 characters a line. They are no card and no callout, and they carry no icon. They are always there: a person reads them before they need them, and a person whose session is being ended has this page for a second.
+- "Sign-in and security" in step 2 is a link. Step 3 has none, because a person's keys are in more than one place. Step 4 gives no address (open decision 11), and its last sentence names the act as the administrator's button does.
+- The result of a removal in section 15.31 can link "Sessions" from the day this page exists.
+
+| State | Design |
+| --- | --- |
+| Loading | The skeleton of the header row and three rows. The button and the four steps are real |
+| One session | The one row, with "This browser". Under it, in `small`: "No other session is signed in." The four steps stay |
+| Error | In place of the rows: "The sessions could not be read.", the request ID in `code` with a copy button, and "Try again". The button and the steps stay, because the button needs no list |
+| A row that was not signed out | Under the whole row, by the rule of [section 12.2](#122-behaviour): "This session was not signed out. Try again." A session that the server no longer knows had ended already: its row leaves, and nothing reads as failed |
+| "Sign out all other sessions" failed | Under the button: "The other sessions were not signed out. Try again.", the sentence of section 15.31 |
+| Signing out | The button is pending and keeps its width, and "Signing out other sessions" is announced |
+| This session ends while the page is open | The session-ended dialog of [section 13](#13-states), with its box |
+| Permission denied | None. Every signed-in person reads their own sessions, and nobody reads those of someone else |
+| More sessions than one page | Rows load as the list scrolls, and the status line says how many are loaded |
+| Offline | "Sign out" and "Sign out all other sessions" are disabled with the reason "Connection lost." The rows stay and are marked as stale |
+
+**On the page People**
+
+```text
+Jon Abel
+jon@acme.dev
+
+Status                 ✓ Active
+Two-step sign-in       ✓ On
+Recovery link          None
+Instance administrator No
+Organizations created  3 of 5
+Created                12 Nov 2026
+
+[ Sign out everywhere ]   [ Reset two-step sign-in ]   [ Create recovery link ]
+[ Change organization limit ]
+```
+
+- **The action** "Sign out everywhere" is a secondary button without an icon, the first of the row. It adds no fact: an account's answer says nothing about its sessions (question 57 (d)), so the page shows no number before the press.
+- **The row.** The three actions that help a person with their sign-in stand together, the mildest first. Where one row cannot hold all four buttons, "Change organization limit" takes a second row, and the three never part.
+- **Which action.** It is for a person who is signed out again and again, or whose session may be in someone else's hands. It leaves everything of the old sign-in: the password, two-step sign-in, the providers and the keys. The two actions of [section 15.39](#1539-recovery-link) are for a second step or a password that is lost, and the table there says which.
+
+```text
+▮ Instance administration · storage.acme.dev
+
+Sign out jon@acme.dev everywhere?
+
+This ends every session of Jon Abel, in every browser, and stops a sign-in of theirs
+that waits for its second step. They can sign in again at once.
+
+It takes away no way to sign in. Whoever has Jon Abel's password, a passkey of
+theirs or their sign-in at a provider gets in again, and their API keys and S3 access
+keys keep working.
+
+Jon Abel sees a notice about this when they next sign in. The audit log records
+that you did it.
+
+                                              Cancel   [ Sign out everywhere ]
+```
+
+- **Confirmation.** A dialog of `--pc-layout-dialog-md` with the scope line. The title names the address. The first paragraph says what ends, the second is in semibold and says what the press does not do, and the third says that the person is told. Nothing is typed, and there is no field for a reason, because the server stores none. The dialog names no number of sessions, because the page has none.
+- **The confirming button is `danger-solid`.** The press ends the sessions at once and cannot be taken back, as "Revoke link" cannot. "Create recovery link" has the ink button because its press changes nothing.
+
+```text
+✓ Signed out jon@acme.dev everywhere. 3 sessions ended.
+  Nothing else about the account changed. Ask Jon Abel to sign in and to look through
+  Sign-in and security for anything that they did not add.
+```
+
+- **Result.** The dialog closes, and a `success` callout stands above the form. The number is `ended_sessions`: "3 sessions ended." or "1 session ended." The server does not count a session that had expired. The interface does not look the account up again, which would be a second record, and no fact of the result changes. Focus returns to the button, and the callout is announced.
+- **Zero** is not printed as a number. The callout is `info`, with `info-circle`: "No session of jon@acme.dev was open, so none ended. A sign-in that waited for its second step was stopped, if there was one. Jon Abel still sees a notice." The last sentence is there because the server writes the notice at every press (question 57 (e)).
+- **A second press** is allowed at once. It ends what was opened in between, writes a second record and gives the person's notice a new time.
+
+| Answer | Design |
+| --- | --- |
+| The account is the administrator's own | The button is absent, with the other two. The sentence of [section 15.38](#1538-people) names all three: "This is your account. Change your own password and two-step sign-in in Sign-in and security, and sign out your other sessions in Sessions.", with both links. "Change organization limit" stays. An administrator whose own session keeps ending has the box at sign-in, as everyone has |
+| `403` `self_sessions` | The page has no button that could send it. If the server answers so all the same, the dialog closes and the sentence above takes the place of the three buttons. The server's own sentence is not shown, because the page already names the place |
+| `403` `recent_sign_in_required` | The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration), over the confirmation. The request is never sent again by itself: the administrator presses the button once more |
+| `403` `instance_admin_required` | The person is no administrator any more. The dialog closes, the result is dropped, and the page shows the permission state of the instance scope |
+| `404` | The account was deleted meanwhile, as in section 15.38: the dialog closes, the result is removed, and a `caution` callout reads "This account no longer exists." A service account has no sessions and answers `404` too, and the page never finds one, because it has no address |
+| A disabled account | The button stays enabled. The server does not refuse, and the result says what ended |
+| Signing out | The confirming button is pending and keeps its width, "Cancel" is disabled, and "Signing out jon@acme.dev" is announced |
+| The request got no answer | The sessions may have ended. The confirmation stays with "The request got no answer, and the sessions may have ended. Try again to be sure. A second try ends what is left." and "Try again". It never says "Not sent" |
+| Error | In the confirmation, under its paragraphs: what failed in plain words, the request ID in `code` with a copy button, and the confirming button as "Try again" |
+| Loading | The search is the loading state, as in section 15.39. The page reads nothing of its own |
+| Not an administrator | The permission state of the instance scope |
+| Offline | Every button that writes is disabled with the reason "Connection lost." The result stays |
+
+**The notice on Sign-in and security**
+
+```text
+⚠ An administrator signed you out everywhere
+  On 30 Dec 2026, 14:02 UTC. That changed none of your ways to sign in and none of your keys.
+  If someone else may have been signed in as you, remove any passkey, authenticator app or
+  sign-in provider on this page that you did not add. Then change your password.
+  If you did not ask for this, ask the operator of storage.acme.dev why.
+```
+
+- **When.** While `sessions_ended_at` is set, which is 30 days. It is a `caution` callout above the first group, and it cannot be closed, as the two notices of [section 15.31](#1531-sign-in-and-security). It shows while two-step sign-in is on and while it is off: no way to sign in changed, so nothing that the person does there takes it away.
+- **Its words.** The title is the one that the security review proposed. The first line has the time, absolute, and the one fact that a person wants first: nothing of theirs changed. The review's sentence said "did not change", which stops being true the day the person changes something. "That changed none" is about the act, and stays true.
+- **The second line is conditional**, because the page does not know why the administrator did it. It follows the account as the result above does: the password is named only where there is one, and a kind of method only where its group shows.
+- **The third line** gives no address (open decision 11). A person who asked for the sign-out reads past it.
+- **It shows after a press that ended nothing too**, because the server writes it at every press.
+- **Beside the other notices.** The order is fixed: the result of the person's own act, then the reset or the recovery link, the wrong codes, this notice, and the recovery-code notice. The order follows how much of the account changed, and this notice changed nothing. Each stands in its own callout, and all can stand at once: an administrator who signs a person out and then resets their two-step sign-in leaves two.
+- **After the sign-in.** `sessions_ended_at` counts for `notice_pending`, so Sign-in and security opens once in place of the page that was asked for, after the next sign-in from the sign-in screen. Before this version the page opened at every sign-in for 30 days and showed nothing (finding S1).
+- **Marking it as shown.** One request, `POST /me/two-step/notices/seen`, marks every notice that the page drew. `through` is the newest of three times now: `reset_at`, the time of the wrong codes and `sessions_ended_at`, among the callouts on the screen, as the exact string that the server gave. The page takes `notice_pending` as false only while all three times are the ones it drew. Everything else is as section 15.31 has it: the same request when the person opens the page themselves, nothing shown where it fails, and the callout stays for its 30 days either way.
+- **Inside the session-ended dialog.** Most people meet this event there: a tab that was open loses its session. No page opens. When the dialog has closed, a toast says "An administrator signed you out everywhere on 30 Dec 2026, 14:02 UTC. Sign-in and security has more." It shows while `notice_pending` is true and `sessions_ended_at` is the newest of the three times, which together mean that this notice was not shown yet. The toast marks nothing, so the page still opens once after the next sign-in from the sign-in screen.
+
+**Every sentence, once**
+
+| Where | Words |
+| --- | --- |
+| The box | Sign out all other sessions |
+| Its hint | Use this if you keep getting signed out, or if someone else may be signed in as you. |
+| A sign-in that carries the choice | When you are signed in, all other sessions are signed out. |
+| The result, title | All other sessions are signed out |
+| The result, first paragraph | This sign-in ended every other session of mira@example.org. API keys and S3 access keys still work. |
+| The result, second paragraph | If someone else was signed in as you, remove any passkey, authenticator app or sign-in provider on this page that you did not add. Then change your password, and revoke any key that you did not create. |
+| The toast after the dialog | All other sessions are signed out. Sessions, in your account, says what to check next. |
+| A stopped sign-in | This sign-in was stopped. Start again. |
+| The same, without the box | It took too long, or someone who is signed in to your account stopped it. If you did not take long, tick "Sign out all other sessions" below. A sign-in with that box cannot be stopped from another session, and it signs them all out. |
+| Sessions, the steps | The heading and the four steps of the sketch |
+| Sessions, results | 3 other sessions were signed out. · 1 other session was signed out. · No other session was signed in. · API keys and S3 access keys still work. · Signed out Safari on macOS. · No other session is signed in. |
+| Sessions, failures | The sessions could not be read. · This session was not signed out. Try again. · The other sessions were not signed out. Try again. |
+| People, the action and its title | Sign out everywhere · `Sign out jon@acme.dev everywhere?` |
+| People, the confirmation | The three paragraphs of the sketch |
+| People, results | Signed out jon@acme.dev everywhere. 3 sessions ended. · Signed out jon@acme.dev everywhere. 1 session ended. · Nothing else about the account changed. Ask Jon Abel to sign in and to look through Sign-in and security for anything that they did not add. |
+| People, zero | No session of jon@acme.dev was open, so none ended. A sign-in that waited for its second step was stopped, if there was one. Jon Abel still sees a notice. |
+| People, the administrator's own account | This is your account. Change your own password and two-step sign-in in Sign-in and security, and sign out your other sessions in Sessions. |
+| People, no answer | The request got no answer, and the sessions may have ended. Try again to be sure. A second try ends what is left. |
+| The notice | The title and the three lines of the sketch |
+| The toast for the notice | An administrator signed you out everywhere on 30 Dec 2026, 14:02 UTC. Sign-in and security has more. |
+| Announced | Signing out other sessions · Signing out jon@acme.dev |
+
+The words are the same at every width and in both themes. A name, an address, a host, a number and a time in them are examples, and the running page has the real ones.
+
+**Widths and themes**
+
+| | Desktop, 1440 | Tablet, 1024 and 768 | Phone, 390 |
+| --- | --- | --- | --- |
+| The box on the sign-in screen | The column of 360 px. The label on one line, the hint on two | The same | The column takes the width less the gutters. The whole row of the box is the target, 44 px high. The stage button follows the hint, so the keyboard never covers it |
+| The sentence of a sign-in that carries the choice | Two lines above the field | The same | Two lines |
+| The callout of a stopped sign-in | Above the fields, at the width of the column. The column grows and the page scrolls, and the folds never pass behind it | The same | The same, and only the upper group of folds is drawn |
+| The session-ended dialog | A dialog of 400 px. The hint takes two lines | The same | A sheet from the bottom edge, with its buttons pinned above the safe area |
+| The result and the notice on Sign-in and security | At the width of the form column, `--pc-layout-content-form`. Neither has a button, so the text has the whole width | The same | The width less the gutters. The time of the notice never breaks inside itself |
+| Sessions | All five columns, and "Sign out" at the end of the row. The steps at 72 characters a line | At 768 "Expires" moves into the row's expansion | "Browser" and "Last active". The address and both other times are in the row's expansion, and "Sign out" stays in the row. The primary button stands under the header at full width |
+| The actions on People | Three in the first row and "Change organization limit" in the second | The same | The four stack at full width, in their order |
+| The confirmation on People | A dialog of 560 px | The same | A sheet from the bottom edge |
+| The results on People | Above the form, at its width | The same | The width less the gutters |
+
+- **Light and dark** differ in tokens alone. A ticked box is `accent-solid` with a white tick, `#BA1D64` in Light and `#D3327C` in Dark, and an unticked one has the `border-strong` edge that holds 3:1 on both grounds. In the instance scope the tick is ink, as every accent there. The callouts take the `subtle` ground and the `border` of their tone with a bold icon, and their text is `text-primary` in both themes. On People the buttons are ink, the scope bar is `caution-subtle`, and the confirming button is `danger-solid`: `#681D0D` with a white label in Light and `#FFB264` with a `#381B09` label in Dark.
+- At 320 px and at 200% zoom nothing scrolls sideways. The hint can take a third line there, and the stage button moves down with it. "sign-in" and "two-step" never break at their hyphens.
+
+- **Motion.** Nothing new moves. The stage keeps its rules: a change of step takes at most 480 ms, the mark stays, and a callout arrives with the step that it belongs to. The row of a session that was signed out leaves without a slide.
+- **Accessibility.** The box is a checkbox with its label, and the hint is its description. The sentence of a sign-in that carries the choice is part of the description of the step and is announced with the heading. The callout of a stopped sign-in and both results are status messages. The table of sessions has the caption "Sessions of mira@example.org", and each "Sign out" has a name that tells the rows apart: "Sign out Safari on macOS, 198.51.100.24, signed in 27 Dec 2026". The steps are an ordered list. The confirmation is modal, with its title as its name, and "Sign out everywhere" on People has the accessible name "Sign out jon@acme.dev everywhere".
+
+**Not here:** a box that is ticked for the person, or one that is remembered; a box at the second step; a number of sessions before a press; a list of a person's sessions for an administrator; a way for an administrator to end one session of a person; a reason field; an email to the person; a count of how often an account was signed out; the words "stolen" or "hacked"; a sentence that says that nobody else is signed in; a button that ends keys together with sessions; and a way to find out who else was signed in.
+
 ---
 
 ## 16. Implementation notes
@@ -6431,7 +6783,7 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
 48. **What a detach ends, counted.** Asked: the share links to the bucket's objects and the API keys limited to the bucket, as further counts of `dependents`. Answered, and built and tested on the same trial merge: `getBucketDependents` holds `s3_keys`, `api_keys` and `share_links`. The keys are those that work, neither revoked nor expired. The links are those that have not ended, also while `shareable` is false. A detach deletes all of them. The dialog of section 15.29 draws a line for each count that is there.
 49. **What a visitor of a stopped signed URL reads.** The sharing settings can stop a signed URL that exists: `403` with `presigned_links_off`, `unprotected_links_off` or `object_password_protected`. As built on 27 Dec 2026 a browser gets the problem document for these, and not a notice page. Asked: the notice of [section 15.22](#1522-closed-links) for a browser, with a sentence that gives a visitor no reason they cannot act on. Until then no page is briefed for it. Answered, built and tested: yes, a browser gets a fourth notice in the layout of section 15.22, with `403`, the heading "This link no longer works", the sentence "Ask whoever sent it for a new one." and no link. These are the words section 15.22 drafted for decision 15. The page is the same, byte for byte, for all these codes, so it never says which rule applied, that a password exists or what the file is called. A program still gets the problem document with its code, which tells whoever holds a valid signed URL the reason. A signed upload always gets the problem document. A signed URL that has more time left than a shortened limit allows answers `403` `share_policy_violation` and gets the same page. The owner closed decision 15 with yes: an expired or wrong signature gets this page too, because the visitor can do the same thing. A preview address is not a link to share and keeps the problem document.
 50. **0.19. What the pages of two-step sign-in still need.** Read against the contract on the branch `feat/sign-on`, commit `addc9f8`, not merged. Asked: (a) the reason beside `can_remove` false, and for a passkey with `usable` false the reason as well, since the interface now reads both from the rest of the page; (b) a way to mark a reset and a wait after wrong codes as shown, or both on `Me`, so that a notice opens the page once for the account and the sign-in needs no second read; (c) a refusal for an administrator who resets their own account, which the server allows today; (d) a request that reads the records of look-ups and resets, which today are in the database only; (e) `ended_sessions` in the answers of the two removals, which answer `204`; (f) a way back for an account whose only passkey is lost, which a reset refuses. Until then: the reasons follow sections 15.31 and 15.38, the browser remembers which notice it showed, the page "People" offers no reset of one's own account and links to no audit log, and a removal names no number. **0.20.** Read again at `f337363`. (c) is answered: the server refuses with `403` `self_reset`, and section 15.38 hides the button. (e) is answered: both removals answer with `ended_sessions`, which also counts the sessions that added the method, so a removal names the number and the sentences of section 15.31 name both kinds of session. (b) is answered and being built: `GET /me/two-step` gains `notice_pending`, and one request marks the reset and the wait after wrong codes as shown. Neither was in the contract when this version was written, so section 15.31 gives the request no path, and the name of the field can still change. Asked with it: a newer reset or wait makes `notice_pending` true again. The browser remembers no notice any more. (a), (d) and (f) stand. **0.21.** Read again at `859beca`, after the final security review of the sign-on fixes (N25, N26, N29). (b) is in the contract: `notice_pending` and `POST /me/two-step/notices/seen`. Two things follow that review and were not in the contract yet: `through` in the body of that request, and `reset_at` that is set again while two-step sign-in is off. **0.33.** (f) is answered by the owner on 28 Dec 2026: a recovery link that an administrator creates ([section 15.39](#1539-recovery-link)). (a) and (d) stand.
-51. **0.21. Ending every other session at once.** The contract at `859beca` has `GET /me/sessions` and `DELETE /me/sessions/{session_id}`, and no request for all of them. Asked: one request that ends every session of the account but the one that asks. Answered: yes. The server adds `DELETE /me/sessions`, which ends them in one transaction and answers `200` with `ended_sessions`. It needs a session and no recent sign-in. Section 15.31 is written for it, and it was not in the contract yet. The Sessions group of [section 15.17](#1517-account) is not built, so the result links to no list.
+51. **0.21. Ending every other session at once.** The contract at `859beca` has `GET /me/sessions` and `DELETE /me/sessions/{session_id}`, and no request for all of them. Asked: one request that ends every session of the account but the one that asks. Answered: yes. The server adds `DELETE /me/sessions`, which ends them in one transaction and answers `200` with `ended_sessions`. It needs a session and no recent sign-in. Section 15.31 is written for it, and it was not in the contract yet. The Sessions group of [section 15.17](#1517-account) is not built, so the result links to no list. **0.35.** The request is in the contract. The page Sessions is briefed in [section 15.40](#1540-ending-sessions), and the result links to it from the day it exists.
 52. **0.22. What the pages of roles, teams and service accounts still need.** **0.23.** Read against ADR 0010 and its contract on the branch `feat/roles-teams-service-accounts` at commit `95c8f7d`, which is not merged. Sections 15.32 to 15.35 use its names. **0.24.** Brought up to date after the security review of that branch, as far as `bcefd32`: parts (f), (h), (n) and (q). **0.25.** The final commit of the branch is `bedb607`, with the same contract. **0.26.** The branch went on after the second security review and ends at `6f8c525`, with new descriptions in the contract and no new field: parts (k) and (q). Each part says what the contract answered and what is still asked of it:
     - **(a) The list of permissions.** Open. The contract has the 33 names and no group, label or order. Asked: each permission with its group, its label and its order, whether a custom role may hold it, and whether it counts in a project. Until then the interface holds the table of section 15.33. Closed: `ServiceAccountScope` and `ServiceAccountS3Scope` say what a key of a service account may carry.
     - **(b) Roles.** Closed: `holders` with `members`, `teams` and `service_accounts`, `assigned`, `description`, `updated_at`, `expected_updated_at`, and the codes `role_changed` with `current_role`, `role_in_use` and `built_in_role`. Open: the holders as a list that the dialog of a role in use can link. The server answers `409` `name_taken` for a role, a team and a service account, and the contract does not name that code.
@@ -6473,6 +6825,14 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
     - **(e) A notice that its reader cannot act on.** `reset_at` is one time for a reset and for a link that was used, so the notice has one wording. Its line "If you did not ask for this, change your password." needs the current password, and that is the one the link set. A person who signs in through a connected provider, after a link that they did not ask for was used, cannot change it, and the password of whoever used the link keeps working. Asked: whether such a person may set a new password after a recent sign-in at the provider, or whether the notice should send them to the operator, as it does on an account without a password. The ADR also sets `reset_at` for an account that had no two-step sign-in, where the notice says that methods were removed and none was. Asked with it: a word in `GET /me/two-step` that tells a link from a reset, so that the notice can say what happened. Until then the notice keeps its words, as the owner decided. **0.34.** Answered, both parts. `reset_by` tells a link from a reset, and a link that was used has its own notice. While `password_from_recovery_link` is true, the person sets a new password without the current one, after a sign-in during the last hour. Once somebody has signed in with the link's password, the notice sends a reader who does not know it to the operator.
     - **(f) The only administrator.** Nobody creates a link for their own account, so an instance with one administrator who is locked out needs the operator of the server. Answered in the same tree: the self-hosting guide has the steps, under "Lost passkey or forgotten password". No page of the app says it, because that administrator cannot open one.
     - **(g) A link that stopped for another reason.** A link also does not work while the administrator who made it is disabled or no administrator, and while the account is disabled. Asked: whether `recovery_link_expires_at` is null for as long, so that the fact never reads "Not used yet" for a link that opens nothing. The fact prints what the field gives and no reason. **0.34.** Answered: the field is null while the link cannot work, for the four reasons that section 15.39 lists.
+57. **0.35. What ending sessions still needs.** Read against the contract at `a41257d` of the branch `feat/end-sessions`, which is final for issue #62. [Section 15.40](#1540-ending-sessions) uses its names. Each part says what the design does until it is answered:
+    - **(a) Whether a running sign-in carries the choice.** `SignInAttempt` has no field for it, so after a provider and after a reload the page cannot ask the server. The tab keeps one word beside the destination that it already keeps. Asked: `end_other_sessions` in `GET /auth/attempt`. Until then a tab that lost its word shows neither the sentence nor the result, and the sign-in ends the other sessions all the same.
+    - **(b) How many sessions a sign-in ended.** The answer of a sign-in is `Me`, which has no number. The audit log has it. Asked: nothing. Recorded so that nobody adds a number that the page does not have: the result reads "All other sessions are signed out", which is true for none and for ten.
+    - **(c) Why a sign-in was stopped.** `409` `sign_in_stopped` has one sentence, "took too long", for a sign-in that ran out and for one that another session ended. Asked: a word in the answer that tells the two apart. Until then the callout names both causes, and it suggests the box where the sign-in had none.
+    - **(d) Whether a person is signed in.** `Account` says nothing about sessions, so People shows no fact and the confirmation no number. Asked: nothing. A list of a person's sessions for an administrator is not wanted: the page shows nothing else about a person's sign-in either ([section 15.38](#1538-people)).
+    - **(e) A notice after a press that ended nothing.** `endAccountSessions` writes its record at every press, so `sessions_ended_at` is set when `ended_sessions` is 0. The person then reads "An administrator signed you out everywhere", and no session of theirs ended. Asked: whether that is meant. Until then the result on People says that the person still sees a notice.
+    - **(f) The records.** `account.sessions_end` and `account.sessions_revoke` are written, and no request reads them, as part (d) of question 50 says. No page links to an audit log.
+    - **(g) Too many wrong passwords.** Finding N5 of the security review: someone who knows an address can use up the sign-in tries of its account, and the box does not help a person whose right password answers `429`. No page can tell that case from the person's own mistakes, so the sign-in screen says nothing new. Step 4 on Sessions names the operator for a person who cannot stay signed in. Asked: nothing here. The limit is a separate issue.
 
 ---
 
@@ -6564,6 +6924,7 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.32.** On the backend at `e182f30` or later, with the real server and no patched answer. "Running uploads" read by three members with custom roles: one with `quota:manage` alone, one with `member:read` as well and one with `api_key:read` as well. For each, the uploads of a session, of a person's key, of a key of a service account, of a signed URL that a key made and of one that a session made, with the cells of the table under "A sender or a key that the answer does not give"; the dialog for a key without its prefix, for two keys of which one has a prefix, and for a row that reads "Not shown"; and the opened row on a phone. The same list read by an owner, with every name. The dock with the new sentence for `upload_timeout`, from the real server as `dock-timeout` and from a patched answer as `dock-timeout-fixture`. A storage refusal, a refused replacement, the callout at a storage quota, the owners' callout and the result of a deletion, each with the hour. And what [visual review 3](reviews/fable-quotas-visual-review-3.md) asks for in N64: `running-row-failure` at 1440 and 320, a long key at 320 with its row closed and opened, `running` at 1024, the tooltip under its bar, `creation-at` with "delete it", and `buckets-mixed` at 320.
 - **0.33.** Recovery link ([section 15.39](#1539-recovery-link)), on the backend of the branch `feat/recovery-link`, with the real server and no patched answer. People: a result with "None"; the confirmation; the sheet with the link hidden and with it shown, at 1440, 768 and 390; the leave dialog; a result with a link that is not used yet; `Replace the recovery link for …?`; the revoke dialog and its result; a disabled account with its reason; the administrator's own account, with the sentence that names both actions; the refusal `provider_sign_in` with "Reset two-step sign-in"; the refusal `last_sign_in_method` with "Create recovery link"; a create that got no answer, and `idempotency_secret_not_replayable` after it; a revoke answered with `404`; the sign-in-again dialog over the confirmation; and offline with the sheet open. The recovery page at 1440, 1024, 768 and 390, light and dark: checking; the form; a password that is too short; the pending button; the sign-in form with "Your new password is set."; the link that does not work; the same state after a use that got no answer; "Ask the operator" without a token; too many attempts; "Cannot reach storage.acme.dev"; and a browser that is signed in to another account. Once at 320 px wide and once at 200% zoom. Sign-in and security as the sign-in after a used link opens it, with the notice. The stage film from the link through "Set password" and the sign-in into Sign-in and security, on desktop and phone. No capture shows a link that works: each one is used or revoked before its capture is kept.
 - **0.34.** Also for the recovery link: Sign-in and security with "Someone used a recovery link" in both wordings of its last sentence; "Change password" with and without "Current password"; the sheet with the link hidden at 1440, 390 and 320; the refusal `provider_sign_in` with its button; "Cannot reach the server"; and a check and a create that got no answer while the browser is online, with "Try again" enabled. The stage film starts before the first frame of the page, and a second film goes from the sign-in screen through "Forgot?" and back.
+- **0.35.** Ending sessions ([section 15.40](#1540-ending-sessions)), on the backend of the branch `feat/end-sessions` at `a41257d` or later, with the real server and no patched answer. The sign-in screen at 1440, 1024, 768 and 390, light and dark: the box unticked and ticked, with a passkey button and a provider button under it; a wrong password with the tick kept; the second step with its sentence, for a code, a passkey and a recovery code; the connect step with the sentence, and its password form with the box; the callout of a stopped sign-in without the box and with it, the first one made by a second session that ends all others between the password and the code; and once at 320 px wide and once at 200% zoom. Sign-in and security: the result "All other sessions are signed out" on an account with a password and on one without; the notice "An administrator signed you out everywhere" alone, beside the reset notice and beside the wrong codes, with two-step sign-in on and off; and the page that was asked for after the next sign-in of the same account. The session-ended dialog with the box, its second step with the sentence, and both toasts. Sessions at 1440, 768 and 390: three rows, one row, an unknown browser without an address, the result with three sessions, with one and with none, a row that was not signed out, loading, error and offline. People: the four buttons; the confirmation; the result with three sessions, with one and with none; the administrator's own account; the sign-in-again dialog over the confirmation; a request without an answer; and the page of a person who is no administrator any more. Two films, each on desktop and phone, with a second browser that ends all other sessions once a second: a sign-in without the box that never stays, and the same sign-in with the box that does.
 
 Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
 
@@ -6687,6 +7048,16 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] No page says that no upload is running. It says that none holds room.
 - [ ] The instance scope shows no name of a project, a bucket or an object.
 - [ ] A bar is never more than full, and a number that could not be read is never a zero.
+- [ ] The box "Sign out all other sessions" is unticked on every load. No page ticks it, and nothing remembers it.
+- [ ] The box stands before every button of its form, and its value goes with whichever is pressed.
+- [ ] A sign-in that carries the choice says so at every step, in a sentence and never in a control.
+- [ ] A stopped sign-in never reads "took too long" alone.
+- [ ] Every result of ending sessions says that keys still work. No sentence says that nobody else is signed in.
+- [ ] A number of ended sessions is the server's. Zero has its own sentence, and a sign-in names none.
+- [ ] No page says "stolen", "hacked" or "compromised".
+- [ ] The notice of an administrator's sign-out shows with two-step sign-in on and off, and one request marks it with the other notices.
+- [ ] People has no button that signs out the administrator's own account, and shows nothing about a person's sessions before the press.
+- [ ] The table of sessions never prints a user agent as it was sent.
 
 **Not allowed**
 
@@ -6702,7 +7073,7 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 
 ### 18.1 Changes that need a design review
 
-Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share. In phase 2: which links get the share page and which the download page, what "Not available" covers, that one revocation has Undo and several are confirmed, the words of two-step sign-in, the wording of the detach dialog, the connect step, the table of [section 4.7](#47-who-decides-what), and the shapes of the three kinds of actor. In roles and access, since version 0.22: the groups and labels of the permission list in [section 15.33](#1533-roles), that a set a person cannot change is text, the words "project access" and "Give access", which removals ask first, what a lead of a team has, where a notice about a key is shown, and that a project someone was not given is absent for them. In sharing, since version 0.9: the labels and the order of the rules in [section 15.37](#1537-sharing-policy-and-settings), which changes a review marks "Looser", that a locked rule is a line and not a disabled control, that someone else's link is revoked only after a question, the two sentences every act on someone else's link shows first, and any control that would delete an object when a link expires.
+Font families, the icon system, the brand colour or status seeds, the spacing scale, control heights, the radius scale, the list of themes, the navigation order, the table interaction model, the scope markers of instance administration, and any new page template or in-house glyph. In moderation: the rules of the area in section 15.19, its severity table, which decisions ask for a typed confirmation, the three names of the public sharing values and the three words for a sharing state, which changes to the policy are marked "Weaker", when a review is marked "Closes links", whether a save may go out without a dry run, and what an owner is told when the instance refuses to share. In phase 2: which links get the share page and which the download page, what "Not available" covers, that one revocation has Undo and several are confirmed, the words of two-step sign-in, the wording of the detach dialog, the connect step, the table of [section 4.7](#47-who-decides-what), and the shapes of the three kinds of actor. In roles and access, since version 0.22: the groups and labels of the permission list in [section 15.33](#1533-roles), that a set a person cannot change is text, the words "project access" and "Give access", which removals ask first, what a lead of a team has, where a notice about a key is shown, and that a project someone was not given is absent for them. In sharing, since version 0.9: the labels and the order of the rules in [section 15.37](#1537-sharing-policy-and-settings), which changes a review marks "Looser", that a locked rule is a line and not a disabled control, that someone else's link is revoked only after a question, the two sentences every act on someone else's link shows first, and any control that would delete an object when a link expires. In ending sessions, since version 0.35: the words of the box and of its hint in [section 15.40](#1540-ending-sessions), that no page ticks it, where it stands, and that no sentence says that nobody else is signed in.
 
 A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.json` must come with the regenerated `tokens.css`, `accent.json` and `contrast.md` in the same change.
 
@@ -6723,7 +7094,7 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
 | 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
 | 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
-| 21 | Questions 19 to 56 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 21 | Questions 19 to 57 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
 | 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
 | 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
@@ -6783,3 +7154,4 @@ Closed:
 | 2026-12-29 | 0.32 | After the backend round for security review 2, at `e182f30` of the branch `feat/org-quotas`, which is not merged and whose re-check is running, and after [visual review 3](reviews/fable-quotas-visual-review-3.md) with its Delta 1, which approved the pages as built at `181e259` of `feat/quotas-web`. All of it is in [section 15.36](#1536-usage-and-quotas). From the contract: a reader of "Running uploads" with a custom role may get `sent_by` as `null`, and `prefix` and `owner` of `used_key` as `null`. "Sent with" prints what the answer gives, part by part, with a table of the eight cases: a key without its owner is named alone, "Not shown" stands where the answer has neither a sender nor a key, and the dialog names a key without a prefix by its name. The one sentence about deleted objects has the hour: "A deleted object frees its room after about five minutes, or up to an hour if someone is downloading it.", in the two callouts, on a refused row of the dock, in the result of a deletion and on a refused replacement. A download of a deleted or replaced object ends within the hour, and no page shows it. The sentence of the dock for `408` `upload_timeout` is "This upload took too long, so Parcel ended it. Check the connection and try again.", because the code now also covers an upload that lost its room. A second part below 5 MiB answers `422` `validation_failed`, and the dock has no row for it, because it sends none. Three quotes of the contract are replaced by its words since `e182f30`: `deleting_bytes`, what is refused at a quota, and what ends an upload. `quota_state` counts what 0.31 drew. From visual review 3: the phone row of "Running uploads" with one left edge and a key of two lines at most; one error for one failed request, above the table for a selection; the whole key in the title of the dialog, cut at 48 characters; the plural sentences of the dialog; the reason "Connection lost." as text in a dialog; the tooltip under its bar; the name column with the spare room; and "delete it" where one organization was created. Question 55 in section 16.4 is new, and sections 17.1 and 17.3 follow. |
 | 2026-12-29 | 0.33 | Draft, before the pages of the recovery link are built (issue #61). It follows the owner's decision of 28 Dec 2026, and the contract and the addition to ADR 0009 in the working tree of the branch `feat/recovery-link` on 29 Dec 2026, which were not committed. New: [section 15.39](#1539-recovery-link). No new element and no new icon. On Instance, People the result gets the fact "Recovery link" and the action "Create recovery link" beside "Reset two-step sign-in", and a table says which of the two fits which loss. The confirmation says what the link does to the person when it is used, and its button is the ink primary and not `danger-solid`, because the press removes nothing. The link is shown once in the sheet of section 15.13, hidden after the `#` until "Show", with its expiry and one sentence about handing it over, and with no way to send it. A link that waits reads "Not used yet" with its expiry and "Revoke link", which asks first, and the action reads "Replace recovery link". The administrator's own account has neither action. A disabled account has the button disabled with the server's sentence. `provider_sign_in` is told after the press and offers "Reset two-step sign-in", and `last_sign_in_method` at a reset now offers "Create recovery link", so each refusal leads to the action that works. A create that got no answer is sent again with its key, and a link that cannot be shown again is replaced. The recovery page is a stage at `/recover#<token>`: one field under the existing minimum length, with what the press does written above it. The server says nothing about the account and signs nobody in, so the page names no address and "Set password" leads to the sign-in form with "Your new password is set. Sign in with it." After that sign-in the person reads the reset notice of section 15.31, word for word. A link that is unknown, used, expired, replaced or revoked is one state with the server's sentence. `/recover` without a token says that the operator can give a link, and "Forgot?" on the sign-in screen leads there. A use that got no answer never reads "Not sent", because the password may be set. Sections 4.6, 4.7, 9.4, 15.1, 15.18, 15.31 and 15.38 follow, sections 17.1 and 17.3 have the captures and the lines, decision 29 is closed, and question 56 lists what the contract does not say: the lifetime as a number, whose link it is, what became of a link, the records, a notice that its reader cannot act on, and a link that waits and opens nothing. |
 | 2026-12-30 | 0.34 | After [review 1 of the recovery link](reviews/fable-recovery-link-review-1.md), of the pages as built at `293e556` of the branch `feat/recovery-link-web`, which has the server's fixes merged and is not merged itself. All of it is in [section 15.39](#1539-recovery-link). From the contract: `reset_by` tells a recovery link from a reset, so a link that was used has its own notice, "Someone used a recovery link", and the reset notice of section 15.31 keeps its words for a reset. The new notice names no method that was removed, and its last sentence sends a reader who does not know the password to the operator for a recovery link. While `password_from_recovery_link` is true, that reader changes the password without the current one. A link also stops when its creator has a new password and when a provider alone opens the account, and `recovery_link_expires_at` is null for as long. Parts (b), (e) and (g) of question 56 are answered. From the review: the hidden part of the link is one run of eight dots that never breaks; the box of the sheet stands at the left and "Done" at the right; "Expires" and its time stand on one line on a phone; the three buttons of People fit in one row at 768; the line of the heading is kept while the link is checked, so the address never moves; the stage changes once after the password is set; the stage button keeps its place while it is pending; the mark keeps its height between the sign-in screen and the recovery page; and the heading of a check without an answer is "Cannot reach the server". Section 17.1 follows. |
+| 2026-12-30 | 0.35 | Draft, before the pages of ending sessions are built (issue #62). It follows the contract at `a41257d` of the branch `feat/end-sessions`, the part "Ending a stolen session" of ADR 0009, and finding S1 of the security review `docs/design/reviews/opus-end-sessions-review-1.md`. New: [section 15.40](#1540-ending-sessions). No new element and no new icon. The sign-in form gets one checkbox, "Sign out all other sessions", under the password field and before every button, with the hint "Use this if you keep getting signed out, or if someone else may be signed in as you." It is unticked on every load, and its value goes with the password, a passkey or a provider. A sign-in that carries it says so in one sentence at the second step and on the connect step, and never in a control. After it, Sign-in and security opens with the result "All other sessions are signed out", which names no number and says what to check. A stopped sign-in no longer reads "took too long" alone: the callout names both causes, and where the sign-in had no box it suggests the box and never ticks it. The session-ended dialog gets the same box, because a person without a second step whose session keeps ending reads that dialog and no other page. The page Sessions is briefed: the list, "Sign out" for a row, "Sign out all other sessions", and four steps for a person who thinks that someone else is signed in. On Instance, People the result gets a fourth action, "Sign out everywhere", first in the row. Its confirmation says that it takes away no way to sign in, its button is `danger-solid`, its result gives the number of sessions, and zero has its own sentence. The administrator's own account has no such button. The person reads the notice "An administrator signed you out everywhere" on Sign-in and security for 30 days, after the wrong codes in the fixed order and with two-step sign-in on and off. The one request marks it with the others, which ends the redirect at every sign-in that finding S1 describes, and inside the session-ended dialog a toast says it. Sections 4.6, 4.7, 9.4, 13, 15.1, 15.17, 15.18, 15.23, 15.31, 15.38, 15.39 and 18.1 follow, sections 17.1 and 17.3 have the captures and the lines, and question 57 lists what the contract does not say: whether a running sign-in carries the choice, the number that a sign-in ended, why a sign-in was stopped, and a notice after a press that ended nothing. |
