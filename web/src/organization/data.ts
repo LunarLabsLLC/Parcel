@@ -2,6 +2,7 @@ import { api, collection, useGet, usePaged, type Membership, type Schema } from 
 import { orgPath } from "../shell/location";
 export type Scope = { member: Membership; me: Schema["Me"] };
 export const orgRoot = (member: Membership) => "/" + orgPath(member.organization) + "/-";
+export const uploadsPath = (member: Membership) => orgRoot(member) + "/usage/uploads";
 export const amount = (n: number, unit: string) => n + " " + unit + (n === 1 ? "" : "s");
 export const directory = (org: string) => "/orgs/" + org;
 export const teamList = (org: string) =>

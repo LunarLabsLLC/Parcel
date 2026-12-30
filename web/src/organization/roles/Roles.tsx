@@ -403,7 +403,7 @@ function Editor({ member, role, roles, duplicate, remove }: EditorProps) {
           {!review && error}
           <Permissions
             value={permissions}
-            available={available}
+            member={member}
             onChange={editable ? set : undefined}
             builtIn={base?.built_in}
           />
