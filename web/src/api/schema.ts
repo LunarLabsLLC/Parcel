@@ -2594,6 +2594,7 @@ export interface components {
             instance_admin: boolean;
             created_at: string;
             password_changed_at: string | null;
+            password_from_recovery_link: boolean;
         };
         Me: {
             authenticated_with: "session" | "api_key";

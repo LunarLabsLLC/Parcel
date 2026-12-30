@@ -412,3 +412,80 @@ func TestTheCleanupRemovesOldRecoveryLinks(t *testing.T) {
 	}
 	in.visitor().want(204, "POST", checkRecovery, object{"token": token})
 }
+
+func TestReplacingThePasswordOfARecoveryLink(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
+	const linkSecret, ownSecret = "set by whoever had the link", "chosen by the owner after"
+	replace := object{"new_password": ownSecret}
+	fromLink := func(c *client) bool {
+		return c.want(200, "GET", "/me", nil).value("user.password_from_recovery_link") == true
+	}
+	recovered := func(name string) (*client, func() *client) {
+		c := in.register(name, nil)
+		at := idp.as("subject-"+name, c.email, true)
+		at.joins(c)
+		admin.ip = in.visitor().ip
+		in.visitor().want(204, "POST", useRecovery, recovering(admin.recovers(c), linkSecret))
+		return c, func() *client {
+			b := in.visitor()
+			b.userID, b.email = c.userID, c.email
+			at.signIn(b)
+			return b
+		}
+	}
+
+	mira, atProvider := recovered("mira")
+	owner, elsewhere := atProvider(), atProvider()
+	if !fromLink(owner) {
+		t.Error("the owner is not told that a link set the password")
+	}
+	in.visitor().refused(401, "unauthenticated", "POST", "/me/password", replace)
+	owner.refused(422, "validation_failed", "POST", "/me/password", object{"current_password": "a wrong password", "new_password": ownSecret})
+	in.exec(`UPDATE sessions SET authenticated_at = now() - interval '61 minutes' WHERE user_id = $1`, mira.userID)
+	owner.refused(403, "recent_sign_in_required", "POST", "/me/password", replace)
+	in.exec(`UPDATE sessions SET authenticated_at = now() WHERE user_id = $1`, mira.userID)
+	token := admin.recovers(mira)
+	owner.want(204, "POST", "/me/password", replace)
+	in.invalid(token)
+	elsewhere.refused(401, "unauthenticated", "GET", "/me", nil)
+	in.visitor().refused(401, "invalid_credentials", "POST", "/auth/login", object{"email": mira.email, "password": linkSecret})
+	if got, want := in.recorded("account.password_change"), "user "+mira.userID+" account "+mira.userID+` mira@example.test {"replaced_recovery_link_password": true}`; got != want {
+		t.Errorf("recorded = %s, want %s", got, want)
+	}
+	if fromLink(owner) {
+		t.Error("the new password still counts as set by a link")
+	}
+	owner.refused(422, "validation_failed", "POST", "/me/password", object{"new_password": linkSecret})
+	owner.want(204, "POST", "/me/password", object{"current_password": ownSecret, "new_password": secret})
+	if got := in.recorded("account.password_change"); !strings.HasSuffix(got, " mira@example.test {}") {
+		t.Errorf("recorded = %s", got)
+	}
+
+	zoe, atProvider := recovered("zoe")
+	owner = atProvider()
+	in.visitor().refused(401, "invalid_credentials", "POST", "/auth/login", zoe.credentials())
+	if !fromLink(owner) {
+		t.Error("a refused sign-in ended the way back")
+	}
+	if r := in.visitor().want(200, "POST", "/auth/login", object{"email": zoe.email, "password": linkSecret}); r.value("user.password_from_recovery_link") != false {
+		t.Errorf("signed in = %s", r.body)
+	}
+	if r := owner.refused(422, "validation_failed", "POST", "/me/password", replace); r.str("errors.0.field") != "current_password" || fromLink(owner) {
+		t.Errorf("after a sign-in with the password = %s", r.body)
+	}
+
+	olive, atProvider := recovered("olive")
+	owner = atProvider()
+	in.exec(`UPDATE recovery_links SET used_at = now() - interval '7 days' WHERE user_id = $1`, olive.userID)
+	if r := owner.refused(422, "validation_failed", "POST", "/me/password", replace); r.str("errors.0.field") != "current_password" || fromLink(owner) {
+		t.Errorf("after 7 days = %s", r.body)
+	}
+
+	noor, atProvider := recovered("noor")
+	owner = atProvider()
+	r := in.changesDuring(func() response { return owner.send("POST", "/me/password", replace) }, noor.userID,
+		`DELETE FROM recovery_links WHERE user_id = $1`, noor.userID)
+	r.is(409, "password_changed_elsewhere")
+	in.visitor().want(200, "POST", "/auth/login", object{"email": noor.email, "password": linkSecret})
+}

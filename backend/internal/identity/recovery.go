@@ -28,7 +28,8 @@ const (
 	recoveryLinkWorks = `l.used_at IS NULL AND l.expires_at > now()
 		AND EXISTS (SELECT 1 FROM users i WHERE i.id = l.issued_by AND i.instance_admin AND i.disabled_at IS NULL)
 		AND EXISTS (SELECT 1 FROM users u WHERE u.id = l.user_id AND u.disabled_at IS NULL)`
-	usedLinksKept = `interval '7 days'`
+	ownerMayReplaceFor = `interval '7 days'`
+	passwordFromLink   = `EXISTS (SELECT 1 FROM recovery_links l WHERE l.user_id = users.id AND l.used_at > now() - ` + ownerMayReplaceFor + `)`
 )
 
 type RecoveryLink struct {
@@ -110,9 +111,16 @@ func recordExpiredLink(ctx context.Context, tx pgx.Tx, account twostep.Account) 
 	})
 }
 
+func ownsPassword(ctx context.Context, tx pgx.Tx, accountID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM recovery_links WHERE user_id = $1 AND used_at IS NOT NULL`, accountID); err != nil {
+		return fmt.Errorf("forget used recovery link: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) expireRecoveryLinks(ctx context.Context) error {
 	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM recovery_links WHERE used_at < now() - `+usedLinksKept); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM recovery_links WHERE used_at < now() - `+ownerMayReplaceFor); err != nil {
 			return fmt.Errorf("delete used recovery links: %w", err)
 		}
 		rows, err := tx.Query(ctx, `

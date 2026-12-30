@@ -560,8 +560,9 @@ paths:
       summary: Set or change the password and end every other session
       description: |
         An account without a password sets its first one without `current_password`, and needs a sign-in during the last
-        hour for it: `403` `recent_sign_in_required`. Providers stay connected, see `GET /me/providers`. A recovery link that
-        was not used stops working.
+        hour for it: `403` `recent_sign_in_required`. The same goes for an account with `password_from_recovery_link`, because
+        whoever used the link may not have been its owner. Providers stay connected, see `GET /me/providers`. A recovery link
+        that was not used stops working.
       security:
         - session: []
       requestBody:
@@ -5019,12 +5020,12 @@ components:
         current_password:
           type: string
           maxLength: 256
-          description: Required when the account has a password. Leave it out for the first one.
+          description: Required when the account has a password, but not while `password_from_recovery_link` is true. Leave it out for the first one.
         new_password: { type: string, minLength: 12, maxLength: 256 }
     User:
       type: object
       additionalProperties: false
-      required: [id, email, name, instance_admin, created_at, password_changed_at]
+      required: [id, email, name, instance_admin, created_at, password_changed_at, password_from_recovery_link]
       properties:
         id: { type: string, format: uuid }
         email: { type: string }
@@ -5035,6 +5036,11 @@ components:
           type: [string, "null"]
           format: date-time
           description: Null when the account has no password.
+        password_from_recovery_link:
+          type: boolean
+          description: |
+            A recovery link set the password during the last 7 days, and nobody has signed in with it. Someone who signed in
+            another way can replace it without knowing it. False after the first sign-in with it.
     Me:
       type: object
       additionalProperties: false

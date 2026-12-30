@@ -42,10 +42,11 @@ type User struct {
 	InstanceAdmin bool      `json:"instance_admin"`
 	CreatedAt     time.Time `json:"created_at"`
 
-	PasswordChangedAt *time.Time `json:"password_changed_at"`
+	PasswordChangedAt        *time.Time `json:"password_changed_at"`
+	PasswordFromRecoveryLink bool       `json:"password_from_recovery_link"`
 }
 
-const userColumns = `id::text, email, name, instance_admin, created_at, password_changed_at`
+const userColumns = `id::text, email, name, instance_admin, created_at, password_changed_at, ` + passwordFromLink
 
 type Service struct {
 	pool          *pgxpool.Pool
@@ -426,6 +427,11 @@ func (s *Service) signIn(ctx context.Context, tx pgx.Tx, userID string, by arriv
 	if disabled {
 		return SignIn{}, accountDisabled(ctx, tx, userID)
 	}
+	if by.method == methodPassword {
+		if err := ownsPassword(ctx, tx, userID); err != nil {
+			return SignIn{}, err
+		}
+	}
 	user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 	if err != nil {
 		return SignIn{}, err
@@ -486,10 +492,12 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		return problem.InvalidField("new_password", passwordRule)
 	}
 	var stored *string
-	if err := s.pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&stored); err != nil {
+	var fromLink bool
+	if err := s.pool.QueryRow(ctx, `SELECT password_hash, `+passwordFromLink+` FROM users WHERE id = $1`, userID).Scan(&stored, &fromLink); err != nil {
 		return fmt.Errorf("read password: %w", err)
 	}
-	if stored == nil {
+	fromLink = fromLink && current == ""
+	if stored == nil || fromLink {
 		if !principal.SignedInRecently() {
 			return RecentSignInRequired("Sign in again to set a password.")
 		}
@@ -509,7 +517,7 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		}
 		changed, err := tx.Exec(ctx, `
 			UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now()
-			WHERE id = $1 AND password_hash IS NOT DISTINCT FROM $3`, userID, hash, stored)
+			WHERE id = $1 AND password_hash IS NOT DISTINCT FROM $3 AND (NOT $4 OR `+passwordFromLink+`)`, userID, hash, stored, fromLink)
 		if err != nil {
 			return fmt.Errorf("change password: %w", err)
 		}
@@ -521,6 +529,9 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_attempts WHERE user_id = $1`, userID); err != nil {
 			return fmt.Errorf("end sign-in attempts: %w", err)
+		}
+		if err := ownsPassword(ctx, tx, userID); err != nil {
+			return err
 		}
 		cancelled, err := cancelRecoveryLink(ctx, tx, account)
 		if err != nil {
@@ -535,7 +546,11 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		if err != nil {
 			return err
 		}
-		return recordAccount(ctx, tx, "account.password_change", user, nil)
+		var replaced map[string]any
+		if fromLink {
+			replaced = map[string]any{"replaced_recovery_link_password": true}
+		}
+		return recordAccount(ctx, tx, "account.password_change", user, replaced)
 	})
 }
 
