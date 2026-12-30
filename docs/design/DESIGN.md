@@ -3,10 +3,10 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.36 |
+| Version | 0.37 |
 | Last reviewed | 2026-12-30 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
-| Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md) |
+| Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md), [security review of the instance audit log](reviews/opus-instance-audit-review-1.md) |
 
 This page is the implementation contract for Parcel's interface. It is not a mood board. People and coding agents follow it unless a maintainer approves an exception in writing. When code and this page disagree, fix the code or change this page in the same pull request with the reason.
 
@@ -312,6 +312,7 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
 | `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route. **0.33.** And create a recovery link for it ([section 15.39](#1539-recovery-link)) |
+| `/admin/audit` | **0.37.** The audit log of the instance ([section 15.41](#1541-instance-audit-log)). The route has no parameter and no query: no filter, no cursor and no event is ever part of the address |
 | `/recover`, `/recover#<token>` | **0.33.** The recovery page ([section 15.39](#1539-recovery-link)). The token of a recovery link travels in the fragment, as an invitation's does. Without one the page says who can help. No organization can take the slug `recover` |
 | `/s/{link}`, on the content address | The public page of a share link, with `/raw`, `/download` and `/oembed` under it ([section 15.11](#1511-public-share-page)). The server renders it and the router never draws it |
 | `/:org/:project/storage/-/restricted` | Restricted objects of a project ([section 15.24](#1524-restricted-objects-of-a-project)). A bucket name has at least three characters and starts with a letter or digit, so `-` is never a bucket |
@@ -321,7 +322,7 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/c/{bucket ID}/{key}`, on the content address | A file. A browser that asks for a closed one gets a notice ([section 15.22](#1522-closed-links)) |
 | Public, outside the app shell | Download page and share page |
 
-List state lives in the URL: prefix, filters, sort, view mode, selected object. A copied URL reopens the same view.
+List state lives in the URL: prefix, filters, sort, view mode, selected object. A copied URL reopens the same view. **0.37.** One exception: `/admin/audit` keeps nothing in the address, because reading that list is recorded with its filters ([section 15.41](#1541-instance-audit-log)).
 
 ### 4.7 Who decides what
 
@@ -776,7 +777,7 @@ Names below were confirmed to exist in the set. Confirm each glyph by eye when a
 | Role | `user-tag` | Service account | `cpu` |
 | Opens in a new tab | `export-arrow2` | Sign-in and security | `lock` |
 | Team | `profile-2user` | Usage and quotas | `driver` |
-| The organizations of an instance | `buildings` | | |
+| The organizations of an instance | `buildings` | Activity, audit log | `activity` |
 
 The eight from `shield-security` to `slash` were confirmed against the server for version 0.3. The eight after them were confirmed for version 0.8, each in linear, bold and bulk. A team is `people` and a passkey is `finger-scan`, which the table already had. `flag` is the area and the act of reporting. It is never the status of an object: an object under review takes the `warning` icon of section 6.4. Version 0.9 adds no icon. A rule that a level above fixed takes `lock`, the link of an upload key takes `key`, and the callout on someone else's link takes `info-circle`. The three were looked up on the server again, each in linear, bold and bulk. Version 0.11 corrects the chevrons. In the set they do not share a number: the four are `arrow-down4`, `arrow-up3`, `arrow-left3` and `arrow-right4`. `arrow-up4` is an arrow in a circle and `arrow-left4` an arrow in a square, and neither is a chevron. The four were looked up on the server in the linear style. Version 0.11 also adds `export-arrow2`, a box with an arrow leaving it, for a link that opens in a new tab. It is never `export-arrow`, which is Upload. It was looked up on the server in the linear style. Version 0.15 adds no icon. "Sign-in and security" in the account scope takes `lock`, which the table had. "Authentication" in the instance scope is single sign-on and takes `security-user`. Version 0.22 gives a team `profile-2user`, two heads, where the sentence above says `people`. `people` stays the icon of the sidebar rows Members and People, which would otherwise stand beside Teams with the same icon. It was looked up on the server in linear, bold and bulk.
 
@@ -785,6 +786,8 @@ The eight from `shield-security` to `slash` were confirmed against the server fo
 **0.33.** Version 0.33 adds no icon. A recovery link that waits takes `refresh-circle`, the icon of "In progress" in [section 6.4](#64-accent-and-status-never-share-a-shape), and its sheet takes `copy` and `copy-success`. No button of [section 15.39](#1539-recovery-link) has an icon of its own. These three, with `tick-circle`, `warning`, `danger`, `shield-security` and `arrow-right3`, were looked up on the server again on 29 Dec 2026.
 
 **0.35.** Version 0.35 adds no icon. "Sign out all other sessions" on the page Sessions takes `logout`, as the same button of [section 15.31](#1531-sign-in-and-security) does, and no other button that [section 15.40](#1540-ending-sessions) adds has an icon. Its callouts take `tick-circle`, `warning` and `info-circle`. These four and `danger` were looked up on the server again on 30 Dec 2026, `logout` in linear and the others in bold.
+
+**0.37.** Version 0.37 adds no icon to the module and one row to the table. `activity`, a line that rises in a rounded square, is the icon that Activity uses in the build, and the table did not name it. The sidebar row "Audit log" of the instance scope takes it ([section 15.41](#1541-instance-audit-log)), and "Load newest events" takes `refresh-arrow`. `activity` was looked up on the server on 30 Dec 2026 in linear, bold and bulk, and `refresh-arrow` in linear.
 
 Status icons are listed in [section 6.4](#64-accent-and-status-never-share-a-shape).
 
@@ -2019,7 +2022,7 @@ Instance administration affects every organization. It must be impossible to mis
 | Mail and notifications | Delivery settings with a "Send test message" that reports the real result |
 | Policies | Defaults and limits for every organization: quotas, maximum object size, allowed registry formats, retention. **0.28.** The default quotas are in the server's configuration and are shown on Organizations, not here ([section 15.36](#1536-usage-and-quotas)) |
 | Jobs | Background work: type, state, progress, started, duration, with retry for failed ones |
-| Audit log | Instance-level events, including every action taken in this scope |
+| Audit log | Instance-level events, including every action taken in this scope. **0.37.** Briefed in [section 15.41](#1541-instance-audit-log): the events that belong to no organization, read by an administrator, and each read is an event of its own. It is the last row of the sidebar as built: Moderation, Organizations, People, Authentication, Audit log |
 | Updates | Running version of each binary, whether a newer release exists, and its notes |
 | Settings | Public address, instance name and logo for public pages, licence and about |
 
@@ -5261,7 +5264,7 @@ Every change of a quota is an event, with the values before and after. Its recor
 
 | Change | Event | Reads in Activity | By |
 | --- | --- | --- | --- |
-| What the operator allows one organization | `organization.quota_update` | "Quotas allowed for acme changed" | "Instance operator", as a decision of moderation is ([section 15.16](#1516-activity)). The instance's own log names the administrator. It has no page yet |
+| What the operator allows one organization | `organization.quota_update` | "Quotas allowed for acme changed" | "Instance operator", as a decision of moderation is ([section 15.16](#1516-activity)). The instance's own log names the administrator. It has no page yet. **0.37.** It has one: [section 15.41](#1541-instance-audit-log) |
 | The organization's own quotas | `organization.own_quota_update` | "Quotas of acme changed" | The member |
 | A project's quotas | `project.quota_update` | "Quotas of web-assets changed" | The member |
 | A bucket's quotas | `bucket.quota_update` | "Quotas of release-artifacts changed" | The member |
@@ -6085,7 +6088,7 @@ Jon Abel sees a notice about this reset when they next sign in.
 | Not an administrator | The permission state of the instance scope |
 | Offline | Both buttons are disabled with the reason. The result stays |
 
-- **Not here:** the records of searches and resets. The server keeps them, and no request reads them yet (question 50), so the page links to no audit log.
+- **Not here:** the records of searches and resets. The server keeps them, and no request reads them yet (question 50), so the page links to no audit log. **0.37.** A request reads them now, and they are on the page Audit log ([section 15.41](#1541-instance-audit-log)). People still links to none: the link would open the log, and that is a read with an event of its own.
 - **Accessibility.** After a search the focus moves to the name of the account, and the result is announced as "Account found". "No account has the address" is tied to the field and announced. The facts are a description list. The confirmation is modal, and its title is its name.
 - **Phone.** The button stands under the field at full width. The facts keep label and value on one line. The dialog is a sheet from the bottom edge.
 
@@ -6677,6 +6680,299 @@ The words are the same at every width and in both themes. A name, an address, a 
 
 **Not here:** a box that is ticked for the person, or one that is remembered; a box at the second step; a number of sessions before a press; a list of a person's sessions for an administrator; a way for an administrator to end one session of a person; a reason field; an email to the person; a count of how often an account was signed out; the words "stolen" or "hacked"; a sentence that says that nobody else is signed in; a button that ends keys together with sessions; and a way to find out who else was signed in.
 
+### 15.41 Instance audit log
+
+**0.37.** **Question:** Who did what to this installation and to people's accounts, and which administrator read about it? **Template:** List with inspector, in the instance scope. **Route:** `/admin/audit`. Phase 2. Issue #59.
+
+The instance keeps the events that belong to no organization: what its administrators do, what people do with their own account, what Parcel does by itself, and each change of the server's configuration. Until this version the server wrote them and no request read them, which was part (d) of question 50. This page reads them. It is the list of Activity ([section 15.16](#1516-activity)) with its rows, its day headings and its inspector, and it differs in one thing that decides most of what follows: **reading it is an event.**
+
+**The contract.** This section follows `packages/contracts/openapi.yaml` at `a73a2fc` of the branch `feat/instance-audit`, the part "The log of the instance" of [ADR 0004](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance), and the [security review](reviews/opus-instance-audit-review-1.md), whose findings S1 and S2 are fixed at that commit. The one request of the list is `GET /admin/audit-events`.
+
+| Fact | What the page does with it |
+| --- | --- |
+| Only an administrator of the instance with a sign-in from the last hour reads it, and never with a key | The five markers of [section 15.18](#1518-instance-administration), and the dialog of [section 15.23](#1523-sign-in-again-for-instance-administration) |
+| Each successful request writes `audit.read` with the administrator and the filters. The next page is a request too, and its event has `older_than` | "One press, one request", below. The page never asks by itself |
+| It has 45 actions, and none of an organization | "Words", below, and one sentence where a person looks for an event that is not here |
+| The filters are `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. `project_id` answers `422` | "Filters", below. The page never sends `project_id` |
+| An event has the names of its actor and its target, so nothing else is asked for | A row and its details need no second request |
+| Events never expire for now, and the owner has not decided how long they are kept (decision 30) | The page names no age and no limit. "No older events." is the whole end of the list |
+
+**Place and name.** The page is "Audit log", the name that the table of section 15.18 gave it and that an organization uses for its own. The scope bar, the ink buttons and the breadcrumb "Instance / Audit log" keep the two apart. Its sidebar row is the last one, after Authentication, with the icon `activity`, linear, and bold when the page is open: the other rows are places where an administrator works, and this one is where that work is read afterwards. The page title is "Audit log · Instance".
+
+```text
+▮ Instance administration · storage.acme.dev                                              Exit admin
+
+Instance / Audit log                                     As of 14:02:11 UTC   [ Load newest events ]
+
+Action                    Account                         From (UTC)           Until (UTC)
+[ Sign-ins           v ]  [ Email address ] Find account   [ 2026-12-29 09:00 ] [                ]  [ Apply ]  Clear
+
+Sign-ins ✕   From 29 Dec 2026, 09:00 UTC ✕
+
+Reading this log is recorded. Each time you open it, apply filters or load more events, the log
+gets an event with your name and your filters. Every administrator can read it here.
+
+30 Dec 2026
+13:58:40 UTC  (M) Mira Chen · You   Signed in     mira@acme.dev · password, then authenticator app   203.0.113.7
+13:12:27 UTC  (J) Jon Abel          Signed in     jon@acme.dev · Keycloak                             198.51.100.24
+29 Dec 2026
+23:10:02 UTC  (Z) Zoe Park          Signed in     zoe@acme.dev · passkey                              2001:db8::4f
+
+3 events loaded                                                              No older events match these filters.
+```
+
+**One press, one request, one event.** This is the rule of People ([section 15.38](#1538-people)), for a list.
+
+- **These send one request each, and each adds one event:** opening the page while no list is kept, "Apply", removing the chip of a filter, "Clear", "Load newest events", "Load older events", a "Show only" button of the details, and "Try again".
+- **Nothing else sends one.** Not the window getting focus again, not a timer, not the connection coming back, not a return to the tab, not opening or closing the details of an event, and not a change of width. No request is repeated by itself after an error.
+- **Pages on screen are never asked for again.** "Load older events" asks for the next page alone. "Load newest events" drops what is loaded and asks for the newest page alone, with the same filters. "Try again" sends the one request that failed.
+- **A page is 100 events,** as in Activity. Smaller pages would add events for the same reading.
+- **Inside the instance scope the list is kept.** An administrator who opens a case from an event and comes back finds the same rows, filters, place and time, and no request is sent. "Exit admin" and a reload of the browser drop the list, and the next opening is a new read.
+- **The list says how old it is,** because it never updates itself: "As of 14:02:11 UTC" in the page header, the time at which the newest page was loaded, with the date when that is not today. "Load newest events" stands beside it as a secondary button with `refresh-arrow`.
+- **Nothing of this page is in the address.** No filter, no cursor and no open event. Section 4.6 puts the state of a list in the address, and this page is the exception. A filter in the address would let a link choose what an administrator reads, and the event would carry the administrator's name with the filters of the link. That is finding S1 of the security review again, through the app in place of the API. A link to `/admin/audit` from anywhere opens the newest page without a filter, and its event says exactly that.
+
+**The line about reading.** One paragraph in `small` and `text-secondary` stands between the filters and the list, at every width and in every state that shows the filters:
+
+> Reading this log is recorded. Each time you open it, apply filters or load more events, the log gets an event with your name and your filters. Every administrator can read it here.
+
+- It is text. It has no icon, no tone, no ground and no way to close it. A callout would read as a warning, and this is a fact about the page, as "Each search is recorded." is on People.
+- **The list is its proof.** An administrator's own events carry "You" in `text-secondary` after the name, wherever the actor's ID is theirs. So their earlier reads stand in the list as "Mira Chen · You · Read the audit log" with the filters. The read that loaded a page is not in that page: the server answers with the reads before it.
+- **The sentence never promises less than is recorded.** A return to a list that is kept sends nothing and adds no event, and the sentence stays as it is.
+- **Nothing asks before a read.** No dialog confirms "Load older events", and no button carries a warning. The page never counts an administrator's reads, and never uses the words "monitored", "tracked" or "watched".
+
+**The list.** The row of Activity, with the same five places: the time with seconds and "UTC", the actor, the words, the target, and the address. Days are UTC days with sticky headings.
+
+- **Actor.** A person has the round avatar and their name, and Parcel has `setting-2`, as in Activity. This log has two actors of the type `system`: "Parcel" and "Abuse report form". "Instance operator" never stands here: that is the name an organization reads in its own log. A name is the person's own choice and can read "Parcel" or "Administrator". The shape cannot be chosen, and the target of an account's event is its email address.
+- **Target.** The name of `resource`: the email address of an account, the key of a case's object in mono, the name of a provider or an organization. After it, separated by " · ", stands what the table under "Words" gives, as "q4-report.pdf · Jon Abel's link" does in Activity. A case opens its page, and so does a provider that has an ID in an event that did not remove it. An account and an organization are text: People takes no address in its route, and Organizations has no page for one organization.
+- **Address and browser.** The address is `ip` in the last place of the row, and the place is empty where the event has none. Where the list is 80 rem wide, which is a window of 1536 px with the details closed, the row has a sixth place: the browser and the system that the interface recognises in `user_agent`, "Firefox on Linux" or "An unknown browser", by the rule of [section 15.31](#1531-sign-in-and-security). At every other width the browser is in the details. The text that was sent is in the details alone.
+- **No tone and no rank.** A row has no status colour and no icon for its action. A sign-in is not good news and a suspension is not an alarm here, and the page ranks nothing.
+- **Current row.** The row whose details are open has the ground `accent-subtle`, which is ink in this scope.
+
+**Words.** A sentence-case phrase for each of the 45 actions, in the patterns of Activity: a person's act starts with its verb in the past, and an act of Parcel names the thing first, except where the History of a case already has other words. The words go into `web/src/api/audit.ts` beside the others. An action that the interface does not know falls back to its identifier in sentence case, and a value that it does not know is shown as it was sent, in `code-small`.
+
+*An administrator and a person's account.* The target is the account's email address.
+
+| Action | Plain words | After the target |
+| --- | --- | --- |
+| `account.look_up` | "Looked up account". With `found` false: "Looked up an address with no account" | Nothing. With `found` false the target reads "Address not recorded" in `text-secondary`, because the server keeps no address that has no account |
+| `account.sessions_revoke` | "Signed account out everywhere" | "3 sessions ended", "1 session ended" or "no session was open", from `ended_sessions` |
+| `account.two_step_reset` | "Reset two-step sign-in" | What was removed, from `methods`: "authenticator app, passkeys, recovery codes" |
+| `account.recovery_link_create` | "Created recovery link". With `replaced` true: "Replaced recovery link" | Nothing |
+| `account.recovery_link_revoke` | "Revoked recovery link" | Nothing |
+| `account.organization_limit_update` | "Changed organization limit" | "5 to 2". A null is the default: "default of 5 to 2", "2 to default of 5" |
+| `account.disable` | "Disabled account" | "suspension of olive Org", from `organization`, where the event has one |
+| `account.enable` | "Enabled account" | "suspension of olive Org lifted" |
+
+*A person and their own account.* The actor and the target are the same person.
+
+| Action | Plain words | After the target |
+| --- | --- | --- |
+| `account.register` | "Created account" | "password" or the provider's name, from `method` and `provider`. With `instance_admin` true also: "first account, administrator of the instance" |
+| `account.login` | "Signed in" | The method, and the second step after "then": "password", "password, then authenticator app", "password, then passkey", "password, then recovery code", "passkey", "Keycloak" |
+| `account.password_change` | "Changed password" | With `replaced_recovery_link_password` true: "replaced the password from a recovery link" |
+| `account.sessions_end` | "Signed out all other sessions" | "2 sessions ended" or "no other session was open". With `at_sign_in` true it starts "at sign-in, " |
+| `account.passkey_add`, `account.passkey_remove` | "Added passkey", "Removed passkey" | The passkey's name in quotes: "Laptop" |
+| `account.authenticator_app_add`, `account.authenticator_app_remove` | "Added authenticator app", "Removed authenticator app" | Nothing |
+| `account.recovery_codes_create` | "Created recovery codes" | Nothing |
+| `account.provider_connect`, `account.provider_disconnect` | "Connected sign-in provider", "Disconnected sign-in provider" | "Keycloak, as mira@keycloak.example", from `provider` and `signed_in_as` |
+| `account.recovery_link_use` | "Used recovery link" | "created by Mira Chen", from `issued_by_name` |
+
+*Parcel and a person's account.* The actor is "Parcel".
+
+| Action | Plain words | After the target |
+| --- | --- | --- |
+| `account.two_step_wait` | "Too many wrong codes" | "5 wrong codes", from `wrong_codes` |
+| `account.recovery_link_expire` | "Recovery link expired" | "not used" |
+
+*Reads of this log.*
+
+| Action | Plain words | In place of the target |
+| --- | --- | --- |
+| `audit.read` | "Read the audit log" | The filters in words, joined by " · ", in the order action, "by one person", "about one account" (or case, organization or provider), "from" and "until" with their times, and "older than" with the time of `older_than`. With none of them: "no filter". The name "Audit log of the instance" is not repeated |
+
+*Sign-in providers.* The target is the provider's name, or its issuer in mono for a test before the first save.
+
+| Action | Plain words | After the target |
+| --- | --- | --- |
+| `identity_provider.create` | "Added sign-in provider" | Nothing |
+| `identity_provider.update` | "Changed sign-in provider". Where `enabled` alone differs: "Turned on sign-in provider" or "Turned off sign-in provider" | "was Keycloak" after a new name, and "new client secret" with `client_secret_changed` true |
+| `identity_provider.delete` | "Removed sign-in provider" | "2 accounts were connected", from `accounts` |
+| `identity_provider.test` | "Tested sign-in provider" | "passed", or what failed, from `result` |
+
+`result` is "passed" or the reason of the first check that failed. The row says it in a few words, and the provider's page has the server's sentence: "provider did not answer" (`unreachable`), "private address or no HTTPS" (`private_address`), "issuer does not match" (`issuer_mismatch`), "no usable addresses" (`unusable_endpoints`), "no PKCE with S256" (`pkce_unsupported`), "no client authentication that Parcel supports" (`client_auth_unknown`), "no signing keys" (`no_signing_keys`), "client refused" (`client_refused`) and "client not confirmed" (`client_not_checked`).
+
+*Moderation.* The words are those of the History of a case ([section 15.19](#1519-moderation)). The target is the key of the case's object in mono, and for `moderation.lift_suspension` the name of the organization. Both open the case.
+
+| Action | Plain words | After the target |
+| --- | --- | --- |
+| `moderation.dismiss`, `moderation.quarantine`, `moderation.remove` | "Dismissed case", "Quarantined object", "Removed object" | The organization's name, from `organization` |
+| `moderation.suspend_owner` | "Suspended organization" | The organization's name, and with `disable_accounts` true: "owners' accounts disabled" |
+| `moderation.lift_suspension` | "Lifted suspension" | "2 accounts enabled", from `enabled_accounts`, where it has any |
+| `moderation.place_hold`, `moderation.release_hold` | "Placed legal hold", "Released legal hold" | The organization's name |
+| `moderation.policy_update` | By an administrator: "Changed moderation policy". By Parcel: "Moderation policy changed" | By Parcel: "at the start of the server" |
+| `moderation.hash_scan_attest`, `moderation.hash_scan_withdraw` | "Gave attestation", "Withdrew attestation" | The service: "Cloudflare's CSAM Scanning Tool" for `cloudflare_csam` |
+| `moderation.report` | "Received report". The actor is "Abuse report form" | The category, by its label of section 15.19 |
+| `moderation.case_open` | "Opened case" | "from a report" or "from a scanner", and the category |
+| `moderation.file_changed` | "Object changed at its source" | "now 5 B", from `size` |
+
+*Organizations and the configuration.* These are whole sentences that take the place of the words and the target together, as a quota event does in Activity. Each names its organization, because this log has all of them.
+
+| Action | Sentence | After it |
+| --- | --- | --- |
+| `organization.quota_update` | "Quotas allowed for olive Org changed" | Nothing |
+| `organization.uploads_end` | "Ended 14 running uploads of olive Org", "Ended 1 running upload of olive Org" | Nothing |
+| `organization.recount` | "Counted the use of olive Org again" | "2 of 14 buckets were wrong" or "none of 14 buckets was wrong". With `finished` false: "stopped after 6 buckets, 1 was wrong" |
+| `instance.quota_update` | By `kind`: "Default quotas for organizations changed" (`team`), "Default quotas for personal organizations changed" (`personal`), "Marks of the quota notices changed" (`notices`) | For the marks: "75%, 90%, 100% to 60%, 95%, 100%" |
+| `attachments.endpoints_update` | "Endpoints for attached buckets changed" | Nothing |
+
+The actor of the last two, and of "Moderation policy changed", is "Parcel". The server found another configuration when it started, and it knows nobody who changed it. The details say so in one sentence: "Parcel read this from the server's configuration when it started. No administrator is named, because the change was made outside Parcel." In an organization's Activity `instance.quota_update` keeps its sentence with the host, "Default quotas of storage.acme.dev changed".
+
+**Filters.** The form of Activity: in one row above the list from 73 rem of the list's width, and behind the button "Filters (2)" below that, in a panel. Nothing is sent before "Apply". "Apply" without a change sends nothing.
+
+| Control | It offers | It sends |
+| --- | --- | --- |
+| Action | A combobox with headed groups, below. Typing narrows it. Nobody types an identifier | `action`, or `action_prefix` for a row that begins with "All" |
+| Account | An email address and "Find account", below | `resource_type=account` with `resource_id`, or `actor_id` |
+| From (UTC), Until (UTC) | The two fields of Activity. An event at "From" is in, and one at "Until" is out. "Until" before "From" says "Until is before From." beside the field, and nothing is sent | `since`, `until` |
+
+The applied filters stand as chips under the form, each with a `close` that removes it. A chip reads as its control does: "Sign-ins", "All moderation events", "About jon@acme.dev", "By Mira Chen", "From 29 Dec 2026, 09:00 UTC".
+
+*The groups of "Action".* The first row is "All events" and sends nothing. A group whose actions share a start gets a row for all of them, and the server compares that start as text.
+
+| Heading | Row for the group | It sends | Single actions under it |
+| --- | --- | --- | --- |
+| Accounts | "All account events" | `action_prefix=account.` | The 22 of the three account tables above, by their plain words |
+| | "Sign-ins" | `action=account.login` | It is the action "Signed in" under the name of its filter, moved up to the second place so that it is found without typing |
+| | "All recovery link events" | `action_prefix=account.recovery_link_` | |
+| Sign-in providers | "All provider events" | `action_prefix=identity_provider.` | 4 |
+| Moderation | "All moderation events" | `action_prefix=moderation.` | 13 |
+| Organizations | "All organization events" | `action_prefix=organization.` | 3 |
+| Configuration | None | | "Default quotas changed" (`action=instance.quota_update`) and "Endpoints for attached buckets changed" (`action=attachments.endpoints_update`) |
+| Reads of this log | "All reads of this log" | `action_prefix=audit.` | None. It is one action |
+
+- **"Configuration" has no row for all of it.** The request takes one action or one start, and the three events of the configuration begin with `instance.`, `attachments.` and `moderation.`. The page does not load two lists and merge them, and it never filters a loaded page and shows the rest as complete. "Changed moderation policy" stands under Moderation and finds both the administrators' changes and Parcel's. Question 58 (b).
+- **A type of target alone is no control.** Each type is one of the groups above.
+
+*A person.* The request wants an ID, and nobody types one. There are two ways to it.
+
+- **From an event.** The details of an event have "Show only events by Mira Chen" where the actor has an ID, and "Show only events about jon@acme.dev" where the target has one. The second names whatever the target is: an account, a case, an organization or a provider. A press is an "Apply": the chip is added to the filters that are set, and one request follows.
+- **By email address.** "Account" is the search of People, with its rules: the whole address, no suggestions, no search while typing, and a field that asks the browser to save nothing. "Find account" sends `GET /admin/accounts`, which is recorded as `account.look_up`. Under the field: "Enter the whole address. Finding an account is recorded as well." A found account takes the place of the field, as its address with a `close`, and under it a choice of two: "About this account", which is chosen, and "Done by this person". "Apply" then sends the list. So the two requests have a press each. "No account has the address jon@acme.dev." stands under the field as on People, and a search that was refused or failed is never sent again by itself.
+- **Parcel has no ID.** Its events are found by their action.
+- Both chips can be set together, "By Mira Chen" and "About jon@acme.dev": what one administrator did to one account.
+
+**Event details.** The inspector of Activity, titled "Event details". It docks beside the list from `lg`, is a sheet from the right at `md`, and covers the page on a phone. Opening it sends nothing.
+
+1. The words and the target as the heading, in `title-3`, and the time under it with seconds and "UTC".
+2. The "Show only" buttons, quiet, where they apply.
+3. The facts, each with a copy button: "Actor" with "You" where it applies, "Actor ID", "Target", "Target ID", then the rows of the action from the table below, then "Address", "Browser", "Client", "Request ID", "Action" with the identifier in mono, and "Event ID". A fact without a value is absent.
+4. "Recorded details", a closed disclosure with `metadata` as the server sent it, in `code-small`. It is there for every event, so the interface never hides a field, and a field of a newer server is readable at once.
+
+- **"Client" is `user_agent` as it was sent,** in `code-small` under its label, with characters that cannot be seen written out, as in Activity. It comes from whoever sent the request, so it stands nowhere as a sentence and never in the row.
+- A note, a notice, a statement and the name of a passkey are also text of a person. Each stands under its own `caption` label as plain text.
+- No secret is in an event, and the interface adds none: a client secret reads "Changed" and nothing else.
+
+| Events | Rows of the action |
+| --- | --- |
+| Sign-ins and new accounts | "Method", "Second step", "Provider". "Administrator of the instance: Yes" for the first account |
+| `account.sessions_end`, `account.sessions_revoke` | "Sessions ended" |
+| `account.two_step_reset`, `account.recovery_link_use` | "Removed", the methods, or "Nothing". For a used link also "Created by", the name and the ID |
+| `account.organization_limit_update` | "Before", "After" and "Default of the instance" |
+| `account.disable`, `account.enable` | "Organization" and "Case", which opens the case |
+| `account.provider_connect`, `account.provider_disconnect` | "Provider", "Provider ID" and "Signed in there as" |
+| `identity_provider.create`, `.delete`, `.test` | "Kind" ("OpenID Connect" for `oidc`), "Issuer", "Client ID", "Connected accounts", "Result", each where the event has it |
+| `identity_provider.update`, `moderation.policy_update`, `attachments.endpoints_update` | One row for each value that differs between `before` and `after`, as "Keycloak to Company", under the label that the value has on its own page. The endpoints are two lists, "Added" and "Removed". `only_trusted` reads "Listed endpoints only" or "Listed endpoints and every public address with HTTPS". For Parcel's change of the policy also "Scanners" |
+| Decisions of moderation | "Organization", "Note", "Notice to the owner", "Status before" and "Owners' accounts disabled", with the labels of section 15.19. For a lifted suspension "Accounts enabled", the IDs |
+| `moderation.hash_scan_attest`, `moderation.hash_scan_withdraw` | "Service", "Statement", "Attested by" and "Attested" with its time |
+| `moderation.report`, `moderation.case_open`, `moderation.file_changed` | "Category", "Report reference" in `code-small`, "Source", the findings as scanner, label and time, and "Size" |
+| `organization.quota_update`, `instance.quota_update` | A line for each kind, as "Storage quota none to 1 TiB" and "Object quota none to 1,000,000". For an organization also "Used then", the figures that the server counted at that moment |
+| `organization.uploads_end`, `organization.recount` | "Room held" as a size and a number of objects. "Buckets counted", "Buckets that were wrong" and "Finished" |
+
+- **What the organization reads.** Four events always tell their organization: `organization.quota_update`, `organization.uploads_end`, `moderation.suspend_owner` and `moderation.lift_suspension`. Their details end with two sentences: `olive Org reads this in its own log as "Organization suspended", by "Instance operator". No administrator is named there.` The words are those of Activity. A decision on a file and a recount tell the organization only when something changed for it, and this event does not say whether it did, so they get no such sentence. This log never shows the event of the organization itself.
+
+*A read.* The details of `audit.read` show what was asked for, so that an administrator can tell what another one looked at.
+
+```text
+Event details                                                          ✕
+
+Read the audit log
+30 Dec 2026, 14:01:52 UTC
+
+Show only events by Mira Chen
+
+Actor        Mira Chen · You
+Actor ID     5c1e0f6a-2b7d-4c1e-9a53-0d1f6e2a7b90
+Filters
+  Action     Signed in · account.login
+  About      Account 0b9d44e2-91c7-4a0e-b6f2-7c3d5e8a1f04
+  From       29 Dec 2026, 09:00:00 UTC
+Page         Events older than 30 Dec 2026, 13:58:40 UTC
+Address      203.0.113.7
+Browser      Firefox on Linux
+Client       Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0
+Request ID   0f3c6a1e9b2d4c7a
+Action       audit.read
+Event ID     8a0f2c44-6d1b-4e0a-8f37-2b9c5d7e1a66
+
+▸ Recorded details                                   Apply these filters
+```
+
+- **Filters.** One row for each key of `filters`, under the labels of the form. An action reads in its plain words with the identifier after it. A start reads as the name of its group, "All account events", with the start in mono, and a start that is no group is shown in mono alone. "By" and "About" are IDs in `code-small`, with the type of the target before it. With no key: "None. This read had no filter."
+- **A name beside an ID** stands there when an event on screen has that ID as its actor or its target. The page asks nobody for it. The server records the IDs of a read and not the names, so without that event the row is an ID. Question 58 (a).
+- **Page.** With `older_than`: "Events older than 30 Dec 2026, 13:58:40 UTC", the time to the second, and the whole value in the recorded details. It means that the read was a later page and showed events from that time or before. Without it: "The newest events".
+- **"Apply these filters"** is a quiet button. It sets the form to the filters of that read, without `older_than`, and sends one request, which is the reader's own read and is recorded as theirs. It is also the way to the name behind an ID. It is absent on a read without a filter.
+- The event does not say how many events were shown. The page states no number.
+
+**States**
+
+| State | Design |
+| --- | --- |
+| Loading, on opening | The filters and the line about reading are real. Under them eight skeleton rows. The page header has no time and no "Load newest events" yet |
+| Loading, after "Apply", "Clear" or a chip | The rows leave at once, because they answer another question, and the skeleton takes their place. The chips show the new filters. The details close |
+| Loading the newest events | The rows stay under the 2 px bar of section 13 until the answer is there. Then the list is the newest page alone, and the details close unless their event is on it |
+| Loading older events | The button is pending and keeps its width. "Loading older events" is announced, then "100 older events loaded". The place in the list does not move |
+| Empty | Only a log that has nothing: a 56 px neutral tile with `activity`, "No events yet" in `title-3`, and "Sign-ins, changes by administrators and changes of the configuration appear here." No button. A running instance has the sign-in of the administrator who reads, so this state is captured from a fixture |
+| No results | "No events match these filters." and "Clear filters", which is a read. Under it, in `small`: "Events inside an organization are in that organization's own log." The filters and the chips stay |
+| End of the list | "Load older events" is absent. In its place, in `small`: "No older events.", or "No older events match these filters." The count stays: "1,204 events loaded". The page never says "all" of a number it does not have, and names no age |
+| Error on the first page | In place of the list, as section 13 says: "The events did not load.", the request ID with a copy button, and "Try again". The filters stay |
+| Error on a later page | The rows stay. In the status line: "Older events did not load.", the request ID and "Try again", which asks for that page alone |
+| A refused filter, `422` | The server's sentence with its fields, and "Clear filters". The pickers send only values that the server takes, so this is a fault of the interface |
+| Too many requests, `429` | The server's sentence with the time from `Retry-After`. Nothing is sent again by itself |
+| Offline | The caution callout of section 13. Loaded rows stay readable, and the details open. Every control that reads is disabled with the reason "Connection lost.": "Apply", "Clear", the chips, "Find account", both "Load" buttons, "Show only" and "Apply these filters". **When the connection is back nothing is sent:** the callout leaves and the list is the one that was loaded, with its time. A page that was opened offline has, in place of the list, "The events are not loaded." and the button "Load events" |
+| Sign-in too old, `403` `recent_sign_in_required` | The dialog of section 15.23, over the skeleton on entering and over the rows in the middle of work. The filters, the loaded rows, the open event and the place in the list are kept. After the sign-in **the one request that was refused is sent again, once, and no other**: the first page on entering, the next page after "Load older events". A refused request wrote no event, so the press still has exactly one. Where the passkey of another account was used, the app is loaded again as that section says |
+| Session ended, `401` | The session-ended dialog of section 13, with the same rule for the request that was refused |
+| Permission denied, `403` `instance_admin_required` | On entering: the permission state of the instance scope, without its markers: "Only an administrator of this instance can open Audit log." and the way back. In the middle of work, for a person who was an administrator a moment ago: the rows, the filters and the details are removed from the page and from memory, and the same state shows. The next page of a list is refused like the first |
+| A link from another site, a key | Nothing to draw. The app sends its requests from its own address with the session, so the server's refusals of other sites and of keys are never an answer to it |
+
+One state is this page's own: "The events are not loaded." with "Load events". It stands wherever the first page was never asked for.
+
+**Widths and themes**
+
+| | Desktop, 1440 | Tablet, 1024 and 768 | Phone, 390 |
+| --- | --- | --- | --- |
+| Shell | The full sidebar with the row "Audit log" last | The rail, with the row's name as its tooltip | The menu "Instance navigation" in the page header, with "Audit log" last |
+| Page header | The breadcrumb, then "As of 14:02:11 UTC" and "Load newest events" at the right | The same | The breadcrumb is "Audit log" alone. The time and the button stand under it, the button at full width |
+| Filters | In one row above the list while the list is 73 rem wide. With the details docked the list is narrower, and the row becomes the button "Filters (2)" | The button "Filters (2)", which opens the panel from the right | The button at full width. The panel is a sheet from the bottom edge with "Apply" and "Clear" pinned above the safe area, and every field at full width |
+| Chips | One row under the form | They wrap | They wrap, and each is 44 px high |
+| The line about reading | One or two lines | Two lines | Four lines at most. It is never cut and never behind a "More" |
+| Rows | Five places, also with the details docked. Six, with the browser, where the list is 80 rem wide | Five places at 1024 with the details closed. Below 45 rem of the list's width, which is 768 and 1024 with the details docked, two lines: the time and the actor, then the words and the target. The address is in the details | Two lines, as on the tablet. "You" stays beside the name. A key and an address break anywhere and never push the row wider |
+| Event details | Docked beside the list, which keeps 608 px | Docked at 1024, a sheet from the right over a scrim at 768 | It covers the page, with its close button at the top, and the browser's Back closes it without a change of the address. "Show only" and "Apply these filters" are at full width |
+| Status line | The count at the left, "Load older events" or the end sentence at the right | The same | The count, and under it the button at full width |
+| Skeleton | Eight rows of five places | Eight rows, of two lines below 45 rem | Eight rows of two lines |
+| Empty, no results, not loaded, error on the first page | In the place of the list, left aligned at the gutter, in a column of `--pc-layout-content-form` | The same | The width less the gutters, and the button at full width |
+| Error on a later page, end of the list | In the status line, at the right of the count | The same | Under the count. "Try again" at full width |
+| Offline | The callout under the page header, above the filters | The same | The same. The disabled buttons keep their places |
+| Permission denied | The state of the instance scope, which has no scope bar and no sidebar | The same | The same |
+| Sign in again | The dialog of section 15.23 | The same | Its sheet from the bottom edge |
+
+- **Light and dark** differ in tokens alone, and the scope keeps ink as its accent in both. The scope bar is `caution-subtle`, the day headings are `bg-sunken`, the hairline under a row is `border-subtle`, the current row is `accent-subtle`, and "You", the times and the line about reading are `text-secondary`, which the [contrast report](contrast.md) holds at 4.5:1 on every ground that a row can sit on. No row has a tone in either theme.
+- At 320 px and at 200% zoom nothing scrolls sideways. A time never breaks inside itself.
+
+- **Motion.** Nothing new moves. Rows arrive without a slide, and the details open as in Activity.
+- **Accessibility.** The list is a list of buttons under day headings, as in Activity, and a row is named by its whole line: "13:58:40 UTC, Mira Chen, you, Signed in, mira@acme.dev, password, then authenticator app". `Enter` opens the details, focus moves to their heading, and `Esc` closes them and returns it to the row. The line about reading is plain text before the list in the reading order, and it is not announced again after a load. The results of a load are status messages: "100 events loaded", "No events match these filters", "100 older events loaded". The time of the list is text beside its button. "Find account" follows People: the found account is announced, and "No account has the address" is tied to the field. Every target is at least 24 px, and 44 px on a phone.
+- **Fixtures.** Invented names, addresses of `example.org` and `acme.dev`, and IP addresses from the documentation ranges, as section 17.1 rules. A capture of this page shows no real person.
+
+**Not here:** an export, whose every page would be a read and whose file would carry every address out of Parcel, and which waits for the decision on how long events are kept; a list that follows new events by itself; a count of all events, which the server does not give; a severity or a colour for an event; a search in free text; a filter by project, which the server refuses; a filter for the events of Parcel alone, which have no ID; a filter in the address, or a link from another page that carries one; rows of an organization's own events; a way to delete or change an event; runs of the same event folded into one row; and a link from People to this log.
+
 ---
 
 ## 16. Implementation notes
@@ -6835,8 +7131,16 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
     - **(c) Why a sign-in was stopped.** `409` `sign_in_stopped` has one sentence, "took too long", for a sign-in that ran out and for one that another session ended. Asked: a word in the answer that tells the two apart. Until then the callout names both causes, and it suggests the box where the sign-in had none.
     - **(d) Whether a person is signed in.** `Account` says nothing about sessions, so People shows no fact and the confirmation no number. Asked: nothing. A list of a person's sessions for an administrator is not wanted: the page shows nothing else about a person's sign-in either ([section 15.38](#1538-people)).
     - **(e) A notice after a press that ended nothing.** `endAccountSessions` writes its record at every press, so `sessions_ended_at` is set when `ended_sessions` is 0. The person then reads "An administrator signed you out everywhere", and no session of theirs ended. Asked: whether that is meant. Until then the result on People says that the person still sees a notice.
-    - **(f) The records.** `account.sessions_end` and `account.sessions_revoke` are written, and no request reads them, as part (d) of question 50 says. No page links to an audit log.
+    - **(f) The records.** `account.sessions_end` and `account.sessions_revoke` are written, and no request reads them, as part (d) of question 50 says. No page links to an audit log. **0.37.** Answered with question 58.
     - **(g) Too many wrong passwords.** Finding N5 of the security review: someone who knows an address can use up the sign-in tries of its account, and the box does not help a person whose right password answers `429`. No page can tell that case from the person's own mistakes, so the sign-in screen says nothing new. Step 4 on Sessions names the operator for a person who cannot stay signed in. Asked: nothing here. The limit is a separate issue.
+58. **0.37. What the audit log of the instance still needs.** Read against the contract at `a73a2fc` of the branch `feat/instance-audit`, which is final for issue #59. [Section 15.41](#1541-instance-audit-log) uses its names. `GET /admin/audit-events` answers part (d) of question 50, part (d) of question 56 and part (f) of question 57: the records of People are read there. Each part says what the design does until it is answered:
+    - **(a) The names in a read.** `audit.read` has the IDs of its filters and no names, so "which administrator looked at whom" reads as an ID. Asked: the names of the actor and the target of a filter in the event, as `account.recovery_link_use` has `issued_by_name`. Until then the details show a name where an event on screen has that ID, and "Apply these filters" leads to it with a read of the reader's own.
+    - **(b) The configuration as one group.** The request takes one `action` or one `action_prefix`, and the events of the configuration begin with `instance.`, `attachments.` and `moderation.`. Asked: nothing that has to change. A start that can be given more than once would allow a row "All configuration events". Until then the picker has the two actions singly, and the policy under Moderation.
+    - **(c) The events of Parcel alone.** An actor of the type `system` has no ID, and no parameter takes a type of actor. Asked: a filter for the type of actor, which part (k) of question 52 asked of the organization's log as well. Until then these events are found by their action.
+    - **(d) How long events are kept.** They never expire, and the owner decides (decision 30). The page names no age. An export waits for the same decision.
+    - **(e) One ID for a person.** The design sends the `id` of `Account` as `actor_id` and as `resource_id` of the type `account`. The server uses the same ID for both at `a73a2fc`, in `backend/internal/identity/accounts.go`, and the contract does not say so. Asked: one sentence there.
+    - **(f) Requests that the app must not send.** For the feasibility review, because the review of the server warns of it: "An endless list that loads all its pages again also writes one event per page." Three places of the app as built reach a list in the shared cache. After a sign-in in the dialog, `web/src/admin/Admin.tsx` invalidates every query under `/admin/` that had failed. "Try again" in `web/src/api/Feedback.tsx` calls the `refetch` of the list. And `usePaged` in `web/src/api/client.ts` gives a list a stale time of 30 seconds. Asked: whether any of the three makes an endless list ask again for the pages it holds, that this list stays out of each one that does, that it is kept while the instance scope is open and dropped with it, that nothing of it reaches the address, and one test that counts. The test opens the page, applies a filter, loads older events twice, opens and closes an event, takes the focus away and gives it back, cuts the connection and restores it, and signs in again after a refused next page. It then finds five `audit.read` events and no more: one for the opening, one for the filter and three for the three older pages.
+    - **(g) Back on a phone.** The details close on the browser's Back without a change of the address. Asked: whether the router can hold that in the state of the history. If not, the close button alone closes them.
 
 ---
 
@@ -6929,6 +7233,7 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.33.** Recovery link ([section 15.39](#1539-recovery-link)), on the backend of the branch `feat/recovery-link`, with the real server and no patched answer. People: a result with "None"; the confirmation; the sheet with the link hidden and with it shown, at 1440, 768 and 390; the leave dialog; a result with a link that is not used yet; `Replace the recovery link for …?`; the revoke dialog and its result; a disabled account with its reason; the administrator's own account, with the sentence that names both actions; the refusal `provider_sign_in` with "Reset two-step sign-in"; the refusal `last_sign_in_method` with "Create recovery link"; a create that got no answer, and `idempotency_secret_not_replayable` after it; a revoke answered with `404`; the sign-in-again dialog over the confirmation; and offline with the sheet open. The recovery page at 1440, 1024, 768 and 390, light and dark: checking; the form; a password that is too short; the pending button; the sign-in form with "Your new password is set."; the link that does not work; the same state after a use that got no answer; "Ask the operator" without a token; too many attempts; "Cannot reach storage.acme.dev"; and a browser that is signed in to another account. Once at 320 px wide and once at 200% zoom. Sign-in and security as the sign-in after a used link opens it, with the notice. The stage film from the link through "Set password" and the sign-in into Sign-in and security, on desktop and phone. No capture shows a link that works: each one is used or revoked before its capture is kept.
 - **0.34.** Also for the recovery link: Sign-in and security with "Someone used a recovery link" in both wordings of its last sentence; "Change password" with and without "Current password"; the sheet with the link hidden at 1440, 390 and 320; the refusal `provider_sign_in` with its button; "Cannot reach the server"; and a check and a create that got no answer while the browser is online, with "Try again" enabled. The stage film starts before the first frame of the page, and a second film goes from the sign-in screen through "Forgot?" and back.
 - **0.35.** Ending sessions ([section 15.40](#1540-ending-sessions)), on the backend of the branch `feat/end-sessions` at `a41257d` or later, with the real server and no patched answer. The sign-in screen at 1440, 1024, 768 and 390, light and dark: the box unticked and ticked, with a passkey button and a provider button under it; a wrong password with the tick kept; the second step with its sentence, for a code, a passkey and a recovery code; the connect step with the sentence, and its password form with the box; the callout of a stopped sign-in without the box and with it, the first one made by a second session that ends all others between the password and the code; and once at 320 px wide and once at 200% zoom. Sign-in and security: the result "All other sessions are signed out" on an account with a password and on one without; the notice "An administrator signed you out everywhere" alone, beside the reset notice and beside the wrong codes, with two-step sign-in on and off; and the page that was asked for after the next sign-in of the same account. The session-ended dialog with the box, its second step with the sentence, and both toasts. Sessions at 1440, 768 and 390: three rows, one row, an unknown browser without an address, the result with three sessions, with one and with none, a row that was not signed out, loading, error and offline. People: the four buttons; the confirmation; the result with three sessions, with one and with none; the administrator's own account; the sign-in-again dialog over the confirmation; a request without an answer; and the page of a person who is no administrator any more. Two films, each on desktop and phone, with a second browser that ends all other sessions once a second: a sign-in without the box that never stays, and the same sign-in with the box that does. **0.36.** The captures of the page Sessions wait for issue #69. One state is added for this issue: the session-ended dialog with the five sentences of a stopped sign-in, which is a second step that was stopped without the box, at 768 and 390.
+- **0.37.** Instance audit log ([section 15.41](#1541-instance-audit-log)), on the backend of the branch `feat/instance-audit` at `a73a2fc` or later, with the real server and no patched answer, at 1440, 1024, 768 and 390, light and dark. The list with rows of each table under "Words", among them a person's own events with "You", a read without a filter, a read with filters and a read of a later page, a sign-in with a second step, a look-up of an address with no account, a decision of moderation that disabled accounts, a recount that stopped early, and the three events of the configuration by Parcel. The row with the browser at 1536. The picker "Action" open, and narrowed by typing. "Find account" with a found account and both choices, with no account, and refused. The chips, alone and wrapped. The details of a sign-in, of a changed provider, of a changed policy and of an event that an organization also reads; the details of a read with every filter, with a name beside an ID and without one, and of a read without a filter. Each state: loading on opening; loading after "Apply"; loading the newest and older events; the empty log, as a fixture; no results; the end of the list with and without filters; an error on the first page and on a later page; offline with rows, and a page that was opened offline with "Load events"; the sign-in-again dialog on entering and over the rows, and the list after it; the session-ended dialog; and the permission state, on entering and for a person who lost the right with rows on screen. The sidebar and the rail with "Audit log" last, and the phone's menu. Once at 320 px wide and once at 200% zoom. And one film of the network panel beside the page for question 58 (f): its presses and the requests that they send, with the window losing and getting focus and the connection cut and restored.
 
 Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
 
@@ -7062,6 +7367,13 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] The notice of an administrator's sign-out shows with two-step sign-in on and off, and one request marks it with the other notices.
 - [ ] People has no button that signs out the administrator's own account, and shows nothing about a person's sessions before the press.
 - [ ] The table of sessions never prints a user agent as it was sent.
+- [ ] **0.37.** The audit log of the instance sends one request for one press, and none on focus, on a timer, on reconnecting or after an error. It never asks again for a page that is on screen.
+- [ ] No filter, cursor or event of that page is in the address.
+- [ ] The line about reading is plain text in every state that shows the filters, and nothing asks before a read.
+- [ ] Each of the 45 actions reads in its plain words, and an action or a value that the interface does not know is shown as it was sent.
+- [ ] The details of a read show every recorded filter and `older_than`, and state no number of events.
+- [ ] The end of the list names no age and no total.
+- [ ] No row of that page has a tone, and a user agent stands in the details alone, under "Client".
 
 **Not allowed**
 
@@ -7098,12 +7410,13 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
 | 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
 | 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
-| 21 | Questions 19 to 57 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 21 | Questions 19 to 58 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
 | 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
 | 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
 | 25 | Limits of the instance above an organization's sharing policy, for an operator who hosts several organizations | Owner | The organization is the top level, and "Parcel's default" is the server's built-in value |
 | 26 | Telling the owner of a link that someone else changed or revoked it | Owner and backend | Nothing is sent. The link's page, its History and Activity show who did it |
+| 30 | How long the events of the instance are kept. They hold the email address, the IP address and the browser of everyone who signed in, and today they never expire | Owner | Nothing expires. The audit log of the instance names no age and no limit, ends with "No older events.", and has no export ([section 15.41](#1541-instance-audit-log)). A limit, once decided, gets a sentence at the end of the list |
 
 Closed:
 
@@ -7159,3 +7472,4 @@ Closed:
 | 2026-12-29 | 0.33 | Draft, before the pages of the recovery link are built (issue #61). It follows the owner's decision of 28 Dec 2026, and the contract and the addition to ADR 0009 in the working tree of the branch `feat/recovery-link` on 29 Dec 2026, which were not committed. New: [section 15.39](#1539-recovery-link). No new element and no new icon. On Instance, People the result gets the fact "Recovery link" and the action "Create recovery link" beside "Reset two-step sign-in", and a table says which of the two fits which loss. The confirmation says what the link does to the person when it is used, and its button is the ink primary and not `danger-solid`, because the press removes nothing. The link is shown once in the sheet of section 15.13, hidden after the `#` until "Show", with its expiry and one sentence about handing it over, and with no way to send it. A link that waits reads "Not used yet" with its expiry and "Revoke link", which asks first, and the action reads "Replace recovery link". The administrator's own account has neither action. A disabled account has the button disabled with the server's sentence. `provider_sign_in` is told after the press and offers "Reset two-step sign-in", and `last_sign_in_method` at a reset now offers "Create recovery link", so each refusal leads to the action that works. A create that got no answer is sent again with its key, and a link that cannot be shown again is replaced. The recovery page is a stage at `/recover#<token>`: one field under the existing minimum length, with what the press does written above it. The server says nothing about the account and signs nobody in, so the page names no address and "Set password" leads to the sign-in form with "Your new password is set. Sign in with it." After that sign-in the person reads the reset notice of section 15.31, word for word. A link that is unknown, used, expired, replaced or revoked is one state with the server's sentence. `/recover` without a token says that the operator can give a link, and "Forgot?" on the sign-in screen leads there. A use that got no answer never reads "Not sent", because the password may be set. Sections 4.6, 4.7, 9.4, 15.1, 15.18, 15.31 and 15.38 follow, sections 17.1 and 17.3 have the captures and the lines, decision 29 is closed, and question 56 lists what the contract does not say: the lifetime as a number, whose link it is, what became of a link, the records, a notice that its reader cannot act on, and a link that waits and opens nothing. |
 | 2026-12-30 | 0.34 | After [review 1 of the recovery link](reviews/fable-recovery-link-review-1.md), of the pages as built at `293e556` of the branch `feat/recovery-link-web`, which has the server's fixes merged and is not merged itself. All of it is in [section 15.39](#1539-recovery-link). From the contract: `reset_by` tells a recovery link from a reset, so a link that was used has its own notice, "Someone used a recovery link", and the reset notice of section 15.31 keeps its words for a reset. The new notice names no method that was removed, and its last sentence sends a reader who does not know the password to the operator for a recovery link. While `password_from_recovery_link` is true, that reader changes the password without the current one. A link also stops when its creator has a new password and when a provider alone opens the account, and `recovery_link_expires_at` is null for as long. Parts (b), (e) and (g) of question 56 are answered. From the review: the hidden part of the link is one run of eight dots that never breaks; the box of the sheet stands at the left and "Done" at the right; "Expires" and its time stand on one line on a phone; the three buttons of People fit in one row at 768; the line of the heading is kept while the link is checked, so the address never moves; the stage changes once after the password is set; the stage button keeps its place while it is pending; the mark keeps its height between the sign-in screen and the recovery page; and the heading of a check without an answer is "Cannot reach the server". Section 17.1 follows. |
 | 2026-12-30 | 0.35 | Draft, before the pages of ending sessions are built (issue #62). It follows the contract at `a41257d` of the branch `feat/end-sessions`, the part "Ending a stolen session" of ADR 0009, and finding S1 of the security review `docs/design/reviews/opus-end-sessions-review-1.md`. New: [section 15.40](#1540-ending-sessions). No new element and no new icon. The sign-in form gets one checkbox, "Sign out all other sessions", under the password field and before every button, with the hint "Use this if you keep getting signed out, or if someone else may be signed in as you." It is unticked on every load, and its value goes with the password, a passkey or a provider. A sign-in that carries it says so in one sentence at the second step and on the connect step, and never in a control. After it, Sign-in and security opens with the result "All other sessions are signed out", which names no number and says what to check. A stopped sign-in no longer reads "took too long" alone: the callout names both causes, and where the sign-in had no box it suggests the box and never ticks it. The session-ended dialog gets the same box, because a person without a second step whose session keeps ending reads that dialog and no other page. The page Sessions is briefed: the list, "Sign out" for a row, "Sign out all other sessions", and four steps for a person who thinks that someone else is signed in. On Instance, People the result gets a fourth action, "Sign out everywhere", first in the row. Its confirmation says that it takes away no way to sign in, its button is `danger-solid`, its result gives the number of sessions, and zero has its own sentence. The administrator's own account has no such button. The person reads the notice "An administrator signed you out everywhere" on Sign-in and security for 30 days, after the wrong codes in the fixed order and with two-step sign-in on and off. The one request marks it with the others, which ends the redirect at every sign-in that finding S1 describes, and inside the session-ended dialog a toast says it. Sections 4.6, 4.7, 9.4, 13, 15.1, 15.17, 15.18, 15.23, 15.31, 15.38, 15.39 and 18.1 follow, sections 17.1 and 17.3 have the captures and the lines, and question 57 lists what the contract does not say: whether a running sign-in carries the choice, the number that a sign-in ended, why a sign-in was stopped, and a notice after a press that ended nothing. |
+| 2026-12-30 | 0.37 | Draft, before the page of the instance's audit log is built (issue #59). It follows the contract at `a73a2fc` of the branch `feat/instance-audit`, which is final and not merged, the part "The log of the instance" of ADR 0004, and the [security review](reviews/opus-instance-audit-review-1.md). New: [section 15.41](#1541-instance-audit-log). No new element and no new icon: the page is the list of Activity with its rows, its day headings and its inspector. It is "Audit log" at `/admin/audit`, the last row of the instance's sidebar, with `activity`. Reading it is an event, so the page sends one request for one press and none by itself: not on focus, on a timer, on reconnecting or after an error, and never again for a page that is on screen. "Load newest events" and "Load older events" are the two ways to more, the list says the time it is from, and it is kept while the instance scope is open. Nothing of the page is in the address, which is the one exception to section 4.6: a filter in a link would be recorded in the name of whoever followed it, as finding S1 of the review describes for the API. One paragraph of plain text says that reading is recorded, and an administrator's own events carry "You", so their reads stand in the list. Each of the 45 actions has its plain words and what follows its target, in the patterns of Activity and with the words that the History of a case already has. The filters are an action or a group of actions, an account found by its whole address or taken from an event, and two times. "Configuration" has no row for all of it, because the request takes one start. The details show every fact of an event and the record as it was sent, and for a read its filters and the page it was. The states include one of this page's own, "The events are not loaded." Sections 4.6, 9.4, 15.18, 15.36 and 15.38 follow, sections 17.1 and 17.3 have the captures and the lines, decision 30 is how long these events are kept, and question 58 lists what the contract does not give and what the feasibility review has to check: names beside the IDs of a read, one filter for the configuration, a filter for Parcel's own events, and the three places of the app that could ask for loaded pages again. |
