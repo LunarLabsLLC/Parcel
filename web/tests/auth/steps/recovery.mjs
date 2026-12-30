@@ -46,19 +46,23 @@ async function lose(route) {
 async function stage({ p, person, check, issue }) {
   await person.goto("/login");
   await role(person, "link", "Forgot?").waitFor();
+  const mark = person.getByRole("img", { name: "Parcel", exact: true });
+  const top = (await mark.boundingBox()).y;
   await check(person, "sign-in-forgot");
   await role(person, "link", "Forgot?").click();
   await heading(person, "Ask the operator");
+  assert.equal((await mark.boundingBox()).y, top);
   await check(person, "ask-operator");
   await role(person, "link", "Back to sign-in").click();
   await heading(person, "Sign in to Parcel");
+  assert.equal((await mark.boundingBox()).y, top);
   const url = await issue();
   const wait = await hold(person, checkPath);
   await person.goto(url, { waitUntil: "commit" });
   await wait.sent;
   assert.equal(new URL(person.url()).hash, "");
   assert.equal(await newPassword(person).count(), 0);
-  await person.locator("h1:not(.sr)").filter({ hasText: "Checking your link" }).waitFor();
+  await person.locator("h1:not(:has(.sr))").filter({ hasText: "Checking your link" }).waitFor();
   await check(person, "checking");
   wait.release();
   await heading(person, ready);
@@ -83,11 +87,19 @@ async function stage({ p, person, check, issue }) {
   await person.context().setOffline(false);
   assert.ok((await input.inputValue()) === password);
   const pending = await hold(person, usePath);
+  const buttonTop = (await set.boundingBox()).y;
   await input.press("Enter");
   await pending.sent;
   assert.ok(await input.evaluate((el) => el.readOnly));
+  assert.equal((await person.locator("form [data-variant=stage]").boundingBox()).y, buttonTop);
   await check(person, "setting-password");
+  const session = await hold(person, "**/api/v1/me");
   pending.release();
+  await session.sent;
+  await heading(person, ready);
+  await text(person, "Setting password").waitFor();
+  assert.ok(await input.evaluate((el) => el.readOnly));
+  session.release();
   await heading(person, "Sign in to Parcel");
   await byName(person, "Sign in with it.");
   await person.waitForFunction(() => document.activeElement?.name === "email");
@@ -97,7 +109,7 @@ async function stage({ p, person, check, issue }) {
   await button(person, "Sign in").click();
   await text(person, recovered).waitFor();
   await byName(person, "check any connected sign-in providers");
-  await byName(person, "contact the operator of");
+  await byName(person, "ask the operator of " + new URL(url).host + " for a recovery link.");
   assert.equal((await api(person, "/me/two-step")).reset_by, "recovery_link");
   assert.equal((await api(person, "/me")).user.password_from_recovery_link, false);
   assert.equal(await person.getByText(/passkeys and recovery codes were removed/).count(), 0);
@@ -147,6 +159,12 @@ async function manage({ p, person, check, pwd, route, expire }) {
   const link = await dialog(p).locator("output").textContent();
   assert.ok(link.startsWith(process.env.PARCEL_TEST_URL + "/recover#"));
   await api(p, route, undefined, "DELETE");
+  const revoked = await p.request.post("/api/v1/auth/recovery-links/check", {
+    data: { token: new URL(link).hash.slice(1) },
+    headers: { Origin: new URL(link).origin },
+  });
+  assert.equal(revoked.status(), 404);
+  assert.equal((await revoked.json()).code, "recovery_link_invalid");
   await check(p, "link-shown");
   await confirm(p, "Hide").click();
   await confirm(p, "Copy recovery link").click();
@@ -213,6 +231,7 @@ async function refusals({ p, sql, check }) {
   sql(`INSERT INTO passkeys (user_id, host, credential_id, public_key, flags, sign_count, transports, name)
     SELECT id, 'localhost', 'device', 'public', 0, 0, '{}', 'Office' FROM users WHERE email='jon@example.org'`);
   await find(p);
+  await check(p, "people-with-passkey");
   await button(p, reset).click();
   await confirm(p, reset).click();
   await confirm(p, create).waitFor();
@@ -252,6 +271,7 @@ async function lostReplies({ p, person, issue, route, check }) {
   await p.route(makePath, lose, { times: 1 });
   await confirm(p, create).click();
   await byName(dialog(p), "The request got no answer.");
+  await dialog(p).getByRole("button", { name: "Try again", disabled: false }).waitFor();
   await check(p, "create-unanswered");
   await confirm(p, "Try again").click();
   await byName(dialog(p), "A recovery link was created");
@@ -265,7 +285,8 @@ async function lostReplies({ p, person, issue, route, check }) {
   const link = await issue();
   await person.route(checkPath, (r) => r.abort(), { times: 1 });
   await person.goto(link);
-  await heading(person, "Cannot reach " + new URL(link).host);
+  await heading(person, "Cannot reach the server");
+  await person.getByRole("button", { name: "Try again", disabled: false }).waitFor();
   await check(person, "cannot-reach");
   await button(person, "Try again").click();
   await heading(person, ready);
@@ -279,6 +300,7 @@ async function lostReplies({ p, person, issue, route, check }) {
   await person.route(usePath, lose, { times: 1 });
   await button(person, "Set password").click();
   await byName(person, "Your password may be set already.");
+  await person.getByRole("button", { name: "Set password", disabled: false }).waitFor();
   await check(person, "use-unanswered");
   await button(person, "Set password").click();
   await byName(person, "Your first try may have set the password.");

@@ -43,9 +43,11 @@
 .stage {
   grid-template-columns: minmax(0, 1fr);
 }
-.stage[data-recovery] .column {
-  --sign-in-offset: max(0px, calc(50svh - 20rem));
-  margin-block: var(--sign-in-offset) auto;
+.stage .column[data-login] {
+  margin-block: max(0px, calc(50svh - 20rem)) auto;
+}
+.stage[data-recovery] .heading h1 {
+  min-block-size: 1lh;
 }
 .stage[data-recovery] .column > p {
   text-align: start;
@@ -104,7 +106,7 @@
 .column .form [class]:has(> input) {
   min-height: var(--pc-control-lg);
 }
-.column .form [type="submit"][data-variant="stage"] {
+.column .form [data-variant="stage"] {
   margin-block-start: var(--pc-space-2);
 }
 .alternate {
@@ -133,8 +135,8 @@
   }
 }
 @media (max-width: 47.9375rem) {
-  .stage[data-recovery] .column {
-    --sign-in-offset: 0px;
+  .stage .column[data-login] {
+    margin-block-start: 0;
   }
   .stage {
     padding-block: clamp(var(--pc-space-16), 16svh, 160px) max(var(--pc-space-6), env(safe-area-inset-bottom));

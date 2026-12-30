@@ -12,7 +12,7 @@ import {
 import { Failure } from "../../api/Feedback";
 import { ProviderEmail } from "../../auth/providers/Providers";
 import { waitMessage } from "../../auth/steps/Code";
-import { twoStepSignIn } from "../../auth/steps/Terms";
+import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { LeaveSecret } from "../../shell/Submit";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
@@ -109,7 +109,7 @@ export default function Recovery({
           <p>
             Whoever opens the link sets a new password for this account. That signs {person} out everywhere
             and removes their authenticator app, every passkey and the recovery codes. Their API keys keep
-            working, and a connected sign-in provider stays connected.
+            working, and a connected {signIn} provider stays connected.
           </p>
           <p>
             <strong>
@@ -152,7 +152,9 @@ export default function Recovery({
           Cancel
         </Button>
         {code === "provider_sign_in" && account.two_step && (
-          <Button onPress={reset}>Reset {twoStepSignIn}</Button>
+          <Button onPress={reset}>
+            <span>Reset {twoStepSignIn}</span>
+          </Button>
         )}
         {!refused && (
           <Button
@@ -200,7 +202,9 @@ function Reveal({
             link.url
           ) : (
             <>
-              <span aria-hidden="true">{link.url.split("#")[0]}#••••••••••••••••••••</span>
+              <span aria-hidden="true">
+                {link.url.split("#")[0]}#<span className="term">••••••••</span>
+              </span>
               <span className="sr">Hidden</span>
             </>
           )}
@@ -217,7 +221,7 @@ function Reveal({
         a call or in a chat that you both use already. It works once.
       </p>
       <div className="actions">
-        <Check isSelected={copied} onChange={setCopied}>
+        <Check style={{ marginInlineEnd: "auto" }} isSelected={copied} onChange={setCopied}>
           I have copied the link.
         </Check>
         <Button isDisabled={!copied} variant="primary" onPress={done}>

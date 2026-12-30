@@ -2,7 +2,7 @@ import { Button, Notice, date } from "@parcel/ui";
 import { useEffect, useRef } from "react";
 import { api, client, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { recoveryMessage, twoStep } from "../../auth/steps/account";
-import { twoStepSignIn } from "../../auth/steps/Terms";
+import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { device } from "./device";
 import { newestNotice, sessions } from "./description";
 
@@ -55,10 +55,12 @@ export function Events({
             everywhere.
           </p>
           <p>
-            If this was not you, change your password and check any connected sign-in providers.{" "}
+            If this was not you, change your password and check any connected {signIn} providers.{" "}
             {user.password_from_recovery_link
               ? "You can change your password without knowing the current one."
-              : "If you do not know the current password, contact the operator of " + location.host + "."}
+              : "If you do not know the current password, ask the operator of " +
+                location.host +
+                " for a recovery link."}
           </p>
         </Notice>
       )}

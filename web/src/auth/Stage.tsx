@@ -11,6 +11,7 @@ import { usePreferences } from "../account/preferences";
 import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
 import { waitMessage, selectInput } from "./steps/Code";
 import { signedIn } from "./steps/account";
+import { signIn } from "./steps/Terms";
 import { Providers } from "./providers/Providers";
 import { Continue, useAttempt } from "./providers/attempt";
 import { loginDestination } from "./destination";
@@ -53,6 +54,7 @@ export function Stage({
   children,
   welcome = false,
   recovery = false,
+  login = false,
   focusTitle = false,
   plain = false,
 }: {
@@ -61,6 +63,7 @@ export function Stage({
   children: ReactNode;
   welcome?: boolean;
   recovery?: boolean;
+  login?: boolean;
   focusTitle?: boolean;
   plain?: boolean;
 }) {
@@ -74,16 +77,15 @@ export function Stage({
           <Folds />
         </div>
       )}
-      <section className={s.column} data-plain={plain || undefined}>
+      <section
+        className={s.column}
+        data-plain={plain || undefined}
+        data-login={login || recovery || undefined}
+      >
         <Logo large={welcome} />
         <div className={s.heading}>
-          <h1
-            key={title}
-            tabIndex={focusTitle ? -1 : undefined}
-            ref={focusTitle ? focusHeading : undefined}
-            className={title ? undefined : "sr"}
-          >
-            {title || "Checking your link"}
+          <h1 key={title} tabIndex={focusTitle ? -1 : undefined} ref={focusTitle ? focusHeading : undefined}>
+            {title || <span className="sr">Checking your link</span>}
           </h1>
           {sub && <p>{sub}</p>}
         </div>
@@ -363,6 +365,7 @@ export function Auth({
     <Stage
       title={create ? (mode === "setup" ? "Set up Parcel" : "Create your account") : "Sign in to Parcel"}
       recovery={recovered}
+      login={!create}
       sub={<code>{location.host}</code>}
     >
       <Result query={config}>
@@ -371,7 +374,8 @@ export function Auth({
             {notice}
             {recovered && (
               <Notice tone="success">
-                Your new password is set. Sign in with it. Two-step sign-in is off for this account now.
+                Your new password is set. Sign in with it. <span className="term">Two-step</span> {signIn} is
+                off for this account now.
               </Notice>
             )}
             {mode === "invite_only" && <p>New accounts need an invitation on this instance.</p>}

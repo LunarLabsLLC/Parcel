@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Button, date, Field, Form, Notice, Status, Time, visibleName } from "@parcel/ui";
+import { Button, date, Field, Form, Hint, Notice, Status, Time, visibleName } from "@parcel/ui";
 import { ApiError, api, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
@@ -181,15 +181,14 @@ export default function People({ own }: { own: string }) {
                   </Status>
                   <span className={s.expiry}>
                     expires{" "}
-                    <time
-                      dateTime={expires}
-                      title={new Intl.RelativeTimeFormat("en").format(
+                    <Hint
+                      label={new Intl.RelativeTimeFormat("en").format(
                         minutes >= 60 ? Math.ceil(minutes / 60) : minutes,
                         minutes >= 60 ? "hour" : "minute",
                       )}
                     >
-                      {date(expires, true)}
-                    </time>
+                      <time dateTime={expires}>{date(expires, true)}</time>
+                    </Hint>
                   </span>
                   {!mine && (
                     <Button

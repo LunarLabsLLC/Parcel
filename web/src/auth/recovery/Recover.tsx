@@ -83,7 +83,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
     const timer = setTimeout(() => show(true), 400);
     return () => clearTimeout(timer);
   }, [checking]);
-  if (session.data === null) return <Navigate to="/login" replace viewTransition />;
+  const pending = save.isPending || used;
   const problem = save.error ?? check.error;
   const issue = problem instanceof ApiError ? problem : undefined;
   const limit = issue?.problem.status === 429 && issue.retryAfter ? waitMessage(issue.retryAfter) : undefined;
@@ -92,7 +92,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
       {children}
     </Stage>
   );
-  if (used)
+  if (used && (session.data || session.error))
     return stage(
       "Sign in to Parcel",
       <>
@@ -122,7 +122,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
         )}
       </>,
     );
-  if (!token)
+  if (!token && !used)
     return stage(
       "Ask the operator",
       <>
@@ -159,7 +159,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
     );
   if (check.error || !config.data)
     return stage(
-      limit ? "Checking your link" : "Cannot reach " + location.host,
+      limit ? "Checking your link" : "Cannot reach the server",
       <>
         {limit && <p role="alert">{limit}</p>}
         <Button
@@ -194,6 +194,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
         className={s.form}
         onSubmit={(event) => {
           event.preventDefault();
+          if (pending) return;
           const input = event.currentTarget.elements.namedItem("new_password") as HTMLInputElement;
           if (tooShort(input.value)) {
             warn(true);
@@ -208,7 +209,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
           autoComplete="new-password"
           autoFocus
           isRequired
-          isReadOnly={save.isPending}
+          isReadOnly={pending}
           hint={`Use at least ${minimum} characters.`}
           onBlur={(e) => warn(tooShort(e.target.value))}
           onChange={() => {
@@ -222,10 +223,10 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
             {error}
           </span>
         )}
-        <Button type="submit" variant="stage" size="lg" pending={save.isPending} isDisabled={!online}>
+        <Button type="submit" variant="stage" size="lg" pending={pending} isDisabled={!online}>
           Set password
         </Button>
-        {save.isPending && (
+        {pending && (
           <span className="sr" role="status">
             Setting password
           </span>
@@ -241,6 +242,7 @@ function RecoveryForm({ complete, attempt }: { complete: () => void; attempt: nu
           !error && <Failure error={save.error} />
         )}
       </Form>
+      {session.data === null && <Navigate to="/login" replace viewTransition />}
     </>,
   );
 }

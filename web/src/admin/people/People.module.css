@@ -40,7 +40,8 @@
   color: var(--pc-text-secondary);
 }
 .expiry::before {
-  content: "· ";
+  content: "·";
+  margin-inline-end: var(--pc-space-2);
 }
 .link button {
   margin-inline-start: auto;
@@ -103,14 +104,11 @@
   .actions > button {
     width: 100%;
   }
-  .secret {
-    grid-template-columns: 1fr auto auto;
+  .secret > button:first-of-type {
+    grid-column: 3;
   }
   .secret > output {
     grid-column: 1 / -1;
     grid-row: 2;
-  }
-  .secret > time {
-    grid-column: 1 / -1;
   }
 }
