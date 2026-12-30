@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 )
 
 const instanceAudit = "/admin/audit-events"
@@ -162,12 +164,13 @@ func TestSearchingTheInstanceAuditLog(t *testing.T) {
 		t.Errorf("%d events are listed, %d belong to no organization", len(all), n)
 	}
 
+	beyondADay := base64.RawURLEncoding.EncodeToString([]byte(`{"t":"2026-01-01T00:00:00+24:00","i":"` + mira.userID + `"}`))
 	for _, log := range []struct {
 		reader *client
 		target string
 	}{{admin, instanceAudit}, {owner.client, owner.within("/audit-events")}} {
 		for _, query := range []string{
-			"actor_id=me", "resource_id=me", "project_id=me", "since=yesterday", "until=2020-01-01", "limit=0", "limit=201", "cursor=e30",
+			"actor_id=me", "resource_id=me", "project_id=me", "since=yesterday", "until=2020-01-01", "limit=0", "limit=201", "cursor=e30", "cursor=" + beyondADay,
 			"action=%00", "action_prefix=a%00", "resource_type=%ff", "action=" + strings.Repeat("a", 65), "action_prefix=" + strings.Repeat("a", 65),
 		} {
 			log.reader.refused(422, "validation_failed", "GET", log.target+"?"+query, nil)
@@ -200,25 +203,35 @@ func TestReadingTheInstanceAuditLogIsRecorded(t *testing.T) {
 
 	next := admin.want(200, "GET", instanceAudit+"?limit=1", nil).str("next_cursor")
 	admin.want(200, "GET", instanceAudit+"?limit=1&action_prefix=account.&cursor="+next, nil)
+	reached, _, err := paging.Page{Cursor: next}.After()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen := *paging.Encode(paging.TimeCursor{At: time.Date(2026, 3, 1, 8, 0, 1, 0, time.UTC), ID: zoe.userID})
+	admin.want(200, "GET", instanceAudit+"?limit=1&cursor="+chosen, nil)
 	zoe.want(200, "GET", instanceAudit+"?action=account.login&actor_id="+zoe.userID+"&since=2020-01-01T00:00:00Z", nil)
 	admin.want(200, "GET", instanceAudit+"?resource_type=account&resource_id="+zoe.userID+"&project_id="+owner.project+"&until=2020-01-01T00:00:00Z", nil)
-	read := func(reader *client, filters string) string {
-		return "user " + reader.userID + ` audit_log Audit log of the instance {"filters": {` + filters + `}}`
+	read := func(reader *client, filters string, olderThan ...string) string {
+		older := ""
+		for _, at := range olderThan {
+			older = `, "older_than": "` + at + `"`
+		}
+		return "user " + reader.userID + ` audit_log Audit log of the instance {"filters": {` + filters + `}` + older + `}`
 	}
 	want := strings.Join([]string{
-		read(admin, ""), read(admin, `"action_prefix": "account."`),
+		read(admin, ""), read(admin, `"action_prefix": "account."`, reached.Time.Format(time.RFC3339Nano)), read(admin, "", "2026-03-01T08:00:01Z"),
 		read(zoe, `"since": "2020-01-01T00:00:00Z", "action": "account.login", "actor_id": "`+zoe.userID+`"`),
 		read(admin, `"until": "2020-01-01T00:00:00Z", "project_id": "`+owner.project+`", "resource_id": "`+zoe.userID+`", "resource_type": "account"`),
 	}, ", ")
 	if got := in.recorded("audit.read"); got != want {
 		t.Errorf("recorded = %s, want %s", got, want)
 	}
-	if n := in.logged(nil, "audit.read"); n != 4 {
-		t.Errorf("%d reads are in the log of the instance, want 4", n)
+	if n := in.logged(nil, "audit.read"); n != 5 {
+		t.Errorf("%d reads are in the log of the instance, want 5", n)
 	}
 
 	reads := zoe.want(200, "GET", instanceAudit+"?action=audit.read", nil)
-	if got := strings.Join(reads.items("data", "actor.name"), " "); got != "admin zoe admin admin" {
+	if got := strings.Join(reads.items("data", "actor.name"), " "); got != "admin zoe admin admin admin" {
 		t.Errorf("the log says that %q read it", got)
 	}
 	if slices.Contains(reads.items("data", "ip"), "") {

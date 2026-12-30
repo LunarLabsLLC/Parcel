@@ -197,9 +197,11 @@ func ReadInstance(ctx context.Context, pool *pgxpool.Pool, f Filter, page paging
 		if list, err = search(ctx, tx, `WHERE organization_id IS NULL`+matching, f, page); err != nil {
 			return err
 		}
-		return Record(ctx, tx, Entry{
-			Action: "audit.read", Resource: Resource{Type: "audit_log", Name: "Audit log of the instance"}, Metadata: map[string]any{"filters": f},
-		})
+		read := map[string]any{"filters": f}
+		if at, _, err := page.After(); err == nil && at.Valid {
+			read["older_than"] = at.Time
+		}
+		return Record(ctx, tx, Entry{Action: "audit.read", Resource: Resource{Type: "audit_log", Name: "Audit log of the instance"}, Metadata: read})
 	})
 	return list, err
 }

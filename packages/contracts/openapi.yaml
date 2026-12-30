@@ -7004,8 +7004,9 @@ components:
             `sent_with` name who sent the upload and the key they used. For `account.recovery_link_use`, `issued_by` and
             `issued_by_name` say which administrator made the link. For decisions of moderation and for `account.disable` and
             `account.enable`, `organization` has the `type`, `id` and `name` of the organization. For `audit.read`, `filters` has
-            the filters of the request under the names of its parameters, without `cursor` and `limit`. It is empty when there
-            were none. No secret is ever in here.
+            the filters of the request under the names of its parameters. It is empty when there were none. `older_than` is the
+            time in the `cursor`, so the read showed only events from that time or before. It is missing for the first page.
+            No secret is ever in here.
         ip: { type: [string, "null"] }
         user_agent: { type: string }
         request_id: { type: string }
