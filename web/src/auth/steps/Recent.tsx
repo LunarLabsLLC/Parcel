@@ -9,7 +9,7 @@ import { SignInAgain } from "../providers/SignInAgain";
 import { useProviders } from "../providers/attempt";
 import { PasskeyButton } from "./PasskeyButton";
 import { supportsPasskeys } from "./passkey";
-import { switched, twoStep } from "./account";
+import { endedOthers, switched, twoStep } from "./account";
 import { sessionToast } from "./sessionToast";
 import { SessionChoice, Stopped } from "./Sessions";
 import { signIn } from "./Terms";
@@ -51,6 +51,7 @@ export default function Recent({
     if (me.user.id !== user.id) return switched(me);
     client.setQueryData(["/me"], me);
     const state = await client.fetchQuery({ ...twoStep, staleTime: 0 }).catch(() => null);
+    if (choice[0]) client.setQueryData(endedOthers, me.user.id);
     done();
     sessionToast(state, choice[0], method === "recovery_code", expired);
   }

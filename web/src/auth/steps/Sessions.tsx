@@ -20,7 +20,7 @@ export function SessionChoice({ choice }: { choice: Choice }) {
       <Check
         isSelected={choice[0]}
         onChange={choice[1]}
-        isDisabled={busy}
+        isReadOnly={busy}
         aria-label={label}
         aria-describedby={id}
       >
@@ -36,7 +36,9 @@ export function SessionChoice({ choice }: { choice: Choice }) {
 }
 
 export function EndingSessions() {
-  return <p className="small muted">When you are signed in, all other sessions are signed out.</p>;
+  return (
+    <p className={"small muted " + s.ending}>When you are signed in, all other sessions are signed out.</p>
+  );
 }
 
 export function Stopped({ checked }: { checked: boolean }) {

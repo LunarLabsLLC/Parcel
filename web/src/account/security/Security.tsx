@@ -11,8 +11,8 @@ import {
   type Schema,
 } from "../../api/client";
 import { Failure, Result } from "../../api/Feedback";
-import { useQuery } from "@tanstack/react-query";
-import { twoStep } from "../../auth/steps/account";
+import { skipToken, useQuery } from "@tanstack/react-query";
+import { endedOthers, twoStep } from "../../auth/steps/account";
 import Recent from "../../auth/steps/Recent";
 import { Events, Removed, type Removal } from "./Events";
 import { Methods } from "./Methods";
@@ -32,10 +32,8 @@ export default function Security({ user }: { user: Schema["User"] }) {
   const config = useConfig();
   const attempt = useAttempt();
   const methods = useQuery(twoStep);
-  const [endedOthers] = useState(() => client.getQueryData(["ended-others"]) === user.id);
-  useEffect(() => {
-    client.removeQueries({ queryKey: ["ended-others"] });
-  }, []);
+  const endedFor = useQuery<string>({ queryKey: endedOthers, queryFn: skipToken });
+  useEffect(() => () => client.removeQueries({ queryKey: endedOthers }), []);
   const [renew, setRenew] = useState(false);
   const [dialog, setDialog] = useState<Action>();
   const [message, setMessage] = useState<string | Removal>();
@@ -93,14 +91,14 @@ export default function Security({ user }: { user: Schema["User"] }) {
             }
           </Result>
         )}
-        {methods.data && (
+        {methods.data && !config.isPending && !list.isPending && (
           <Events
             state={methods.data}
             user={user}
             providers={enabled}
             passkeys={!!config.data?.passkeys || methods.data.passkeys.length > 0}
             showProviders={!!list.data?.data.length}
-            endedOthers={endedOthers}
+            endedOthers={endedFor.data === user.id}
             renew={() => setRenew(true)}
             disabled={busy || !online}
           />

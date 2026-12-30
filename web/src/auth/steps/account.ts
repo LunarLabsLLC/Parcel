@@ -35,11 +35,14 @@ export function rememberSignIn(next: string, endOthers?: boolean, expired?: bool
     sessionStorage.setItem("parcel.end-others", expired ? (endOthers ? "end-and-return" : "return") : "end");
 }
 
+export const endedOthers = ["ended-others"];
+client.setQueryDefaults(endedOthers, { gcTime: Infinity });
+
 export async function signedIn(me: Schema["Me"], target: string, endOthers = false) {
   clearSignIn();
   client.clear();
   client.setQueryData(["/me"], me);
-  if (endOthers) client.setQueryData(["ended-others"], me.user.id);
+  if (endOthers) client.setQueryData(endedOthers, me.user.id);
   const state = await client.fetchQuery(twoStep).catch(() => null);
   return endOthers || (state && showSecurity(state)) ? "/account/security" : target;
 }

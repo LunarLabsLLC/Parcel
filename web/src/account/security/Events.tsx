@@ -49,6 +49,16 @@ export function Events({
     ? new Intl.ListFormat("en", { type: "disjunction" }).format(providers)
     : "your provider";
   const provider = !password || providers.length > 0;
+  function advice(own: boolean) {
+    const [before, after] = sessionAdvice(password, passkeys, showProviders, own).split("sign-in");
+    return (
+      <p>
+        {before}
+        {after && signIn}
+        {after}
+      </p>
+    );
+  }
   const action = password
     ? provider
       ? "change your password now and check your account at " + names
@@ -60,10 +70,10 @@ export function Events({
         <Notice tone="success">
           <strong>All other sessions are signed out</strong>
           <p>
-            This sign-in ended every other session of <bdi>{user.email}</bdi>. API keys and S3 access keys
+            This {signIn} ended every other session of <bdi>{user.email}</bdi>. API keys and S3 access keys
             still work.
           </p>
-          <p>{sessionAdvice(password, passkeys, showProviders, true)}</p>
+          {advice(true)}
         </Notice>
       )}
       {reset && state.reset_by === "recovery_link" && (
@@ -119,7 +129,7 @@ export function Events({
         <Notice tone="caution">
           <strong>An administrator signed you out everywhere</strong>
           <p>On {date(ended, true)}. That changed none of your ways to sign in and none of your keys.</p>
-          <p>{sessionAdvice(password, passkeys, showProviders, false)}</p>
+          {advice(false)}
           <p>If you did not ask for this, ask the operator of {location.host} why.</p>
         </Notice>
       )}

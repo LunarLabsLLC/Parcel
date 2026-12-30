@@ -103,6 +103,9 @@
 .column .form [class]:has(> input) {
   min-height: var(--pc-control-lg);
 }
+.ending {
+  text-wrap: balance;
+}
 .choice label {
   align-items: flex-start;
   border-radius: var(--pc-radius-sm);

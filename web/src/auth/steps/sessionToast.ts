@@ -20,7 +20,7 @@ export function sessionToast(
   )
     messages.push(
       "An administrator signed you out everywhere on " +
-        date(ended, true) +
+        date(ended, true).replaceAll(" ", "\u00a0") +
         ". Sign-in and security has more.",
     );
   else if (endOthers) messages.push("Sign-in and security says what to check next.");

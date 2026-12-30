@@ -54,8 +54,13 @@ async function signIn({ p, person, check, pwd, admin, user }) {
   assert.ok(await choice(p).isChecked());
   await check(p, "login-wrong");
   assert.equal((await api(person, "/me")).user.id, user.id);
+  const providers = await hold(p, "**/api/v1/me/providers");
   await field(p, "Password").fill(pwd);
   await field(p, "Password").press("Enter");
+  await providers.sent;
+  await button(p, "Change password").waitFor();
+  assert.equal(await text(p, result).count(), 0);
+  providers.release();
   await text(p, result).waitFor();
   assert.equal(new URL(p.url()).pathname, security);
   await signedOut(person);
@@ -179,7 +184,7 @@ async function people({ admin, adminPassword, user, person, check, expire }) {
   assert.ok(await button(dialog(admin), "Cancel").isDisabled());
   await check(admin, "people-signing-out");
   wait.release();
-  await admin.getByText(/1 session ended/).waitFor();
+  await admin.getByText(/1\u00a0session ended/).waitFor();
   await admin.waitForFunction(() => document.activeElement?.id === "end-sessions");
   await signedOut(person);
   await check(admin, "people-signed-out");
@@ -251,7 +256,15 @@ async function expired({ person, admin, pwd, user, check }) {
   await toast.waitFor();
   assert.match(await toast.innerText(), /All other sessions are signed out/);
   assert.match(await toast.innerText(), /An administrator signed you out everywhere on/);
+  assert.match(await toast.textContent(), /\d+\u00a0\w+\u00a0\d{4},\u00a0\d\d:\d\d\u00a0UTC/);
+  await text(person, result).waitFor();
+  await text(person, ended).waitFor();
   await check(person, "expired-result");
+  await role(person, "link", "Appearance").click();
+  await person.waitForURL("**" + target);
+  await securityLink.click();
+  await text(person, ended).waitFor();
+  assert.equal(await text(person, result).count(), 0);
 }
 
 async function provider({ admin, dex, p, person, check, pwd }) {
@@ -259,11 +272,16 @@ async function provider({ admin, dex, p, person, check, pwd }) {
   await p.goto(login);
   const start = button(p, "Continue with Dex");
   await start.waitFor();
-  await choice(p).press("Space");
   await check(p, "login-provider");
+  await choice(p).press("Space");
+  await check(p, "login-provider-checked");
   await start.click();
   await heading(p, "Connect Dex to Parcel");
   await text(p, line).waitFor();
+  assert.equal(
+    await button(p, "Sign in to my Parcel account").evaluate((b) => b.previousElementSibling.textContent),
+    line,
+  );
   await check(p, "connect-checked");
   await button(p, "Sign in to my Parcel account").click();
   await heading(p, "Sign in to your Parcel account");
@@ -317,6 +335,15 @@ async function expiredSecond({ person, pwd, check }) {
   await api(person, "/auth/logout", {});
   await link.click();
   const panel = dialog(person);
+  await field(panel, "Password").fill(pwd);
+  await button(panel, "Sign in").click();
+  await button(panel, "Use a recovery code").waitFor();
+  await fail(person, "/auth/attempt/code", 409, "sign_in_stopped");
+  await enter(panel, "123456");
+  await text(panel, stopped).waitFor();
+  await panel.getByText(/If you did not take long/).waitFor();
+  assert.ok(!(await choice(panel).isChecked()));
+  await check(person, "expired-second-stopped-unchecked");
   await choice(panel).press("Space");
   await field(panel, "Password").fill(pwd);
   await button(panel, "Sign in").click();
@@ -333,6 +360,7 @@ async function expiredSecond({ person, pwd, check }) {
   await button(panel, "Use a recovery code").click();
   await enter(panel, codes[0]);
   await person.locator(".toast").filter({ hasText: result }).waitFor();
+  await text(person, result).waitFor();
   await check(person, "expired-recovered");
   assert.equal(new URL(person.url()).pathname, security);
 }
@@ -421,10 +449,12 @@ async function pending({ p, pwd, admin, user, check }) {
   const wait = await hold(p, "**/api/v1/auth/login");
   await button(p, "Sign in").click();
   await wait.sent;
-  assert.ok(await choice(p).isDisabled());
+  assert.ok(await choice(p).isEnabled());
   const passkey = button(p, "Sign in with a passkey");
   if (await passkey.count()) assert.ok(await passkey.isDisabled());
   await check(p, "login-pending");
+  await choice(p).press("Space");
+  assert.ok(await choice(p).isChecked());
   wait.release();
   await text(p, result).waitFor();
   await text(p, ended).waitFor();
@@ -438,7 +468,7 @@ async function disabled({ admin, p, pwd, person, sql, check }) {
   await find(admin, email);
   await button(admin, action).click();
   await button(dialog(admin), action).click();
-  await admin.getByText(/2 sessions ended/).waitFor();
+  await admin.getByText(/2\u00a0sessions ended/).waitFor();
   await signedOut(p);
   await signedOut(person);
   await check(admin, "people-signed-out-many");
@@ -470,6 +500,7 @@ async function passwordless({ p, admin, dex, check }) {
   await field(p, "Project name").fill("Research");
   await button(p, "Create project").click();
   await text(p, "No buckets").waitFor();
+  const workspace = p.url();
   const { user } = await api(p, "/me");
   await api(admin, endpoint(user), undefined, "DELETE");
   await role(p, "link", "Activity").click();
@@ -480,6 +511,20 @@ async function passwordless({ p, admin, dex, check }) {
   await p.locator(".toast").filter({ hasText: ended }).waitFor();
   await check(p, "expired-notice");
   assert.ok((await api(p, "/me/two-step")).notice_pending);
+  await p.goto(workspace);
+  await text(p, "No buckets").waitFor();
+  await api(p, "/auth/logout", {});
+  await role(p, "link", "Activity").click();
+  await choice(dialog(p)).press("Space");
+  await start.click();
+  await p.waitForURL("**/research/activity");
+  await p.locator(".toast").filter({ hasText: result }).waitFor();
+  await check(p, "expired-provider-result");
+  await button(p, "Account").click();
+  await role(p, "menuitem", "Sign-in and security").click();
+  await text(p, result).waitFor();
+  await text(p, ended).waitFor();
+  await check(p, "expired-provider-security");
   await api(p, "/auth/logout", {});
   await p.goto(login);
   await choice(p).press("Space");

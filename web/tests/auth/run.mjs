@@ -184,15 +184,12 @@ async function check(p, label, session) {
       "register-providers",
       "security",
     ].includes(label);
-    if (sessions)
-      await capture(
-        p,
-        label,
-        prepare,
-        session,
-        sizes.filter(([width]) => width !== 1024),
-      );
-    else if (process.env.PARCEL_TEST_TWO_STEP === "recovery")
+    if (sessions) {
+      const views = ["login", "login-checked", "login-provider", "login-provider-checked"].includes(label)
+        ? [...sizes, variants[0], variants[2]]
+        : sizes.filter(([width]) => width !== 1024);
+      await capture(p, label, prepare, session, views);
+    } else if (process.env.PARCEL_TEST_TWO_STEP === "recovery")
       await capture(p, label, prepare, session, [...sizes, variants[0], variants[2]]);
     else if (login || !process.env.PARCEL_STAGE_SIZE)
       await capture(p, label, prepare, session, login ? [stage] : extra ? [...sizes, ...variants] : sizes);

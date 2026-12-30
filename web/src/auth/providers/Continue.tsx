@@ -89,7 +89,7 @@ export default function Continue({ connected }: { connected: (name: string) => v
     setFinishing(true);
     const target = next?.split("?")[0] === "/login/continue" ? "/" : (next ?? (created ? "/welcome" : "/"));
     const end = !created && endOthers;
-    const destination = await signedIn(me, target, end && !returning);
+    const destination = await signedIn(me, target, end);
     if (!created && (linking || result?.step === "connect") && provider) connected(provider);
     await go(returning ? target : destination, true);
     if (returning) sessionToast(client.getQueryData(twoStep.queryKey), end);
@@ -149,13 +149,14 @@ export default function Continue({ connected }: { connected: (name: string) => v
         </p>
       )}
       {step === "register" && <p>Your new account gets this address.</p>}
+      {step === "choose" && (
+        <p>
+          This {signIn} is not connected to a Parcel account. Parcel never connects accounts by email address.
+        </p>
+      )}
       {carried && step !== "register" && <EndingSessions />}
       {step === "choose" ? (
         <>
-          <p>
-            This {signIn} is not connected to a Parcel account. Parcel never connects accounts by email
-            address.
-          </p>
           <Button size="lg" variant="stage" onPress={() => set("login")}>
             Sign in to my Parcel account
           </Button>
