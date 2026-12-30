@@ -267,7 +267,8 @@ What administrators do, and what people do with their own accounts, belongs to n
 
 `limit` goes up to 200, and `cursor` takes `next_cursor` from the page before. [ADR 0004](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance) lists every action.
 
-- **It has personal data:** the email address, IP address and browser of everyone who signs in. Parcel keeps it without an end. Tell the people who use your instance.
+- **It has personal data:** the email address, IP address and browser of everyone who signs in. Tell the people who use your instance.
+- **Events are kept forever, including the IP addresses.** Parcel never deletes an event, and there is no setting for an expiry. That is also true for the logs of organizations. Your backups of the database have them too.
 - **Reading it is recorded.** Each request writes an event with the administrator and the filters, also for the next page.
 - Events of an organization are not in it. Its own members read those under **Activity**.
 - What you change by hand in the database is in no log.
