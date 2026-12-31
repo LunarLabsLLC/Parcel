@@ -1,6 +1,8 @@
 CREATE TABLE audit_settings (
     singleton boolean PRIMARY KEY DEFAULT true,
     retention_days integer NOT NULL DEFAULT 365,
+    replaced_days integer NOT NULL DEFAULT 365,
+    deletion_starts_at timestamptz,
     CONSTRAINT audit_settings_single_row CHECK (singleton),
     CONSTRAINT audit_settings_retention_days CHECK (retention_days BETWEEN 30 AND 3650)
 );

@@ -51,14 +51,17 @@ func (s *Server) getAuditSettings(rq *transport.Request) error {
 }
 
 func (s *Server) setAuditSettings(rq *transport.Request) error {
-	in, err := transport.Decode[audit.Settings](rq)
+	in, err := transport.Decode[struct {
+		RetentionDays int `json:"retention_days"`
+	}](rq)
 	if err != nil {
 		return err
 	}
-	if err := audit.Change(rq.Context(), s.Pool, in); err != nil {
+	current, err := audit.Change(rq.Context(), s.Pool, in.RetentionDays)
+	if err != nil {
 		return err
 	}
-	return rq.JSON(http.StatusOK, in)
+	return rq.JSON(http.StatusOK, current)
 }
 
 func auditSearch(rq *transport.Request) (audit.Filter, paging.Page, error) {

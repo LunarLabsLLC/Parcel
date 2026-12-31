@@ -3680,11 +3680,17 @@ export interface components {
             data: components["schemas"]["AuditEvent"][];
             next_cursor: components["schemas"]["NextCursor"];
             retention_days: components["schemas"]["AuditRetentionDays"];
+            deletion_starts_at: components["schemas"]["AuditDeletionStartsAt"];
         };
         InstanceAuditSettings: {
             retention_days: components["schemas"]["AuditRetentionDays"];
+            deletion_starts_at: components["schemas"]["AuditDeletionStartsAt"];
+        };
+        InstanceAuditSettingsRequest: {
+            retention_days: components["schemas"]["AuditRetentionDays"];
         };
         AuditRetentionDays: number;
+        AuditDeletionStartsAt: string | null;
         ModerationState: "unscanned" | "pending" | "clean" | "flagged" | "quarantined" | "error";
         ContentTypePattern: string;
         AbuseReportRequest: {
@@ -8056,7 +8062,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["InstanceAuditSettings"];
+                "application/json": components["schemas"]["InstanceAuditSettingsRequest"];
             };
         };
         responses: {

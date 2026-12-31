@@ -23,6 +23,30 @@ func (in *instance) happened(name string, org any, ago string) {
 		VALUES ($1::uuid, $2, 'user', 'Past', 'test', now() - $3::text::interval)`, org, name, ago)
 }
 
+func (in *instance) waited(time string) {
+	in.t.Helper()
+	in.exec(`UPDATE audit_settings SET deletion_starts_at = deletion_starts_at - $1::text::interval`, time)
+}
+
+func (c *client) deletionStartsIn(wait time.Duration, when string) {
+	c.in.t.Helper()
+	set, log := c.want(200, "GET", auditSettings, nil).value("deletion_starts_at"), c.want(200, "GET", instanceAudit+"?limit=1", nil).value("deletion_starts_at")
+	if set != log {
+		c.in.t.Errorf("%s: the setting says %v and the log says %v", when, set, log)
+	}
+	if wait == 0 {
+		if set != nil {
+			c.in.t.Errorf("%s: something is deleted from %v", when, set)
+		}
+		return
+	}
+	text, _ := set.(string)
+	at, err := time.Parse(time.RFC3339, text)
+	if off := time.Until(at) - wait; err != nil || off.Abs() > time.Minute {
+		c.in.t.Errorf("%s: deletion starts at %v, want in %v", when, set, wait)
+	}
+}
+
 func (in *instance) left() string {
 	in.t.Helper()
 	return in.text(`SELECT coalesce(string_agg(action, ' ' ORDER BY action), '') FROM audit_events WHERE actor_name = 'Past'`)
@@ -49,6 +73,8 @@ func TestEventsOfTheInstanceAreKeptForAYear(t *testing.T) {
 	if first.value("retention_days") != 365.0 || next.value("retention_days") != 365.0 {
 		t.Errorf("the log says %v and %v days", first.value("retention_days"), next.value("retention_days"))
 	}
+
+	admin.deletionStartsIn(0, "a new instance")
 
 	recent := in.count(`SELECT count(*) FROM audit_events`)
 	in.happened("a.new", nil, "1 second")
@@ -88,6 +114,7 @@ func TestChangingHowLongEventsAreKept(t *testing.T) {
 	}
 	admin.want(200, "PUT", auditSettings, keeping(90))
 	says(90)
+	in.waited("7 days")
 	in.keeps("a.89", "with 90 days")
 
 	admin.want(200, "PUT", auditSettings, keeping(3650))
@@ -98,6 +125,7 @@ func TestChangingHowLongEventsAreKept(t *testing.T) {
 	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
 		VALUES ('account.sessions_revoke', 'user', 'Admin', 'account', $1, now() - interval '29 days 23 hours')`, admin.userID)
 	admin.want(200, "PUT", auditSettings, keeping(30))
+	in.waited("7 days")
 	in.keeps("", "with the shortest time")
 	admin.want(200, "GET", twoStep, nil).str("sessions_ended_at")
 
@@ -120,10 +148,57 @@ func TestChangingHowLongEventsAreKept(t *testing.T) {
 	says(30)
 }
 
+func TestAShorterTimeWaitsSevenDays(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	const week, hour = 7 * 24 * time.Hour, time.Hour
+	set := func(days int, wait time.Duration, when string) {
+		t.Helper()
+		answer := admin.want(200, "PUT", auditSettings, keeping(days))
+		admin.deletionStartsIn(wait, when)
+		if now := admin.want(200, "GET", auditSettings, nil); answer.value("deletion_starts_at") != now.value("deletion_starts_at") || answer.value("retention_days") != float64(days) {
+			t.Errorf("%s: the answer is %s and the setting %s", when, answer.body, now.body)
+		}
+	}
+	admin.refused(400, "malformed_json", "PUT", auditSettings, object{"retention_days": 30, "deletion_starts_at": nil})
+
+	set(30, week, "a shorter time")
+	in.happened("a.29", nil, "29 days")
+	in.happened("b.31", nil, "31 days")
+	in.happened("c.364", nil, "364 days")
+	in.happened("d.366", nil, "366 days")
+	in.keeps("a.29 b.31 c.364 d.366", "right after a shorter time")
+	in.waited("6 days 23 hours")
+	set(30, hour, "the same time again")
+	set(60, hour, "a longer time that is still shorter than before")
+	in.keeps("a.29 b.31 c.364 d.366", "an hour before seven days are over")
+	set(365, 0, "the time from before")
+	in.keeps("a.29 b.31 c.364", "with the time from before")
+
+	set(200, week, "a shorter time again")
+	in.waited("6 days")
+	set(30, week, "an even shorter time")
+	in.waited("6 days")
+	in.keeps("a.29 b.31 c.364", "six days after the last shorter time")
+	set(364, 24*hour, "a day less than before both changes")
+	set(366, 0, "more than before both changes")
+	in.keeps("a.29 b.31 c.364", "with more than before")
+
+	set(30, week, "the shorter time that stays")
+	in.waited("7 days")
+	admin.deletionStartsIn(0, "after seven days")
+	in.keeps("a.29", "after seven days")
+	set(60, 0, "a longer time after the deletion")
+	set(30, week, "a shorter time after the deletion")
+	set(60, 0, "back to the time after the deletion")
+}
+
 func TestTheRecordOfAShorterTimeStaysAsLongAsWhatItDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	in.firstAccount().want(200, "PUT", auditSettings, keeping(30))
+	in.waited("7 days")
 	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_name, metadata, created_at)
 		SELECT action, 'user', 'Past', 'test', name, metadata::jsonb, now() - ago::interval FROM (VALUES
 			('instance.audit_retention_update', 'shorter', '{"from": 365, "to": 30}', '364 days'),

@@ -3698,7 +3698,8 @@ paths:
         of the type `account` with its email address as the `name`. `project_id` is always null, and as a parameter it answers
         `422`.
 
-        `retention_days` says how long events are kept, on every page. `GET /admin/audit-settings` explains it.
+        `retention_days` says how long events are kept, and `deletion_starts_at` when a shorter time begins to delete, both
+        on every page. `GET /admin/audit-settings` explains them.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3726,9 +3727,14 @@ paths:
       summary: Read how long the audit log of the instance is kept
       description: |
         Once a minute Parcel deletes the events of the instance that are older than `retention_days`. A new instance keeps
-        them for 365 days. The events about a moderation case stay longer: while the case is open or quarantined, while it is
-        on legal hold, and while Parcel keeps its file. A change to fewer days stays for as many days as were set before it.
-        Events of organizations are not deleted.
+        them for 365 days.
+
+        After a change to fewer days, Parcel deletes nothing for seven days. `deletion_starts_at` has the end of that time, so
+        a client can say "Events older than 30 days will be deleted on 7 January". Otherwise it is null.
+
+        The events about a moderation case stay longer: while the case is open or quarantined, while it is on legal hold, and
+        while Parcel keeps its file. A change to fewer days stays for as many days as were set before it. Events of
+        organizations are not deleted.
 
         Reading this is not recorded.
       x-parcel-instance-admin: true
@@ -3746,9 +3752,15 @@ paths:
       tags: [audit]
       summary: Change how long the audit log of the instance is kept
       description: |
-        A shorter time deletes the older events within about a minute, and nothing brings them back. A longer time counts for
-        the events that are still there. Each change writes `instance.audit_retention_update` to this log, with the days before
-        and after. The value that is already set changes nothing and writes no event.
+        **A shorter time** deletes nothing for seven days, see `deletion_starts_at`. Then it deletes the older events, and
+        nothing brings them back. An even shorter time during the seven days begins them again.
+
+        **A longer time** counts at once, for the events that are still there. During the seven days, a value of at least the
+        days before the first shorter time ends the wait, and nothing is lost. A value between the two keeps
+        `deletion_starts_at`.
+
+        Each change writes `instance.audit_retention_update` to this log, with the days before and after. The value that is
+        already set changes nothing, does not begin the seven days again and writes no event.
 
         Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
       x-parcel-instance-admin: true
@@ -3759,7 +3771,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/InstanceAuditSettings" }
+            schema: { $ref: "#/components/schemas/InstanceAuditSettingsRequest" }
       responses:
         "200":
           description: The settings as they are now.
@@ -7275,12 +7287,20 @@ components:
     InstanceAuditEventList:
       type: object
       additionalProperties: false
-      required: [data, next_cursor, retention_days]
+      required: [data, next_cursor, retention_days, deletion_starts_at]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
         retention_days: { $ref: "#/components/schemas/AuditRetentionDays" }
+        deletion_starts_at: { $ref: "#/components/schemas/AuditDeletionStartsAt" }
     InstanceAuditSettings:
+      type: object
+      additionalProperties: false
+      required: [retention_days, deletion_starts_at]
+      properties:
+        retention_days: { $ref: "#/components/schemas/AuditRetentionDays" }
+        deletion_starts_at: { $ref: "#/components/schemas/AuditDeletionStartsAt" }
+    InstanceAuditSettingsRequest:
       type: object
       additionalProperties: false
       required: [retention_days]
@@ -7291,6 +7311,12 @@ components:
       minimum: 30
       maximum: 3650
       description: Days that Parcel keeps an event of the instance. A new instance has 365.
+    AuditDeletionStartsAt:
+      type: [string, "null"]
+      format: date-time
+      description: |
+        After a change to fewer days, the time from which Parcel deletes events that are older than `retention_days`. Until
+        then it deletes no events of the instance. Null when no change waits.
     ModerationState:
       type: string
       enum: [unscanned, pending, clean, flagged, quarantined, error]
