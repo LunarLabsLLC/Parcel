@@ -364,6 +364,18 @@ try {
   await grant(project, "service_account", account.id, find("viewer").id);
   await goto(projectPath + "/people", "Platform");
   await check("project-access");
+  await goto("/acme/web-assets/activity", "Actor");
+  const actor = role(p, "combobox", "Actor");
+  await actor.fill("Jon");
+  await role(p, "option", "Jon Abel").waitFor();
+  await auditPage(p, "activity-actor", problems);
+  await p.keyboard.press("Escape");
+  await p.getByRole("listbox").waitFor({ state: "hidden" });
+  await p.keyboard.press("ArrowDown");
+  await p.getByRole("listbox").waitFor();
+  await p.keyboard.press("Tab");
+  const resource = p.getByRole("button", { name: /Resource type/ });
+  assert.ok(await resource.evaluate((el) => el === document.activeElement));
   await goto(root + "/members", "Jon Abel");
   await check("members");
   await role(p, "link", "Jon Abel").click();

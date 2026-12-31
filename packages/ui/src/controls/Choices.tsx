@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   ComboBox,
   Group,
@@ -142,6 +143,29 @@ function option(item: Choice) {
     </ListBoxItem>
   );
 }
+
+function suspendHiddenTabStops() {
+  const stops = new Map<HTMLElement, string | null>();
+  function suspend() {
+    for (const el of document.querySelectorAll<HTMLElement>('[aria-hidden="true"], [aria-hidden="true"] *')) {
+      if (el.tabIndex >= 0) {
+        stops.set(el, el.getAttribute("tabindex"));
+        el.tabIndex = -1;
+      }
+    }
+  }
+  const observer = new MutationObserver(suspend);
+  observer.observe(document.body, { childList: true, subtree: true });
+  suspend();
+  return () => {
+    observer.disconnect();
+    stops.forEach((index, el) => {
+      if (index === null) el.removeAttribute("tabindex");
+      else el.setAttribute("tabindex", index);
+    });
+  };
+}
+
 export function Combo({
   name,
   label,
@@ -164,8 +188,13 @@ export function Combo({
   empty?: string;
 }) {
   const Frame = groups ? Group : "div";
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (open) return suspendHiddenTabStops();
+  }, [open]);
   return (
     <ComboBox
+      onOpenChange={setOpen}
       className={s.field}
       name={name}
       defaultValue={value}
@@ -175,7 +204,12 @@ export function Combo({
     >
       <Label>{label}</Label>
       <Frame className={s.input}>
-        <Input placeholder={placeholder} />
+        <Input
+          placeholder={placeholder}
+          onKeyDownCapture={(event) => {
+            if (event.key === "Tab") setOpen(false);
+          }}
+        />
         <Trigger aria-label={onInputChange || groups ? "Show options" : "Show actors"}>
           <Icon name="arrow-down4" />
         </Trigger>
