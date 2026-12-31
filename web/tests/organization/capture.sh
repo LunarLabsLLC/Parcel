@@ -14,6 +14,10 @@ capture() (
   export COMPOSE_PROJECT_NAME="parcel-invitations-$$"
   export PARCEL_TEST_TWO_STEP="$1" PARCEL_RECOVERY_CASE=manage
   export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-invitations-recheck/$1"
+  if [[ $1 == instance-invitations ]]; then
+    export PARCEL_OIDC_PRIVATE_ORIGINS=http://127.0.0.1:55556
+    export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-instance-invitations"
+  fi
   export CHROMIUM_PATH=/usr/bin/chromium PARCEL_TEST_URL=http://localhost:8080
   export PARCEL_DATABASE_URL='postgres://parcel:parcel@127.0.0.1:55432/parcel?sslmode=disable'
   export PARCEL_REGISTRATION=open PARCEL_ORGANIZATION_QUOTA_BYTES=1073741824 PARCEL_ORGANIZATION_QUOTA_OBJECTS=5000
@@ -45,7 +49,7 @@ capture() (
 
 for suite in "${@:-invitations}"; do
   case "$suite" in
-    invitations|recovery) capture "$suite" ;;
+    invitations|instance-invitations|recovery) capture "$suite" ;;
     *) exit 2 ;;
   esac
 done

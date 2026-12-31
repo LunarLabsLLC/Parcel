@@ -7,7 +7,7 @@ import { AdminDenied, Offline, Result } from "../api/Feedback";
 import { instanceAppearance } from "../account/preferences";
 import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
-import { adminTitle, authentication, moderation as root } from "./access";
+import { adminTitle, authentication, isPeople, moderation as root } from "./access";
 import { AreaNotice } from "./policy/Exposure";
 import { createLog } from "./audit/log";
 import s from "../shell/Shell.module.css";
@@ -52,7 +52,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const tab = tabs.find(([, suffix]) => root + suffix === path)?.[0];
   const auth = path === authentication || path.startsWith(authentication + "/providers/");
   const provider = auth ? path.split("/")[4] : undefined;
-  const people = path === "/admin/people";
+  const people = isPeople(path);
   const audit = path === "/admin/audit";
   const [log] = useState(createLog);
   const organizations = path === "/admin/organizations";
@@ -266,7 +266,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
             </nav>
           )}
           <Offline hideTime={audit} />
-          <div className="scroll stack" key={path}>
+          <div className="scroll stack" key={people ? "people" : path}>
             {moderation && !id && policy.data && scanners.data && (
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />
             )}

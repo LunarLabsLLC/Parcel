@@ -8,6 +8,7 @@ export const separator = "\u00a0· ";
 export const groups: Record<string, string> = {
   "account.": "All account events",
   "account.recovery_link_": "All recovery link events",
+  "instance_invitation.": "All instance invitation events",
   "identity_provider.": "All provider events",
   "moderation.": "All moderation events",
   "organization.": "All organization events",
@@ -15,6 +16,7 @@ export const groups: Record<string, string> = {
 };
 const targets: Record<string, string> = {
   account: "account",
+  instance_invitation: "instance invitation",
   identity_provider: "provider",
   moderation_case: "case",
   organization: "organization",

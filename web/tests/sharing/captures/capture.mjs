@@ -245,19 +245,21 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
                 ? '[role="dialog"] code { visibility: hidden !important }'
                 : undefined,
             mask:
-              name.startsWith("account-secret-") && name !== "account-secret-leave"
-                ? [page.getByRole("dialog").locator("code")]
-                : name === "signed-url-created"
-                  ? [page.getByRole("dialog").locator(".well code")]
-                  : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
-                    ? [
-                        page
-                          .locator('[role="dialog"]')
-                          .locator(
-                            'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
-                          ),
-                      ]
-                    : [],
+              name === "invitation-link-shown"
+                ? [page.getByRole("dialog").locator("output")]
+                : name.startsWith("account-secret-") && name !== "account-secret-leave"
+                  ? [page.getByRole("dialog").locator("code")]
+                  : name === "signed-url-created"
+                    ? [page.getByRole("dialog").locator(".well code")]
+                    : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
+                      ? [
+                          page
+                            .locator('[role="dialog"]')
+                            .locator(
+                              'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
+                            ),
+                        ]
+                      : [],
             maskColor: "#746675",
             animations: "disabled",
             caret: "hide",

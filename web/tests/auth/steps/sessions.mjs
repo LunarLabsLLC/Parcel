@@ -34,7 +34,7 @@ async function credentials(p, pwd) {
   await field(p, "Password").fill(pwd);
 }
 
-async function find(p, mail) {
+export async function find(p, mail) {
   await field(p, "Email address").fill(mail);
   await button(p, "Find account").click();
   await text(p.locator("dl"), "Recovery link").waitFor();

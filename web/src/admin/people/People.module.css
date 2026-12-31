@@ -10,7 +10,7 @@
   align-items: start;
   gap: var(--pc-space-3);
 }
-.search button {
+.search > button {
   margin-block-start: var(--pc-space-6);
 }
 .override {
@@ -54,7 +54,7 @@
   .search {
     grid-template-columns: 1fr;
   }
-  .search button {
+  .search > button {
     margin-block-start: 0;
   }
   .facts {

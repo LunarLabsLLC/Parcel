@@ -5,6 +5,8 @@ import { ApiError, api, useOnline, useSingleMutation, type Schema } from "../../
 import { Failure } from "../../api/Feedback";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { ProviderEmail } from "../../auth/providers/Providers";
+import Invitations from "../../organization/invitations/Invitations";
+import Administrator from "./Administrator";
 import { ScopedPanel } from "../Scope";
 import s from "./People.module.css";
 import Limit from "./Limit";
@@ -13,10 +15,15 @@ import Recovery, { disabledReason, type RecoveryResult } from "./Recovery";
 import SignOut, { SignedOut } from "./SignOut";
 
 export default function People({ own }: { own: string }) {
+  return <Invitations>{(invite) => <Accounts own={own} invite={invite} />}</Invitations>;
+}
+
+function Accounts({ own, invite }: { own: string; invite: (email: string) => void }) {
   const online = useOnline();
+  const [administrator, confirmAdmin] = useState(false);
   const [account, setAccount] = useState<Schema["Account"]>();
   const [limit, change] = useState(false);
-  const [result, report] = useState<RecoveryResult | "saved" | number>();
+  const [result, report] = useState<RecoveryResult | "saved" | "administrator" | number>();
   const [signingOut, setSigningOut] = useState(false);
   const [recovery, openRecovery] = useState<"create" | "revoke">();
   const [open, show] = useState(false);
@@ -68,6 +75,14 @@ export default function People({ own }: { own: string }) {
   return (
     <div className="content form">
       {typeof result === "number" && account && <SignedOut account={account} count={result} />}
+      {result === "administrator" && account && (
+        <Notice tone="success">
+          <ProviderEmail email={account.email} />{" "}
+          {account.instance_admin
+            ? "is an instance administrator now."
+            : "is no longer an instance administrator."}
+        </Notice>
+      )}
       {result === "created" && (
         <span className="sr" role="status">
           Recovery link created
@@ -142,6 +157,13 @@ export default function People({ own }: { own: string }) {
               <small className="error" id="search-error" role="alert">
                 {error}
               </small>
+            )}
+            {find.data === null && find.variables && (
+              <div>
+                <Button variant="link" isDisabled={!online} onPress={() => invite(email.trim())}>
+                  Invite <ProviderEmail email={find.variables} />
+                </Button>
+              </div>
             )}
           </div>
           <Button pending={find.isPending} isDisabled={!online} type="submit" variant="primary">
@@ -267,10 +289,33 @@ export default function People({ own }: { own: string }) {
             >
               Change organization limit
             </Button>
+            {!mine && (
+              <Button
+                isDisabled={!online}
+                tip={online ? undefined : "Connection lost."}
+                onPress={() => {
+                  close();
+                  report(undefined);
+                  confirmAdmin(true);
+                }}
+              >
+                {account.instance_admin ? "Remove instance administrator" : "Make instance administrator"}
+              </Button>
+            )}
           </div>
           {!mine && !account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
           {!mine && account.disabled && <small id="disabled-account">{disabledReason}</small>}
         </section>
+      )}
+      {administrator && account && (
+        <Administrator
+          account={account}
+          close={() => confirmAdmin(false)}
+          done={(next) => {
+            setAccount(next);
+            report("administrator");
+          }}
+        />
       )}
       {signingOut && account && (
         <SignOut

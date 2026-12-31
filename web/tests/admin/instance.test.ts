@@ -15,6 +15,7 @@ test("the instance picker covers every action the server records and every fixtu
     expect(words(event).label).toBeTruthy();
     expect(JSON.stringify([words(event), facts(event)])).not.toMatch(/undefined|NaN|\[object Object\]/);
   }
+  expect(actionName("instance_invitation.")).toBe("All instance invitation events");
   expect(actionName("account.login")).toBe("Sign-ins");
   expect(actionName("account.recovery_link_")).toBe("All recovery link events");
   expect(words({ ...events[0], action: "account.new_action" }).label).toBe("Account new action");

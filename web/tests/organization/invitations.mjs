@@ -11,11 +11,11 @@ const create = "Create invitation";
 const replace = "Replace link";
 const revoke = "Revoke invitation";
 const inviteButton = (p) => button(p, "Invite member").first();
-const action = (p, email) => button(p, "Actions for " + email);
-const confirm = (p, label) => button(dialog(p), label);
-const emailField = (p) => field(dialog(p), "Email address");
+export const action = (p, email) => button(p, "Actions for " + email);
+export const confirm = (p, label) => button(dialog(p), label);
+export const emailField = (p) => field(dialog(p), "Email address");
 const picker = (p) => dialog(p).getByRole("button", { name: /Choose a role/ });
-const menu = async (p, email, label) => {
+export const menu = async (p, email, label) => {
   await action(p, email).click();
   await role(p, "menuitem", label).click();
 };
@@ -25,7 +25,7 @@ async function form(p, email) {
   await picker(p).click();
   await role(p, "option", "Developer").click();
 }
-async function done(p) {
+export async function done(p) {
   await dialog(p).getByRole("checkbox").press("Space");
   await confirm(p, "Done").click();
   await dialog(p).waitFor({ state: "hidden" });

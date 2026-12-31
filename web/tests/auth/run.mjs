@@ -191,7 +191,11 @@ async function check(p, label, session, view) {
       if (label.startsWith("link-") || label.endsWith("-long")) views.push(variants[0]);
       else if (label === "pending") views.push(...variants);
       await capture(p, label, view?.prepare, session, views);
-    } else if (label.startsWith("audit-") || label.startsWith("account-sessions-")) {
+    } else if (
+      process.env.PARCEL_TEST_TWO_STEP === "instance-invitations" ||
+      label.startsWith("audit-") ||
+      label.startsWith("account-sessions-")
+    ) {
       await capture(
         p,
         label,
@@ -217,6 +221,9 @@ try {
   if (suite === "invitations") {
     const { run } = await import("../organization/invitations.mjs");
     await run({ page, setup, check, sql, captures });
+  } else if (suite === "instance-invitations") {
+    const { run } = await import("../admin/invitations.mjs");
+    await run({ page, setup, check, expire, sql, dex });
   } else if (suite === "audit") {
     const { run } = await import("../admin/instance.mjs");
     await run({ page, setup, check, expire, sql, captures });

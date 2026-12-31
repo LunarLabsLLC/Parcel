@@ -12,7 +12,9 @@ import {
 } from "@tanstack/react-router";
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
-import { client } from "../../src/api/client";
+import { client, type Schema } from "../../src/api/client";
+import People from "../../src/admin/people/People";
+import Administrator from "../../src/admin/people/Administrator";
 import CasePage from "../../src/admin/cases/Case";
 import { Decisions } from "../../src/admin/cases/Decision";
 import { available } from "../../src/admin/cases/decisions";
@@ -132,6 +134,67 @@ async function mountFileCase(checksum: string | null) {
   await shows("SHA-256");
   return c;
 }
+
+test("opening Accounts does not look up accounts or load invitations", async () => {
+  await mount(<People own="admin" />, "/admin/people");
+  await shows("Find an account");
+  expect(requests).toHaveLength(0);
+  expect(document.querySelector('a[href="/admin/people/invitations"]')?.textContent?.trim()).toBe(
+    "Invitations",
+  );
+});
+
+const person = {
+  id: "kai",
+  email: "kai@example.org",
+  name: "Kai Brandt",
+  instance_admin: false,
+} as Schema["Account"];
+
+test.each([
+  [403, "self_instance_admin"],
+  [409, "account_disabled"],
+  [409, "last_instance_admin"],
+  [404, "not_found"],
+] as const)("a %i %s refusal leaves only Close", async (status, code) => {
+  const remove = code === "last_instance_admin";
+  const account = { ...person, instance_admin: remove };
+  const action = remove ? "Remove administrator" : "Make instance administrator";
+  await mount(<Administrator account={account} close={() => {}} done={() => {}} />);
+  await shows(action);
+  expect(dialog()?.textContent?.includes("password alone")).toBe(!remove);
+  answers.push(Response.json({ status, code, detail: "Refused by the server." }, { status }));
+  await press(action);
+  await shows("Nothing was changed.");
+  expect(dialog()?.textContent).toContain("Refused by the server.");
+  expect(button(action, dialog()!)).toBeUndefined();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].method).toBe("PUT");
+  expect(new URL(requests[0].url).pathname).toBe("/api/v1/admin/accounts/kai/instance-admin");
+  expect(await requests[0].json()).toEqual({ instance_admin: !remove });
+});
+
+test("making an administrator with two-step sign-in omits the password warning", async () => {
+  const account = { ...person, two_step: true };
+  const updated = { ...account, instance_admin: true };
+  let result: Schema["Account"] | undefined;
+  await mount(
+    <Administrator
+      account={account}
+      close={() => {}}
+      done={(next) => {
+        result = next;
+      }}
+    />,
+  );
+  await shows("Make instance administrator");
+  expect(dialog()?.textContent).not.toContain("password alone");
+  answers.push(Response.json(updated));
+  await press("Make instance administrator");
+  await until(() => result);
+  expect(result).toEqual(updated);
+  expect(requests).toHaveLength(1);
+});
 
 test("a missing checksum is shown as a dash without a copy button", async () => {
   await mountFileCase(null);

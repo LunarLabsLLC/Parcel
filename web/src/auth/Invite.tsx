@@ -71,18 +71,21 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
   const invite = preview.data;
   const issue = preview.error instanceof ApiError ? preview.error.problem : undefined;
   const invalid = !token || issue?.code === "invitation_invalid" || refusal === "invitation_invalid";
+  const instance = invite?.organization_name === null;
   const already = refusal === "already_member";
   const title = invalid
     ? "This invitation does not work"
-    : invite
-      ? already
-        ? "You are a member of " + invite.organization_name + " already"
-        : "Join " + invite.organization_name
-      : checking
-        ? slow
-          ? "Checking your invitation"
-          : ""
-        : "Cannot reach the server";
+    : instance
+      ? "Create your account"
+      : invite
+        ? already
+          ? "You are a member of " + invite.organization_name + " already"
+          : "Join " + invite.organization_name
+        : checking
+          ? slow
+            ? "Checking your invitation"
+            : ""
+          : "Cannot reach the server";
   const account = session.data?.user.email;
   const matches = session.data?.organizations.filter(
     (m) => m.organization.name === invite?.organization_name,
@@ -129,7 +132,8 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
       ) : (
         <>
           <p>
-            <ProviderEmail email={invite.email} /> has been invited as {invite.role_name}.
+            <ProviderEmail email={invite.email} /> has been invited{" "}
+            {instance ? "to " + location.host : "as " + invite.role_name}.
           </p>
           {invite.requires_two_step && (
             <Notice tone="info">
@@ -163,6 +167,13 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
                   <LoginForm
                     email={invite.email}
                     invitation={token}
+                    submitLabel={
+                      instance
+                        ? undefined
+                        : invite.account_exists
+                          ? "Sign in and join"
+                          : "Create account and join"
+                    }
                     registration={!invite.account_exists}
                     minimum={cfg.password_min_length}
                     nextStep={() => setSecond(true)}

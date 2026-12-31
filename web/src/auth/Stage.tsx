@@ -154,6 +154,7 @@ export function LoginForm({
   resume,
   email,
   invitation,
+  submitLabel,
   cancel,
   cancelLabel = "Cancel",
   connect,
@@ -169,6 +170,7 @@ export function LoginForm({
   resume?: (me: Schema["Me"]) => void | Promise<void>;
   email?: string;
   invitation?: string;
+  submitLabel?: string;
   cancel?: () => void;
   cancelLabel?: string;
   connect?: boolean;
@@ -342,15 +344,7 @@ export function LoginForm({
           isDisabled={!online || (busy && !auth.isPending)}
           pending={auth.isPending}
         >
-          {connect
-            ? "Sign in and connect"
-            : invitation
-              ? registration
-                ? "Create account and join"
-                : "Sign in and join"
-              : registration
-                ? "Create account"
-                : "Sign in"}
+          {submitLabel ?? (connect ? "Sign in and connect" : registration ? "Create account" : "Sign in")}
         </Button>
       </div>
     </Form>

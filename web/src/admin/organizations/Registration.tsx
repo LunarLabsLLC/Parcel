@@ -1,5 +1,15 @@
 import { Notice, Status } from "@parcel/ui";
-import { api, useGet, type Schema } from "../../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { api, type Schema } from "../../api/client";
+export function useDefaults(enabled = true) {
+  return useQuery({
+    queryKey: ["/admin/organizations/defaults"],
+    queryFn: async ({ signal }) =>
+      (await api.GET("/admin/organizations", { params: { query: { limit: 1 } }, signal })).data!,
+    enabled,
+    staleTime: 0,
+  });
+}
 export function Registration({
   data,
   limit,
@@ -10,11 +20,7 @@ export function Registration({
   limit?: number;
 }) {
   const held = data?.configured === "open" && data.effective === "invite_only";
-  const defaults = useGet(
-    "/admin/organizations/defaults",
-    (signal) => api.GET("/admin/organizations", { params: { query: { limit: 1 } }, signal }),
-    held && limit === undefined,
-  );
+  const defaults = useDefaults(held && limit === undefined);
   const count = limit ?? defaults.data?.organizations_per_account;
   if (!data) return null;
   return (
