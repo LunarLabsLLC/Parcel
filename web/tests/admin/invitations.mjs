@@ -4,7 +4,7 @@ import { button, heading, role, text } from "../sharing/fixture.mjs";
 import { api, dialog, field, owner, register } from "../auth/steps/fixture.mjs";
 import { enableDex, hold, lose } from "../auth/steps/recovery.mjs";
 import { find } from "../auth/steps/sessions.mjs";
-import { fail } from "../auth/steps/states.mjs";
+import { attempt, fail } from "../auth/steps/states.mjs";
 import { action, confirm, done, emailField, menu } from "../organization/invitations.mjs";
 import { action as filter, authorize } from "./instance.mjs";
 
@@ -30,11 +30,18 @@ async function openList(p, check) {
   loading.release();
   await heading(p, "No pending invitations");
   await check(p, "empty");
-  await p.route(list, (route) => route.continue({ url: route.request().url() + "&cursor=invalid" }), {
-    times: 1,
-  });
+  await p.route(
+    list,
+    (route) =>
+      route.fulfill({
+        status: 500,
+        json: { status: 500, code: "internal_error", request_id: "62d62b77e532d650" },
+      }),
+    { times: 3 },
+  );
   await p.reload();
   await button(p, "Copy request ID").waitFor();
+  await text(p, "Could not load pending invitations.").waitFor();
   await check(p, "list-error");
   await button(p, "Try again").click();
   await heading(p, "No pending invitations");
@@ -79,10 +86,9 @@ async function createLink({ p, check, pwd, expire }) {
   assert.equal(await emailField(p).inputValue(), email);
   await fail(p, base, 429, "rate_limited");
   await confirm(p, create).click();
-  await dialog(p)
-    .getByText(/Too many attempts. Try again at/)
-    .waitFor();
-  await check(p, "invite-limited");
+  const limited = dialog(p).getByText(/Too many attempts. Try again at/);
+  await limited.waitFor();
+  await check(p, "invite-limited", undefined, { prepare: () => limited.scrollIntoViewIfNeeded() });
   expire(true);
   await confirm(p, create).click();
   await heading(p, "Sign in again");
@@ -128,22 +134,24 @@ async function createLink({ p, check, pwd, expire }) {
   return url;
 }
 
-async function table({ p, sql, check }) {
+async function table({ p, sql, check, sender }) {
   const ana = "ana@example.org";
   const sam = "sam@example.org";
   const { invitation } = await api(p, base, { email: ana });
-  const other = await api(p, base, { email: sam });
+  const other = await api(sender, base, { email: sam });
   sql(
-    "UPDATE instance_invitations SET created_at = now()-interval '6 days', expires_at=now()+interval '3 hours' WHERE email='ana@example.org'",
+    "UPDATE instance_invitations SET created_at=now()-interval '6 days 21 hours', expires_at=now()+interval '3 hours' WHERE email='ana@example.org'",
   );
   await p.reload();
   await text(p, "Expires soon").waitFor();
   await role(p, "link", "Invitations 3").waitFor();
+  await text(p, "6 d ago").waitFor();
   await check(p, "pending");
   for (const name of ["Email", "Invited by", "Expires", "Sent"]) {
     const header = role(p, "columnheader", name);
     await header.click();
     assert.equal(await header.getAttribute("aria-sort"), "ascending");
+    if (name === "Invited by") assert.ok((await p.locator("tbody tr").first().innerText()).includes(sam));
     await check(p, "sort-" + name.replaceAll(" ", "-").toLowerCase());
   }
   await p.context().setOffline(true);
@@ -216,19 +224,33 @@ export async function run(context) {
   await check(p, "accounts");
   assert.deepEqual(queries, []);
   await openList(p, check);
-  const state = { ...context, p, pwd };
-  const first = await createLink(state);
+  const first = await createLink({ ...context, p, pwd });
+  const sender = await page();
+  await sender.goto("/login");
+  const { user: second } = await api(sender, "/auth/register", {
+    email: "ines@example.org",
+    name: "Inés Martínez de la Cruz Fernández",
+    password: randomUUID(),
+  });
+  await api(p, "/admin/accounts/" + second.id + "/instance-admin", { instance_admin: true }, "PUT");
+  const state = { ...context, p, pwd, sender };
   const url = await table(state);
   assert.ok(first !== url);
   const user = await accept(state, first, url);
   await changes(state, user);
   await moreInvitations(state);
   await audit(state);
+  await access(state);
+  await strain(state);
   await variants(state);
 }
 
 async function accept({ p, page, check, dex }, first, url) {
   await enableDex(p, dex);
+  await p.goto(url);
+  await p.getByText(/This browser is signed in as/).waitFor();
+  assert.equal(await p.locator("input[type=email]").isEditable(), false);
+  await check(p, "accept-other");
   const guest = await page();
   await guest.goto(first);
   await heading(guest, "This invitation does not work");
@@ -320,6 +342,8 @@ async function changes({ p, pwd, sql, check }, user) {
     await dialog(p)
       .getByText(/Nothing was changed/)
       .waitFor();
+    if (code === "last_instance_admin")
+      await dialog(p).getByText(/Make another account an administrator first/).waitFor();
     assert.equal(await confirm(p, action).count(), 0);
     await check(p, "admin-" + code.replaceAll("_", "-"));
     await confirm(p, "Close").last().click();
@@ -331,16 +355,6 @@ async function changes({ p, pwd, sql, check }, user) {
     "self_instance_admin",
     "This is your account. Another administrator has to change this.",
   );
-  await button(p, make).click();
-  await refusal(make, 404, "not_found", "This account no longer exists.");
-  await button(p, make).click();
-  sql("UPDATE users SET disabled_at=now() WHERE email='kai@example.org'");
-  await confirm(p, make).click();
-  await text(dialog(p), "This account is disabled.").waitFor();
-  assert.equal(await confirm(p, make).count(), 0);
-  await check(p, "admin-disabled");
-  await confirm(p, "Close").last().click();
-  sql("UPDATE users SET disabled_at=NULL WHERE email='kai@example.org'");
   for (const [action, submit, label] of [
     [make, make, "grant"],
     [remove, "Remove administrator", "remove"],
@@ -376,6 +390,62 @@ async function changes({ p, pwd, sql, check }, user) {
     await check(p, label + "-success");
   }
   assert.equal(searches, 0);
+  await button(p, make).click();
+  await fail(p, path, 404, "not_found");
+  await confirm(p, make).click();
+  await text(p, "This account no longer exists.").waitFor();
+  assert.equal(await dialog(p).count(), 0);
+  assert.equal(await button(p, make).count(), 0);
+  await check(p, "admin-not-found");
+  await find(p, email);
+  await button(p, make).click();
+  sql("UPDATE users SET disabled_at=now() WHERE email='kai@example.org'");
+  await confirm(p, make).click();
+  await text(dialog(p), "This account is disabled.").waitFor();
+  assert.equal(await confirm(p, make).count(), 0);
+  await check(p, "admin-disabled");
+  await confirm(p, "Close").last().click();
+  const disabled = async (admin) => {
+    await find(p, email);
+    await text(p, "Disabled").waitFor();
+    const action = button(p, admin ? remove : make);
+    assert.equal(await action.isDisabled(), !admin);
+    assert.equal(await action.getAttribute("aria-describedby"), admin ? null : "disabled-account");
+    await check(p, admin ? "account-disabled-admin" : "account-disabled", undefined, {
+      prepare: () => p.locator("#disabled-account").scrollIntoViewIfNeeded(),
+    });
+  };
+  await disabled(false);
+  sql("UPDATE users SET disabled_at=NULL WHERE email='kai@example.org'");
+  await find(p, email);
+  await button(p, make).click();
+  await p.route("**/api/v1" + path, lose, { times: 1 });
+  await confirm(p, make).click();
+  await text(dialog(p), "Parcel got no answer. The change may have been saved.").waitFor();
+  await confirm(p, make).and(p.locator(":enabled")).waitFor();
+  await check(p, "grant-no-answer");
+  await confirm(p, "Cancel").click();
+  sql("UPDATE users SET disabled_at=now() WHERE email='kai@example.org'");
+  await disabled(true);
+  await button(p, remove).click();
+  await confirm(p, "Remove administrator").click();
+  await button(p, make).waitFor();
+  assert.ok(await button(p, make).isDisabled());
+  sql("UPDATE users SET disabled_at=NULL WHERE email='kai@example.org'");
+  await find(p, email);
+  stale();
+  await button(p, make).click();
+  await confirm(p, make).click();
+  await dialog(p).getByText(/last 5 minutes/).waitFor();
+  await fail(p, "/auth/login", 401, "second_step_required");
+  await p.route("**/api/v1/auth/attempt", (r) => r.fulfill({ json: attempt }), { times: 1 });
+  await authorize(p, pwd);
+  await confirm(p, "Use a recovery code").waitFor();
+  await check(p, "grant-recent-second");
+  await confirm(p, "Cancel").click();
+  await confirm(p, make).click();
+  await authorize(p, pwd);
+  await confirm(p, "Cancel").click();
 }
 
 async function moreInvitations({ p, check }) {
@@ -389,11 +459,13 @@ async function moreInvitations({ p, check }) {
   await confirm(p, create).click();
   await text(p, "The request got no answer.").waitFor();
   await dialog(p).locator("button[type=submit]:enabled").waitFor();
+  assert.equal(await dialog(p).getByText(/the link they have/).count(), 0);
   await check(p, "invite-no-answer");
   const retry = p.waitForRequest(endpoint);
   await confirm(p, "Try again").click();
   await confirm(p, replace).waitFor();
   const key = (await sent).headers()["idempotency-key"];
+  assert.equal(await dialog(p).getByText(/the link they have/).count(), 0);
   assert.equal((await retry).headers()["idempotency-key"], key);
   await check(p, "invite-not-replayable");
   const again = p.waitForRequest(endpoint);
@@ -408,23 +480,26 @@ async function moreInvitations({ p, check }) {
   await p.getByText(/No invitation was revoked/).waitFor();
   await check(p, "revoke-missing");
   const defaults = "**/api/v1/admin/organizations?*";
-  await p.reload();
-  await p.route(
-    defaults,
-    async (route) => {
-      const response = await route.fetch();
-      const json = await response.json();
-      json.defaults.personal = { quota_bytes: null, quota_objects: null };
-      await route.fulfill({ response, json });
-    },
-    { times: 1 },
-  );
-  await invite(p).click();
-  await dialog(p)
-    .getByText(/without a quota/)
-    .waitFor();
-  await check(p, "invite-unlimited");
-  await confirm(p, "Cancel").click();
+  for (const [bytes, label, message] of [
+    [null, "invite-unlimited", /without a quota/],
+    [1073741824, "invite-one-quota", /with 1 GiB and without an object quota/],
+  ]) {
+    await p.reload();
+    await p.route(
+      defaults,
+      async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.defaults.personal = { quota_bytes: bytes, quota_objects: null };
+        await route.fulfill({ response, json });
+      },
+      { times: 1 },
+    );
+    await invite(p).click();
+    await dialog(p).getByText(message).waitFor();
+    await check(p, label);
+    await confirm(p, "Cancel").click();
+  }
   await p.reload();
   await fail(p, "/admin/organizations?*", 400, "invalid_request");
   await invite(p).click();
@@ -436,7 +511,7 @@ async function moreInvitations({ p, check }) {
 async function audit({ p, check }) {
   await p.goto("/admin/audit");
   await p.locator("main li button").first().waitFor();
-  await filter(p, "All instance invitation events");
+  await filter(p, "All invitation events");
   const applied = p.waitForRequest("**/api/v1/admin/audit-events?*");
   await button(p, "Apply").click();
   const query = new URL((await applied).url()).searchParams;
@@ -445,6 +520,78 @@ async function audit({ p, check }) {
   await text(p, "Invited person to the instance").first().waitFor();
   await text(p, "Revoked invitation to the instance").first().waitFor();
   await check(p, "audit-invitations");
+  await p.reload();
+  await field(p, "Account").fill(email);
+  await button(p, "Find account").click();
+  await role(p, "radio", "About this account").waitFor();
+  await button(p, "Apply").click();
+  await button(p, "Remove About " + email).waitFor();
+  await text(p, "Granted instance administrator right").first().waitFor();
+  await text(p, "Revoked instance administrator right").first().waitFor();
+  const registration = p.locator("main li").filter({ hasText: /invited by Mira Okafor/ });
+  await registration.waitFor();
+  await check(p, "audit-administrators", undefined, {
+    prepare: () => registration.scrollIntoViewIfNeeded(),
+  });
+}
+
+async function access({ p, check }) {
+  const org = await api(p, "/orgs", { name: "Acme", slug: "acme" });
+  const root = "/orgs/" + org.id;
+  const roles = await api(p, root + "/roles");
+  const account = await api(p, root + "/service-accounts", {
+    name: "ci-release",
+    description: "Publish signed releases",
+    role_id: roles.data.find((r) => r.key === "viewer").id,
+  });
+  const wait = await hold(p, "**/_app/MemberAccess-*.js");
+  try {
+    await p.goto("/acme/-/service-accounts/" + account.id + "/access");
+    await wait.sent;
+    await p.locator('[data-layout="form"]').waitFor();
+    await role(p, "navigation", "Service account").waitFor();
+    await p.locator("h2").filter({ hasText: "ci-release" }).waitFor();
+    await check(p, "account-access-loading");
+  } finally {
+    wait.release();
+  }
+  await text(p, "Organization role").waitFor();
+  await check(p, "account-access");
+}
+
+async function strain({ p, check, sender, sql }) {
+  const address = "alexandra.montgomery-williams@engineering.example.org";
+  await api(sender, base, { email: address });
+  await p.goto(pending);
+  await action(p, address).waitFor();
+  await check(p, "pending-long");
+  await invite(p).click();
+  await emailField(p).fill(address);
+  await emailField(p).blur();
+  await confirm(p, "Replace invitation").waitFor();
+  await check(p, "invite-duplicate-long");
+  await confirm(p, "Replace invitation").click();
+  await confirm(p, "Show").waitFor();
+  await check(p, "link-long");
+  await done(p);
+  for (const label of [replace, revoke]) {
+    await menu(p, address, label);
+    await confirm(p, label).waitFor();
+    await check(p, label === replace ? "replace-long" : "revoke-long");
+    await confirm(p, "Cancel").click();
+  }
+  sql(`INSERT INTO instance_invitations (email, token_hash, invited_by, created_at, expires_at)
+    SELECT 'reviewer' || n || '@example.org', sha256(gen_random_uuid()::text::bytea), u.id,
+      now() - n * interval '1 hour', now() + interval '7 days' - n * interval '1 hour'
+    FROM generate_series(1,32) n JOIN users u ON u.email = CASE WHEN n % 4 = 0 THEN 'ines@example.org' ELSE '${owner}' END`);
+  await p.reload();
+  await role(p, "link", "Invitations 33").waitFor();
+  await check(p, "pending-scrolled", undefined, {
+    prepare: async () => {
+      await action(p, "reviewer32@example.org").scrollIntoViewIfNeeded();
+      assert.ok(await p.locator(".table-scroll").evaluate((el) => el.scrollTop > 0));
+    },
+  });
 }
 
 async function variants({ p, sql, check }) {
@@ -467,7 +614,7 @@ async function variants({ p, sql, check }) {
   await confirm(p, "Cancel").click();
   await api(p, base, { email: "casey@example.org" });
   sql(
-    "UPDATE instance_invitations SET expires_at=now()+interval '2 minutes' WHERE email='casey@example.org'",
+    "UPDATE instance_invitations SET created_at=now()-interval '6 days 23 hours 58 minutes', expires_at=now()+interval '2 minutes' WHERE email='casey@example.org'",
   );
   await p.route("**/api/v1/auth/config", async (route) => {
     const response = await route.fetch();
@@ -476,8 +623,9 @@ async function variants({ p, sql, check }) {
   await p.clock.install();
   await p.goto(pending);
   await text(p, "Expires soon").waitFor();
-  await check(p, "pending-invite-only");
+  const view = { prepare: () => action(p, "casey@example.org").scrollIntoViewIfNeeded() };
+  await check(p, "pending-invite-only", undefined, view);
   await p.clock.fastForward(125000);
   await text(p, "Expired").waitFor();
-  await check(p, "pending-expired");
+  await check(p, "pending-expired", undefined, view);
 }

@@ -8,7 +8,9 @@ const directory =
   fileURLToPath(new URL("../../../../docs/design/reviews/screens/phase2-sharing/", import.meta.url));
 const suite = process.env.PARCEL_TEST_TWO_STEP;
 const invitationReview =
-  suite === "invitations" || (suite === "recovery" && process.env.PARCEL_RECOVERY_CASE === "manage");
+  suite === "invitations" ||
+  suite === "instance-invitations" ||
+  (suite === "recovery" && process.env.PARCEL_RECOVERY_CASE === "manage");
 export const sizes = [
   [1440, invitationReview ? 900 : 960],
   [1024, 900],
@@ -266,6 +268,10 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
           });
         await snap(name);
         if (name === "links" && width === 1440) await mouse(page, snap);
+      }
+      if (suite === "instance-invitations" && name === "menu") {
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").waitFor({ state: "hidden" });
       }
       if (compact)
         await page.evaluate(() => {

@@ -80,7 +80,8 @@ const browser = await engine.launch({
 });
 const problems = [];
 async function page(second = false, options = {}) {
-  const [width, height, label] = second && stage ? stage : [1440, 960];
+  const [width, height, label] =
+    stage && (second || process.env.PARCEL_TEST_TWO_STEP === "instance-invitations") ? stage : [1440, 960];
   const context = await browser.newContext({
     baseURL,
     reducedMotion: "reduce",
@@ -191,11 +192,18 @@ async function check(p, label, session, view) {
       if (label.startsWith("link-") || label.endsWith("-long")) views.push(variants[0]);
       else if (label === "pending") views.push(...variants);
       await capture(p, label, view?.prepare, session, views);
-    } else if (
-      process.env.PARCEL_TEST_TWO_STEP === "instance-invitations" ||
-      label.startsWith("audit-") ||
-      label.startsWith("account-sessions-")
-    ) {
+    } else if (process.env.PARCEL_TEST_TWO_STEP === "instance-invitations") {
+      const views = [...sizes];
+      if (label === "pending") views.push(...variants);
+      else if (label === "invite-limited" || label === "pending-long") views.push(variants[0], variants[2]);
+      else if (
+        label.endsWith("-long") ||
+        ["invitation-link", "invitation-link-shown", "grant", "account-person"].includes(label)
+      )
+        views.push(variants[0]);
+      await capture(p, label, view?.prepare, session, views);
+      await view?.prepare?.(p, label);
+    } else if (label.startsWith("audit-") || label.startsWith("account-sessions-")) {
       await capture(
         p,
         label,
