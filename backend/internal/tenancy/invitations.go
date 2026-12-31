@@ -209,6 +209,9 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secretHash []byte, userID,
 	if p.email != email {
 		return Organization{}, problem.Forbidden("invitation_for_another_email", "This invitation was sent to a different email address.")
 	}
+	if p.orgID == "" {
+		return Organization{}, invitationInvalid()
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR KEY SHARE`, p.orgID); err != nil {
 		return Organization{}, fmt.Errorf("lock organization: %w", err)
 	}

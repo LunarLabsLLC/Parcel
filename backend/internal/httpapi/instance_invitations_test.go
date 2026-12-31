@@ -206,7 +206,7 @@ func TestInvitingAnAddressThatHasAnAccount(t *testing.T) {
 			t.Errorf("%q = %s", address, r.body)
 		}
 	}
-	admin.invitesPerson("kai@example.test")
+	_, token := admin.invitesPerson("kai@example.test")
 	if got := in.recorded("account.look_up"); got != "" {
 		t.Errorf("recorded without an account = %s", got)
 	}
@@ -225,6 +225,9 @@ func TestInvitingAnAddressThatHasAnAccount(t *testing.T) {
 	if left := admin.invited(); !slices.Equal(left, []string{"kai@example.test"}) || in.logged(nil, "instance_invitation.create") != 1 {
 		t.Errorf("pending = %v", left)
 	}
+
+	in.exec(`UPDATE users SET disabled_at = NULL, email = 'kai@example.test' WHERE id = $1`, mira.userID)
+	mira.refused(404, "invitation_invalid", "POST", "/auth/invitations/accept", object{"token": token})
 }
 
 func TestTheListOfInstanceInvitations(t *testing.T) {
