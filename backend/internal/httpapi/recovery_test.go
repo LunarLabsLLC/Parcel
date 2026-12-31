@@ -2,7 +2,6 @@ package httpapi_test
 
 import (
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -429,22 +428,10 @@ func TestAdministratorsRecoverEachOtherAtTheSameMoment(t *testing.T) {
 	admin, zoe := in.firstAccount(), in.register("zoe", nil)
 	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, zoe.userID)
 	zoe.recovers(admin)
-	release := in.holds(`recovery_links WHERE user_id = $1`, admin.userID)
-	var running sync.WaitGroup
-	answers := make([]response, 2)
-	running.Go(func() { answers[0] = zoe.send("POST", recoveryLink(admin.userID), nil) })
-	in.wantWaiting(1)
-	running.Go(func() { answers[1] = admin.send("POST", recoveryLink(zoe.userID), nil) })
-	for range 500 {
-		if in.count(`SELECT count(*) FROM recovery_links WHERE user_id = $1`, zoe.userID) == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	in.wantWaiting(1)
-	release()
-	running.Wait()
-	for _, r := range answers {
+	for _, r := range in.inTurn(`recovery_links WHERE user_id = $1`, admin.userID,
+		func() response { return zoe.send("POST", recoveryLink(admin.userID), nil) },
+		func() response { return admin.send("POST", recoveryLink(zoe.userID), nil) },
+	) {
 		r.is(201, "")
 	}
 	if n := in.count(`SELECT count(*) FROM recovery_links WHERE user_id <> issued_by`); n != 2 {

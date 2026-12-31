@@ -30,9 +30,9 @@ type Invitation struct {
 }
 
 type InvitationPreview struct {
-	OrganizationName string    `json:"organization_name"`
+	OrganizationName *string   `json:"organization_name"`
 	Email            string    `json:"email"`
-	RoleName         string    `json:"role_name"`
+	RoleName         *string   `json:"role_name"`
 	AccountExists    bool      `json:"account_exists"`
 	RequiresTwoStep  bool      `json:"requires_two_step"`
 	ExpiresAt        time.Time `json:"expires_at"`
@@ -166,7 +166,7 @@ func findInvitation(ctx context.Context, db database.Querier, secretHash []byte)
 		secretHash, authz.MemberManage,
 	).Scan(&p.id, &p.orgID, &p.orgName, &p.email, &p.roleID, &p.roleKey, &p.roleName, &p.requiresTwoStep, &p.expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return p, problem.New(http.StatusNotFound, "invitation_invalid", "This invitation has expired, was revoked, or was already used.")
+		return findInstanceInvitation(ctx, db, secretHash)
 	}
 	if err != nil {
 		return p, fmt.Errorf("find invitation: %w", err)
@@ -174,12 +174,19 @@ func findInvitation(ctx context.Context, db database.Querier, secretHash []byte)
 	return p, nil
 }
 
+func invitationInvalid() error {
+	return problem.New(http.StatusNotFound, "invitation_invalid", "This invitation has expired, was revoked, or was already used.")
+}
+
 func (s *Service) PreviewInvitation(ctx context.Context, secretHash []byte) (InvitationPreview, error) {
 	p, err := findInvitation(ctx, s.pool, secretHash)
 	if err != nil {
 		return InvitationPreview{}, err
 	}
-	preview := InvitationPreview{OrganizationName: p.orgName, Email: p.email, RoleName: p.roleName, RequiresTwoStep: p.requiresTwoStep, ExpiresAt: p.expiresAt}
+	preview := InvitationPreview{Email: p.email, RequiresTwoStep: p.requiresTwoStep, ExpiresAt: p.expiresAt}
+	if p.orgID != "" {
+		preview.OrganizationName, preview.RoleName = &p.orgName, &p.roleName
+	}
 	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)`, p.email).Scan(&preview.AccountExists)
 	return preview, err
 }
@@ -199,14 +206,17 @@ func AcceptInvitation(ctx context.Context, tx pgx.Tx, secretHash []byte, userID,
 	if err != nil {
 		return Organization{}, err
 	}
+	if p.email != email {
+		return Organization{}, problem.Forbidden("invitation_for_another_email", "This invitation was sent to a different email address.")
+	}
+	if p.orgID == "" {
+		return Organization{}, invitationInvalid()
+	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM organizations WHERE id = $1 FOR KEY SHARE`, p.orgID); err != nil {
 		return Organization{}, fmt.Errorf("lock organization: %w", err)
 	}
 	if p, err = findInvitation(ctx, tx, secretHash); err != nil {
 		return Organization{}, err
-	}
-	if p.email != email {
-		return Organization{}, problem.Forbidden("invitation_for_another_email", "This invitation was sent to a different email address.")
 	}
 	used, err := tx.Exec(ctx, `DELETE FROM invitations WHERE id = $1`, p.id)
 	if err != nil {

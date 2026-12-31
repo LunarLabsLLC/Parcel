@@ -187,7 +187,8 @@ paths:
       summary: Create an account and a personal workspace
       description: |
         Allowed when registration is open, when no account exists yet and `setup_token` is correct, or when
-        `invitation_token` is valid for this email address. The new session replaces the one that the request carries.
+        `invitation_token` is valid for this email address. With an invitation to the instance, the account joins no
+        organization and is no administrator. The new session replaces the one that the request carries.
       security: []
       requestBody:
         required: true
@@ -259,7 +260,8 @@ paths:
       description: |
         Navigate to `authorization_url` in the same browser. `502` `provider_unavailable` means that the provider did not answer.
         With an `invitation_token` the person joins that organization when they arrive, and may create an account even when
-        registration is by invitation. The invitation is for one email address: the account must have the same one.
+        registration is by invitation. The invitation is for one email address: the account must have the same one. An invitation
+        to the instance only lets the person create an account.
         `end_other_sessions` works as in `POST /auth/login`. Parcel keeps it until the person is signed in, also through the
         steps `connect` and `second_step`.
 
@@ -470,6 +472,10 @@ paths:
       operationId: previewInvitation
       tags: [auth]
       summary: Show what an invitation grants
+      description: |
+        Answers for both kinds. For an invitation to the instance, `organization_name` and `role_name` are null, and the person
+        creates an account that joins no organization. `404` `invitation_invalid` is the one answer for a link that is unknown,
+        was used, has expired, was replaced or was revoked, or whose sender could not send it any more.
       security: []
       requestBody:
         required: true
@@ -3511,7 +3517,8 @@ paths:
       description: |
         Also cancels a link that cannot work now, for example because the account is disabled, so it does not come back later.
         `404` means that no link is outstanding, or that the account does not exist. The audit log says what became of a link:
-        `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`.
+        `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`. A link that ended because
+        its creator stopped being an administrator has no event of its own: `account.instance_admin_revoke` stands for it.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3542,6 +3549,108 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/accounts/{account_id}/instance-admin:
+    parameters:
+      - $ref: "#/components/parameters/AccountId"
+    put:
+      operationId: setInstanceAdmin
+      tags: [authentication]
+      summary: Make an account an administrator of the instance, or stop that
+      description: |
+        For an account that exists: no invitation makes an administrator. It counts from the next request of that person. When
+        somebody stops being an administrator, the open recovery links and invitations to the instance that they created end for
+        good. They do not work again when that person becomes an administrator again. Their account, organizations and sessions
+        stay.
+
+        `403` `self_instance_admin` means that this is the account of the administrator who asks. `409` `account_disabled` means
+        that the account is disabled, so it cannot become an administrator. It can stop being one. `409` `last_instance_admin`
+        means that no other enabled administrator would be left, which can happen when two administrators remove each other at
+        the same moment. `401` also when the session ended while the request waited. A request that changes something is in the
+        audit log of the instance as `account.instance_admin_grant` or `account.instance_admin_revoke`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetInstanceAdminRequest" }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/invitations:
+    get:
+      operationId: listInstanceInvitations
+      tags: [authentication]
+      summary: List pending invitations to the instance
+      description: |
+        An invitation leaves the list when it expires, is replaced or revoked, when an account with its address exists, or when
+        the person who created it stops being an administrator.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Pending invitations, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceInvitationList" }
+        default: { $ref: "#/components/responses/Problem" }
+    post:
+      operationId: createInstanceInvitation
+      tags: [authentication]
+      summary: Invite a person to create an account
+      description: |
+        For an instance where registration is by invitation. The person creates an account with exactly this address, and joins no
+        organization. The account is no administrator. Returns the link once. Parcel sends no email, so the administrator hands
+        it over, and does not check that the address belongs to the person: whoever has the link can create the account.
+
+        It works once, until `expires_at`, 7 days from now, and not while the person who created it is disabled. It ends when an
+        account with the address exists, or when the person who created it stops being an administrator. A new invitation replaces the pending one for the same
+        address. `409` `account_exists` means that the address has an account. That answer says whether an address has an account,
+        so it is in the audit log as `account.look_up`. Too many invitations in a row answer `429` `rate_limited`.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInstanceInvitationRequest" }
+      responses:
+        "201":
+          description: Invited.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatedInstanceInvitation" }
+        default: { $ref: "#/components/responses/Problem" }
+  /admin/invitations/{invitation_id}:
+    parameters:
+      - name: invitation_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: revokeInstanceInvitation
+      tags: [authentication]
+      summary: Revoke a pending invitation to the instance
+      description: |
+        `404` means that the invitation is gone: it was used, replaced or revoked, or it has expired.
+      x-parcel-instance-admin: true
+      security:
+        - session: []
+      responses:
+        "204": { description: Revoked. }
         default: { $ref: "#/components/responses/Problem" }
   /admin/audit-events:
     get:
@@ -4962,6 +5071,12 @@ components:
       required: [organization_limit]
       properties:
         organization_limit: { type: [integer, "null"], minimum: 0, maximum: 10000 }
+    SetInstanceAdminRequest:
+      type: object
+      additionalProperties: false
+      required: [instance_admin]
+      properties:
+        instance_admin: { type: boolean }
     AccountList:
       type: object
       additionalProperties: false
@@ -5996,6 +6111,37 @@ components:
         invitation: { $ref: "#/components/schemas/Invitation" }
         token: { type: string }
         url: { type: string, format: uri, description: "App link, `/invite#<token>`. The token is in the fragment so servers never log it." }
+    CreateInstanceInvitationRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+    InstanceInvitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, invited_by, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        invited_by: { type: string, description: Display name of the administrator who created it. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    InstanceInvitationList:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InstanceInvitation" } }
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
+    CreatedInstanceInvitation:
+      type: object
+      additionalProperties: false
+      required: [invitation, token, url]
+      properties:
+        invitation: { $ref: "#/components/schemas/InstanceInvitation" }
+        token: { type: string }
+        url: { type: string, format: uri, description: "App link, `/invite#<token>`. The token is in the fragment so servers never log it." }
     InvitationTokenRequest:
       type: object
       additionalProperties: false
@@ -6007,9 +6153,9 @@ components:
       additionalProperties: false
       required: [organization_name, email, role_name, account_exists, requires_two_step, expires_at]
       properties:
-        organization_name: { type: string }
+        organization_name: { type: [string, "null"], description: Null for an invitation to the instance. }
         email: { type: string }
-        role_name: { type: string }
+        role_name: { type: [string, "null"], description: Null for an invitation to the instance. }
         account_exists: { type: boolean, description: Whether to offer sign-in instead of registration. }
         requires_two_step: { type: boolean, description: The person has to set up two-step sign-in after they join. }
         expires_at: { type: string, format: date-time }
@@ -7015,7 +7161,8 @@ components:
             Details of the event. For a service account, `used_key` has the `id` and `name` of its key. For an upload through a
             signed URL that an API key made, it has the `id`, `name` and `prefix` of that key. For `upload.end`, `sent_by` and
             `sent_with` name who sent the upload and the key they used. For `account.register`, `instance_admin` is `true` when the
-            first account became an administrator of the instance. For `account.recovery_link_use`, `issued_by` and
+            first account became an administrator of the instance, and `instance_invitation` has the `id`, `invited_by` and
+            `invited_by_name` of an invitation to the instance that opened the account. For `account.recovery_link_use`, `issued_by` and
             `issued_by_name` say which administrator made the link. For decisions of moderation and for `account.disable` and
             `account.enable`, `organization` has the `type`, `id` and `name` of the organization. For `audit.read`, `filters` has
             the filters of the request under the names of its parameters. It is empty when there were none. `older_than` is the

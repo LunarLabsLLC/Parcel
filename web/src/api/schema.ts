@@ -1963,6 +1963,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/accounts/{account_id}/instance-admin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["setInstanceAdmin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listInstanceInvitations"];
+        put?: never;
+        post: operations["createInstanceInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/invitations/{invitation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["revokeInstanceInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/audit-events": {
         parameters: {
             query?: never;
@@ -2534,6 +2586,9 @@ export interface components {
         SetOrganizationLimitRequest: {
             organization_limit: number | null;
         };
+        SetInstanceAdminRequest: {
+            instance_admin: boolean;
+        };
         AccountList: {
             data: components["schemas"]["Account"][];
             next_cursor: components["schemas"]["NextCursor"];
@@ -3078,13 +3133,32 @@ export interface components {
             token: string;
             url: string;
         };
+        CreateInstanceInvitationRequest: {
+            email: string;
+        };
+        InstanceInvitation: {
+            id: string;
+            email: string;
+            invited_by: string;
+            created_at: string;
+            expires_at: string;
+        };
+        InstanceInvitationList: {
+            data: components["schemas"]["InstanceInvitation"][];
+            next_cursor: components["schemas"]["NextCursor"];
+        };
+        CreatedInstanceInvitation: {
+            invitation: components["schemas"]["InstanceInvitation"];
+            token: string;
+            url: string;
+        };
         InvitationTokenRequest: {
             token: string;
         };
         InvitationPreview: {
-            organization_name: string;
+            organization_name: string | null;
             email: string;
-            role_name: string;
+            role_name: string | null;
             account_exists: boolean;
             requires_two_step: boolean;
             expires_at: string;
@@ -7798,6 +7872,101 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Account"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setInstanceAdmin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                account_id: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetInstanceAdminRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listInstanceInvitations: {
+        parameters: {
+            query?: {
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceInvitationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createInstanceInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInstanceInvitationRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedInstanceInvitation"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeInstanceInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

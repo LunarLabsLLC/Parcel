@@ -180,9 +180,13 @@ func (s *Server) listInvitations(rq *transport.Request) error {
 }
 
 type createdInvitation struct {
-	Invitation tenancy.Invitation `json:"invitation"`
-	Token      string             `json:"token"`
-	URL        string             `json:"url"`
+	Invitation any    `json:"invitation"`
+	Token      string `json:"token"`
+	URL        string `json:"url"`
+}
+
+func (s *Server) handOver(rq *transport.Request, invitation any, token string) error {
+	return rq.JSON(http.StatusCreated, createdInvitation{Invitation: invitation, Token: token, URL: s.cfg.PublicURL.String() + "/invite#" + token})
 }
 
 func (s *Server) createInvitation(rq *transport.Request) error {
@@ -197,7 +201,7 @@ func (s *Server) createInvitation(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	return rq.JSON(http.StatusCreated, createdInvitation{Invitation: invitation, Token: token, URL: s.cfg.PublicURL.String() + "/invite#" + token})
+	return s.handOver(rq, invitation, token)
 }
 
 func (s *Server) revokeInvitation(rq *transport.Request) error {

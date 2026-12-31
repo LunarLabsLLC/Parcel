@@ -1,7 +1,7 @@
 # ADR 0004: Tenancy and authorization
 
 - Status: accepted and implemented. [ADR 0010](0010-roles-teams-service-accounts.md) adds custom roles, teams, access to single projects and service accounts.
-- Date: 2026-12-27. Added on 2026-12-30: [the log of the instance](#the-log-of-the-instance), on the server only.
+- Date: 2026-12-27. Added on 2026-12-30: [the log of the instance](#the-log-of-the-instance), on the server only. Added on 2026-12-31: [invitations to the instance and its administrators](#invitations-to-the-instance-and-its-administrators), on the server only.
 
 ## Context
 
@@ -136,6 +136,36 @@ A session is a random 256-bit token in an `HttpOnly`, `SameSite=Lax` cookie, sto
 
 Sign-in providers belong to the instance, not to an organization. `user_identities` links an account to a person at a provider, and never by email address. [ADR 0009](0009-sign-on.md) has the rules.
 
+### Invitations to the instance and its administrators
+
+Added on 2026-12-31. An administrator can invite a person who belongs to no organization yet, and can make an account an administrator. **These are two separate steps: no invitation ever makes an administrator.** A link is used by whoever has it, and Parcel never checks that the email address belongs to that person. An administrator can enter every account with a recovery link, so this right goes only to an account that exists and that somebody chose.
+
+**Invitations.** `POST /admin/invitations` with an `email` answers with a link that is shown once. `GET /admin/invitations` lists the open ones, and `DELETE /admin/invitations/{invitation_id}` ends one.
+
+- The link opens the same page as an invitation to an organization, and works at the same places: the preview, registration and a new account through a provider. In the preview, `organization_name` and `role_name` are `null`. The new account has its personal workspace, belongs to no organization and is no administrator.
+- It works once, for seven days, for this email address only, and not while the administrator who sent it is disabled. It ends for good when that person stops being an administrator, see below.
+- Each address has at most one open invitation. A new one replaces it, also when another administrator sent it.
+- **An address with an account gets no invitation:** the answer is `409 account_exists`. It tells the administrator that this account exists, so it writes `account.look_up`, like the search on People. An account that is created in any other way, for example with an invitation to an organization, ends the invitation of its address in the same transaction. Creating an account and inviting an address take turns with one lock, so no open invitation is left for an account.
+- The limit is 10 invitations a minute for each administrator.
+- They are in their own table, `instance_invitations` (migration `0036`), so every invitation to an organization still has an organization and a role in the database. Expired ones are deleted by the cleanup.
+
+**Administrators.** `PUT /admin/accounts/{account_id}/instance-admin` with `{"instance_admin": true}` or `false`.
+
+| Answer | When |
+| --- | --- |
+| `403 self_instance_admin` | It is the own account. Another administrator has to do it |
+| `409 last_instance_admin` | No other administrator would be left whose account is enabled. The server does not check whether such a person can still sign in: one who lost every way in counts too |
+| `409 account_disabled` | The account is disabled and would get the right. Taking the right away works, so the account does not have it when somebody enables it |
+| `404 not_found` | There is no such account |
+
+- **The last administrator stays.** Nobody can remove themselves, so this can happen only when two administrators remove each other at the same moment. The change locks all administrators first and then looks again, so one of the two succeeds and the other gets `409 last_instance_admin`.
+- The change looks again whether the caller is still an administrator and still signed in, after it has the lock. Someone who lost the right or the session a moment before cannot use it once more.
+- A request that changes nothing succeeds and writes no event.
+- The right is read at each request, so taking it away works at once. Sessions stay.
+- **Taking the right away ends the open invitations and recovery links of that person for good**, in the same transaction. They do not come back with the right: whoever gives it back does not know what is waiting, and taking it away is the first thing to do after a session was stolen. Whoever still needs a link makes a new one. These links have no event of their own, `account.instance_admin_revoke` stands for them. A recovery link that was used stays recorded, because its account can still [replace the password](0009-sign-on.md#a-recovery-link-for-a-lost-way-in) for seven days.
+- Inviting, creating a recovery link and changing the right take turns with the lock of registration, and the first two look at the right again after they have it. So a request that was already waiting leaves no link behind.
+- When somebody changes the right by hand in the database, no link is deleted. Links of a person without the right do not work, but they work again if the right comes back before they expire.
+
 ### Audit
 
 Every change writes an audit event in the same transaction, so there is no change without a record. The database refuses updates to audit events.
@@ -150,7 +180,8 @@ Added on 2026-12-30. An event has an organization or it has none. Those without 
 
 | Events of the instance | Actions |
 | --- | --- |
-| Administrators and people's accounts | `account.look_up`, `account.sessions_revoke`, `account.two_step_reset`, `account.recovery_link_create`, `account.recovery_link_revoke`, `account.organization_limit_update`, `account.disable`, `account.enable` |
+| Administrators and people's accounts | `account.look_up`, `account.sessions_revoke`, `account.two_step_reset`, `account.recovery_link_create`, `account.recovery_link_revoke`, `account.organization_limit_update`, `account.instance_admin_grant`, `account.instance_admin_revoke`, `account.disable`, `account.enable` |
+| Invitations to the instance | `instance_invitation.create`, `instance_invitation.revoke` |
 | People and their own account | `account.register`, `account.login`, `account.password_change`, `account.sessions_end`, `account.passkey_add`, `account.passkey_remove`, `account.authenticator_app_add`, `account.authenticator_app_remove`, `account.recovery_codes_create`, `account.provider_connect`, `account.provider_disconnect`, `account.recovery_link_use` |
 | Parcel and people's accounts | `account.two_step_wait`, `account.recovery_link_expire` |
 | Administrators who read this log | `audit.read` |
@@ -173,7 +204,8 @@ These also tell the organization, as "Instance operator" unless the table says o
 
 - **Three actions left no record, or not the right one, until this was added.** Suspending an owner could disable accounts, and only the case said so: now each account has `account.disable` and `account.enable`, when its state really changes. The test of a sign-in provider sends a request to an address that an administrator typed: it has `identity_provider.test` with the result and without the client secret. A recount that stopped halfway had corrected buckets without the name of the administrator: now it is recorded with `finished: false`.
 - **An event can be shown without another request.** It has the names of the actor and the target, and an account has its email address. `account.recovery_link_use` has `issued_by_name`, and a decision of moderation has the organization.
-- **The first account becomes an administrator**, and its `account.register` says so with `instance_admin: true`. Every later administrator is made in the database, and no event has that.
+- **The first account becomes an administrator**, and its `account.register` says so with `instance_admin: true`. Every later one has `account.instance_admin_grant`. A change by hand in the database has no event.
+- **An account from an invitation to the instance says so.** Its `account.register` has `instance_invitation` with the `id`, `invited_by` and `invited_by_name`. An invitation that expires or is replaced has no event of its own: the event of the new one has the same address.
 - **`action_prefix`** finds a group, such as `account.recovery_link_`. It is new in both logs. It is compared as text, so `%` and `_` mean themselves.
 - **Reading this log is recorded.** Each successful request writes `audit.read` with the administrator and the filters: `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. The next page is a request too, and its event has `older_than`, the time in the cursor. A cursor is not signed, so an administrator can write one for any moment. Without `older_than` that would be a filter that nobody sees. The event is written in the transaction of the read, so events that cannot be recorded as read are not shown. It is in this log like any other event, so administrators see who read it. Reading the log of an organization still writes no event.
 - The query orders by the organization first, although it is always null here. Without that, PostgreSQL 16 and 18 do not use the index for the order. With 600,000 events, the newest page took 0.05 ms, and 61 to 77 ms without it. A search for a rare action reads all events, and took 60 ms.
@@ -186,4 +218,4 @@ These also tell the organization, as "Instance operator" unless the table says o
 
 ## Evidence
 
-`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table. `shares_test.go` covers keys for one bucket: `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareaccess_test.go` covers own and foreign share links, for people, keys and a custom role: `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`. [ADR 0010](0010-roles-teams-service-accounts.md#evidence) lists the tests for roles, teams and service accounts.
+`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table. `shares_test.go` covers keys for one bucket: `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareaccess_test.go` covers own and foreign share links, for people, keys and a custom role: `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`. [ADR 0010](0010-roles-teams-service-accounts.md#evidence) lists the tests for roles, teams and service accounts. `instance_invitations_test.go` and `administrators_test.go` cover the invitations to the instance and its administrators, also two requests at the same moment.

@@ -11,12 +11,14 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/password"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/twostep"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/token"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
 const (
@@ -46,6 +48,12 @@ func recoveryLinkInvalid() error {
 func (s *Service) CreateRecoveryLink(ctx context.Context, issuerID, accountID string) (RecoveryLink, error) {
 	link := RecoveryLink{Token: token.New()}
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := tenancy.HoldNewAccounts(ctx, tx); err != nil {
+			return err
+		}
+		if err := authz.StillInstanceAdmin(ctx, tx, issuerID); err != nil {
+			return err
+		}
 		account := twostep.Account{ID: accountID}
 		var disabled, atProvider bool
 		err := tx.QueryRow(ctx, `
