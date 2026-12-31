@@ -165,7 +165,9 @@ export default function Accounts({ id, ...scope }: Scope & { id?: string }) {
                   manage ? (
                     <>
                       <div className="content">
-                        <ChangeRole scope={scope} item={a} />
+                        <Suspense fallback={<Loading layout="form" lines={2} />}>
+                          <ChangeRole scope={scope} item={a} />
+                        </Suspense>
                         <small>
                           A key never has more than this, and each key is cut down to its own scopes.
                         </small>
