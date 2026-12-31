@@ -179,3 +179,34 @@ I removed six rules, one at a time, on PG18: five minutes for the recovery link,
 - `gofmt`, `go vet`, `golangci-lint`, the web types, the web lint and 109 web tests pass. The generated types match the contract.
 - **Not checked:** the dialog in a real browser, a real Google account, and several servers on one database.
 - My tests are not on the branch.
+
+## Fixes
+
+Added on 2026-12-31 by the implementer. Nobody has reviewed these changes.
+
+| # | Result | What changed |
+| --- | --- | --- |
+| S1 | Fixed | As proposed: adding, changing and removing a provider need the five minutes, with their marks in the contract. Reading and testing keep the hour. `TestAStolenSessionChangesNoSignInProvider` |
+| S2 | Fixed | As proposed, for the five requests on the own account of an administrator and for the reset of another person. Confirming an app keeps the hour, and so do the five requests of everyone else. `toAddWayIn` is now `toChangeSignIn`. `TestAStolenSessionOfAnAdministratorKeepsTheSecondStep`, `TestAStolenSessionOfAnAdministratorAddsNoWayIn` |
+| S3 | Fixed | As proposed. Signing in again, with an invitation and with `end_other_sessions` work again for a person who is no administrator. A check that is more than an hour old is still refused for everyone. `TestAProviderThatDoesNotAskEveryoneElseAgain`, `TestAProviderThatDoesNotAskAgain` |
+| N1 | Fixed | As proposed: `401` without a link, also when the password changes at the same moment. `TestARecoveryLinkOfASessionThatEnds` |
+| N2 | Documented | In the [guide](../../self-hosting/single-node.md#when-a-sign-in-does-not-count), ADR 0009 and the gaps of the threat model. The calculation did not change |
+| N3 | Fixed | The threat model, the table in ADR 0009 and the list in the guide have the new rows. The steps after a stolen session of an administrator begin with the passkeys and connected providers of the owner, then the sign-in providers of the instance |
+| D | Fixed | The 13 places, as version 0.43 of DESIGN.md. Lines 2009, 3181 and 4323 also name the sign-in providers and two-step sign-in |
+
+- **The gap of a link at the same moment as a password change is smaller, not closed.** The threat model says what is left.
+- **The dialog of the web app needed no change.** A new test saves a provider with a sign-in that is too old, cancels the dialog, and finds the typed name still in the form.
+
+The full suite ran with these changes and `-race`, one version after the other:
+
+| | PG18.7 | PG16.16 |
+| --- | --- | --- |
+| `httpapi`, 522 tests | 521 passed, 1 skipped | 521 passed, 1 skipped |
+| The 29 other packages with tests, 142 tests | Passed | Passed |
+| Race reports | 0 | 0 |
+
+- **`TestS3Clients` passed on both versions,** all 14 parts. The tests kept their files on the disk of the sandbox (`TMPDIR`) and not in `/tmp`, which is too small there.
+- The skipped test is `TestAFinishedFileHidesNoParts`, which needs a storage setting that the test setup does not have.
+- `golangci-lint`, `go vet` and `gofmt` report nothing. The web lint, 110 web tests, the build and the size budget pass, and the generated types match the contract.
+- Each of 16 rules of these changes was removed or changed, one at a time, on PG18 and without the race detector. A test named above failed each time, and all passed without a change.
+- **Not checked:** the dialog in a real browser, a real Google account, and several servers on one database.
