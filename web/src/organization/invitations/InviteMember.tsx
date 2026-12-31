@@ -137,8 +137,8 @@ export default function InviteMember({
       );
     if (!list.data?.some((item) => item.id === row.id))
       return (
-        <Panel compact title={title} close={close}>
-          <p>This invitation is no longer pending. It was accepted or revoked, or it expired.</p>
+        <Panel compact title="This invitation is no longer pending" close={close}>
+          <p>It was accepted or revoked, or it expired.</p>
           {cancel}
         </Panel>
       );

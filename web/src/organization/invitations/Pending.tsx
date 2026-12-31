@@ -89,14 +89,14 @@ export default function Pending({
           {
             label: "Role",
             hide: "phone",
-            width: "18%",
+            width: "15%",
             sort: (row) => row.role.name,
             render: (row) => <bdi>{visibleName(row.role.name)}</bdi>,
           },
           {
             label: "Invited by",
             hide: "phone",
-            width: "20%",
+            width: "15%",
             sort: (row) => row.invited_by,
             render: (row) => <bdi>{visibleName(row.invited_by)}</bdi>,
           },

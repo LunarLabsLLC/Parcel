@@ -71,10 +71,13 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
   const invite = preview.data;
   const issue = preview.error instanceof ApiError ? preview.error.problem : undefined;
   const invalid = !token || issue?.code === "invitation_invalid" || refusal === "invitation_invalid";
+  const already = refusal === "already_member";
   const title = invalid
     ? "This invitation does not work"
     : invite
-      ? "Join " + invite.organization_name
+      ? already
+        ? "You are a member of " + invite.organization_name + " already"
+        : "Join " + invite.organization_name
       : checking
         ? slow
           ? "Checking your invitation"
@@ -109,21 +112,18 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
             Try again
           </Button>
         </>
-      ) : refusal === "already_member" ? (
-        <>
-          <p>You are a member of {invite.organization_name} already.</p>
-          <Button
-            size="lg"
-            variant="stage"
-            isDisabled={!online}
-            pending={session.isFetching}
-            onPress={() =>
-              go(matches?.length === 1 ? "/?org=" + orgPath(matches[0].organization) : "/orgs", true)
-            }
-          >
-            Open {invite.organization_name}
-          </Button>
-        </>
+      ) : already ? (
+        <Button
+          size="lg"
+          variant="stage"
+          isDisabled={!online}
+          pending={session.isFetching}
+          onPress={() =>
+            go(matches?.length === 1 ? "/?org=" + orgPath(matches[0].organization) : "/orgs", true)
+          }
+        >
+          Open {invite.organization_name}
+        </Button>
       ) : refusal === "invitation_for_another_email" ? (
         <Notice>{wrongInvitationEmail}</Notice>
       ) : (

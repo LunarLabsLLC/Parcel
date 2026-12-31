@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { button, heading, text } from "../../sharing/fixture.mjs";
+import { button, heading } from "../../sharing/fixture.mjs";
 import { api, register } from "./fixture.mjs";
 import { hold, lose } from "./recovery.mjs";
 
@@ -37,7 +37,7 @@ export async function acceptance({ page, check, sql, owner, invite, org }) {
   sql(`INSERT INTO memberships (organization_id, user_id, role_id)
     VALUES ('${org}', '${user.id}', '${invitation.role.id}')`);
   await accept.click();
-  await text(visitor, "You are a member of Acme already.").waitFor();
+  await heading(visitor, "You are a member of Acme already");
   await check(visitor, "accept-already-member");
   await button(visitor, "Open Acme").click();
   await visitor.waitForURL(/\/(acme\/|welcome|\?org=acme)/);

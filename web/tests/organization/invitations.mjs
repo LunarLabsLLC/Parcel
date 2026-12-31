@@ -85,6 +85,7 @@ async function firstLoad(p, check, email) {
       assert.ok(await role(p, "navigation", "Members").isVisible());
       if (chunk === "Pending") await p.locator('[data-layout="table"]').waitFor();
       else await p.getByRole(chunk === "MemberAccess" ? "table" : "grid").waitFor();
+      if (chunk === "InviteMember") assert.equal(await role(p, "status", "Loading").count(), 0);
       await check(p, "loading-" + chunk);
     } finally {
       wait.release();
@@ -296,6 +297,11 @@ export async function run({ page, setup, sql, check, captures }) {
             Math.abs(el.firstChild.offsetTop - el.lastChild.offsetTop) <= 1),
       );
       assert.ok(fits, "Expiry fits at " + p.viewportSize().width);
+      if (await role(p, "columnheader", "Role").isVisible()) {
+        const email = await role(p, "columnheader", "Email").boundingBox();
+        const expires = await role(p, "columnheader", "Expires").boundingBox();
+        assert.ok(email.width > expires.width, "Email is wider than Expires at " + p.viewportSize().width);
+      }
     },
   });
   const sent = role(p, "columnheader", "Sent");
@@ -407,7 +413,8 @@ export async function run({ page, setup, sql, check, captures }) {
   const { data } = await api(p, base + "/invitations");
   await remove(data.find((i) => i.email === ana).id);
   await menu(p, ana, replace);
-  await p.getByText(/This invitation is no longer pending/).waitFor();
+  await heading(p, "This invitation is no longer pending");
+  await text(dialog(p), "It was accepted or revoked, or it expired.").waitFor();
   await check(p, "replace-gone");
   await confirm(p, "Close").last().click();
   await menu(p, sam, revoke);

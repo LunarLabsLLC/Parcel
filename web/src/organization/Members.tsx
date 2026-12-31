@@ -114,7 +114,7 @@ export default function Members(scope: Scope) {
         </Suspense>
       )}
       {dialog && (
-        <Suspense fallback={<Loading />}>
+        <Suspense fallback={null}>
           <Invite
             member={member}
             pending={pending.data}
