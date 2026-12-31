@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	recentSignIn = time.Hour
+	RecentSignIn = time.Hour
+	FreshSignIn  = 5 * time.Minute
 	IdleTimeout  = 7 * 24 * time.Hour
 )
 
@@ -82,8 +83,18 @@ func (p Principal) IsSessionOf(userID string) bool {
 	return p.APIKey == nil && p.UserID == userID
 }
 
-func (p Principal) SignedInRecently() bool {
-	return time.Since(p.SignedInAt) <= recentSignIn
+func (p Principal) SignedInWithin(limit time.Duration) bool {
+	return time.Since(p.SignedInAt) <= limit
+}
+
+func (p Principal) NeedsSignInWithin(limit time.Duration) error {
+	if p.SignedInWithin(limit) {
+		return nil
+	}
+	minutes := int(limit.Minutes())
+	refusal := problem.Forbidden("recent_sign_in_required", fmt.Sprintf("Sign in again to do this. It needs a sign-in from the last %d minutes.", minutes))
+	refusal.SignInMaxAge = minutes
+	return refusal
 }
 
 func (p Principal) StillSignedIn(ctx context.Context, db database.Querier) error {

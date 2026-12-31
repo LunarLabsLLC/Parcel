@@ -159,6 +159,8 @@ type problemBody struct {
 	RequestID string          `json:"request_id"`
 	Errors    []problem.Field `json:"errors,omitempty"`
 	Notice    *string         `json:"notice,omitempty"`
+
+	SignInMaxAge int `json:"sign_in_max_age_minutes,omitempty"`
 	problem.Current
 }
 
@@ -175,7 +177,7 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, log *slog.Logger, err 
 	}
 	_ = json.NewEncoder(w).Encode(problemBody{
 		Title: http.StatusText(p.Status), Status: p.Status, Code: p.Code, Detail: p.Detail,
-		RequestID: reqctx.From(r.Context()).RequestID, Errors: p.Fields, Notice: p.Notice, Current: p.Current,
+		RequestID: reqctx.From(r.Context()).RequestID, Errors: p.Fields, Notice: p.Notice, Current: p.Current, SignInMaxAge: p.SignInMaxAge,
 	})
 }
 

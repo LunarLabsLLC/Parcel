@@ -29,6 +29,8 @@ type Error struct {
 	Fields  []Field
 	Notice  *string
 	Current Current
+
+	SignInMaxAge int
 }
 
 func (e *Error) Error() string {

@@ -12,7 +12,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/publicpage"
@@ -38,7 +37,7 @@ type guard struct {
 	audience    audience
 	permissions authz.Set
 	sessionOnly bool
-	recent      bool
+	recent      time.Duration
 	leaving     bool
 	anyProject  bool
 	teamLead    bool
@@ -48,8 +47,8 @@ var (
 	public        = guard{audience: everyone}
 	anyCaller     = guard{audience: signedIn}
 	sessionUser   = guard{audience: signedIn, sessionOnly: true}
-	recentUser    = guard{audience: signedIn, sessionOnly: true, recent: true}
-	instanceAdmin = guard{audience: administrators, sessionOnly: true, recent: true}
+	recentUser    = guard{audience: signedIn, sessionOnly: true, recent: authz.RecentSignIn}
+	instanceAdmin = guard{audience: administrators, sessionOnly: true, recent: authz.RecentSignIn}
 )
 
 func can(anyOf ...authz.Permission) guard {
@@ -62,7 +61,12 @@ func (a guard) withSession() guard {
 }
 
 func (a guard) withRecentSignIn() guard {
-	a.sessionOnly, a.recent = true, true
+	a.sessionOnly, a.recent = true, authz.RecentSignIn
+	return a
+}
+
+func (a guard) withFreshSignIn() guard {
+	a.sessionOnly, a.recent = true, authz.FreshSignIn
 	return a
 }
 
@@ -175,8 +179,10 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 			return err
 		}
 	}
-	if r.access.recent && !principal.SignedInRecently() {
-		return identity.RecentSignInRequired("Sign in again to do this.")
+	if r.access.recent > 0 {
+		if err := principal.NeedsSignInWithin(r.access.recent); err != nil {
+			return err
+		}
 	}
 	return h(rq)
 }
@@ -421,10 +427,10 @@ func (s *Server) register() {
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
 	s.handle("DELETE /admin/accounts/{account_id}/sessions", instanceAdmin, s.endAccountSessions)
 	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
-	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.createRecoveryLink, throttled, returnsSecretOnce)
+	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin.withFreshSignIn(), s.createRecoveryLink, throttled, returnsSecretOnce)
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
-	s.handle("PUT /admin/accounts/{account_id}/instance-admin", instanceAdmin, s.setInstanceAdmin)
+	s.handle("PUT /admin/accounts/{account_id}/instance-admin", instanceAdmin.withFreshSignIn(), s.setInstanceAdmin)
 
 	s.handle("GET /admin/invitations", instanceAdmin, s.listInstanceInvitations)
 	s.handle("POST /admin/invitations", instanceAdmin, s.createInstanceInvitation, returnsSecretOnce)

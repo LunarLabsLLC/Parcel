@@ -126,6 +126,10 @@ info:
     that time counts then, not the start of the session. Other operations keep working with it. Operations with
     `x-parcel-recent-sign-in` ask the same of everyone.
 
+    Operations with `x-parcel-fresh-sign-in` need a sign-in from the last five minutes: making an administrator or stopping
+    that, and creating a recovery link. So an older session of an administrator that somebody copied cannot be turned into
+    lasting access. The answer is the same `403`, and `sign_in_max_age_minutes` says which of the two limits counts.
+
     **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
     binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
     Parcel, and Parcel sends it on to `/login/continue`, or to `/account/security` when a signed-in person connects a
@@ -3494,11 +3498,15 @@ paths:
         person who created it is an administrator and keeps the same password. A new link cancels the one before, and so does
         a new password of the account.
 
+        Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`. The same `Idempotency-Key`
+        works after signing in again.
+
         `403` `self_recovery` means that this is the account of the administrator who asks. `409` `account_disabled` means that
         the account is disabled. `409` `provider_sign_in` means that the person signs in with a provider that is on and has no
         password: the provider gives the account back, and `DELETE /admin/accounts/{account_id}/two-step` removes a second
         step that is lost. A link that was created while the provider was off does not work while it is on.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       parameters:
@@ -3563,12 +3571,15 @@ paths:
         good. They do not work again when that person becomes an administrator again. Their account, organizations and sessions
         stay.
 
+        Both directions need a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
+
         `403` `self_instance_admin` means that this is the account of the administrator who asks. `409` `account_disabled` means
         that the account is disabled, so it cannot become an administrator. It can stop being one. `409` `last_instance_admin`
         means that no other enabled administrator would be left, which can happen when two administrators remove each other at
         the same moment. `401` also when the session ended while the request waited. A request that changes something is in the
         audit log of the instance as `account.instance_admin_grant` or `account.instance_admin_revoke`.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       requestBody:
@@ -4413,6 +4424,9 @@ components:
         notice:
           type: string
           description: What the operator wrote to the owner of a disabled account. Only with `account_disabled`.
+        sign_in_max_age_minutes:
+          type: integer
+          description: How old the sign-in can be for this request, 60 or 5. Only with `recent_sign_in_required`.
         current_case:
           description: The case as it is now. Only with `case_changed`.
           allOf:
@@ -4696,9 +4710,11 @@ components:
             connected. `connected_elsewhere`: it is connected to another
             Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
             session ended while the person was at the provider. `sign_in_not_recent`: the person is signed in already, and the
-            provider let them through without asking who they are, or no longer says when it asked, so nothing changed. They
-            have to sign out at the provider first, or sign in with a password. The two `invitation_` reasons are about the invitation that
-            the sign-in began with.
+            provider let them through without asking who they are, or no longer says when it asked, so nothing changed. That is
+            the reason when the provider last checked them more than an hour ago, and also when it was more than five minutes
+            ago and not after the sign-in of the session that they have. Trying again changes nothing: they have to sign out
+            at the provider first, or sign in with a password or a passkey. The two `invitation_` reasons are about the
+            invitation that the sign-in began with.
           oneOf:
             - type: string
               enum:
