@@ -3514,7 +3514,7 @@ paths:
         a new password of the account.
 
         Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`. The same `Idempotency-Key`
-        works after signing in again.
+        works after signing in again. `401` also when the session ended while the request waited.
 
         `403` `self_recovery` means that this is the account of the administrator who asks. `409` `account_disabled` means that
         the account is disabled. `409` `provider_sign_in` means that the person signs in with a provider that is on and has no

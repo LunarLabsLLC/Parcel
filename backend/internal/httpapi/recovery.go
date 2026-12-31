@@ -22,7 +22,7 @@ func (s *Server) createRecoveryLink(rq *transport.Request) error {
 	if strings.EqualFold(id, rq.Principal.UserID) {
 		return problem.Forbidden("self_recovery", "This is your account. Another administrator has to create the link.")
 	}
-	link, err := s.Accounts.CreateRecoveryLink(rq.Context(), rq.Principal.UserID, id)
+	link, err := s.Accounts.CreateRecoveryLink(rq.Context(), rq.Principal, id)
 	if err != nil {
 		return err
 	}
