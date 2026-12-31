@@ -169,7 +169,7 @@ export default function InviteMember({
     if (list.isFetching || list.error)
       return (
         <Dialog compact title={title} close={close}>
-          {list.isFetching ? <Loading lines={5} /> : <Failure error={list.error} retry={list.refetch} />}
+          {list.isFetching ? <Loading lines={member ? 5 : 4} /> : <Failure error={list.error} retry={list.refetch} />}
           {cancel}
         </Dialog>
       );
