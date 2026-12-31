@@ -142,7 +142,7 @@ func (s *Service) LiftSuspension(ctx context.Context, orgID string, expectedCrea
 		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE moderation_cases SET updated_at = now()
-			WHERE organization_id = $1 AND status IN ('open', 'quarantined') AND detached_at IS NULL`, orgID); err != nil {
+			WHERE id = $2 OR (organization_id = $1 AND status IN ('open', 'quarantined') AND detached_at IS NULL)`, orgID, lifted.CaseID); err != nil {
 			return fmt.Errorf("mark cases as changed: %w", err)
 		}
 		rows, err = tx.Query(ctx, `

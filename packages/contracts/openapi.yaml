@@ -3732,9 +3732,10 @@ paths:
         After a change to fewer days, Parcel deletes nothing for seven days. `deletion_starts_at` has the end of that time, so
         a client can say "Events older than 30 days will be deleted on 7 January". Otherwise it is null.
 
-        The events about a moderation case stay longer: while the case is open or quarantined, while it is on legal hold, and
-        while Parcel keeps its file. A change to fewer days stays for as many days as were set before it. Events of
-        organizations are not deleted.
+        The events about a moderation case stay longer: while the case is open or quarantined, while it is on legal hold, while
+        Parcel keeps its file, while the suspension of an organization from this case lasts, and for 30 days after the last
+        change of the case. A change to fewer days stays for as many days as were set before it. Events of organizations are
+        not deleted.
 
         Reading this is not recorded.
       x-parcel-instance-admin: true
@@ -4136,9 +4137,9 @@ paths:
         Every action is written to the audit log with its note. The owner sees `owner_notice` and never the note.
 
         `expected_updated_at` is the `updated_at` of the case the administrator saw. It changes with a decision, a
-        report, a finding, a legal hold, a suspension from this case, new content at the source of an attached file, the
-        file leaving the bucket, and, for an active case, when the suspension of its organization is lifted. An older value
-        answers `409` `case_changed` with `current_case`, and nothing is done.
+        report, a finding, a legal hold, a suspension from this case and its end, new content at the source of an attached
+        file, the file leaving the bucket, and, for an active case, when the suspension of its organization is lifted. An
+        older value answers `409` `case_changed` with `current_case`, and nothing is done.
 
         Other conflicts answer `409` with `case_settled`, `case_on_hold`, `case_not_on_hold`, `object_gone`, `file_not_stored_here`,
         `no_owner` or `already_suspended`.

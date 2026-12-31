@@ -18,7 +18,8 @@ const (
 	shortestRetention = 30
 	longestRetention  = 3650
 
-	shorterWaits = 7 * 24 * time.Hour
+	shorterWaits     = 7 * 24 * time.Hour
+	caseHistoryStays = 30 * 24 * time.Hour
 
 	expiredBatch = 1000
 )
@@ -84,9 +85,10 @@ func DeleteExpired(ctx context.Context, pool *pgxpool.Pool) error {
 					AND e.created_at < now() - make_interval(hours => 24 * CASE e.action WHEN $2 THEN (e.metadata->>'from')::integer ELSE 0 END)
 					AND NOT EXISTS (
 						SELECT 1 FROM moderation_cases c WHERE c.id = e.resource_id
-							AND (c.status IN ('open', 'quarantined') OR c.legal_hold OR (c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL)))
+							AND (c.status IN ('open', 'quarantined') OR c.legal_hold OR (c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL)
+								OR c.updated_at > now() - $3::interval OR EXISTS (SELECT 1 FROM organization_suspensions s WHERE s.case_id = c.id)))
 				ORDER BY e.organization_id DESC, e.created_at LIMIT $1 FOR UPDATE OF e SKIP LOCKED
-			))`, expiredBatch, retentionUpdate)
+			))`, expiredBatch, retentionUpdate, caseHistoryStays)
 		if err != nil {
 			return fmt.Errorf("delete expired audit events: %w", err)
 		}

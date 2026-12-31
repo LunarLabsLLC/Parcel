@@ -47,6 +47,13 @@ func (c *client) deletionStartsIn(wait time.Duration, when string) {
 	}
 }
 
+func (in *instance) casesChanged(ago string) {
+	in.t.Helper()
+	in.exec(`ALTER TABLE moderation_cases DISABLE TRIGGER moderation_cases_advance`)
+	in.exec(`UPDATE moderation_cases SET updated_at = now() - $1::text::interval`, ago)
+	in.exec(`ALTER TABLE moderation_cases ENABLE TRIGGER moderation_cases_advance`)
+}
+
 func (in *instance) left() string {
 	in.t.Helper()
 	return in.text(`SELECT coalesce(string_agg(action, ' ' ORDER BY action), '') FROM audit_events WHERE actor_name = 'Past'`)
@@ -448,13 +455,49 @@ func TestTheHistoryOfARunningCaseStays(t *testing.T) {
 	admin.act(id["held"], object{"action": "place_hold"})
 	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
 		SELECT object_key, 'user', 'Past', 'moderation_case', id, now() - interval '400 days' FROM moderation_cases`)
+	in.casesChanged("31 days")
 	in.keeps("held open quarantined removed", "with an old history")
 	if history := admin.want(200, "GET", moderated+"/cases/"+id["open"], nil).items("events", "action"); len(history) != 3 {
 		t.Errorf("history = %v", history)
 	}
 
-	in.exec(`UPDATE moderation_cases SET legal_hold = false, retain_until = now() - interval '1 second'`)
+	in.exec(`UPDATE moderation_cases SET retain_until = now() - interval '1 second'`)
+	in.casesChanged("31 days")
 	admin.act(id["open"], object{"action": "dismiss"})
+	admin.act(id["held"], object{"action": "release_hold"})
 	in.app.Maintain(t.Context())
-	in.keeps("quarantined", "with cases that ended")
+	in.keeps("held open quarantined removed", "right after the cases ended")
+	if history := admin.want(200, "GET", moderated+"/cases/"+id["held"], nil).items("events", "action"); len(history) != 6 {
+		t.Errorf("history = %v", history)
+	}
+	in.casesChanged("29 days 23 hours")
+	in.keeps("held open quarantined removed", "in the 30 days after the cases ended")
+	in.casesChanged("30 days 1 hour")
+	in.keeps("quarantined", "30 days after the cases ended")
+}
+
+func TestTheHistoryOfASuspensionStays(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	owner := in.tenant("olive")
+	owner.publish()
+	id := map[string]string{}
+	for _, key := range []string{"other", "suspended"} {
+		owner.put(key, harmless)
+		in.report(owner.publicURL(key), "other")
+		id[key] = in.text(`SELECT id::text FROM moderation_cases WHERE object_key = $1`, key)
+	}
+	admin.act(id["suspended"], object{"action": "suspend_owner"})
+	admin.act(id["suspended"], object{"action": "dismiss"})
+	admin.act(id["other"], object{"action": "dismiss"})
+	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_id, created_at)
+		SELECT object_key, 'user', 'Past', 'moderation_case', id, now() - interval '400 days' FROM moderation_cases`)
+	in.casesChanged("31 days")
+	in.keeps("suspended", "while the organization is suspended")
+
+	admin.want(204, "DELETE", admin.suspension(owner.org), nil)
+	in.keeps("suspended", "right after the suspension was lifted")
+	in.casesChanged("31 days")
+	in.keeps("", "a month after the suspension was lifted")
 }
