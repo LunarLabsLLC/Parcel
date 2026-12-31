@@ -364,7 +364,7 @@ Content-Type: application/json
 - A longer time does not bring deleted events back.
 - Choose it with your data protection rules in mind. The French authority CNIL [recommends six months to one year](https://www.cnil.fr/sites/cnil/files/atoms/files/recommandation_-_journalisation.pdf) for logs of access. If you need them for longer, write down why.
 - **Your backups keep the events for as long as you keep the backups.** After you restore one, Parcel deletes what is too old within about a minute.
-- The change is in the log with the name of the administrator and both values.
+- The change is in the log with the name of the administrator and both values. After a shorter time it stays for as many days as you kept events before.
 - Organizations see a change of the default quotas in their Activity. That event belongs to the instance and disappears there at the same time.
 
 ## S3 endpoint

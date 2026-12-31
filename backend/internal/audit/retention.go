@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	retentionUpdate = "instance.audit_retention_update"
+
 	shortestRetention = 30
 	longestRetention  = 3650
 
@@ -46,7 +48,7 @@ func Change(ctx context.Context, pool *pgxpool.Pool, after Settings) error {
 			return fmt.Errorf("change audit settings: %w", err)
 		}
 		return Record(ctx, tx, Entry{
-			Action: "instance.audit_retention_update", Resource: instanceLog,
+			Action: retentionUpdate, Resource: instanceLog,
 			Metadata: map[string]any{"from": before.RetentionDays, "to": after.RetentionDays},
 		})
 	})
@@ -58,11 +60,12 @@ func DeleteExpired(ctx context.Context, pool *pgxpool.Pool) error {
 			DELETE FROM audit_events WHERE id = ANY (ARRAY(
 				SELECT e.id FROM audit_events e
 				WHERE e.organization_id IS NULL AND e.created_at < now() - make_interval(days => (SELECT retention_days FROM audit_settings))
+					AND e.created_at < now() - make_interval(days => CASE e.action WHEN $2 THEN (e.metadata->>'from')::integer ELSE 0 END)
 					AND NOT EXISTS (
 						SELECT 1 FROM moderation_cases c WHERE c.id = e.resource_id
 							AND (c.status IN ('open', 'quarantined') OR c.legal_hold OR (c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL)))
 				ORDER BY e.organization_id DESC, e.created_at LIMIT $1 FOR UPDATE OF e SKIP LOCKED
-			))`, expiredBatch)
+			))`, expiredBatch, retentionUpdate)
 		if err != nil {
 			return fmt.Errorf("delete expired audit events: %w", err)
 		}

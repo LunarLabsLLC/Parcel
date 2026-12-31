@@ -120,6 +120,22 @@ func TestChangingHowLongEventsAreKept(t *testing.T) {
 	says(30)
 }
 
+func TestTheRecordOfAShorterTimeStaysAsLongAsWhatItDeleted(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount().want(200, "PUT", auditSettings, keeping(30))
+	in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_name, metadata, created_at)
+		SELECT action, 'user', 'Past', 'test', name, metadata::jsonb, now() - ago::interval FROM (VALUES
+			('instance.audit_retention_update', 'shorter', '{"from": 365, "to": 30}', '364 days'),
+			('instance.audit_retention_update', 'shorter, a year ago', '{"from": 365, "to": 30}', '366 days'),
+			('instance.audit_retention_update', 'longer', '{"from": 30, "to": 365}', '31 days'),
+			('instance.quota_update', 'quota', '{"from": [75, 90, 100]}', '31 days')) old (action, name, metadata, ago)`)
+	in.app.Maintain(t.Context())
+	if got := in.text(`SELECT coalesce(string_agg(resource_name, ', '), '') FROM audit_events WHERE actor_name = 'Past'`); got != "shorter" {
+		t.Errorf("%q is left", got)
+	}
+}
+
 func TestTwoChangesAtTheSameMomentAreBothRecorded(t *testing.T) {
 	t.Parallel()
 	in := start(t)

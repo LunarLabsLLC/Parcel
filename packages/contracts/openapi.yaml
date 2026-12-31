@@ -3727,7 +3727,8 @@ paths:
       description: |
         Once a minute Parcel deletes the events of the instance that are older than `retention_days`. A new instance keeps
         them for 365 days. The events about a moderation case stay longer: while the case is open or quarantined, while it is
-        on legal hold, and while Parcel keeps its file. Events of organizations are not deleted.
+        on legal hold, and while Parcel keeps its file. A change to fewer days stays for as many days as were set before it.
+        Events of organizations are not deleted.
 
         Reading this is not recorded.
       x-parcel-instance-admin: true
