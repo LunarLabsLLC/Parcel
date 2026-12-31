@@ -1,7 +1,7 @@
 # ADR 0009: Sign-on
 
 - Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server; its pages in the web app are not.
-- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session), on the server only.
+- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session), on the server only, and [known devices](#known-devices).
 
 ## Context
 
@@ -215,6 +215,27 @@ Added on 2026-12-30. Someone with an old stolen session could end every other se
 
 **Both end sessions only, and no keys.** API keys, S3 keys, keys of service accounts and signed URLs go on working, because a build must not stop when a browser is signed out. A key is revoked by itself. A service account has no sessions, so its ID answers `404`. The password, passkeys, authenticator app, connected providers and an open recovery link stay too. Whoever added one of them with the stolen session still has it, so the owner should look at them after the sign-in.
 
+### Known devices
+
+Added on 2026-12-30. Sign-in with a password was limited to 10 tries a minute for each account, no matter who tried. Someone who knew the email address of an owner could use up these tries from many addresses, and the right password got `429`. Parcel now uses [device cookies](https://owasp.org/www-community/Slow_Down_Online_Guessing_Attacks_with_Device_Cookies), a pattern of OWASP.
+
+A complete sign-in, in any way, gives the browser a cookie that makes it a known device of this account. When it signs in with a password, also in the connect step, its tries count on their own.
+
+| Tries with a password | Limit |
+| --- | --- |
+| With the cookie of this account | 10 for each cookie, and one more every 6 minutes. 30 a minute for all known devices of the account together |
+| Without it, or above that limit | 10 a minute for each client address, and 10 a minute for each account |
+
+- **The cookie is no way in.** The password and the second step are needed as before. Someone who copies it can try 10 passwords, and then 10 an hour.
+- **What is in it:** a random ID, the time when the password was set, the time when the cookie ends, and a signature over these and the email address. It does not show the address. It is `HttpOnly` and `SameSite=Lax`, has the `__Host-` prefix on HTTPS, and lasts a year from the last sign-in.
+- **Every sign-in gives a new cookie with new tries.** The limit for all known devices together exists because of that: otherwise people could sign in to their own account without end, and each time costs a password hash. It is higher than the limit of one cookie, so one copied cookie cannot use it up.
+- **A known device above its limit counts like any other browser.** It is not refused for that alone.
+- **The limit of the client address does not count for a known device.** So nobody in the same network can use it up.
+- **A new password ends every device cookie of the account.** The browser that set it gets a new one, also after a recovery link, because the person signs in there next.
+- An account without a password gets no cookie, because there is nothing to guess.
+
+**Ending sessions does not end device cookies**, neither with `DELETE /me/sessions`, nor at sign-in, nor by an administrator. Someone with a stolen session can end all others. If that also made every device unknown, a flood of wrong passwords would keep the owner out again. The same goes for an administrator: the owner has to sign in right after that. A device cookie that was copied with the session opens nothing, and a new password ends it.
+
 ### Two things at the same moment
 
 Every change locks the provider first, then the account, then connections, running sign-ins and sessions, and last the set-ups of new methods. A recovery link belongs to its account and comes after it. Several accounts are locked in the order of their IDs. A sign-in checks again under this lock what it checked before: the provider is on and connected, the password is the same, the passkey is still there. A change of the methods locks its own session, and stops if that has ended. So it either ends before a change and loses its session with the others, or it sees the change and stops.
@@ -235,7 +256,11 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 | Never let a passkey be the only way in | It would force a password or a provider on people who chose neither, and a forgotten password would still need a way back |
 | Ask for a recent sign-in before a session can end others | A session stolen within the last hour could still do it, and someone who lost a phone would have to sign in again before they can sign it out |
 | End all other sessions at every sign-in | People use several devices at once |
-| "Remember this device" | A second secret in the browser that skips the second step. Not needed yet |
+| "Remember this device" | A second secret in the browser that skips the second step. Not needed yet. The [device cookie](#known-devices) skips nothing |
+| Limit wrong passwords for each address only | Someone with many addresses could guess the password of one account without a limit |
+| Slow down instead of refusing | Every waiting request holds a connection, and the owner waits behind the wrong passwords |
+| Let a browser through that still has a session | People sign in because their session ended |
+| Keep device cookies in the database | They could be listed and ended one by one. But it is one more table that holds nothing except extra tries |
 | Stop the API keys of members without two-step sign-in | It would break builds without protecting the account. Owners can revoke the keys |
 | SAML | Much larger attack surface. Most providers that speak SAML also speak OpenID Connect |
 
@@ -248,8 +273,10 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 - A provider that stops sending `auth_time` gives no recent sign-in any more. People who have no password then cannot manage the instance until it sends the time again.
 - Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first.
 - Passwords cannot be turned off yet.
+- A browser that is new to the account, or was not used for a year, is still refused while wrong passwords for this account arrive from many addresses. The person needs a known device, a passkey, a provider or a recovery link.
+- A browser remembers one account: the last one that signed in. Someone with two accounts in one browser is protected for that one only.
 - Another host name in `PARCEL_PUBLIC_URL` makes every passkey useless. People then need their password or provider with a code of the app or a recovery code. Who had only a passkey cannot sign in until the old name is back, or needs a recovery link.
-- Without the old `PARCEL_SECRET_KEY`, authenticator apps stop working. Passkeys and recovery codes do not depend on it.
+- Without the old `PARCEL_SECRET_KEY`, authenticator apps stop working. Passkeys and recovery codes do not depend on it. Device cookies end too, and the next sign-in gives a new one.
 - When the provider is down, people without a password cannot sign in. The page of a provider says how many that are.
 
 ## Evidence

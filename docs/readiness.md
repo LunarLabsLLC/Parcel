@@ -47,6 +47,7 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | Two-step sign-in: authenticator app, recovery codes, passkeys | ✅ | ✅ | ◐ | – | Server, API and web app. Passkeys were tested with a device in software and by hand in Chromium 154, not with a real key or phone. See [ADR 0009](adr/0009-sign-on.md#two-step-sign-in) |
 | Requiring two-step sign-in in an organization, reset by an administrator | ✅ | ✅ | ◐ | – | Server, API and web app. API keys of members without it keep working |
 | Ending all other sessions at sign-in, and all sessions of a person by an administrator | ◐ | ✅ | ◐ | – | Server and API. Security [review 1](design/reviews/opus-end-sessions-review-1.md) was a go without a must-fix; S1 needs the web app. The web app has no choice at sign-in, no button for administrators, and does not show the notice yet. API keys and S3 keys stay. See [ADR 0009](adr/0009-sign-on.md#ending-a-stolen-session) |
+| Known devices: wrong passwords from elsewhere do not block a browser that signed in before | ✅ | ✅ | – | – | Server only, the web app needs nothing for it. A new browser is still refused while such a flood lasts. See [ADR 0009](adr/0009-sign-on.md#known-devices) |
 | Recovery link from an administrator, for a lost passkey or a forgotten password | ✅ | ✅ | ◐ | – | Server, API and web app. The pages passed [visual review 4](design/reviews/fable-recovery-link-review-4.md). Security [review 1](design/reviews/opus-recovery-link-review-1.md) was a go without a must-fix. Its findings are fixed, and nobody has reviewed the fixes. See [ADR 0009](adr/0009-sign-on.md#a-recovery-link-for-a-lost-way-in) |
 
 ## Storage and sharing
@@ -164,6 +165,8 @@ This page is the source of truth for what works. A mark needs evidence: code for
 | The same for 40 rules of the recorded reads of that log: when a read is recorded, by whom and with which filters, and again who can read which log | A test failed each time |
 | The same for 28 rules of the fixes after the security review 1 of that log: reads from another site, where a read starts, time zones, senders who left, the first administrator and `project_id` | A test failed each time |
 | A stolen session that ends all others in a loop, against nine ways to sign in, three rounds each | The owner stayed signed in and the stolen session ended, each time. Without the choice, the owner was out each time |
+| 17 right passwords in about 25 seconds while 30 addresses send wrong ones, on Postgres 18.7 and 16.16 | From a known device, all 17 were accepted on both. From new browsers, 1 and 2 were accepted. At most 12 wrong passwords were checked in each round |
+| 25 rules of known devices removed one at a time: the limits and their order, what the cookie signs, when it ends, and which sign-ins set it | A test failed for 24. The other one, that capital letters and spaces in an address give no new tries, had no test before and has one now |
 | Each fix of the sharing review undone, 18 checks | The test for it failed each time |
 | The reviewer's own attacks against the fixed version | None works. No deadlock in about 10,000 operations |
 | Password page of a share link in Chromium and Firefox | The cookie is `Secure`, `HttpOnly` and `SameSite=Strict`, for this link and one hour. A new password locks the page again |

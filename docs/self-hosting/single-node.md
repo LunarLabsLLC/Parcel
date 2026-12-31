@@ -198,6 +198,8 @@ If the owner cannot sign in at the moment, end every session as an instance admi
 
 This signs the person out everywhere, and `sessions_ended_at` in `GET /api/v1/me/two-step` tells them. It does not work for your own account.
 
+Their browsers stay [known devices](../adr/0009-sign-on.md#known-devices), so wrong passwords from elsewhere cannot keep the person from signing in again. That opens nothing without the password. A new password ends it for every browser except the one that set it.
+
 **Neither of the two removes what the other person added.** The owner should then change the password, and look at the passkeys, the connected providers and the API keys of the account.
 
 ### Lost passkey or forgotten password
@@ -480,6 +482,7 @@ The version with sign-in providers stops at startup when the table `user_identit
 | `421 unknown_host` | The host name is not in `PARCEL_PUBLIC_URL`, `PARCEL_CONTENT_URL` or `PARCEL_ALLOWED_HOSTS`, or the proxy changes `Host` |
 | `403 cross_origin_request` | The address in the browser is not `PARCEL_PUBLIC_URL` |
 | Everyone shares one rate limit | `PARCEL_TRUSTED_PROXIES` is missing |
+| `429 rate_limited` at sign-in, although the password is right | Wrong passwords for this account from elsewhere used up its 10 tries a minute. Sign in with a browser that signed in to the account during the last year, with a passkey or with a provider. If none is left, an administrator can create a [recovery link](#lost-passkey-or-forgotten-password). These limits cannot be configured |
 | `403 preview_session_required` | A preview URL was opened by someone else, in another browser, or after sign-out. If all previews fail, the browser refused the cookie, or the address in the browser is not `PARCEL_PUBLIC_URL` |
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
 | Uploads answer `507` with a code that ends in `quota_exceeded`, or `403 QuotaExceeded` over S3 | The bucket, the project or the organization has used up its quota. The message says which one, and who can raise it. Delete files or [change the limit](#limit-storage) |
