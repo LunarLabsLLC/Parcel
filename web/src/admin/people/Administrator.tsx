@@ -1,5 +1,5 @@
 import { Notice, visibleName } from "@parcel/ui";
-import { api, refresh, type Schema } from "../../api/client";
+import { ApiError, api, refresh, type Schema } from "../../api/client";
 import { ProviderEmail } from "../../auth/providers/Providers";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
 import { problem, refused } from "../../organization/Actions";
@@ -14,7 +14,7 @@ export default function Administrator({
 }: {
   account: Schema["Account"];
   close: () => void;
-  done: (next: Schema["Account"]) => void;
+  done: (next?: Schema["Account"]) => void;
 }) {
   const grant = !account.instance_admin;
   const person = <bdi>{visibleName(account.name)}</bdi>;
@@ -32,20 +32,32 @@ export default function Administrator({
       stop={(error) => {
         const issue = problem(error);
         return (
-          issue?.status === 404 ||
           issue?.code === "self_instance_admin" ||
           issue?.code === "last_instance_admin" ||
           issue?.code === "account_disabled"
         );
       }}
-      failure={refused}
+      failure={(error) =>
+        refused(
+          error,
+          "change",
+          problem(error)?.code === "last_instance_admin"
+            ? "Nothing was changed. Make another account an administrator first."
+            : undefined,
+        )
+      }
       run={async () => {
-        const { data } = await api.PUT("/admin/accounts/{account_id}/instance-admin", {
-          params: { path: { account_id: account.id } },
-          body: { instance_admin: grant },
-        });
-        done(data!);
-        if (!grant) void refresh(instanceRoute);
+        try {
+          const { data } = await api.PUT("/admin/accounts/{account_id}/instance-admin", {
+            params: { path: { account_id: account.id } },
+            body: { instance_admin: grant },
+          });
+          done(data!);
+          if (!grant) void refresh(instanceRoute);
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.problem.status !== 404) throw error;
+          done();
+        }
       }}
     >
       {grant ? (

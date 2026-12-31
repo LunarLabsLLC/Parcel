@@ -67,6 +67,7 @@ function Accounts({ own, invite }: { own: string; invite: (email: string) => voi
   const expires = account?.recovery_link_expires_at;
   const minutes = expires ? Math.ceil((Date.parse(expires) - Date.now()) / 60000) : 0;
   const mine = account?.id === own || self;
+  const cannotGrant = account?.disabled && !account.instance_admin;
   function begin(action: "create" | "revoke") {
     close();
     report(undefined);
@@ -161,7 +162,9 @@ function Accounts({ own, invite }: { own: string; invite: (email: string) => voi
             {find.data === null && find.variables && (
               <div>
                 <Button variant="link" isDisabled={!online} onPress={() => invite(email.trim())}>
-                  Invite <ProviderEmail email={find.variables} />
+                  <span className={s.invite}>
+                    Invite <ProviderEmail email={find.variables} />
+                  </span>
                 </Button>
               </div>
             )}
@@ -291,7 +294,8 @@ function Accounts({ own, invite }: { own: string; invite: (email: string) => voi
             </Button>
             {!mine && (
               <Button
-                isDisabled={!online}
+                isDisabled={!online || cannotGrant}
+                aria-describedby={cannotGrant ? "disabled-account" : undefined}
                 tip={online ? undefined : "Connection lost."}
                 onPress={() => {
                   close();
@@ -304,7 +308,12 @@ function Accounts({ own, invite }: { own: string; invite: (email: string) => voi
             )}
           </div>
           {!mine && !account.two_step && <small id="off">This account does not use {twoStepSignIn}.</small>}
-          {!mine && account.disabled && <small id="disabled-account">{disabledReason}</small>}
+          {!mine && account.disabled && (
+            <small id="disabled-account">
+              {disabledReason}
+              {cannotGrant && " It cannot become an instance administrator."}
+            </small>
+          )}
         </section>
       )}
       {administrator && account && (
@@ -313,7 +322,7 @@ function Accounts({ own, invite }: { own: string; invite: (email: string) => voi
           close={() => confirmAdmin(false)}
           done={(next) => {
             setAccount(next);
-            report("administrator");
+            report(next ? "administrator" : "gone");
           }}
         />
       )}

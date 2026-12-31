@@ -28,6 +28,7 @@ import { amount, directory, useRoles } from "../data";
 import { RoleChoice } from "../roles/Permissions";
 import { holds } from "../roles/rights";
 import { instanceRoute, invitations, route, type Invitation } from "./data";
+import s from "./Pending.module.css";
 
 export default function InviteMember({
   member,
@@ -58,7 +59,6 @@ export default function InviteMember({
   const existing = pending?.some(
     (item) => item.email === email.toLowerCase() && Date.parse(item.expires_at) > Date.now(),
   );
-  const duplicate = blurred && existing;
   const roles = useRoles(org, !!member);
   const selected = roles.data?.find((r) => r.id === role);
   const requirement = useGet(
@@ -91,6 +91,7 @@ export default function InviteMember({
     },
   });
   const issue = problem(save.error);
+  const duplicate = blurred && existing && !save.error && !lost;
   const field = (key: string) => issue?.errors?.find((e) => e.field === key)?.detail;
   const exists = issue?.code === "account_exists";
   const already = exists || issue?.code === "already_member";
@@ -168,14 +169,18 @@ export default function InviteMember({
     if (list.isFetching || list.error)
       return (
         <Dialog compact title={title} close={close}>
-          {list.isFetching ? <Loading /> : <Failure error={list.error} retry={list.refetch} />}
+          {list.isFetching ? <Loading lines={5} /> : <Failure error={list.error} retry={list.refetch} />}
           {cancel}
         </Dialog>
       );
     if (!list.data?.some((item) => item.id === row.id))
       return (
         <Dialog compact title="This invitation is no longer pending" close={close}>
-          <p>It was accepted or revoked, or it expired.</p>
+          <p>
+            {member
+              ? "It was accepted or revoked, or it expired."
+              : "Its account was created, or it was revoked, or it expired."}
+          </p>
           {cancel}
         </Dialog>
       );
@@ -275,7 +280,9 @@ export default function InviteMember({
                   {name} before that.
                 </Notice>
               )}
-              <p>Parcel sends no email. You copy the link in the next step and hand it over yourself.</p>
+              <p className={member ? undefined : s.description}>
+                Parcel sends no email. You copy the link in the next step and hand it over yourself.
+              </p>
             </>
           ))}
         {retryAt ? (
@@ -314,7 +321,7 @@ export default function InviteMember({
 function Workspace() {
   const defaults = useDefaults();
   const data = defaults.data;
-  if (defaults.isFetching) return <Loading />;
+  if (defaults.isFetching) return <Loading lines={3} />;
   const personal = data?.defaults.personal;
   const bytes = personal?.quota_bytes;
   const objects = personal?.quota_objects;
@@ -325,7 +332,7 @@ function Workspace() {
         " and " +
         (objects == null ? "without an object quota" : value("objects", objects));
   const summary = (
-    <p>
+    <p className={s.description}>
       The person creates an account with this address and joins no organization.{" "}
       {defaults.error || !data ? (
         <>

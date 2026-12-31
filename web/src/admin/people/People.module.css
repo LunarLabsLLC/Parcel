@@ -13,6 +13,11 @@
 .search > button {
   margin-block-start: var(--pc-space-6);
 }
+.invite,
+.invite bdi {
+  text-decoration: underline;
+  text-underline-offset: var(--pc-space-half);
+}
 .override {
   display: block;
 }

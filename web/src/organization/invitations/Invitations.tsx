@@ -69,14 +69,17 @@ export default function Invitations({
         children(invite)
       ) : (
         <div className={"table-scroll " + s.list}>
-          {!member && <Registration />}
           {missing && (
             <div className="content">
               <Notice tone="caution">
-                No invitation was revoked. It was accepted, replaced or revoked already, or it had expired.
+                No invitation was revoked.{" "}
+                {member
+                  ? "It was accepted, replaced or revoked already, or it had expired."
+                  : "Its account was created, or it was replaced or revoked already, or it had expired."}
               </Notice>
             </div>
           )}
+          {!member && <Registration />}
           <Result
             query={pending}
             layout="table"

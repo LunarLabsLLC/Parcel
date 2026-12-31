@@ -1,3 +1,6 @@
+.description {
+  max-inline-size: 50ch;
+}
 .list > :global(.content):first-child {
   padding-block: var(--pc-space-4);
 }

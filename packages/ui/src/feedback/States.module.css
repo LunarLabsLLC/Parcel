@@ -61,6 +61,9 @@
   padding: var(--pc-gutter);
   animation: fade var(--pc-duration-fade) ease var(--pc-duration-spring) backwards;
 }
+.loading[data-lines] {
+  padding: 0;
+}
 .loading div {
   height: var(--pc-space-5);
   border-radius: var(--pc-radius-sm);
