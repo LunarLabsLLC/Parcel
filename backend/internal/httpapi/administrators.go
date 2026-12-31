@@ -66,7 +66,7 @@ func (s *Server) setInstanceAdmin(rq *transport.Request) error {
 	if strings.EqualFold(id, rq.Principal.UserID) {
 		return problem.Forbidden("self_instance_admin", "This is your account. Another administrator has to change this.")
 	}
-	account, err := s.Accounts.SetInstanceAdmin(rq.Context(), rq.Principal.UserID, id, *in.InstanceAdmin)
+	account, err := s.Accounts.SetInstanceAdmin(rq.Context(), rq.Principal, id, *in.InstanceAdmin)
 	if err != nil {
 		return err
 	}

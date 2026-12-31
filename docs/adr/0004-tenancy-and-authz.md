@@ -143,7 +143,7 @@ Added on 2026-12-31. An administrator can invite a person who belongs to no orga
 **Invitations.** `POST /admin/invitations` with an `email` answers with a link that is shown once. `GET /admin/invitations` lists the open ones, and `DELETE /admin/invitations/{invitation_id}` ends one.
 
 - The link opens the same page as an invitation to an organization, and works at the same places: the preview, registration and a new account through a provider. In the preview, `organization_name` and `role_name` are `null`. The new account has its personal workspace, belongs to no organization and is no administrator.
-- It works once, for seven days, for this email address only, and while the administrator who sent it is an administrator and not disabled. If that person becomes one again within the seven days, the link works again. To end it for good, delete it.
+- It works once, for seven days, for this email address only, and not while the administrator who sent it is disabled. It ends for good when that person stops being an administrator, see below.
 - Each address has at most one open invitation. A new one replaces it, also when another administrator sent it.
 - **An address with an account gets no invitation:** the answer is `409 account_exists`. It tells the administrator that this account exists, so it writes `account.look_up`, like the search on People. An account that is created in any other way, for example with an invitation to an organization, ends the invitation of its address in the same transaction. Creating an account and inviting an address take turns with one lock, so no open invitation is left for an account.
 - The limit is 10 invitations a minute for each administrator.
@@ -154,14 +154,17 @@ Added on 2026-12-31. An administrator can invite a person who belongs to no orga
 | Answer | When |
 | --- | --- |
 | `403 self_instance_admin` | It is the own account. Another administrator has to do it |
-| `409 last_instance_admin` | Nobody else is an administrator who can sign in |
-| `409 account_disabled` | The account is disabled. This is also true for taking the right away: a disabled account cannot use it, and gets it back only when somebody enables the account |
+| `409 last_instance_admin` | No other administrator would be left whose account is enabled. The server does not check whether such a person can still sign in: one who lost every way in counts too |
+| `409 account_disabled` | The account is disabled and would get the right. Taking the right away works, so the account does not have it when somebody enables it |
 | `404 not_found` | There is no such account |
 
 - **The last administrator stays.** Nobody can remove themselves, so this can happen only when two administrators remove each other at the same moment. The change locks all administrators first and then looks again, so one of the two succeeds and the other gets `409 last_instance_admin`.
-- The change looks again whether the caller is still an administrator, after it has the lock. Someone who lost the right a moment before cannot use it once more.
+- The change looks again whether the caller is still an administrator and still signed in, after it has the lock. Someone who lost the right or the session a moment before cannot use it once more.
 - A request that changes nothing succeeds and writes no event.
-- The right is read at each request, so taking it away works at once. Sessions stay, and open invitations and recovery links of that person stop working.
+- The right is read at each request, so taking it away works at once. Sessions stay.
+- **Taking the right away ends the open invitations and recovery links of that person for good**, in the same transaction. They do not come back with the right: whoever gives it back does not know what is waiting, and taking it away is the first thing to do after a session was stolen. Whoever still needs a link makes a new one. These links have no event of their own, `account.instance_admin_revoke` stands for them. A recovery link that was used stays recorded, because its account can still [replace the password](0009-sign-on.md#a-recovery-link-for-a-lost-way-in) for seven days.
+- Inviting, creating a recovery link and changing the right take turns with the lock of registration, and the first two look at the right again after they have it. So a request that was already waiting leaves no link behind.
+- When somebody changes the right by hand in the database, no link is deleted. Links of a person without the right do not work, but they work again if the right comes back before they expire.
 
 ### Audit
 

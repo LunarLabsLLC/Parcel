@@ -154,7 +154,7 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		return problem.Forbidden("bucket_key", "This API key only works on one bucket.")
 	}
 	if r.access.audience == administrators && !principal.InstanceAdmin {
-		return identity.InstanceAdminRequired()
+		return authz.InstanceAdminRequired()
 	}
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))

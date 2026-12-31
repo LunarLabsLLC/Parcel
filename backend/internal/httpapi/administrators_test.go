@@ -3,6 +3,8 @@ package httpapi_test
 import (
 	"strings"
 	"testing"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 )
 
 func instanceAdministrator(accountID string) string {
@@ -20,7 +22,7 @@ func (c *client) makes(account *client, admin bool) {
 func TestMakingAnInstanceAdministrator(t *testing.T) {
 	t.Parallel()
 	in := start(t)
-	admin, zoe, mira := in.firstAccount(), in.register("zoe", nil), in.register("mira", nil)
+	admin, zoe, mira, olive := in.firstAccount(), in.register("zoe", nil), in.register("mira", nil), in.register("olive", nil)
 	zoe.refused(403, "instance_admin_required", "GET", instanceAudit, nil)
 	admin.makes(zoe, true)
 	zoe.want(200, "GET", "/admin/accounts?email="+mira.email, nil)
@@ -28,6 +30,7 @@ func TestMakingAnInstanceAdministrator(t *testing.T) {
 		t.Error("the new administrator does not see it")
 	}
 	link := zoe.recovers(mira)
+	in.visitor().want(204, "POST", useRecovery, recovering(zoe.recovers(olive), newSecret))
 	_, token := zoe.invitesPerson("kai@example.test")
 	admin.makes(zoe, true)
 	about := " account " + zoe.userID + " zoe@example.test {}"
@@ -47,9 +50,57 @@ func TestMakingAnInstanceAdministrator(t *testing.T) {
 	if zoe.want(200, "GET", "/me", nil).value("user.instance_admin") != false {
 		t.Error("the account still says that it is an administrator")
 	}
+	admin.want(200, "GET", instanceAudit, nil)
+
+	admin.makes(zoe, true)
 	in.invalid(link)
 	in.visitor().refused(404, "invitation_invalid", "POST", previewInvitation, object{"token": token})
-	admin.want(200, "GET", instanceAudit, nil)
+	if left := admin.invited(); len(left) != 0 {
+		t.Errorf("still pending: %v", left)
+	}
+	if n := in.count(`SELECT count(*) FROM recovery_links WHERE user_id = $1 AND used_at IS NOT NULL`, olive.userID); n != 1 {
+		t.Error("the owner of an account cannot replace the password of a used link any more")
+	}
+}
+
+func TestAFormerAdministratorLeavesNoLink(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, zoe, mira := in.firstAccount(), in.register("zoe", nil), in.register("mira", nil)
+	removes := func() response {
+		return admin.send("PUT", instanceAdministrator(zoe.userID), object{"instance_admin": false})
+	}
+	creates := []func() response{
+		func() response { return zoe.send("POST", instanceInvitations, object{"email": "kai@example.test"}) },
+		func() response { return zoe.send("POST", recoveryLink(mira.userID), nil) },
+	}
+	const held = `users WHERE id = $1`
+
+	_, token := admin.invitesPerson("kai@example.test")
+	link := admin.recovers(mira)
+	for _, create := range creates {
+		admin.makes(zoe, true)
+		answers := in.inTurn(held, zoe.userID, removes, create)
+		answers[0].is(200, "")
+		answers[1].is(403, "instance_admin_required")
+	}
+	in.visitor().want(200, "POST", previewInvitation, object{"token": token})
+	in.visitor().want(204, "POST", checkRecovery, object{"token": link})
+
+	for _, create := range creates {
+		admin.makes(zoe, true)
+		answers := in.inTurn(held, zoe.userID, create, removes)
+		answers[0].is(201, "")
+		answers[1].is(200, "")
+	}
+	if n := in.count(`SELECT (SELECT count(*) FROM instance_invitations) + (SELECT count(*) FROM recovery_links)`); n != 0 {
+		t.Errorf("%d links are left", n)
+	}
+
+	in.exec(`UPDATE users SET instance_admin = true, disabled_at = now() WHERE id = $1`, zoe.userID)
+	if err := authz.StillInstanceAdmin(t.Context(), in.pool, zoe.userID); err == nil {
+		t.Error("a disabled account still counts as an administrator")
+	}
 }
 
 func TestWhoCannotBeMadeAnAdministrator(t *testing.T) {
@@ -72,12 +123,13 @@ func TestWhoCannotBeMadeAnAdministrator(t *testing.T) {
 	}
 	in.exec(`UPDATE users SET disabled_at = now() WHERE id = ANY ($1)`, []string{zoe.userID, mira.userID})
 	admin.refused(409, "account_disabled", "PUT", instanceAdministrator(mira.userID), object{"instance_admin": true})
-	admin.refused(409, "account_disabled", "PUT", instanceAdministrator(zoe.userID), object{"instance_admin": false})
-	if names := in.text(`SELECT string_agg(name, ' ' ORDER BY name) FROM users WHERE instance_admin`); names != "admin zoe" {
+	admin.makes(mira, false)
+	admin.makes(zoe, false)
+	if names := in.text(`SELECT string_agg(name, ' ' ORDER BY name) FROM users WHERE instance_admin`); names != "admin" {
 		t.Errorf("administrators = %s", names)
 	}
-	if n := in.logged(nil, "account.instance_admin_grant") + in.logged(nil, "account.instance_admin_revoke"); n != 1 {
-		t.Errorf("%d changes are recorded, want 1", n)
+	if n := in.logged(nil, "account.instance_admin_grant") + in.logged(nil, "account.instance_admin_revoke"); n != 2 {
+		t.Errorf("%d changes are recorded, want 2", n)
 	}
 }
 
@@ -135,5 +187,8 @@ func TestAdministratorsRemoveEachOtherAtTheSameMoment(t *testing.T) {
 
 	admin.makes(zoe, true)
 	in.changesDuring(removes(zoe, mira), zoe.userID, disable, zoe.userID).is(403, "instance_admin_required")
+	administrators("admin mira")
+
+	in.changesDuring(removes(admin, mira), mira.userID, `DELETE FROM sessions WHERE user_id = $1`, admin.userID).is(401, "unauthenticated")
 	administrators("admin mira")
 }

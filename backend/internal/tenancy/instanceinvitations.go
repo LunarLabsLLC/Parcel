@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/paging"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
@@ -73,6 +74,9 @@ func (s *Service) InviteToInstance(ctx context.Context, inviterID, email string)
 	var accountID string
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := HoldNewAccounts(ctx, tx); err != nil {
+			return err
+		}
+		if err := authz.StillInstanceAdmin(ctx, tx, inviterID); err != nil {
 			return err
 		}
 		err := tx.QueryRow(ctx, `SELECT id::text FROM users WHERE email = $1`, email).Scan(&accountID)

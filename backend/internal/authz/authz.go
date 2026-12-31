@@ -101,6 +101,21 @@ func Unauthenticated() error {
 	return problem.New(http.StatusUnauthorized, "unauthenticated", "Sign in or send an API key.")
 }
 
+func StillInstanceAdmin(ctx context.Context, db database.Querier, userID string) error {
+	var is bool
+	if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND instance_admin AND disabled_at IS NULL)`, userID).Scan(&is); err != nil {
+		return fmt.Errorf("check administrator: %w", err)
+	}
+	if !is {
+		return InstanceAdminRequired()
+	}
+	return nil
+}
+
+func InstanceAdminRequired() error {
+	return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
+}
+
 type principalKey struct{}
 
 func WithPrincipal(ctx context.Context, p Principal) context.Context {

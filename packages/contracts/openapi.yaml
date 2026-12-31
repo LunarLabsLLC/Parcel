@@ -3517,7 +3517,8 @@ paths:
       description: |
         Also cancels a link that cannot work now, for example because the account is disabled, so it does not come back later.
         `404` means that no link is outstanding, or that the account does not exist. The audit log says what became of a link:
-        `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`.
+        `account.recovery_link_use`, `account.recovery_link_expire` or `account.recovery_link_revoke`. A link that ended because
+        its creator stopped being an administrator has no event of its own: `account.instance_admin_revoke` stands for it.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3558,13 +3559,14 @@ paths:
       summary: Make an account an administrator of the instance, or stop that
       description: |
         For an account that exists: no invitation makes an administrator. It counts from the next request of that person. When
-        somebody stops being an administrator, the recovery links and the invitations to the instance that they created do not
-        work any more. Their account, organizations and sessions stay. If they become an administrator again, links that have
-        not expired work again.
+        somebody stops being an administrator, the open recovery links and invitations to the instance that they created end for
+        good. They do not work again when that person becomes an administrator again. Their account, organizations and sessions
+        stay.
 
         `403` `self_instance_admin` means that this is the account of the administrator who asks. `409` `account_disabled` means
-        that the account is disabled. `409` `last_instance_admin` means that no other enabled administrator would be left, which
-        can happen when two administrators remove each other at the same moment. A request that changes something is in the
+        that the account is disabled, so it cannot become an administrator. It can stop being one. `409` `last_instance_admin`
+        means that no other enabled administrator would be left, which can happen when two administrators remove each other at
+        the same moment. `401` also when the session ended while the request waited. A request that changes something is in the
         audit log of the instance as `account.instance_admin_grant` or `account.instance_admin_revoke`.
       x-parcel-instance-admin: true
       security:
@@ -3587,7 +3589,8 @@ paths:
       tags: [authentication]
       summary: List pending invitations to the instance
       description: |
-        An invitation leaves the list when it expires, is replaced or revoked, or when an account with its address exists.
+        An invitation leaves the list when it expires, is replaced or revoked, when an account with its address exists, or when
+        the person who created it stops being an administrator.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3610,8 +3613,8 @@ paths:
         organization. The account is no administrator. Returns the link once. Parcel sends no email, so the administrator hands
         it over, and does not check that the address belongs to the person: whoever has the link can create the account.
 
-        It works once, until `expires_at`, 7 days from now, and as long as the person who created it is an administrator and is
-        not disabled. It ends when an account with the address exists. A new invitation replaces the pending one for the same
+        It works once, until `expires_at`, 7 days from now, and not while the person who created it is disabled. It ends when an
+        account with the address exists, or when the person who created it stops being an administrator. A new invitation replaces the pending one for the same
         address. `409` `account_exists` means that the address has an account. That answer says whether an address has an account,
         so it is in the audit log as `account.look_up`. Too many invitations in a row answer `429` `rate_limited`.
       x-parcel-instance-admin: true

@@ -183,18 +183,24 @@ func TestInstanceInvitationsThatDoNotWork(t *testing.T) {
 		in.visitor().refused(404, "invitation_invalid", "POST", previewInvitation, object{"token": unknown})
 	}
 
-	in.exec(`UPDATE users SET disabled_at = now() WHERE id = $1`, zoe.userID)
-	in.deadInvitation(email, second)
-	in.exec(`UPDATE users SET disabled_at = NULL WHERE id = $1`, zoe.userID)
+	for off, on := range map[string]string{
+		`UPDATE users SET disabled_at = now() WHERE id = $1`:    `UPDATE users SET disabled_at = NULL WHERE id = $1`,
+		`UPDATE users SET instance_admin = false WHERE id = $1`: `UPDATE users SET instance_admin = true WHERE id = $1`,
+	} {
+		in.exec(off, zoe.userID)
+		in.deadInvitation(email, second)
+		in.exec(on, zoe.userID)
+		in.visitor().want(200, "POST", previewInvitation, object{"token": second})
+	}
 	admin.makes(zoe, false)
-	in.deadInvitation(email, second)
 	admin.makes(zoe, true)
-	in.visitor().want(200, "POST", previewInvitation, object{"token": second})
-
-	in.exec(`UPDATE instance_invitations SET expires_at = now() WHERE id = $1`, secondID)
-	_, third := zoe.invitesPerson(email)
 	in.deadInvitation(email, second)
-	in.visitor().registersWith(third).belongsNowhere()
+
+	thirdID, third := zoe.invitesPerson(email)
+	in.exec(`UPDATE instance_invitations SET expires_at = now() WHERE id = $1`, thirdID)
+	_, fourth := zoe.invitesPerson(email)
+	in.deadInvitation(email, third)
+	in.visitor().registersWith(fourth).belongsNowhere()
 }
 
 func TestInvitingAnAddressThatHasAnAccount(t *testing.T) {
@@ -413,9 +419,7 @@ func TestUsingAnInstanceInvitationAtTheSameMoment(t *testing.T) {
 			}
 		}
 	}
-	left := admin.invited()
-	slices.Sort(left)
-	if !slices.Equal(left, []string{"demoted-first@example.test", "replaced-first@example.test"}) {
+	if left := admin.invited(); !slices.Equal(left, []string{"replaced-first@example.test"}) {
 		t.Errorf("still pending: %v", left)
 	}
 }

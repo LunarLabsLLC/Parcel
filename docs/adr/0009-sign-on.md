@@ -157,7 +157,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 | --- | --- |
 | Works once | Of several requests at the same moment, one succeeds |
 | Ends after 24 hours | Or before: with a new link, with `DELETE` on the same path, and when the person changes the password. `expires_at` in the answer has the time, and no other field gives the 24 hours as a number |
-| Works only while its creator is an administrator | A creator who is disabled, or no administrator, stops the link |
+| Works only while its creator is an administrator | A creator who is disabled stops the link. When the creator stops being an administrator, it [ends for good](0004-tenancy-and-authz.md#invitations-to-the-instance-and-its-administrators) |
 | Ends with a new password of its creator | Also when a recovery link sets that password. Otherwise links that somebody made with a stolen session would outlive the new password, and nothing lists open links. A link created at the same moment as the password change can survive it, a gap that the [threat model](../security/threat-model.md) records |
 | Not for yourself | `403` `self_recovery`. The database refuses it too |
 | Not for a disabled account | `409` `account_disabled`. A link from before does not work while the account is disabled |
