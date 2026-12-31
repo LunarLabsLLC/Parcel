@@ -35,7 +35,10 @@ function Count({ value }: { value?: number }) {
 
 export default function Admin({ me, previous }: { previous: string; me: Schema["Me"] }) {
   const { path, go, search } = usePage();
-  const [access, setAccess] = useState<"reauthenticate" | "denied">();
+  const [{ access, minutes }, setAccess] = useState<{
+    access?: "reauthenticate" | "denied";
+    minutes?: number;
+  }>({});
   const denied = !me.user.instance_admin || access === "denied";
   const online = useOnline();
   const desktop = useMedia("(min-width:80rem)");
@@ -297,10 +300,11 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
         <Suspense fallback={<Loading />}>
           <Recent
             admin
+            minutes={minutes}
             user={me.user}
-            exit={exit}
+            exit={minutes === undefined || minutes >= 60 ? exit : () => setAccess({})}
             done={() => {
-              setAccess(undefined);
+              setAccess({});
               log.resume();
               void client.invalidateQueries({
                 predicate: (q) => String(q.queryKey[0]).startsWith("/admin/") && q.state.status === "error",

@@ -49,7 +49,7 @@ export function Methods({
   const [dialog, set] = useState<Dialog>();
   const [result, remember] = useState("");
   const [turnedOn, mark] = useState(false);
-  const [recent, ask] = useState(false);
+  const [recent, ask] = useState<number>();
   const target = loginDestination(search.get("return"), location.origin);
   const active: Dialog | undefined = dialog ?? (renew ? { kind: "renew" } : undefined);
   const remove = active?.kind === "remove" ? active : undefined;
@@ -152,15 +152,16 @@ export function Methods({
       await refresh("/me");
     },
     onError: (error) => {
-      const code = error instanceof ApiError && error.problem.code;
-      if (code === "recent_sign_in_required") ask(true);
+      const refused = error instanceof ApiError ? error.problem : undefined;
+      const code = refused?.code;
+      if (code === "recent_sign_in_required") ask(refused?.sign_in_max_age_minutes ?? 60);
       if (code === "passkeys_unavailable") void refresh("/me/two-step");
     },
   });
   const busy = job.isPending;
   const disabled = busy || !online;
   const dismissRecent = () => {
-    ask(false);
+    ask(undefined);
     job.reset();
   };
   const change = (change: Change, value?: string) => {
@@ -379,7 +380,7 @@ export function Methods({
           </div>
         </Panel>
       )}
-      {recent && <Recent user={user} exit={dismissRecent} done={dismissRecent} />}
+      {recent && <Recent minutes={recent} user={user} exit={dismissRecent} done={dismissRecent} />}
     </>
   );
 }

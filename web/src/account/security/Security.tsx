@@ -64,7 +64,8 @@ export default function Security({ user }: { user: Schema["User"] }) {
       await refresh("/me");
     },
   });
-  const recent = save.error instanceof ApiError && save.error.problem.code === "recent_sign_in_required";
+  const refused = save.error instanceof ApiError ? save.error.problem : undefined;
+  const recent = refused?.code === "recent_sign_in_required";
   function open(action?: Action) {
     save.reset();
     setDialog(action);
@@ -279,6 +280,7 @@ export default function Security({ user }: { user: Schema["User"] }) {
       )}
       {recent && (
         <Recent
+          minutes={refused.sign_in_max_age_minutes}
           user={user}
           exit={() => save.reset()}
           done={() => {
