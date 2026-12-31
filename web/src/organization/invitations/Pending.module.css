@@ -1,3 +1,6 @@
+.list > :global(.content):first-child {
+  padding-block: var(--pc-space-4);
+}
 .address {
   display: grid;
   align-items: center;
@@ -9,8 +12,8 @@
 }
 .soon {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
+  align-items: start;
   column-gap: var(--pc-space-1);
   padding-block: var(--pc-space-1);
 }
@@ -24,8 +27,10 @@
   .address small {
     display: none;
   }
-}
-@container table (min-width: 60rem) {
+  .soon {
+    flex-direction: row;
+    align-items: center;
+  }
   .soon time::before {
     content: "· ";
   }

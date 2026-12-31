@@ -9,7 +9,7 @@ import { rememberSignIn } from "../steps/account";
 import { useSigningIn } from "../steps/Sessions";
 import s from "../Stage.module.css";
 
-export function ProviderEmail({ email }: { email: string }) {
+export function ProviderEmail({ email, suffix }: { email: string; suffix?: string }) {
   const address = visibleName(email);
   const domain = address.lastIndexOf("@") + 1;
   return (
@@ -17,6 +17,7 @@ export function ProviderEmail({ email }: { email: string }) {
       {address.slice(0, domain)}
       <wbr />
       {address.slice(domain)}
+      {suffix}
     </bdi>
   );
 }

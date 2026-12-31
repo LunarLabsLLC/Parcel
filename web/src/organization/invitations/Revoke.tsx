@@ -17,11 +17,14 @@ export default function Revoke({
   missing: () => void;
 }) {
   const { id: org, name } = member.organization;
-  const email = <ProviderEmail email={row.email} />;
   return (
     <Confirm
       compact
-      title={<>Revoke the invitation for {email}?</>}
+      title={
+        <>
+          Revoke the invitation for <ProviderEmail email={row.email} suffix="?" />
+        </>
+      }
       action="Revoke invitation"
       progress="Revoking invitation"
       close={close}
@@ -47,8 +50,8 @@ export default function Revoke({
       }}
     >
       <p>
-        The link stops working at once, and {email} does not join {name}. You can invite them again at any
-        time.
+        The link stops working at once, and <ProviderEmail email={row.email} /> does not join {name}. You can
+        invite them again at any time.
       </p>
     </Confirm>
   );

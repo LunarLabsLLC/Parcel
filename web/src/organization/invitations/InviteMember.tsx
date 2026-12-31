@@ -117,7 +117,7 @@ export default function InviteMember({
   }
   const title = row ? (
     <>
-      Replace the invitation link for <ProviderEmail email={email} />?
+      Replace the invitation link for <ProviderEmail email={email} suffix="?" />
     </>
   ) : (
     "Invite member"
@@ -186,7 +186,8 @@ export default function InviteMember({
                 spellCheck="false"
                 maxLength={254}
                 isRequired
-                isReadOnly={save.isPending || !!lost}
+                isReadOnly={save.isPending}
+                fixed={!!lost}
                 value={address}
                 onChange={(value) => {
                   edit(value);

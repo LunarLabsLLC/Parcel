@@ -9,6 +9,7 @@ import { usePage } from "../shell/location";
 import { Header } from "../shell/Header";
 import { orgRoot, type Scope } from "./data";
 import { invitations, type Invitation } from "./invitations/data";
+import s from "./invitations/Pending.module.css";
 import nav from "../admin/Admin.module.css";
 
 import layout from "../activity/Activity.module.css";
@@ -74,9 +75,9 @@ export default function Members(scope: Scope) {
       ) : !manage ? (
         <Denied permission="member:manage" />
       ) : (
-        <div className="table-scroll">
+        <div className={"table-scroll " + s.list}>
           {missing && (
-            <div className={nav.inset}>
+            <div className="content">
               <Notice tone="caution">
                 No invitation was revoked. It was accepted, replaced or revoked already, or it had expired.
               </Notice>
@@ -89,24 +90,28 @@ export default function Members(scope: Scope) {
             failure="Could not load pending invitations."
           >
             {(rows) => (
-              <Pending
-                rows={rows}
-                member={member}
-                button={button}
-                created={created}
-                act={(row, revoke) => {
-                  warn(false);
-                  announce(undefined);
-                  if (revoke) ask(row);
-                  else open(row);
-                }}
-              />
+              <Suspense fallback={<Loading layout="table" />}>
+                <Pending
+                  rows={rows}
+                  member={member}
+                  button={button}
+                  created={created}
+                  act={(row, revoke) => {
+                    warn(false);
+                    announce(undefined);
+                    if (revoke) ask(row);
+                    else open(row);
+                  }}
+                />
+              </Suspense>
             )}
           </Result>
         </div>
       )}
       {revoke && (
-        <Revoke member={member} row={revoke} close={() => ask(undefined)} missing={() => warn(true)} />
+        <Suspense fallback={null}>
+          <Revoke member={member} row={revoke} close={() => ask(undefined)} missing={() => warn(true)} />
+        </Suspense>
       )}
       {dialog && (
         <Suspense fallback={<Loading />}>
@@ -156,12 +161,14 @@ function Directory(scope: Scope) {
         </div>
       </div>
       {selected && (
-        <MemberAccess
-          key={selected.user_id}
-          scope={scope}
-          person={selected}
-          close={() => update({ member: undefined })}
-        />
+        <Suspense fallback={null}>
+          <MemberAccess
+            key={selected.user_id}
+            scope={scope}
+            person={selected}
+            close={() => update({ member: undefined })}
+          />
+        </Suspense>
       )}
     </div>
   );

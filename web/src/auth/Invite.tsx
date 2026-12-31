@@ -100,7 +100,7 @@ function Accept({ session, attempt, token }: Props & { attempt: number; token: s
       {invalid ? (
         <>
           <p>{deadInvitation}</p>
-          <p>If you copied the link by hand, check that it is complete.</p>
+          <p style={{ textWrap: "balance" }}>If you copied the link by hand, check that it is complete.</p>
         </>
       ) : checking ? null : !invite ? (
         <>

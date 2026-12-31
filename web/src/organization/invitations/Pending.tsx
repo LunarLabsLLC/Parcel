@@ -109,7 +109,7 @@ export default function Pending({
           },
           {
             label: "Expires",
-            width: "clamp(8rem, 24cqi, 15rem)",
+            width: "clamp(7.5rem, 30cqi, 15rem)",
             sort: (row) => Date.parse(row.expires_at),
             render: (row) => <Expiry value={row.expires_at} now={now} />,
           },
