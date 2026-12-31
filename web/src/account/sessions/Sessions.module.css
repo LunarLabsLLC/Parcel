@@ -118,7 +118,7 @@
     width: auto;
   }
   .sessions thead th:nth-child(2) {
-    width: 4.75rem;
+    width: 5rem;
   }
   .sessions thead th:last-child {
     width: 6.75rem;

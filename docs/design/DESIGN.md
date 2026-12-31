@@ -308,7 +308,7 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/:org/:project/storage/-/attach` | Attach a bucket ([section 15.29](#1529-attached-buckets)) |
 | `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general`. **0.22.** `:team` and `:account` are the server's IDs. `:role` is the role's key: `owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID. No key is `create`, so `roles/create` is the page that makes a role |
 | `/:org/:project/access`, `/access/create`, `/access/people` | **0.22.** Access of a project: the keys, the page that creates one, and who has access ([section 15.34](#1534-teams-and-project-access)) |
-| `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)). **0.35.** `/account/sessions` is Sessions ([section 15.40](#1540-ending-sessions)) **0.36.** The page is not built with issue #62. It is issue #69 |
+| `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)). **0.35.** `/account/sessions` is Sessions ([section 15.40](#1540-ending-sessions)) **0.39.** Built with issue #69 |
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
 | `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route. **0.33.** And create a recovery link for it ([section 15.39](#1539-recovery-link)) |
@@ -1988,7 +1988,7 @@ Token   ••••••••••••••••••••••••
 
 - **Profile.** Name and email.
 - **Sign-in and security.** Change password, two-step sign-in with an authenticator app, passkeys, recovery codes and connected sign-in providers. Each group appears when the server offers it. [Section 15.31](#1531-sign-in-and-security).
-- **Sessions.** Table of sessions: device and browser, address, signed in, last active, expires, with "This device" marked. Sign out any other session. **0.35.** Briefed in [section 15.40](#1540-ending-sessions), with the steps for a person who thinks that someone else is signed in. The row of the session that asks reads "This browser". **0.36.** The page is issue #69, and no page links to it before then.
+- **Sessions.** Table of sessions: device and browser, address, signed in, last active, expires, with "This device" marked. Sign out any other session. **0.35.** Briefed in [section 15.40](#1540-ending-sessions), with the steps for a person who thinks that someone else is signed in. The row of the session that asks reads "This browser". **0.39.** Built with issue #69.
 - **Appearance.** Theme with live previews, each a small sample carrying its own `data-theme`; the system pairing of a day and a night theme; accent presets and a custom colour; density; motion. It lives at `/account/appearance`, reached from the account menu at the foot of the sidebar and from the command palette, never under a project's Settings, and it says that these choices are kept in this browser.
 - **Accessibility.** Single-key shortcuts on or off, and a link to the shortcut list.
 
@@ -3223,7 +3223,7 @@ Password
 
 - **Phone.** A sheet from the bottom edge with its buttons pinned above the safe area.
 - **Accessibility.** The dialog is modal. Its title is its name and the sentence is its description. The error is tied to the field and announced.
-- **Not here:** a choice to be asked less often, a countdown, a lock on the entry points, a second kind of session. The hour is fixed by the server. **0.35.** And no box "Sign out all other sessions": the person here is signed in and has the page Sessions. The session-ended dialog of section 13 has the box ([section 15.40](#1540-ending-sessions)). **0.36.** Until the page Sessions exists (issue #69), that person has the button "Sign out all other sessions" of [section 15.31](#1531-sign-in-and-security).
+- **Not here:** a choice to be asked less often, a countdown, a lock on the entry points, a second kind of session. The hour is fixed by the server. **0.35.** And no box "Sign out all other sessions": the person here is signed in and has the page Sessions. The session-ended dialog of section 13 has the box ([section 15.40](#1540-ending-sessions)). **0.39.** The page Sessions is built with issue #69.
 
 ### 15.24 Restricted objects of a project
 
