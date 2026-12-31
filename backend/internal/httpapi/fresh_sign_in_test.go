@@ -174,6 +174,31 @@ func TestAStolenSessionChangesNoSignInProvider(t *testing.T) {
 	}
 }
 
+func TestAProviderThatDoesNotAskEveryoneElseAgain(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t)
+	mira, owner := idp.registers("mira"), in.tenant("olive")
+	idp.checked("mira", time.Now().Add(-10*time.Minute))
+	mira.wantStep("signed_in", idp.signIn(mira))
+	mira.wantStep("signed_in", idp.signIn(mira))
+
+	mira.wantStep("signed_in", idp.signIn(mira, owner.invite(mira.email, "viewer")))
+	mira.want(200, "GET", owner.within(""), nil)
+
+	phone := in.visitor()
+	phone.wantStep("signed_in", idp.signIn(phone))
+	start := mira.want(200, "POST", "/auth/providers/"+idp.id+"/start", ending(object{}))
+	mira.arrives(idp.Authorize(t, start.str("authorization_url")))
+	mira.wantStep("signed_in", mira.step())
+	phone.refused(401, "unauthenticated", "GET", "/me", nil)
+	if n := in.count(`SELECT count(*) FROM sessions WHERE user_id = $1`, mira.userID); n != 1 {
+		t.Errorf("%d sessions are left, want 1", n)
+	}
+
+	idp.checked("mira", time.Now().Add(-2*time.Hour))
+	mira.wantStep("refused sign_in_not_recent", idp.signIn(mira))
+}
+
 func TestAProviderThatDoesNotAskAgain(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t)

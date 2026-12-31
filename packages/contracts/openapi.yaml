@@ -4735,10 +4735,10 @@ components:
             Parcel account. `already_connected`: this account is connected to another sign-in there. `signed_out`: the
             session ended while the person was at the provider. `sign_in_not_recent`: the person is signed in already, and the
             provider let them through without asking who they are, or no longer says when it asked, so nothing changed. That is
-            the reason when the provider last checked them more than an hour ago, and also when it was more than five minutes
-            ago and not after the sign-in of the session that they have. Trying again changes nothing: they have to sign out
-            at the provider first, or sign in with a password or a passkey. The two `invitation_` reasons are about the
-            invitation that the sign-in began with.
+            the reason when the provider last checked them more than an hour ago. For an administrator of the instance, it is
+            also the reason when that was more than five minutes ago and not after the sign-in of the session that they have.
+            Trying again changes nothing: they have to sign out at the provider first, or sign in with a password or a
+            passkey. The two `invitation_` reasons are about the invitation that the sign-in began with.
           oneOf:
             - type: string
               enum:

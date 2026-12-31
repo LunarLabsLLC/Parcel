@@ -237,7 +237,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 			return Return{}, err
 		}
 		checked := authz.Principal{SignedInAt: *stated}
-		gainsNothing := !checked.SignedInWithin(authz.FreshSignIn) && !stated.After(current.SignedInAt)
+		gainsNothing := current.InstanceAdmin && !checked.SignedInWithin(authz.FreshSignIn) && !stated.After(current.SignedInAt)
 		if current.UserID == userID && (gainsNothing || !checked.SignedInWithin(authz.RecentSignIn)) {
 			return r.refuse(ctx, reasonNotRecent, nil)
 		}
