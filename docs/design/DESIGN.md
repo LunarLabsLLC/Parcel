@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.39 |
+| Version | 0.40 |
 | Last reviewed | 2026-12-30 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md), [security review of the instance audit log](reviews/opus-instance-audit-review-1.md), [visual review of the instance audit log](reviews/fable-instance-audit-review-1.md) |
@@ -306,12 +306,12 @@ Proposed map. The router becomes the source of truth once it exists; keep this t
 | `/:org/:project/assets`, `/cdn/:zone`, `/registries/:repository/:package/:version`, `/releases/:release`, `/sharing`, `/analytics`, `/activity`, `/access`, `/settings` | Project areas |
 | `/:org/:project/sharing`, `/sharing/links/:link`, `/sharing/tools`, `/sharing/settings` | Sharing: the links, one link, upload tools ([sections 15.25](#1525-sharing) to [15.27](#1527-upload-tools)) and the project's sharing settings ([section 15.37](#1537-sharing-policy-and-settings)). `:link` is the link's id, never its public address |
 | `/:org/:project/storage/-/attach` | Attach a bucket ([section 15.29](#1529-attached-buckets)) |
-| `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general`. **0.22.** `:team` and `:account` are the server's IDs. `:role` is the role's key: `owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID. No key is `create`, so `roles/create` is the page that makes a role |
+| `/:org/-/…` | Organization scope: `members`, `teams/:team`, `roles/:role`, `service-accounts/:account`, `credentials`, `sharing`, `security`, `usage`, `audit`, `general`. **0.22.** `:team` and `:account` are the server's IDs. `:role` is the role's key: `owner`, `admin`, `developer`, `viewer`, or `custom-` and the ID. No key is `create`, so `roles/create` is the page that makes a role. **0.40.** `members/invitations` is the list of pending invitations ([section 15.42](#1542-invitations)) |
 | `/:org/:project/access`, `/access/create`, `/access/people` | **0.22.** Access of a project: the keys, the page that creates one, and who has access ([section 15.34](#1534-teams-and-project-access)) |
 | `/account/…` | Account scope. `/account/security` is Sign-in and security ([section 15.31](#1531-sign-in-and-security)). **0.35.** `/account/sessions` is Sessions ([section 15.40](#1540-ending-sessions)) **0.39.** Built with issue #69 |
 | `/login/continue` | Where a person lands after a sign-in provider: the same stage, at the step the server names ([section 15.1](#151-authentication)). Proposed; question 33 |
 | `/admin/authentication`, `/admin/organizations` | Sign-in providers and the quotas of organizations ([sections 15.30](#1530-single-sign-on) and [15.36](#1536-usage-and-quotas)) |
-| `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route. **0.33.** And create a recovery link for it ([section 15.39](#1539-recovery-link)) |
+| `/admin/people` | **0.19.** Find one account by its email address and reset its two-step sign-in ([section 15.38](#1538-people)). The address is never part of the route. **0.33.** And create a recovery link for it ([section 15.39](#1539-recovery-link)). **0.40.** `/admin/people/invitations` is the list of invitations to the instance, once the server has the route ([section 15.42](#1542-invitations)) |
 | `/admin/audit` | **0.37.** The audit log of the instance ([section 15.41](#1541-instance-audit-log)). The route has no parameter and no query: no filter, no cursor and no event is ever part of the address |
 | `/recover`, `/recover#<token>` | **0.33.** The recovery page ([section 15.39](#1539-recovery-link)). The token of a recovery link travels in the fragment, as an invitation's does. Without one the page says who can help. No organization can take the slug `recover` |
 | `/s/{link}`, on the content address | The public page of a share link, with `/raw`, `/download` and `/oembed` under it ([section 15.11](#1511-public-share-page)). The server renders it and the router never draws it |
@@ -1277,7 +1277,7 @@ Covers sign in, create account, accept an invitation, recover access, sign-in pr
 - The second step of a two-step sign-in is the next step on the same stage: the heading changes and the mark stays where it is. See "Second step" below.
 - **0.22. "Signing in".** After the last step of a sign-in the stage stays while the session and the list of projects are read. The heading reads "Signing in", the address stays under it and the mark does not move. It takes the place of the loading state of [section 13](#13-states) on the way into the workspace, so nothing else is drawn between the stage and the workspace. It never stands between the password and the second step: there the stage button is pending and the heading stays until the next step is ready to show.
 - **0.22. A change of window size.** The place of the mark follows the window as it is. After the window changed size, a later step takes the place that belongs to the new size and keeps no distance from the old one.
-- **Invitation.** The page reads the token from the URL fragment and then clears the fragment. It shows the organization, the role and the invited email address before asking for anything. If an account with that address exists it offers sign-in; otherwise it offers to create the account.
+- **Invitation.** The page reads the token from the URL fragment and then clears the fragment. It shows the organization, the role and the invited email address before asking for anything. If an account with that address exists it offers sign-in; otherwise it offers to create the account. **0.40.** The words of a link that does not work, and the other states of this page, are in [section 15.42](#1542-invitations).
 - **First run.** On an instance with no account yet, registration asks for the setup token together with the first account's details, and links to the self-hosting guide for where the operator finds it.
 - States: instance unreachable ("Cannot reach storage.acme.dev"), registration by invitation only (says so and offers sign-in), invitation expired or already used, too many attempts (says when to try again).
 - **0.33. Recover access.** "Forgot?" beside the password field is a link to `/recover`. Parcel sends no email, so that page asks for no address: it says that the operator can give a recovery link. A person who has such a link sets a new password on the same page and then signs in here. Both are in [section 15.39](#1539-recovery-link).
@@ -1907,7 +1907,7 @@ Token   ••••••••••••••••••••••••
 | Page | Content |
 | --- | --- |
 | Projects | Table of projects: name, slug, description, created. "Create project" asks for a name, a slug and an optional description |
-| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke. Since phase 2: the column "Two-step sign-in" ([section 15.32](#1532-requiring-two-step-sign-in)), and an inspector that lists where a member's access comes from ([section 15.34](#1534-teams-and-project-access)). **0.22.** As built the page has the table and the filter for two-step sign-in, and no control that writes. Changing a role and removing a member come with the inspector, in section 15.34 |
+| Members | Table: person (round avatar, name, email), role, joined. Change role, remove. Invite by email with a role. Pending invitations in a second table: email, role, invited by, sent, expires, with Revoke. Since phase 2: the column "Two-step sign-in" ([section 15.32](#1532-requiring-two-step-sign-in)), and an inspector that lists where a member's access comes from ([section 15.34](#1534-teams-and-project-access)). **0.22.** As built the page has the table and the filter for two-step sign-in, and no control that writes. Changing a role and removing a member come with the inspector, in section 15.34. **0.40.** Inviting is briefed in [section 15.42](#1542-invitations). The pending invitations are a second tab, "Invitations", and not a second table, and "Resend" is "Replace link" |
 | Teams | Named groups of members, and their grants on projects. [Section 15.34](#1534-teams-and-project-access) |
 | Roles | The built-in roles with their permissions, read only. Since phase 2 also custom roles. **0.22.** The permissions are a grouped list, the one of "Create API key", and no longer a matrix. [Section 15.33](#1533-roles) |
 | Service accounts | Actors without a password that own keys. [Section 15.35](#1535-service-accounts) |
@@ -1918,7 +1918,7 @@ Token   ••••••••••••••••••••••••
 | Audit log | Dated list: time with offset, actor, action, resource, project, address. Filters for the fields the API can search. Each event opens its full record. Export |
 | General | Name and slug, with what changes when the slug does, and deletion |
 
-- A new invitation's link is shown once, to copy, because its token cannot be read back later. The sheet says whether Parcel also sent it by email.
+- A new invitation's link is shown once, to copy, because its token cannot be read back later. The sheet says whether Parcel also sent it by email. **0.40.** Parcel sends no email, and the dialog before the sheet says so ([section 15.42](#1542-invitations)).
 - Role changes apply on selection and offer Undo. Removing a member says what they will lose and which API keys they created.
 - The last owner cannot be removed or demoted; the control is disabled and says why. **0.22.** It is disabled on the server's word alone, and until the server gives it in advance the refusal `409` `last_owner` says why ([section 15.34](#1534-teams-and-project-access)).
 - A personal organization cannot be shared or deleted. Its Members page says so in one line in place of the table, and General has no deletion.
@@ -2016,7 +2016,7 @@ Instance administration affects every organization. It must be impossible to mis
 | Storage | Drivers and their backends: type, endpoint, capacity used and free, object count, status. Credentials are write-only fields. Integrity and garbage-collection jobs with last run and result |
 | Edge | Edge nodes: name, region, version, status, last heartbeat, load. Enrolment of a new node shows the exact command with a one-time token |
 | Organizations | Every organization: name, owner, projects, storage used against quota, status. Suspend with a reason that members will see. Quota editing. **0.28.** Suspending is built in Moderation, and this page changes what an organization is allowed and counts again, no more. The list, the quotas and the instance's defaults are briefed in [section 15.36](#1536-usage-and-quotas) |
-| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin. **0.19.** The contract has one part of this: finding one account by its email address and resetting its two-step sign-in. That part is briefed in [section 15.38](#1538-people) and ships alone. The list and the other actions wait for the contract. **0.33.** The contract gains a recovery link for a person who forgot their password or lost their only passkey ([section 15.39](#1539-recovery-link)). **0.28.** The result also says how many organizations the person can create, with an action that changes it ([section 15.36](#1536-usage-and-quotas)). **0.35.** And an action that signs a person out everywhere ([section 15.40](#1540-ending-sessions)) |
+| People | Every account: email, organizations, whether two-step sign-in is on, last sign-in, status. Disable, require password change, grant or remove instance admin. **0.19.** The contract has one part of this: finding one account by its email address and resetting its two-step sign-in. That part is briefed in [section 15.38](#1538-people) and ships alone. The list and the other actions wait for the contract. **0.33.** The contract gains a recovery link for a person who forgot their password or lost their only passkey ([section 15.39](#1539-recovery-link)). **0.28.** The result also says how many organizations the person can create, with an action that changes it ([section 15.36](#1536-usage-and-quotas)). **0.35.** And an action that signs a person out everywhere ([section 15.40](#1540-ending-sessions)). **0.40.** Inviting a person who joins no organization, and granting and removing instance admin, are briefed in [section 15.42](#1542-invitations). Both wait for a server route |
 | Moderation | Reported and flagged objects, decisions, suspensions, scanners and the policy. [Section 15.19](#1519-moderation). The only page of this scope in the contract today |
 | Authentication | Sign-in methods, registration policy, password and session policy, single sign-on providers. Methods and providers are briefed in [section 15.30](#1530-single-sign-on). **0.28.** The registration policy is one line that is read only, with the reason when Parcel keeps registration closed ([section 15.36](#1536-usage-and-quotas)) |
 | Mail and notifications | Delivery settings with a "Send test message" that reports the real result |
@@ -4833,7 +4833,7 @@ Buckets      ✓ Read       ✓ Create     ✓ Update     ✓ Delete
 | The last owner | `409` `last_owner`, as rule 4 of section 15.33 words it. **Provisional:** the member says in advance that the role cannot be changed and that they cannot be removed, with the reason (question 52 c). The select and "Remove from organization" are then disabled with the reason under the row. Until then the refusal says it. The interface never counts the owners itself: the list of members is read in pages, and a count from a page is wrong |
 | A role or a removal the person may not make | The server's sentence under the row. Removing a member needs everything that member can do in each of their projects |
 
-Invitations are not part of this version. They gain one thing: custom roles in their role select, with rule 4. An invitation cannot name a team. The owner left that out for now.
+Invitations are not part of this version. They gain one thing: custom roles in their role select, with rule 4. An invitation cannot name a team. The owner left that out for now. **0.40.** The pages that invite are in [section 15.42](#1542-invitations).
 
 **A project.** Access, area 10 of the project navigation, gets two tabs. "Keys" is the page that exists, at the same route. "Who has access" is new, at `/:org/:project/access/people`:
 
@@ -6977,6 +6977,319 @@ One state is this page's own: "The events are not loaded." with "Load events". I
 
 **Not here:** an export, whose every page would be a read and whose file would carry every address out of Parcel, and which waits for the decision on how long events are kept; a list that follows new events by itself; a count of all events, which the server does not give; a severity or a colour for an event; a search in free text; a filter by project, which the server refuses; a filter for the events of Parcel alone, which have no ID; a filter in the address, or a link from another page that carries one; rows of an organization's own events; a way to delete or change an event; runs of the same event folded into one row; and a link from People to this log.
 
+### 15.42 Invitations
+
+**0.40.** **Question:** Who did we ask in and not get yet, and how does the next person get their link? **Templates:** List, in the organization scope and in the instance scope, and Stage. **Routes:** `/:org/-/members`, `/:org/-/members/invitations`, `/admin/people`, `/admin/people/invitations` and `/invite#<token>`. Issue #65.
+
+Registration is by invitation unless the operator opens it, and until now an invitation could be made through the API alone. This section has three parts. **Part A**, inviting to an organization, is in the contract and is built now. **The accept page** is built, and two of its states get new words. **Part B**, inviting a person to the instance who joins no organization, **needs a server route**. Nothing of it is drawn until the contract has it, as the head of [section 15](#15-screen-briefs) rules.
+
+Parcel sends no email. So every invitation is a link that is shown once and that a person hands over, as a recovery link is ([section 15.39](#1539-recovery-link)). This section takes that sheet, its words and its dialogs, and designs none of its own.
+
+**The contract.** Read at `8ff3113` of `main`, with `backend/internal/tenancy/invitations.go`. The names are the contract's: `listInvitations`, `createInvitation` and `revokeInvitation` under `/orgs/{org}/invitations`, `previewInvitation` and `acceptInvitation` under `/auth/invitations`, and the codes `already_member`, `role_exceeds_your_own`, `invitation_invalid` and `invitation_for_another_email`.
+
+| The server | What follows for the design |
+| --- | --- |
+| The three requests of an organization need `member:manage`, and creating needs a session | The tab and its button are there for people with `member:manage`, and for nobody else |
+| An invitation is for one email address and one role. It lives seven days, and the number is in the code and in no field | No page names a lifetime before the press. The sheet and the table have `expires_at` |
+| The answer of a create has the link once, in `url`. The server keeps a hash alone | The link is shown once, in the sheet of section 15.39 |
+| A new invitation for an address replaces the pending one in one transaction: a new ID, a new link, the role and the sender of the new request, and seven days from now | This is "Replace link". It needs no new route and no revoke first |
+| An invitation works only while the person who sent it could still send it: they are a member, have `member:manage`, and have every permission of its role ([ADR 0004](../adr/0004-tenancy-and-authz.md)) | The sheet and a sentence under the table say so. No row says that its link stopped for this reason (question 59) |
+| The list holds the invitations that have not expired, newest first. One that was accepted, revoked or expired is gone from it | A sentence under the table says where they went |
+| `invited_by` is a name, without an ID | "Invited by" is plain text, and no row says "You" |
+| Parcel never checks that an address belongs to a person. While an address has no account, whoever has the link creates that account | The sheet says it, where the person decides how to hand the link over |
+| The create takes an `Idempotency-Key` and its answer is not kept, so a repeat answers `409` `idempotency_secret_not_replayable` | A create that got no answer ends as in section 15.39 |
+| An organization has no limit of members or of invitations, and a member uses no quota | No page of Part A names a quota or a limit |
+
+**Words.** The thing is an "invitation", and what is handed over is its "link". The actions are "Invite member" in an organization, "Invite person" on the instance, "Replace link" and "Revoke invitation". A person "joins" an organization and "creates an account" on an instance. The interface never says "resend" or "send", and never "token" or "magic link". Parcel sends nothing, and a word that says otherwise leaves a person waiting for a message that does not come.
+
+**What "resend" means.** Issue #65 asks for a way to resend. Without email there is nothing to send again, and the old link cannot be shown again, because the server keeps its hash alone. So the action is "Replace link": a new link for the same address and the same role, and the old one stops at once. It is one `POST /orgs/{org}/invitations` with the address and the role of the row. It is not a revoke and then a create: those are two requests, and between them the person has no invitation. **It needs no server route.**
+
+Three things follow from replacing by address, and the design takes each as it is. The invitation gets a new ID, so a page that still holds the old row gets `404` at its next act. The person who replaces becomes the one who invited: the link then depends on their rights, and they need every permission of its role. And a row that someone revoked a moment ago would be made again, so the confirmation reads the list first.
+
+**Part A. In an organization**
+
+```text
+acme / Members                                                                 [ Invite member ]
+
+Members 14    Invitations 2
+────────────────────────────────────────────────────────────────────────────────────────────────
+Email                Role          Invited by       Sent ↓      Expires                       ⋯
+jon@acme.dev         Developer     Mira Okafor      2 h ago     6 Jan 2027                    ⋯
+ana@example.org      Viewer        Sam Lee          6 d ago     ⚠ Expires soon · 14:02 UTC    ⋯
+
+An invitation leaves this list when it is accepted, revoked or expired. Its link works
+only while the person who invited can still invite with that role.
+```
+
+- **Two tabs, and no second table.** [Section 15.14](#1514-organization-settings) sketched the pending invitations as a second table on Members. They are a tab: each list can be long, each has its own permission, and each fails and loads by itself. The tab row is the one of a project's Access, two links with their counts ([section 15.34](#1534-teams-and-project-access)). "Members" is the page as built, at the same route, with its filter and its inspector. "Invitations" is at `/:org/-/members/invitations`.
+- **Who sees it.** The row of tabs and the button are there with `member:manage`. A person with `member:read` alone gets Members as it is today, with no tabs and no button, because the server sends them no invitation. A personal organization cannot be shared and has neither: the server answers `409` `personal_workspace`.
+- **The count** on the tab is the number of rows the list holds, and it is absent until the list is read. A list that failed shows the label alone, never "0".
+- **"Invite member"** is the primary button of the page header, on both tabs. It is the one way in.
+
+**The pending table**
+
+| Column | Content | Sorts | Hidden |
+| --- | --- | --- | --- |
+| Email | The address, at 600, as the row header. No tile and no avatar: there is no person yet | A to Z | Never |
+| Role | The name of the role, as text | By name | Below `sm`, where it stands under the address |
+| Invited by | The name the server sends | By name | Below `sm`, where it stands under the address |
+| Sent | `created_at`, relative, with the absolute time in the tooltip | By time | Below `lg` |
+| Expires | `expires_at`, see below | By time | Never |
+| | The row menu: "Replace link", with `refresh-arrow`, and after a separator "Revoke invitation", with `minus-circle`, in the danger tone | | Never |
+
+- **Sorting.** The list is read whole, as Members is, so every header sorts ([section 12.2](#122-behaviour)). It opens in the server's order, newest first, which is "Sent", descending, and the header shows it. A change of order is announced. The table has no filter and no selection: letters typed in it find a row, and no act takes several rows.
+- **Expiry.** The cell is the day, "6 Jan 2027", as "Joined" is in Members, and the tooltip has the time. In its last 24 hours it is the status label "Expires soon" (`caution`, `warning`) with the time, "14:02 UTC", because that is the day on which "Replace link" helps. A row whose time passes while it is on screen reads "Expired" in `text-tertiary` until the list is read again, and then it is gone. No row counts down.
+- **Who invited.** The name, as the server sends it. Replacing a link puts the name of the person who replaced it there, and "Sent" starts again. The table cannot tell a link that stopped because its sender left or lost a permission (question 59), so the second sentence under the table states the rule for every row.
+- **Under the table**, in `caption` and `text-secondary`, the two sentences of the sketch. For a reader with `audit:read`, "Activity has each one." follows the first, as a link to the audit log. Its events read "Invited member" and "Revoked invitation" there, and a replaced link is a second "Invited member".
+- **A row does not open.** It has no page and no inspector. Its menu holds both actions, and `Shift F10` opens it, as on every table.
+
+**Invite member**
+
+```text
+Invite member
+
+Email address
+[ jon@acme.dev                                        ]
+The person joins with this address. Parcel does not check that it is theirs.
+
+Role
+[ Developer                                         ▾ ]
+Read and write in every project.
+
+ⓘ acme requires two-step sign-in. The person sets it up after they join,
+  and cannot open acme before that.
+
+Parcel sends no email. You copy the link in the next step and hand it over yourself.
+
+                                              Cancel   [ Create invitation ]
+```
+
+- **A dialog** of `--pc-layout-dialog-md`, and a sheet on a phone. It has two fields, so it is no page ([section 11.4](#114-dialog-and-sheet)).
+- **Email address.** One address. Focus starts here. It is checked on blur and on submit, and the server's sentence for an address it refuses stands beside the field: one that is no address, one with a character that looks like another, one with a character that cannot be seen. The field asks the browser for no suggestions.
+- **Role.** The role select of [section 15.33](#1533-roles), with the built-in roles, a separator and the custom ones, and the description of the chosen role under it. It starts empty, with "Choose a role": no role is given by habit.
+- **The role ceiling.** A role with a permission that the person lacks is disabled in the select and reads "Has permissions you do not have.", and the hint under the select says "You cannot give permissions you do not have." This is rule 4 of section 15.33, and the comparison is the whole rule. Where a role changed while the dialog was open, the server answers `403` `role_exceeds_your_own`. Its sentence, "The Admin role has permissions you do not have.", stands above the buttons with "Nothing was changed.", the dialog stays, and the roles are read again.
+- **Two-step sign-in.** Where `getTwoStepRequirement` says that the organization requires it, the `info` callout of the sketch stands under the role. It is the inviter's half of the sentence that the person reads on the accept page. Where that request fails, the callout is absent and nothing is guessed.
+- **An address that has an invitation.** The page holds the whole list, so it knows. On blur the hint under the field becomes "jon@acme.dev has an invitation that is not used yet. A new one replaces it, and the link they have stops working.", and the button reads "Replace invitation". Where the page did not notice, the server replaces all the same, and the sheet that follows is the same.
+- **`409` `already_member`.** Beside the field: "This person is already a member." The dialog stays.
+- **Quotas and limits.** The dialog names none, because none applies. A member uses no quota, an organization has no limit of members, and joining an organization does not count toward the organizations a person can create: that limit counts the ones they created ([section 15.36](#1536-usage-and-quotas)). A person who creates their account through the link gets a personal workspace with the instance's default quota. That is the operator's matter, and Part B says it where an administrator reads it. It also means that every member with `member:manage` can bring a new account onto an instance that is by invitation, which the owner may want otherwise (open decision 32).
+- **The button** is "Create invitation", disabled until both fields have a value. The last line of the dialog says how the link travels, in the words of section 15.39.
+
+**The link, shown once**
+
+```text
+Invitation link for jon@acme.dev
+Copy this link now. It cannot be shown again.
+
+Link      https://storage.acme.dev/invite#••••••••                       Show    ⧉
+Role      Developer
+Expires   6 Jan 2027, 14:02 UTC
+
+Give it to the person alone, where you know that it is them: in person, on a call or in a
+chat that you both use already. Parcel does not check the address. While jon@acme.dev has
+no account, whoever opens the link can create it and join acme.
+
+It works once, and for as long as you can invite to acme with this role.
+
+☐ I have copied the link.                                                        [ Done ]
+```
+
+- **It is the sheet of [section 15.39](#1539-recovery-link)**, without the scope line: the address readable up to the `#`, eight dots that never break, "Show", the copy button that always copies the whole link, the box at the left and "Done" at the right. It cannot be closed by the scrim or `Esc`. Leaving asks once, "Leave without copying this link?".
+- **The facts** are "Link", "Role" and "Expires", the last from `expires_at` of the answer as an absolute time. The sheet prints `url` and never `token` by itself.
+- **Two paragraphs.** The first says how to hand it over and what the link is worth. The second is the rule of ADR 0004, said to the one person it binds.
+- **The link is a secret.** It is in no route, no toast, no log and no error report, and the page keeps it only while the sheet is open.
+- **After "Done"** the sheet closes, the tab "Invitations" is shown with the new row in view, and focus returns to "Invite member". "Invitation created" is announced. No toast follows: the sheet was the result.
+
+**Replace link**
+
+```text
+Replace the invitation link for jon@acme.dev?
+
+The link that is outstanding stops working at once. The new link is for the same
+address and the same role, Developer. It is your invitation from then on: it works
+for as long as you can invite to acme with this role.
+
+You copy the new link in the next step.
+
+                                                    Cancel   [ Replace link ]
+```
+
+- **It asks first**, in a dialog of `--pc-layout-dialog-sm`, because the link the person may already hold stops, and that cannot be undone. The confirming button is the primary one: the new link makes good the one that ends.
+- **The list is read again when the dialog opens.** Where the row is gone, the dialog says "This invitation is no longer pending. It was accepted or revoked, or it expired." and has "Close" alone.
+- **A role the person may not give.** "Replace link" is disabled in the menu, with the reason of the kit's menu item: "The Admin role has permissions you do not have." "Revoke invitation" stays. To change the role of an invitation, the person invites the address again with "Invite member".
+- **Then the sheet above**, with the new link. The row takes the new ID, the new sender, "Sent" and "Expires" from the answer.
+
+**Revoke**
+
+```text
+Revoke the invitation for jon@acme.dev?
+
+The link stops working at once, and jon@acme.dev does not join acme.
+You can invite them again at any time.
+
+                                               Cancel   [ Revoke invitation ]
+```
+
+- **It asks first**, in a dialog of `--pc-layout-dialog-sm`, because a revoked link cannot be restored ([section 11.4](#114-dialog-and-sheet)). The confirming button is `danger-solid`.
+- **Result.** The dialog closes, the row leaves, and a toast says "Revoked the invitation for jon@acme.dev". Focus moves to the menu of the next row, or to "Invite member" where no row is left. The columns keep their places.
+
+**States of Part A**
+
+| State | Design |
+| --- | --- |
+| Loading | The header, the tabs and the button are real. The table is its skeleton of eight rows, shown after 400 ms. The count is absent |
+| Empty | The empty state of [section 11.14](#1114-empty-state), with the `people` tile: "No pending invitations", "An invitation is a link that lets one email address join acme with a role. Parcel sends no email, so you hand the link over yourself.", and "Invite member". It is the same whether nobody was ever invited or everyone has joined, because the server keeps no invitation that ended. No command stands under it: the CLI has none |
+| Error | In place of the table: what failed, the request ID with its copy button, and "Try again". The tabs, "Members" and the button stay usable |
+| Permission denied | Without `member:read`: the permission state of Members, as built. With it and without `member:manage`: no tabs and no button, and a direct link to `/members/invitations` shows the permission state that names `member:manage` and the owners. Where the right goes while the page is open, `403` `permission_denied` shows the server's sentence in the dialog with "Nothing was changed.", and the page is read again without its tabs |
+| Offline | The callout of [section 13](#13-states). The list stays and is marked stale. "Invite member", "Replace link", "Revoke invitation" and every confirming button are disabled with "Connection lost." A dialog keeps what was typed. A sheet with a link stays open and whole: it holds the only copy |
+| Creating, replacing, revoking | The confirming button is pending and keeps its width, "Cancel" is disabled, and "Creating invitation", "Replacing link" or "Revoking invitation" is announced |
+| A create or a replace that got no answer | An invitation may exist whose link nobody saw. The dialog stays with "The request got no answer." and "Try again", which sends the same key. That opens the sheet, or answers `409` `idempotency_secret_not_replayable`. Then: "An invitation was created, and its link cannot be shown again. Replace the link to get one that you can copy.", with "Replace link" as the confirming button, which sends a new key |
+| `404` at the revoke | The invitation is gone, and the answer does not say how. The dialog closes, both lists are read again, and a `caution` callout stands above the table: "No invitation was revoked. It was accepted, replaced or revoked already, or it had expired." A person who joined is in Members |
+| `409` `already_member` at a replace | The person joined meanwhile. The dialog shows the server's sentence, "This person is already a member.", with "Nothing was changed." and "Close" alone, and both lists are read again |
+| `422` for `role_id` | The role was deleted meanwhile. The server's sentence stands beside the select, and the roles are read again |
+| Session ended | The session-ended dialog opens over the dialog or the sheet, which is there again when it closes, with what was typed |
+| Suspended, set-up needed | The state of the organization takes the work area, as on every page of it |
+
+- **Accessibility.** The tab row is a navigation named "Members", and the current link is marked. The table has the caption "Pending invitations", and its row header is the address. A menu button is named with its row: "Actions for jon@acme.dev". Each dialog is modal with its title as its name. In the sheet, "Copy this link now. It cannot be shown again." is the description, the field has the label "Link", its hidden text reads "Hidden" to assistive technology, and "Show" is a toggle with a pressed state. An error is tied to its field. The callout about two-step sign-in is a status message.
+
+**The accept page**
+
+The page is built at `/invite#<token>` and briefed in [section 15.1](#151-authentication). It stays as it is, with these changes.
+
+| State | Design |
+| --- | --- |
+| A link that does not work | Since a link can be replaced and revoked from the interface, the sentence names both. Heading: "This invitation does not work". Text: "It has expired, was replaced or revoked, or was already used. Ask whoever sent it for a new one.", then "If you copied the link by hand, check that it is complete." These are the two sentences of the recovery page. "Ask the organization owner" is gone: an Admin can invite, and in Part B an administrator of the instance does. One state for every reason, at the preview and at the accept |
+| Checking | The stage with the mark and the address. After 400 ms the heading reads "Checking your invitation". No field shows before the link is known to work |
+| The invitation | As built: "Join acme", the address, "jon@acme.dev has been invited as Developer.", the `info` callout about two-step sign-in where `requires_two_step` is true, then the stage button "Accept invitation" for the signed-in owner of the address, or the form that signs in or creates the account |
+| This browser is signed in to another account | One sentence above the form: "This browser is signed in as mira@example.org. Continuing below ends that session in this browser." The form is for the invited address, which is fixed |
+| `409` `already_member` | "You are a member of acme already.", and the stage button "Open acme" |
+| `403` `invitation_for_another_email` | The sentence of the return table in section 15.1: "Open your invitation again and sign in with the invited email address." |
+| Offline | The stage button is disabled, with "Connection lost." under it. What was typed stays |
+| The check got no answer | "Cannot reach the server", the address under it, and "Try again". The token stays in the page, so nobody has to open the link again |
+
+**Part B. On the instance: needs a server route**
+
+Everything in this part waits for the routes that are listed under "What the server must do". Until the contract has them, People is as it is today, with no tab, no button and no disabled control.
+
+On an instance by invitation, a person who belongs to no organization cannot get an account: someone has to invite them into an organization they should not see. An administrator of the instance needs a way to let one address create an account and nothing more.
+
+```text
+▮ Instance administration · storage.acme.dev                                         Exit admin
+
+Instance / People                                                              [ Invite person ]
+
+Accounts    Invitations 1
+────────────────────────────────────────────────────────────────────────────────────────────────
+Email                     Invited by        Sent ↓       Expires                              ⋯
+kai@example.org           Mira Okafor       1 d ago      5 Jan 2027                           ⋯
+
+An invitation leaves this list when its account is created, or when it is revoked or expired.
+Its link works only while the administrator who invited is one.
+```
+
+- **The smallest design is Part A again**, in the instance scope: the same tab row, table, dialogs and sheet, with the scope line, ink buttons and all five markers of [section 15.18](#1518-instance-administration). An instance invitation has no role, so the column and the select are absent. Nothing here is a new element.
+- **Two tabs on People.** "Accounts" is the page of [section 15.38](#1538-people), unchanged, at `/admin/people`. "Invitations" is at `/admin/people/invitations`. The page that finds an account still asks nothing by itself. The list of invitations is read when its tab opens: it names addresses that administrators typed, and no account.
+- **"Invite person"** is the button of the page header, on both tabs. It is ink, as every primary button of this scope.
+- **From a search that found nobody.** Under "No account has the address kai@example.org." on Accounts stands the link "Invite kai@example.org". It opens the dialog with the address filled in, so nobody types it twice ([section 14.1](#141-criteria-and-how-parcel-meets-them), 3.3.7).
+- **Where registration is open**, `registration` of `GET /auth/config` is `open` and nobody needs an invitation. One line stands above the table, as plain text: "Registration is open on this instance. A person needs no invitation to create an account." The button and the list stay, because an invitation made earlier can still be revoked.
+
+```text
+▮ Instance administration · storage.acme.dev
+
+Invite person
+
+Email address
+[ kai@example.org                                     ]
+Enter the whole address. Each invitation is recorded.
+
+The person creates an account with this address and joins no organization.
+They get a personal workspace with 10 GiB and 100,000 objects, and can create
+5 organizations. They are no administrator of this instance.
+
+Parcel sends no email. You copy the link in the next step and hand it over yourself.
+
+                                              Cancel   [ Create invitation ]
+```
+
+- **One field.** The dialog has no role and no box for an administrator (open decision 31).
+- **What the new account gets** is the one place of this section where a quota and the limit of organizations apply, so the dialog names them, with the numbers of the instance: `defaults.personal` and `organizations_per_account` of `GET /admin/organizations`, read when the dialog opens. A quota that is null reads "without a quota", and the sentence is then in a `caution` callout: an account that can fill the disk is what an operator must read before they make one. Where the numbers cannot be read, the sentence stands without them, with a link to Organizations.
+- **An address that has an account** is refused: "An account has this address already. Find it under Accounts." beside the field. The refusal says whether an address has an account, as a search does, so the server records it as one, and the hint under the field says that each invitation is recorded.
+- **The sheet, "Replace link" and "Revoke invitation"** are those of Part A, with the scope line. The sheet has "Link" and "Expires", and its last paragraph reads "It works once, and for as long as you are an administrator of this instance." The sentence about the address reads "whoever opens the link can create the account".
+- **The accept page** for such a link has the heading "Create your account", the address of the instance under it, the line "kai@example.org has been invited to storage.acme.dev.", and the form that creates the account, with the provider buttons. It names no organization and no role. After it the person chooses where to work ([section 15.2](#152-onboarding)).
+- **States** are those of Part A, and three more. Not an administrator: the permission state of the instance scope. Recent sign-in needed: the dialog of [section 15.23](#1523-sign-in-again-for-instance-administration), over the list, a dialog or the sheet, and no request is sent again by itself. `429`: "Too many attempts. Try again at 14:04.", the time from `Retry-After`.
+
+**What the server must do.** These are the names the design needs, and the server's answer wins (question 59).
+
+1. `POST /admin/invitations` with `email`. It needs an administrator of the instance with a session and a sign-in from the last hour, and never works with a key. It takes an `Idempotency-Key`, returns the link once as `url`, in the form `/invite#<token>`, with `id`, `email`, `invited_by`, `created_at` and `expires_at`, and keeps a hash alone. It is limited per administrator.
+2. The address is checked as at registration. A new invitation for an address replaces the pending one, as in an organization.
+3. An address that has an account answers `409` `account_exists`, and that answer writes `account.look_up`.
+4. `GET /admin/invitations`: the pending invitations, newest first, in pages. `DELETE /admin/invitations/{invitation_id}`: `204`, and `404` for one that is gone.
+5. The link works once, until it expires, and only while the administrator who made it is an administrator and is not disabled. It ends when an account with its address exists.
+6. `POST /auth/invitations/preview` answers for it too, and says which kind it is: for this kind `organization_name` and `role_name` are null. `POST /auth/register` and a sign-in at a provider take its token where registration is by invitation, create the account with its personal workspace, and use the invitation up. The account joins no organization and is no administrator.
+7. The events of the instance: `instance_invitation.create` and `instance_invitation.revoke`, with the address, and the `account.register` of the account says that an invitation of the instance opened it, and whose.
+
+**Instance administrators.** Issue #65 asks to invite a person "to the instance as an admin". This brief recommends that no invitation carries that power, and the owner decides (open decision 31). An invitation is used with its link alone, for seven days, and Parcel never checks that the address belongs to the person. An administrator can create a recovery link for any account, so such a link would be the way into every account of the instance. The same goal is met in two presses on an account that exists: invite the person, and when they have signed in, find the account and make it an administrator. This also **needs a server route**, and it is the action "grant or remove instance admin" that section 15.18 lists for People.
+
+```text
+▮ Instance administration · storage.acme.dev
+
+Make kai@example.org an instance administrator?
+
+Kai Brandt can then open Instance administration of storage.acme.dev: moderation, the
+quotas of every organization, sign-in providers, the audit log and People.
+
+An administrator can create a recovery link for any account, and so get into it.
+
+⚠ This account does not use two-step sign-in. Its password alone would open the
+  administration.
+
+The audit log records that you did this.
+
+                                          Cancel   [ Make instance administrator ]
+```
+
+- **On Accounts**, the result of section 15.38 gets one action at the end of its row: "Make instance administrator", or "Remove instance administrator" where the fact reads "Yes". It is absent on the administrator's own account, and the sentence that is there stays as it is.
+- **The confirmation** is a dialog of `--pc-layout-dialog-md` with the scope line. The second paragraph is in semibold. The `caution` callout is there only where "Two-step sign-in" reads "Off". The confirming button is the primary one, because the press destroys nothing. Nothing is typed.
+- **Removing** asks `Remove kai@example.org as instance administrator?`, with "Kai Brandt can no longer open Instance administration. Their account, their organizations and their sign-in do not change. Recovery links and invitations that they created stop working." The confirming button is "Remove administrator", `danger-solid`.
+- **Result.** The dialog closes, the fact changes without a second search, and a `success` callout stands above the form: "kai@example.org is an instance administrator now." or "kai@example.org is no longer an instance administrator."
+- **What the server must do.** `PUT /admin/accounts/{account_id}/instance-admin` with `instance_admin`, under the rule of every path of `/admin`. `403` for the caller's own account, so the instance always keeps the administrator who asks. `409` `account_disabled` for a disabled account. `404` for an account that is gone. The events `account.instance_admin_grant` and `account.instance_admin_revoke` in the log of the instance, with both names. ADR 0004 says today that every later administrator is made in the database, so the route needs a change to that record first.
+- Each refusal shows the server's sentence in the dialog with "Nothing was changed." and no confirming button, as the refusals of section 15.39 do.
+
+**Reuse.** No component is new in the kit, and no icon is new in the module.
+
+| Part | Exists as | Used here for |
+| --- | --- | --- |
+| Tab row with counts | The two links of a project's Access, `web/src/organization/grants/Project.tsx` | Members and Invitations, Accounts and Invitations |
+| Page header button | `Header` | "Invite member", "Invite person" |
+| Table with sorting, a row menu and columns that hide by width | `Table` of the kit, as Service accounts uses it | Both pending tables |
+| Menu item with a reason | `Action` of the kit, as "Rotate" of a key uses it | "Replace link", "Revoke invitation" |
+| Dialog and sheet | `Panel`, and `ScopedPanel` in the instance scope | The invite dialog, the confirmations, the link |
+| Form, field and buttons | `Form`, `Field`, `Submit` | The invite dialog |
+| Role select with the ceiling | `RoleChoice`, with `holds` and `useRoles` | The role of an invitation, and the reason of "Replace link" |
+| The link shown once | `Reveal` in `web/src/admin/people/Recovery.tsx`, lifted out of that file and shared, with its panel, its title, its facts and its paragraphs as properties. It is never copied | Every invitation link, and the recovery link as today |
+| Leaving a secret | `LeaveSecret`, with `link` | The sheet |
+| Confirmation | `Confirm` | Replace and revoke |
+| A create that got no answer | The handling of `Recovery.tsx`, with `idempotencyKey` | Create and replace |
+| An address, a name, a time | `ProviderEmail`, `visibleName`, `Time` | Every cell |
+| Status and callouts | `Status`, `Notice` | "Expires soon", two-step sign-in, the results |
+| Empty, loading, error, permission, offline | `Empty`, `Result`, `Failure`, `Denied`, `Offline` | Every state |
+| Toast | `toast` in `web/src/organization/Actions.tsx` | The result of a revoke |
+| Words | `twoStepSignIn` | Every sentence that names it |
+
+**Widths and themes**
+
+| | Desktop, 1440 | Tablet, 1024 and 768 | Phone, 390 |
+| --- | --- | --- | --- |
+| The pending table | Five columns and the menu | At 768 "Sent" is hidden | The address, with "Developer · invited by Mira Okafor" under it in `small`, then "Expires" and the menu. Nothing scrolls sideways. "Expires soon" stands above its time |
+| The tabs and the button | One row of tabs under the title, the button in the header | The same | The same. The button keeps its label |
+| The invite dialog | 560 px | The same | A sheet from the bottom edge, with its buttons pinned above the safe area. The fields are 16 px, so nothing zooms |
+| The sheet with the link | Label, field, "Show" and the copy button on one line | The same | As in section 15.39: "Show" and the copy button stay on the line of the label, and the field takes the line under it. "Role" and "Expires" keep label and value on one line |
+| The confirmations | 400 px | The same | Sheets |
+
+- **Light and dark** differ in tokens alone. In an organization the primary buttons are the accent. In the instance scope they are ink and the scope bar is `caution-subtle`, in both.
+- At 320 px and at 200% zoom nothing scrolls sideways, and a long address wraps at any character and is never cut.
+
+**Not here:** email of any kind, and a button, a `mailto:` link, a file or a code to scan that would stand in for it; a list of invitations that ended; a choice of lifetime; a countdown; a filter; several addresses in one press; an invitation that names a team or a project (the owner left that out, [section 15.34](#1534-teams-and-project-access)); a change of the role of a pending invitation, which is a new invitation; and an invitation that makes an administrator (open decision 31).
+
 ---
 
 ## 16. Implementation notes
@@ -7145,6 +7458,15 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
     - **(e) One ID for a person.** The design sends the `id` of `Account` as `actor_id` and as `resource_id` of the type `account`. The server uses the same ID for both at `a73a2fc`, in `backend/internal/identity/accounts.go`, and the contract does not say so. Asked: one sentence there.
     - **(f) Requests that the app must not send.** For the feasibility review, because the review of the server warns of it: "An endless list that loads all its pages again also writes one event per page." Three places of the app as built reach a list in the shared cache. After a sign-in in the dialog, `web/src/admin/Admin.tsx` invalidates every query under `/admin/` that had failed. "Try again" in `web/src/api/Feedback.tsx` calls the `refetch` of the list. And `usePaged` in `web/src/api/client.ts` gives a list a stale time of 30 seconds. Asked: whether any of the three makes an endless list ask again for the pages it holds, that this list stays out of each one that does, that it is kept while the instance scope is open and dropped with it, that nothing of it reaches the address, and one test that counts. The test opens the page, applies a filter, loads older events twice, opens and closes an event, takes the focus away and gives it back, cuts the connection and restores it, and signs in again after a refused next page. It then finds five `audit.read` events and no more: one for the opening, one for the filter and three for the three older pages.
     - **(g) Back on a phone.** The details close on the browser's Back without a change of the address. Asked: whether the router can hold that in the state of the history. If not, the close button alone closes them.
+59. **0.40. What invitations still need.** Read against the contract at `8ff3113` of `main` and `backend/internal/tenancy/invitations.go`. [Section 15.42](#1542-invitations) uses the contract's names in Part A, and in Part B the names that the design needs. Parts (a) to (f) are about what exists, and the pages of Part A are built without an answer to any of them. Each says what the design does until then:
+    - **(a) A link that stopped.** An invitation does not work once its sender left, lost `member:manage` or lost a permission of its role, and `listInvitations` still holds it with its time. So a row can read as pending while its link answers `invitation_invalid`. Asked: a word on `Invitation` that says the link cannot work now. The row then reads "Stopped" (neutral, `minus-circle`) in place of its expiry, with the reason under the whole row: "Mira Okafor can no longer invite with this role, so this link does not work. Replace it to invite jon@acme.dev yourself." Until then no row says it, and the sentence under the table states the rule.
+    - **(b) Invitations that ended.** The list drops an invitation in the moment it expires, so a person who invited someone eight days ago finds nothing, and "Replace link" has no row to stand on. Asked: whether an expired invitation stays in the list for a time, 30 days as a notice does, with a state. Until then the audit log is the record, and "Invite member" is the way.
+    - **(c) Who invited.** `invited_by` is a name. Asked: the ID with it, as `required_by` of the two-step requirement has, so that a row can say "You" and can follow a change of name.
+    - **(d) The lifetime as a number.** Seven days, in the code and in no field or description, as part (a) of question 56 asks of the recovery link. Until then no dialog names it.
+    - **(e) A limit.** An organization can hold any number of pending invitations. Asked: whether a limit belongs with those of ADR 0010. If one comes, `409` `limit_reached` reads as rule 6 of [section 15.33](#1533-roles) has it.
+    - **(f) Replacing by ID.** Nothing has to change: a create for the same address replaces. A request that makes a new link for one invitation by its ID would refuse a row that was revoked a moment before, and would keep the ID. Until then the confirmation reads the list again.
+    - **(g) Invitations to the instance.** Needed, and listed under "What the server must do" in Part B: the three requests under `/admin/invitations`, the refusal `account_exists` that is recorded as a look-up, a link that ends with its administrator and with an account of its address, the two events, and the preview and the registration for a link without an organization. `organization_name` and `role_name` of `InvitationPreview` are required strings today. Asked also: whether a read of that list is recorded, as a read of the audit log is.
+    - **(h) Instance administrators.** Needed if the owner decides as open decision 31 recommends: `PUT /admin/accounts/{account_id}/instance-admin`, its three refusals and its two events, and the change to ADR 0004, which says that every later administrator is made in the database.
 
 ---
 
@@ -7238,6 +7560,7 @@ For phase 2 ([sections 15.25](#1525-sharing) to [15.36](#1536-usage-and-quotas),
 - **0.34.** Also for the recovery link: Sign-in and security with "Someone used a recovery link" in both wordings of its last sentence; "Change password" with and without "Current password"; the sheet with the link hidden at 1440, 390 and 320; the refusal `provider_sign_in` with its button; "Cannot reach the server"; and a check and a create that got no answer while the browser is online, with "Try again" enabled. The stage film starts before the first frame of the page, and a second film goes from the sign-in screen through "Forgot?" and back.
 - **0.35.** Ending sessions ([section 15.40](#1540-ending-sessions)), on the backend of the branch `feat/end-sessions` at `a41257d` or later, with the real server and no patched answer. The sign-in screen at 1440, 1024, 768 and 390, light and dark: the box unticked and ticked, with a passkey button and a provider button under it; a wrong password with the tick kept; the second step with its sentence, for a code, a passkey and a recovery code; the connect step with the sentence, and its password form with the box; the callout of a stopped sign-in without the box and with it, the first one made by a second session that ends all others between the password and the code; and once at 320 px wide and once at 200% zoom. Sign-in and security: the result "All other sessions are signed out" on an account with a password and on one without; the notice "An administrator signed you out everywhere" alone, beside the reset notice and beside the wrong codes, with two-step sign-in on and off; and the page that was asked for after the next sign-in of the same account. The session-ended dialog with the box, its second step with the sentence, and both toasts. Sessions at 1440, 768 and 390: three rows, one row, an unknown browser without an address, the result with three sessions, with one and with none, a row that was not signed out, loading, error and offline. People: the four buttons; the confirmation; the result with three sessions, with one and with none; the administrator's own account; the sign-in-again dialog over the confirmation; a request without an answer; and the page of a person who is no administrator any more. Two films, each on desktop and phone, with a second browser that ends all other sessions once a second: a sign-in without the box that never stays, and the same sign-in with the box that does. **0.36.** The captures of the page Sessions wait for issue #69. One state is added for this issue: the session-ended dialog with the five sentences of a stopped sign-in, which is a second step that was stopped without the box, at 768 and 390.
 - **0.37.** Instance audit log ([section 15.41](#1541-instance-audit-log)), on the backend of the branch `feat/instance-audit` at `a73a2fc` or later, with the real server and no patched answer, at 1440, 1024, 768 and 390, light and dark. The list with rows of each table under "Words", among them a person's own events with "You", a read without a filter, a read with filters and a read of a later page, a sign-in with a second step, a look-up of an address with no account, a decision of moderation that disabled accounts, a recount that stopped early, and the three events of the configuration by Parcel. The row with the browser at 1536. The picker "Action" open, and narrowed by typing. "Find account" with a found account and both choices, with no account, and refused. The chips, alone and wrapped. The details of a sign-in, of a changed provider, of a changed policy and of an event that an organization also reads; the details of a read with every filter, with a name beside an ID and without one, and of a read without a filter. Each state: loading on opening; loading after "Apply"; loading the newest and older events; the empty log, as a fixture; no results; the end of the list with and without filters; an error on the first page and on a later page; offline with rows, and a page that was opened offline with "Load events"; the sign-in-again dialog on entering and over the rows, and the list after it; the session-ended dialog; and the permission state, on entering and for a person who lost the right with rows on screen. The sidebar and the rail with "Audit log" last, and the phone's menu. Once at 320 px wide and once at 200% zoom. And one film of the network panel beside the page for question 58 (f): its presses and the requests that they send, with the window losing and getting focus and the connection cut and restored. **0.38.** Also the list with five chips at 390, at 320 and at 200% zoom, a row of a case and of a provider at 768 and at 390 with touch, the current row in both themes, and the details of a changed policy by an administrator and by Parcel.
+- **0.40.** Invitations ([section 15.42](#1542-invitations)), Part A, on `main` at `8ff3113` or later, with the real server and no patched answer, at 1440, 1024, 768 and 390, light and dark. Members with its two tabs, as a person with `member:manage` and as one with `member:read` alone, who has neither tabs nor button. The pending table with a row sent today, a row in its last 24 hours, a row that expired on screen, and each header sorted once. The invite dialog empty, with a role the person may not give, with the callout of an organization that requires two-step sign-in, with an address that has an invitation, and with `already_member`. The sheet with the link hidden and shown, at 1440, 390 and 320, and its leave dialog. "Replace link": the confirmation, the item disabled with its reason, and a row that was gone when the dialog opened. The revoke dialog, its toast, and the callout after `404`. The empty state, the skeleton, an error with its request ID, the permission state of a direct link, and offline with a list and with an open sheet. A create that got no answer, through to "Replace link". The accept page: a link that does not work, "Checking your invitation", a browser that is signed in to another account, and `already_member`. Part B and the two dialogs for an administrator are captured when their routes exist, with the same list and the scope line in every frame.
 
 Phase 2 fixtures follow the same rule as all others: invented names, addresses from the documentation ranges, and keys that open nothing. No capture shows a working key, password, recovery code or authenticator key.
 
@@ -7378,6 +7701,12 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] The details of a read show every recorded filter and `older_than`, and state no number of events.
 - [ ] The end of the list names no age and no total.
 - [ ] No row of that page has a tone, and a user agent stands in the details alone, under "Client".
+- [ ] **0.40.** No page says "resend", "send" or "email" of an invitation, and no control stands in for a message that Parcel cannot send.
+- [ ] An invitation link is shown once, in the shared sheet, and is in no route, toast, log or error report.
+- [ ] A role the person may not give is disabled where a role is chosen, and "Replace link" for such a role is disabled with its reason.
+- [ ] No dialog names a lifetime that the server did not send, and no row counts down.
+- [ ] The tab "Invitations" and its button are absent without `member:manage`, and a count that was not read is never "0".
+- [ ] Nothing of an invitation to the instance is drawn before the contract has its route, and no invitation makes an administrator.
 
 **Not allowed**
 
@@ -7414,13 +7743,15 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 18 | Whether the instance itself can require two-step sign-in, of everyone or of its administrators. The product requirements name organizations only | Owner | Only an organization requires it. The instance scope keeps its recent sign-in |
 | 19 | A link to a folder or to several files, which versions before 0.8 sketched in section 15.11 | Owner and backend | One link opens one object |
 | 20 | Time for members to set up two-step sign-in before an organization's requirement shuts them out | Owner | It applies at once, and the review dialog names who is shut out |
-| 21 | Questions 19 to 58 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
+| 21 | Questions 19 to 59 of [section 16.4](#164-questions-for-the-feasibility-review), as far as each is still asked | Backend | Each brief states what it assumes. An element with no API behind it is left out |
 | 22 | A share link with an address of the owner's choice. The contract has none, and no brief designs one | Owner | Every address is the server's |
 | 23 | A setting that deletes an object when its link expires. The owner ruled that expiry never deletes unless that is explicitly configured, and the server has nothing to configure | Owner and backend | Expiry deletes nothing, and every expiry field says so. A control for it needs a design review first, because it deletes |
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
 | 25 | Limits of the instance above an organization's sharing policy, for an operator who hosts several organizations | Owner | The organization is the top level, and "Parcel's default" is the server's built-in value |
 | 26 | Telling the owner of a link that someone else changed or revoked it | Owner and backend | Nothing is sent. The link's page, its History and Activity show who did it |
 | 30 | How long the events of the instance are kept. They hold the email address, the IP address and the browser of everyone who signed in, and today they never expire | Owner | Nothing expires. The audit log of the instance names no age and no limit, ends with "No older events.", and has no export ([section 15.41](#1541-instance-audit-log)). A limit, once decided, gets a sentence at the end of the list |
+| 31 | Whether an invitation can make a person an administrator of the instance, as issue #65 words it. Recommended: no. An invitation is used with its link alone, for seven days, Parcel never checks that the address belongs to the person, and an administrator can get into every account with a recovery link. The same goal is met in two presses: invite the person, then make the account that exists an administrator on People, with a confirmation, an event and a way to remove it again. If the owner decides for it instead: one box in the dialog, "Make this person an administrator of the instance", a link that lives 24 hours as a recovery link does, and the action that removes an administrator all the same | Owner | No invitation carries it. Administrators are made in the database, as ADR 0004 says. [Section 15.42](#1542-invitations) briefs the action on People, and nothing of it is built before the decision and its route |
+| 32 | Who may bring a new account onto an instance that is by invitation. Today every member with `member:manage` of any organization can: the invited person creates an account, with a personal workspace and the right to create organizations. Recommended: keep it. It is how a hosted team grows without the operator, each new account is in the audit log of the instance as `account.register`, and the default quotas bound what it can store where the operator set them. Where none is set, such an account stores without a limit. The other choice is that only an address that has an account can be invited to an organization, and that new accounts come from an administrator of the instance alone | Owner | As the server has it. The invite dialog of an organization says "The person joins with this address" and names no account |
 
 Closed:
 
@@ -7479,3 +7810,4 @@ Closed:
 | 2026-12-30 | 0.37 | Draft, before the page of the instance's audit log is built (issue #59). It follows the contract at `a73a2fc` of the branch `feat/instance-audit`, which is final and not merged, the part "The log of the instance" of ADR 0004, and the [security review](reviews/opus-instance-audit-review-1.md). New: [section 15.41](#1541-instance-audit-log). No new element and no new icon: the page is the list of Activity with its rows, its day headings and its inspector. It is "Audit log" at `/admin/audit`, the last row of the instance's sidebar, with `activity`. Reading it is an event, so the page sends one request for one press and none by itself: not on focus, on a timer, on reconnecting or after an error, and never again for a page that is on screen. "Load newest events" and "Load older events" are the two ways to more, the list says the time it is from, and it is kept while the instance scope is open. Nothing of the page is in the address, which is the one exception to section 4.6: a filter in a link would be recorded in the name of whoever followed it, as finding S1 of the review describes for the API. One paragraph of plain text says that reading is recorded, and an administrator's own events carry "You", so their reads stand in the list. Each of the 45 actions has its plain words and what follows its target, in the patterns of Activity and with the words that the History of a case already has. The filters are an action or a group of actions, an account found by its whole address or taken from an event, and two times. "Configuration" has no row for all of it, because the request takes one start. The details show every fact of an event and the record as it was sent, and for a read its filters and the page it was. The states include one of this page's own, "The events are not loaded." Sections 4.6, 9.4, 15.18, 15.36 and 15.38 follow, sections 17.1 and 17.3 have the captures and the lines, decision 30 is how long these events are kept, and question 58 lists what the contract does not give and what the feasibility review has to check: names beside the IDs of a read, one filter for the configuration, a filter for Parcel's own events, and the three places of the app that could ask for loaded pages again. |
 | 2026-12-30 | 0.38 | After the [visual review of the instance audit log](reviews/fable-instance-audit-review-1.md), on `feat/instance-audit-web` at `90b1e77`. No new brief, and no new element. [Section 15.41](#1541-instance-audit-log) gains what the review found the brief had left open or had wrong. On a phone and in a window less than 40 rem high the page scrolls as one, because the list with its own scroll was a strip of 96 px at 200% zoom. The current row keeps the colours of its text. An event without `user_agent` has no browser. A date and a time each stay whole, and a date with its time breaks only after the comma. In a row of two lines the words and a linked target share one line. In the details a value in the interface's words is text and `code-small` is for what a person copies, a change of a sentence stands as "Before" and "After", "Filters" of a read is a label with its rows indented, and the quiet buttons keep the weight of a label. An error on a later page is one line in the status line. The offline callout has no "Showing data from" on this page. The words gain their cases of none: "nothing was set up", "no account was connected", "none was wrong" and "none, not changed", and " · " stands before "first account" and before the category of an opened case. Section 17.1 gains the captures that show these. |
 | 2026-12-30 | 0.39 | After the [visual review of Sessions](reviews/fable-account-sessions-review-1.md), on `feat/account-sessions` at `a76ed4d` (issue #69). In [section 15.40](#1540-ending-sessions), step 2 names the password only on an account that has one. The result of a removal says where the link to Sessions goes. The toast after the dialog and the sentence on People have the words of 0.35 again. The current browser reads "Just now". When a row leaves, the columns stay in place and focus moves to the next button. A failure under the primary button leaves the page title in place. |
+| 2026-12-30 | 0.40 | Draft, before the pages of invitations are built (issue #65). It follows the contract at `8ff3113` of `main` and `backend/internal/tenancy/invitations.go`. New: [section 15.42](#1542-invitations). No new element and no new icon. Part A, in an organization, needs no server work. Members gets two tabs for people with `member:manage`, "Members" and "Invitations", where section 15.14 sketched a second table, and the primary button "Invite member". The pending table has the address, the role, who invited, "Sent" and "Expires", sorts by every header, and marks the last 24 hours of a link as "Expires soon". The invite dialog has an address and a role, disables a role the person may not give, and says where the organization requires two-step sign-in and where the address has an invitation already. It names no quota and no limit, because none applies. The link is shown once in the sheet of the recovery link, which is lifted out of its page and shared, with one sentence that Parcel does not check the address and one that the link lasts as long as its sender's rights. "Resend" is "Replace link": Parcel sends no email, so it is a new link for the same address and role that ends the old one, made by one create and no new route. Revoking asks first. The accept page says "This invitation does not work" for a link that expired, was replaced or revoked, or was used, and names "whoever sent it". Part B, inviting a person to the instance who joins no organization, needs a server route and is drawn only once the contract has it: People gets the tabs "Accounts" and "Invitations", "Invite person" and the same table, dialogs and sheet with the scope line, and its dialog names the quota of the personal workspace and the number of organizations that the new account gets. The section lists what the routes must do. It recommends that no invitation makes an administrator of the instance, and briefs "Make instance administrator" on People for an account that exists, which needs a route and a change to ADR 0004 (open decision 31). Who may bring a new account onto an instance by invitation is open decision 32. Sections 4.6, 15.1, 15.14, 15.18, 15.34, 17.1 and 17.3 follow, and question 59 lists what the contract does not answer. |
