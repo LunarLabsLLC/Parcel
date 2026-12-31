@@ -285,7 +285,7 @@ Every change of a limit is an event with the values before and after.
 | --- | --- |
 | `organization.quota_update`: the instance administrator changed the limit of one organization | The instance, with the name of the administrator, and the organization, as "Instance operator" like decisions of moderation |
 | `organization.own_quota_update`, `project.quota_update`, `bucket.quota_update` | The organization, with the name of the member |
-| `instance.quota_update`: the server started with other defaults or thresholds. `kind` says which: `team`, `personal` or `notices` | The instance, as "Parcel". The first two also [in the Activity of the organizations](#a-changed-default-in-the-activity-of-organizations) that they reach |
+| `instance.quota_update`: the server started with other defaults or thresholds. `kind` says which: `team`, `personal` or `notices` | The instance, as "Parcel". The first two also [in the Activity of the organizations](#a-changed-default-in-the-activity-of-organizations) that they reach, until the instance [deletes the event](0004-tenancy-and-authz.md#how-long-events-are-kept) |
 | `account.organization_limit_update` | The instance, with the name of the administrator |
 | `organization.quota_notice`, `project.quota_notice`, `bucket.quota_notice` | The organization, as "Parcel", without the address of the uploader |
 | `upload.end`: a member ended a running upload. It has the key, the bucket, what the upload held, and who sent it with which key | The organization, with the name of the member |

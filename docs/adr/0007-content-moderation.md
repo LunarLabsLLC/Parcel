@@ -336,6 +336,10 @@ Anyone can report a file at `/report`, without an account and without JavaScript
 - Parcel stores no address, browser or link signature of the reporter. A name and an email address are optional, except for copyright.
 - Contact details are deleted when the retention time after the decision ends.
 
+### The history of a case
+
+The history is made of events of the instance, and those [expire](0004-tenancy-and-authz.md#how-long-events-are-kept). Added on 2026-12-31: the events of a case stay while it is open or quarantined, while it is on legal hold, and while Parcel keeps its file. After that they are deleted when they are as old as the setting says. The case itself stays, with its status and its reports.
+
 ### Appeals and transparency
 
 An account that a suspension disabled is told so at sign-in, with the operator's notice, but only after the right password.

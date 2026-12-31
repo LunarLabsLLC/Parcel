@@ -157,11 +157,13 @@ Added on 2026-12-31. Someone who copied the session cookie of an administrator c
 | Creating a [recovery link](#a-recovery-link-for-a-lost-way-in) | Administrators |
 | Adding, changing or removing a sign-in provider of the instance | Administrators |
 | Resetting the [two-step sign-in](#locked-out) of a person | Administrators |
+| Changing [how long the log of the instance is kept](0004-tenancy-and-authz.md#how-long-events-are-kept) | Administrators |
 | How to sign in to the own account: beginning to add a passkey or an authenticator app, removing one, new recovery codes, connecting and disconnecting a provider, setting a password without the current one | Administrators. For everyone else the hour counts |
 
 - **The recovery link and the new ways to sign in are there because they lead around the first rule.** With a link, a thief enters the account of a second administrator. With a passkey of their own on the stolen account, they sign in themselves, and that sign-in is fresh. Both worked in a test before they had the limit.
 - **A sign-in provider leads around it too.** Whoever controls a provider can sign in to every account that is connected to it. A thief could replace the provider of the instance with their own under the same name, and wait until the owner connects it. Removing a provider also locks out the administrators who sign in only there.
 - **Two-step sign-in is there because it protects against somebody who knows the password.** With the hour, an old cookie and the password were enough to remove the app and then sign in without a second step. With the cookie alone, a thief could add their own app and lock the owner out.
+- **How long the log is kept is there for another reason:** a shorter time deletes evidence, and nothing brings it back.
 - **Stopping an administrator needs it too.** Otherwise a thief could first remove everyone who can stop them. Another administrator can still end the stolen session at once: `DELETE /admin/accounts/{account_id}/sessions` needs the hour only, and so does cancelling a recovery link.
 - **Why five minutes.** That is enough to sign in with a second step, go back to the page, read the confirmation and press the button. One minute is not, and it would also refuse people whose provider has a clock that is a little behind, because `auth_time` comes from that clock. With 15 minutes, a cookie could be used three times as long, and nobody needs that time.
 - The rest under `/admin/` keeps the hour. Asking every five minutes for reading would teach people to sign in without looking.
