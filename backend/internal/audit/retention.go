@@ -27,6 +27,7 @@ const (
 type Settings struct {
 	RetentionDays    int        `json:"retention_days"`
 	DeletionStartsAt *time.Time `json:"deletion_starts_at"`
+	ReplacedDays     *int       `json:"replaced_days"`
 }
 
 func CurrentSettings(ctx context.Context, db database.Querier) (Settings, error) {
@@ -35,8 +36,9 @@ func CurrentSettings(ctx context.Context, db database.Querier) (Settings, error)
 
 func readSettings(ctx context.Context, db database.Querier, suffix string) (s Settings, err error) {
 	if err := db.QueryRow(ctx, `
-		SELECT retention_days, CASE WHEN deletion_starts_at > now() THEN deletion_starts_at END
-		FROM audit_settings `+suffix).Scan(&s.RetentionDays, &s.DeletionStartsAt); err != nil {
+		SELECT retention_days, CASE WHEN deletion_starts_at > now() THEN deletion_starts_at END,
+			CASE WHEN deletion_starts_at > now() THEN replaced_days END
+		FROM audit_settings `+suffix).Scan(&s.RetentionDays, &s.DeletionStartsAt, &s.ReplacedDays); err != nil {
 		return s, fmt.Errorf("read audit settings: %w", err)
 	}
 	return s, nil

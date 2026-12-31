@@ -3699,8 +3699,7 @@ paths:
         of the type `account` with its email address as the `name`. `project_id` is always null, and as a parameter it answers
         `422`.
 
-        `retention_days` says how long events are kept, and `deletion_starts_at` when a shorter time begins to delete, both
-        on every page. `GET /admin/audit-settings` explains them.
+        Every page includes `retention_days`, `deletion_starts_at` and `replaced_days`. See `GET /admin/audit-settings`.
       x-parcel-instance-admin: true
       security:
         - session: []
@@ -3731,7 +3730,8 @@ paths:
         them for 365 days. A day is 24 hours.
 
         After a change to fewer days, Parcel deletes nothing for seven days. `deletion_starts_at` has the end of that time, so
-        a client can say "Events older than 30 days will be deleted on 7 January". Otherwise it is null.
+        a client can say "Events older than 30 days will be deleted on 7 January". Setting at least `replaced_days`
+        cancels the deletion. Both fields are null when no deletion waits.
 
         The events about a moderation case stay longer: while the case is open or quarantined, while it is on legal hold, while
         Parcel keeps its file, while the suspension of an organization from this case lasts, and for 30 days after the last
@@ -7291,19 +7291,21 @@ components:
     InstanceAuditEventList:
       type: object
       additionalProperties: false
-      required: [data, next_cursor, retention_days, deletion_starts_at]
+      required: [data, next_cursor, retention_days, deletion_starts_at, replaced_days]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/AuditEvent" } }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
         retention_days: { $ref: "#/components/schemas/AuditRetentionDays" }
         deletion_starts_at: { $ref: "#/components/schemas/AuditDeletionStartsAt" }
+        replaced_days: { $ref: "#/components/schemas/AuditReplacedDays" }
     InstanceAuditSettings:
       type: object
       additionalProperties: false
-      required: [retention_days, deletion_starts_at]
+      required: [retention_days, deletion_starts_at, replaced_days]
       properties:
         retention_days: { $ref: "#/components/schemas/AuditRetentionDays" }
         deletion_starts_at: { $ref: "#/components/schemas/AuditDeletionStartsAt" }
+        replaced_days: { $ref: "#/components/schemas/AuditReplacedDays" }
     InstanceAuditSettingsRequest:
       type: object
       additionalProperties: false
@@ -7315,6 +7317,11 @@ components:
       minimum: 30
       maximum: 3650
       description: Days that Parcel keeps an event of the instance. A new instance has 365.
+    AuditReplacedDays:
+      type: [integer, "null"]
+      minimum: 30
+      maximum: 3650
+      description: The limit before the first reduction, or null when no deletion waits.
     AuditDeletionStartsAt:
       type: [string, "null"]
       format: date-time
