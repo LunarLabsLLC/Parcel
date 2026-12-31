@@ -97,6 +97,13 @@ func (p Principal) NeedsSignInWithin(limit time.Duration) error {
 	return refusal
 }
 
+func (p Principal) NewWayInLimit() time.Duration {
+	if p.InstanceAdmin {
+		return FreshSignIn
+	}
+	return RecentSignIn
+}
+
 func (p Principal) StillSignedIn(ctx context.Context, db database.Querier) error {
 	held, err := db.Exec(ctx, `SELECT 1 FROM sessions WHERE id = $1 FOR NO KEY UPDATE`, p.SessionID)
 	if err != nil {

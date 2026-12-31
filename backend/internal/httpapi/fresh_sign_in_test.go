@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/openid/openidtest"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/identity/passkeys/passkeytest"
 )
 
 func (c *client) signedInAgo(minutes int) {
@@ -58,6 +59,40 @@ func TestAStolenSessionMakesNoAdministrator(t *testing.T) {
 	admin.signedInAgo(4)
 	admin.makes(thief, true)
 	admin.want(201, "POST", recoveryLink(zoe.userID), nil, key)
+}
+
+func TestAStolenSessionOfAnAdministratorAddsNoWayIn(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
+	admin, member := in.register("zoe", nil), in.register("mira", nil)
+	atProvider := idp.registers("olive")
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = ANY ($1)`, []string{admin.userID, atProvider.userID})
+	connect, password := "/me/providers/"+idp.id+"/connect", object{"new_password": newSecret}
+
+	started := admin.creationOptions()
+	for _, c := range []*client{admin, atProvider, member} {
+		c.signedInAgo(10)
+	}
+	admin.want(201, "POST", "/me/passkeys", object{"name": "Laptop", "credential": passkeytest.New(t, localOrigin).Create(started)})
+	admin.signedInAgo(61)
+	admin.needsSignIn(5, "POST", "/me/passkeys/challenge", nil)
+	admin.signedInAgo(10)
+	admin.needsSignIn(5, "POST", "/me/passkeys/challenge", nil)
+	admin.needsSignIn(5, "POST", connect, nil)
+	atProvider.needsSignIn(5, "POST", "/me/passkeys/challenge", nil)
+	atProvider.needsSignIn(5, "POST", "/me/password", password)
+	admin.want(200, "POST", authenticatorApp, nil)
+
+	member.want(200, "POST", connect, nil)
+	p := member.addsPasskey()
+	member.signedInAgo(61)
+	member.needsSignIn(60, "POST", "/me/passkeys/challenge", nil)
+	member.needsSignIn(60, "POST", connect, nil)
+	p.signs(member, member.challenge("/auth/passkey")).is(200, "")
+
+	atProvider.wantStep("signed_in", idp.checked("olive", time.Now()).signIn(atProvider))
+	atProvider.addsPasskey()
+	atProvider.want(204, "POST", "/me/password", password)
 }
 
 func TestAProviderThatDoesNotAskAgain(t *testing.T) {

@@ -523,7 +523,7 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 	}
 	fromLink = fromLink && current == ""
 	if stored == nil || fromLink {
-		if err := principal.NeedsSignInWithin(authz.RecentSignIn); err != nil {
+		if err := principal.NeedsSignInWithin(principal.NewWayInLimit()); err != nil {
 			return User{}, err
 		}
 	} else if valid, err := s.hasher.Verify(ctx, stored, current); err != nil {

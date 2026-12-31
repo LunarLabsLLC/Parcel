@@ -128,7 +128,9 @@ info:
 
     Operations with `x-parcel-fresh-sign-in` need a sign-in from the last five minutes: making an administrator or stopping
     that, and creating a recovery link. So an older session of an administrator that somebody copied cannot be turned into
-    lasting access. The answer is the same `403`, and `sign_in_max_age_minutes` says which of the two limits counts.
+    lasting access. The answer is the same `403`, and `sign_in_max_age_minutes` says which of the two limits counts. For an
+    administrator, the shorter limit also counts for a new way to sign in to their own account: beginning to add a passkey,
+    connecting a provider, and setting a password without the current one.
 
     **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
     binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
@@ -587,7 +589,8 @@ paths:
       summary: Set or change the password and end every other session
       description: |
         An account without a password sets its first one without `current_password`, and needs a sign-in during the last
-        hour for it: `403` `recent_sign_in_required`. The same goes for an account with `password_from_recovery_link`, because
+        hour for it, or during the last five minutes when the person is an administrator of the instance: `403`
+        `recent_sign_in_required`. The same goes for an account with `password_from_recovery_link`, because
         whoever used the link may not have been its owner. Providers stay connected, see `GET /me/providers`. A recovery link
         that was not used stops working.
 
@@ -629,6 +632,7 @@ paths:
       description: |
         Works like `POST /auth/providers/{provider_id}/start`, and the browser comes back to `/account/security`. There
         `GET /auth/attempt` answers `connected`, or `refused` with a reason. The session must be the same one at the end.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -775,6 +779,7 @@ paths:
       description: |
         The challenge works once, for 5 minutes and in this session. It names the passkeys the account has, so the browser
         refuses a device that is already added. `409` `passkeys_unavailable` while `passkeys` in `GET /auth/config` is false.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []

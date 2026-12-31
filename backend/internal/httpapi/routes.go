@@ -38,6 +38,7 @@ type guard struct {
 	permissions authz.Set
 	sessionOnly bool
 	recent      time.Duration
+	addsWayIn   bool
 	leaving     bool
 	anyProject  bool
 	teamLead    bool
@@ -67,6 +68,11 @@ func (a guard) withRecentSignIn() guard {
 
 func (a guard) withFreshSignIn() guard {
 	a.sessionOnly, a.recent = true, authz.FreshSignIn
+	return a
+}
+
+func (a guard) toAddWayIn() guard {
+	a.addsWayIn = true
 	return a
 }
 
@@ -179,8 +185,12 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 			return err
 		}
 	}
-	if r.access.recent > 0 {
-		if err := principal.NeedsSignInWithin(r.access.recent); err != nil {
+	limit := r.access.recent
+	if r.access.addsWayIn {
+		limit = principal.NewWayInLimit()
+	}
+	if limit > 0 {
+		if err := principal.NeedsSignInWithin(limit); err != nil {
 			return err
 		}
 	}
@@ -271,7 +281,7 @@ func (s *Server) register() {
 	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
 
 	s.handle("GET /me/providers", sessionUser, s.listMyProviders)
-	s.handle("POST /me/providers/{provider_id}/connect", recentUser, s.connectProvider, throttled)
+	s.handle("POST /me/providers/{provider_id}/connect", recentUser.toAddWayIn(), s.connectProvider, throttled)
 	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
 
 	s.handle("GET /me/two-step", sessionUser, s.getMyTwoStep)
@@ -280,7 +290,7 @@ func (s *Server) register() {
 	s.handle("POST /me/two-step/authenticator-app/confirm", recentUser, s.confirmAuthenticatorApp, throttled)
 	s.handle("DELETE /me/two-step/authenticator-app", recentUser, s.removeAuthenticatorApp)
 	s.handle("POST /me/two-step/recovery-codes", recentUser, s.replaceRecoveryCodes, throttled)
-	s.handle("POST /me/passkeys/challenge", recentUser, s.startPasskey, throttled)
+	s.handle("POST /me/passkeys/challenge", recentUser.toAddWayIn(), s.startPasskey, throttled)
 	s.handle("POST /me/passkeys", recentUser, s.addPasskey, throttled)
 	s.handle("PATCH /me/passkeys/{passkey_id}", sessionUser, s.renamePasskey)
 	s.handle("DELETE /me/passkeys/{passkey_id}", recentUser, s.removePasskey)
