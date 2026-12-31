@@ -81,7 +81,7 @@ func TestAStolenSessionOfAnAdministratorAddsNoWayIn(t *testing.T) {
 	admin.needsSignIn(5, "POST", connect, nil)
 	atProvider.needsSignIn(5, "POST", "/me/passkeys/challenge", nil)
 	atProvider.needsSignIn(5, "POST", "/me/password", password)
-	admin.want(200, "POST", authenticatorApp, nil)
+	admin.needsSignIn(5, "POST", authenticatorApp, nil)
 
 	member.want(200, "POST", connect, nil)
 	p := member.addsPasskey()
@@ -93,6 +93,85 @@ func TestAStolenSessionOfAnAdministratorAddsNoWayIn(t *testing.T) {
 	atProvider.wantStep("signed_in", idp.checked("olive", time.Now()).signIn(atProvider))
 	atProvider.addsPasskey()
 	atProvider.want(204, "POST", "/me/password", password)
+}
+
+func TestAStolenSessionOfAnAdministratorKeepsTheSecondStep(t *testing.T) {
+	t.Parallel()
+	in, first, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
+	admin, member, locked := in.register("zoe", nil), in.register("mira", nil), in.register("olive", nil).setsUpApp()
+	in.exec(`UPDATE users SET instance_admin = true WHERE id = $1`, admin.userID)
+	changes := func(account *client) [][2]string {
+		idp.as("subject-"+account.userID, account.email, true).joins(account)
+		account.setsUpApp()
+		return [][2]string{
+			{"POST", authenticatorApp}, {"POST", recoveryCodes}, {"DELETE", "/me/passkeys/" + account.addsPasskey().id},
+			{"DELETE", authenticatorApp}, {"DELETE", "/me/providers/" + idp.id},
+		}
+	}
+
+	refused, allowed := changes(admin), changes(member)
+	confirms := object{"code": codeAt(t, admin.want(200, "POST", authenticatorApp, nil).str("key"), time.Now())}
+	for _, c := range []*client{first, admin, member} {
+		c.signedInAgo(10)
+	}
+	admin, member = in.visitorAs(admin), in.visitorAs(member)
+	before := in.count(`SELECT count(*) FROM audit_events`)
+	for _, r := range refused {
+		admin.needsSignIn(5, r[0], r[1], nil)
+	}
+	reset := "/admin/accounts/" + locked.userID + "/two-step"
+	first.needsSignIn(5, "DELETE", reset, nil)
+	if n := in.count(`SELECT count(*) FROM audit_events`); n != before {
+		t.Errorf("refused requests recorded %d events", n-before)
+	}
+	admin.want(200, "POST", authenticatorApp+"/confirm", confirms)
+
+	for _, r := range allowed {
+		member.signedInAgo(61)
+		member.needsSignIn(60, r[0], r[1], nil)
+		member.signedInAgo(10)
+		if answer := member.send(r[0], r[1], nil); answer.StatusCode >= 300 {
+			t.Errorf("%s %s of a person who is no administrator = %d %s", r[0], r[1], answer.StatusCode, answer.body)
+		}
+	}
+	admin.signedInAgo(4)
+	for _, r := range refused {
+		if answer := admin.send(r[0], r[1], nil); answer.StatusCode >= 300 {
+			t.Errorf("%s %s after signing in again = %d %s", r[0], r[1], answer.StatusCode, answer.body)
+		}
+	}
+	first.signedInAgo(4)
+	first.want(204, "DELETE", reset, nil)
+}
+
+func TestAStolenSessionChangesNoSignInProvider(t *testing.T) {
+	t.Parallel()
+	in, admin, idp := startWithProvider(t)
+	mira := idp.registers("mira")
+	provider, another := identityProviders+"/"+idp.id, admin.newProvider(idp.Provider, "Google")
+	requests := []struct {
+		method, target string
+		body           any
+		status         int
+	}{
+		{"PATCH", provider, object{"enabled": false}, 200}, {"DELETE", provider, nil, 204}, {"POST", identityProviders, another, 201},
+	}
+
+	admin.signedInAgo(10)
+	for _, r := range requests {
+		admin.needsSignIn(5, r.method, r.target, r.body)
+	}
+	admin.want(200, "GET", "/admin/authentication", nil)
+	admin.want(200, "GET", provider, nil)
+	admin.want(200, "POST", provider+"/test", nil)
+	mira.want(200, "GET", "/me", nil)
+	if names := in.text(`SELECT string_agg(name || ' ' || enabled, ', ') FROM identity_providers`); names != "Keycloak true" {
+		t.Errorf("providers = %s", names)
+	}
+	admin.signedInAgo(4)
+	for _, r := range requests {
+		admin.want(r.status, r.method, r.target, r.body)
+	}
 }
 
 func TestAProviderThatDoesNotAskAgain(t *testing.T) {

@@ -34,14 +34,14 @@ const (
 )
 
 type guard struct {
-	audience    audience
-	permissions authz.Set
-	sessionOnly bool
-	recent      time.Duration
-	addsWayIn   bool
-	leaving     bool
-	anyProject  bool
-	teamLead    bool
+	audience      audience
+	permissions   authz.Set
+	sessionOnly   bool
+	recent        time.Duration
+	changesSignIn bool
+	leaving       bool
+	anyProject    bool
+	teamLead      bool
 }
 
 var (
@@ -71,8 +71,8 @@ func (a guard) withFreshSignIn() guard {
 	return a
 }
 
-func (a guard) toAddWayIn() guard {
-	a.addsWayIn = true
+func (a guard) toChangeSignIn() guard {
+	a.changesSignIn = true
 	return a
 }
 
@@ -186,8 +186,8 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		}
 	}
 	limit := r.access.recent
-	if r.access.addsWayIn {
-		limit = principal.NewWayInLimit()
+	if r.access.changesSignIn {
+		limit = principal.SignInChangeLimit()
 	}
 	if limit > 0 {
 		if err := principal.NeedsSignInWithin(limit); err != nil {
@@ -281,19 +281,19 @@ func (s *Server) register() {
 	s.handle("DELETE /me/sessions/{session_id}", sessionUser, s.revokeSession)
 
 	s.handle("GET /me/providers", sessionUser, s.listMyProviders)
-	s.handle("POST /me/providers/{provider_id}/connect", recentUser.toAddWayIn(), s.connectProvider, throttled)
-	s.handle("DELETE /me/providers/{provider_id}", recentUser, s.disconnectProvider)
+	s.handle("POST /me/providers/{provider_id}/connect", recentUser.toChangeSignIn(), s.connectProvider, throttled)
+	s.handle("DELETE /me/providers/{provider_id}", recentUser.toChangeSignIn(), s.disconnectProvider)
 
 	s.handle("GET /me/two-step", sessionUser, s.getMyTwoStep)
 	s.handle("POST /me/two-step/notices/seen", sessionUser, s.seeTwoStepNotices)
-	s.handle("POST /me/two-step/authenticator-app", recentUser, s.startAuthenticatorApp, throttled)
+	s.handle("POST /me/two-step/authenticator-app", recentUser.toChangeSignIn(), s.startAuthenticatorApp, throttled)
 	s.handle("POST /me/two-step/authenticator-app/confirm", recentUser, s.confirmAuthenticatorApp, throttled)
-	s.handle("DELETE /me/two-step/authenticator-app", recentUser, s.removeAuthenticatorApp)
-	s.handle("POST /me/two-step/recovery-codes", recentUser, s.replaceRecoveryCodes, throttled)
-	s.handle("POST /me/passkeys/challenge", recentUser.toAddWayIn(), s.startPasskey, throttled)
+	s.handle("DELETE /me/two-step/authenticator-app", recentUser.toChangeSignIn(), s.removeAuthenticatorApp)
+	s.handle("POST /me/two-step/recovery-codes", recentUser.toChangeSignIn(), s.replaceRecoveryCodes, throttled)
+	s.handle("POST /me/passkeys/challenge", recentUser.toChangeSignIn(), s.startPasskey, throttled)
 	s.handle("POST /me/passkeys", recentUser, s.addPasskey, throttled)
 	s.handle("PATCH /me/passkeys/{passkey_id}", sessionUser, s.renamePasskey)
-	s.handle("DELETE /me/passkeys/{passkey_id}", recentUser, s.removePasskey)
+	s.handle("DELETE /me/passkeys/{passkey_id}", recentUser.toChangeSignIn(), s.removePasskey)
 
 	s.handle("GET /orgs", anyCaller, s.listOrganizations)
 	s.handle("POST /orgs", sessionUser, s.createOrganization, idempotent)
@@ -427,16 +427,16 @@ func (s *Server) register() {
 
 	const identityProviders = "/admin/authentication/providers"
 	s.handle("GET /admin/authentication", instanceAdmin, s.getAuthentication)
-	s.handle("POST "+identityProviders, instanceAdmin, s.createIdentityProvider)
+	s.handle("POST "+identityProviders, instanceAdmin.withFreshSignIn(), s.createIdentityProvider)
 	s.handle("POST "+identityProviders+"/test", instanceAdmin, s.testIdentityProvider)
 	s.handle("GET "+identityProviders+"/{provider_id}", instanceAdmin, s.getIdentityProvider)
-	s.handle("PATCH "+identityProviders+"/{provider_id}", instanceAdmin, s.updateIdentityProvider)
-	s.handle("DELETE "+identityProviders+"/{provider_id}", instanceAdmin, s.deleteIdentityProvider)
+	s.handle("PATCH "+identityProviders+"/{provider_id}", instanceAdmin.withFreshSignIn(), s.updateIdentityProvider)
+	s.handle("DELETE "+identityProviders+"/{provider_id}", instanceAdmin.withFreshSignIn(), s.deleteIdentityProvider)
 	s.handle("POST "+identityProviders+"/{provider_id}/test", instanceAdmin, s.testSavedIdentityProvider)
 
 	s.handle("GET /admin/accounts", instanceAdmin, s.findAccounts)
 	s.handle("DELETE /admin/accounts/{account_id}/sessions", instanceAdmin, s.endAccountSessions)
-	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin, s.resetTwoStep)
+	s.handle("DELETE /admin/accounts/{account_id}/two-step", instanceAdmin.withFreshSignIn(), s.resetTwoStep)
 	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin.withFreshSignIn(), s.createRecoveryLink, throttled, returnsSecretOnce)
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)

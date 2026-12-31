@@ -127,10 +127,12 @@ info:
     `x-parcel-recent-sign-in` ask the same of everyone.
 
     Operations with `x-parcel-fresh-sign-in` need a sign-in from the last five minutes: making an administrator or stopping
-    that, and creating a recovery link. So an older session of an administrator that somebody copied cannot be turned into
-    lasting access. The answer is the same `403`, and `sign_in_max_age_minutes` says which of the two limits counts. For an
-    administrator, the shorter limit also counts for a new way to sign in to their own account: beginning to add a passkey,
-    connecting a provider, and setting a password without the current one.
+    that, creating a recovery link, resetting the two-step sign-in of a person, and adding, changing or removing a sign-in
+    provider of the instance. So an older session of an administrator that somebody copied cannot be turned into lasting
+    access. The answer is the same `403`, and `sign_in_max_age_minutes` says which of the two limits counts. For an
+    administrator, the shorter limit also counts for changing how they sign in to their own account: beginning to add a
+    passkey or an authenticator app, removing one, new recovery codes, connecting and disconnecting a provider, and setting
+    a password without the current one.
 
     **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
     binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
@@ -655,6 +657,7 @@ paths:
       description: |
         Ends the other sessions that began at this provider. The only way to sign in cannot be removed: `409`
         `last_sign_in_method`.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -703,6 +706,7 @@ paths:
         Nothing changes until the first code is confirmed, within 10 minutes and in the same session. An account has one
         authenticator app: confirming replaces the one it has. That is how a person moves to a new phone, also while an
         organization requires two-step sign-in.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -721,6 +725,7 @@ paths:
         Ends the other sessions that began with a code of this app or added it.
         Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
         `two_step_required_by_organization` means that an organization of this person requires it.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -761,6 +766,7 @@ paths:
       summary: Replace the recovery codes
       description: |
         The codes from before stop working. `409` `two_step_off` means that this account does not use two-step sign-in.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -844,6 +850,7 @@ paths:
         Removing the last method turns two-step sign-in off and deletes the recovery codes. `409`
         `two_step_required_by_organization` means that an organization of this person requires it, and `409`
         `last_sign_in_method` that this passkey is the only way to sign in.
+        An administrator of the instance needs a sign-in from the last five minutes.
       x-parcel-recent-sign-in: true
       security:
         - session: []
@@ -3484,7 +3491,10 @@ paths:
         then signs in with the password or provider alone, and sets it up again. `409` `two_step_off` means that there is
         nothing to reset, and `409` `last_sign_in_method` that a passkey is the only way to sign in to this account. `403`
         `self_reset` means that this is the account of the administrator who asks: they change their own methods under `/me`.
+
+        Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       responses:
@@ -3731,7 +3741,10 @@ paths:
       description: |
         A new provider is off. Test it, then turn it on with `enabled`. `409` `provider_exists` means that a provider with this
         issuer is there already.
+
+        Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       requestBody:
@@ -3795,7 +3808,10 @@ paths:
         The issuer cannot change, because accounts are connected to people at that issuer. Turning a provider off ends the
         sessions that began at it, except the caller's. It is refused with `409` `last_sign_in_method` while the caller has no
         other way to sign in.
+
+        Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       requestBody:
@@ -3816,7 +3832,10 @@ paths:
       summary: Remove a sign-in provider and every connection to it
       description: |
         Follows the rules of turning it off. The accounts stay.
+
+        Needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`.
       x-parcel-instance-admin: true
+      x-parcel-fresh-sign-in: true
       security:
         - session: []
       responses:

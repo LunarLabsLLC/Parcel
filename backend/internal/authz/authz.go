@@ -97,7 +97,7 @@ func (p Principal) NeedsSignInWithin(limit time.Duration) error {
 	return refusal
 }
 
-func (p Principal) NewWayInLimit() time.Duration {
+func (p Principal) SignInChangeLimit() time.Duration {
 	if p.InstanceAdmin {
 		return FreshSignIn
 	}
