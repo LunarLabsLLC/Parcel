@@ -252,9 +252,9 @@ func (s *Server) register() {
 	s.handle("DELETE /auth/attempt", public, s.dropSignInAttempt)
 	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword)
 	s.handle("POST /auth/attempt/register", public, s.registerWithProvider, throttled)
-	s.handle("POST /auth/attempt/code", public, s.finishSignInWithCode, throttled)
-	s.handle("POST /auth/attempt/passkey", public, s.finishSignInWithPasskey, throttled)
-	s.handle("POST /auth/attempt/passkey/challenge", public, s.startSecondStepWithPasskey, throttled)
+	s.handle("POST /auth/attempt/code", public, s.limitAttempt(s.finishSignInWithCode))
+	s.handle("POST /auth/attempt/passkey", public, s.limitAttempt(s.finishSignInWithPasskey))
+	s.handle("POST /auth/attempt/passkey/challenge", public, s.limitAttempt(s.startSecondStepWithPasskey))
 	s.handle("POST /auth/passkey/challenge", public, s.startPasskeySignIn, throttled)
 
 	s.handle("GET /me", anyCaller, s.getMe)

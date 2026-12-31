@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -129,18 +130,89 @@ func TestACopiedDeviceCookieIsLockedAlone(t *testing.T) {
 	}
 	mira.flooded().refuses(secret, laptop.device())
 	phone.want(200, "POST", "/auth/login", mira.credentials())
+
+	copied, _ := in.app.API.Signer.VerifyDevice(laptop.cookie("parcel_device"), mira.email, time.Now())
+	for _, later := range []struct {
+		after time.Duration
+		tries int
+	}{{0, 0}, {5 * time.Minute, 0}, {2 * time.Hour, 10}} {
+		if tries := in.app.API.DeviceTries(copied.ID, began.Add(later.after)); tries != later.tries {
+			t.Errorf("a used-up cookie has %d tries after %s, want %d", tries, later.after, later.tries)
+		}
+	}
 }
 
 func TestAKnownDeviceDoesNotShareTheLimitOfItsAddress(t *testing.T) {
+	t.Parallel()
+	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
+	mira, zoe := in.register("mira", nil), in.register("zoe", nil)
+	laptop, phone, tablet, neighbour := mira.knowsDevice(), mira.knowsDevice(), zoe.knowsDevice(), in.visitor()
+	passkey := zoe.addsPasskey()
+	phone.wantStep("connect", idp.as("subject-mira", "mira@provider.test", true).signIn(phone))
+	laptop.ip, phone.ip, tablet.ip = neighbour.ip, neighbour.ip, neighbour.ip
+	usesUpTheAddress := func() {
+		t.Helper()
+		neighbour.limited("/auth/login", object{"email": "ghost@example.test", "password": wrongSecret})
+	}
+	usesUpTheAddress()
+	laptop.want(200, "POST", "/auth/login", mira.credentials())
+	usesUpTheAddress()
+	phone.want(200, "POST", "/auth/attempt/connect", mira.credentials())
+	usesUpTheAddress()
+	tablet.refused(401, "second_step_required", "POST", "/auth/login", zoe.credentials())
+	passkey.signs(tablet, tablet.challenge("/auth/attempt/passkey")).is(200, "")
+	tablet.refused(401, "second_step_required", "POST", "/auth/login", zoe.credentials())
+	usesUpTheAddress()
+	tablet.want(200, "POST", "/auth/attempt/code", with("recovery_code", passkey.codes[0]))
+	usesUpTheAddress()
+}
+
+func TestOneAddressCannotTryManyAccounts(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	guesser, tried := in.visitor(), 0
+	for ; tried < 30; tried++ {
+		if guesser.send("POST", "/auth/login", object{"email": fmt.Sprintf("person-%d@example.test", tried), "password": wrongSecret}).StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if tried < 10 || tried == 30 {
+		t.Errorf("one address was limited after %d accounts", tried)
+	}
+}
+
+func TestKnownDevicesOfOneAddressAreLimitedTogether(t *testing.T) {
 	t.Parallel()
 	in := start(t)
 	in.firstAccount()
 	mira := in.register("mira", nil)
 	laptop, neighbour := mira.knowsDevice(), in.visitor()
 	laptop.ip = neighbour.ip
-	neighbour.limited("/auth/login", object{"email": "ghost@example.test", "password": wrongSecret})
+	usesUpTheAddress := func() {
+		t.Helper()
+		neighbour.limited("/auth/login", object{"email": "ghost@example.test", "password": wrongSecret})
+	}
+	usesUpTheAddress()
 	laptop.want(200, "POST", "/auth/login", mira.credentials())
-	neighbour.limited("/auth/login", object{"email": "ghost@example.test", "password": wrongSecret})
+
+	later := time.Now().Add(time.Hour)
+	if tries := in.app.API.KnownDeviceTries(laptop.ip, later); tries != 60 {
+		t.Errorf("known devices have %d tries at one address, want 60", tries)
+	}
+	if tries := in.app.API.KnownDeviceTries(laptop.ip, later.Add(30*time.Second)); tries != 30 {
+		t.Errorf("known devices have %d new tries after 30 seconds, want 30", tries)
+	}
+	var r response
+	for range 3 {
+		usesUpTheAddress()
+		if r = laptop.send("POST", "/auth/login", mira.credentials()); r.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	r.is(429, "rate_limited")
+	laptop.ip = in.visitor().ip
+	laptop.want(200, "POST", "/auth/login", mira.credentials())
 }
 
 func TestSigningInAgainAndAgainIsLimitedOnAKnownDevice(t *testing.T) {

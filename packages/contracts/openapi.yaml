@@ -387,6 +387,9 @@ paths:
         Only in the step `second_step`. `401` `invalid_code` means that the code is wrong or was used before. After 5 wrong codes
         of an authenticator app in a row the account has to wait, longer each time: `429` with `Retry-After`. Recovery codes and
         passkeys work meanwhile. `403` `account_disabled` comes only after the right code.
+
+        The three routes of the second step share 10 tries a minute for each running sign-in, and do not count the client address.
+        Without its cookie they do. Above that, the answer is `429` `rate_limited`.
       security: []
       requestBody:
         required: true

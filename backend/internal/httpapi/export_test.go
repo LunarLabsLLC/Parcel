@@ -1,6 +1,11 @@
 package httpapi
 
-import "github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+import (
+	"time"
+
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
+)
 
 const Prefix = apiPrefix
 
@@ -28,4 +33,18 @@ func (s *Server) Routes() []Route {
 		}
 	}
 	return out
+}
+
+func (s *Server) DeviceTries(id string, at time.Time) int { return tries(s.devices, id, at) }
+
+func (s *Server) KnownDeviceTries(ip string, at time.Time) int { return tries(s.deviceIPs, ip, at) }
+
+func tries(l *ratelimit.Limiter, key string, at time.Time) (allowed int) {
+	for range 100 {
+		if _, ok := l.Allow(key, at); !ok {
+			break
+		}
+		allowed++
+	}
+	return allowed
 }

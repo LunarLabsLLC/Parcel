@@ -91,6 +91,8 @@ type Server struct {
 	credentials  *ratelimit.Limiter
 	devices      *ratelimit.Limiter
 	allDevices   *ratelimit.Limiter
+	deviceIPs    *ratelimit.Limiter
+	attempts     *ratelimit.Limiter
 	reports      *ratelimit.Limiter
 	dryRuns      *ratelimit.Limiter
 	unlocks      *ratelimit.Limiter
@@ -113,6 +115,8 @@ func New(cfg config.Config, services Services, log *slog.Logger, reg prometheus.
 		credentials: ratelimit.New(10.0/60, 10),
 		devices:     ratelimit.New(10.0/3600, 10),
 		allDevices:  ratelimit.New(30.0/60, 30),
+		deviceIPs:   ratelimit.New(60.0/60, 60),
+		attempts:    ratelimit.New(10.0/60, 10),
 		reports:     ratelimit.New(1.0/120, 5),
 		dryRuns:     ratelimit.New(0.5, 10),
 		unlocks:     ratelimit.New(1.0/60, 5),
