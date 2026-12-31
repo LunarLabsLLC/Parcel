@@ -577,6 +577,8 @@ paths:
         hour for it: `403` `recent_sign_in_required`. The same goes for an account with `password_from_recovery_link`, because
         whoever used the link may not have been its owner. Providers stay connected, see `GET /me/providers`. A recovery link
         that was not used stops working.
+
+        Above 10 tries a minute for a session or a client address, the answer is `429` `rate_limited`.
       security:
         - session: []
       requestBody:

@@ -176,6 +176,25 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
+func TestAStolenSessionCannotGuessThePassword(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira := in.register("mira", nil)
+	thief, tried := mira.signsIn(), 0
+	for ; tried < 30; tried++ {
+		thief.ip = in.visitor().ip
+		r := thief.send("POST", "/me/password", object{"current_password": wrongSecret, "new_password": newSecret})
+		if r.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if tried < 10 || tried == 30 {
+		t.Errorf("a session was limited after %d wrong passwords", tried)
+	}
+	mira.want(204, "POST", "/me/password", object{"current_password": secret, "new_password": newSecret})
+}
+
 func TestCredentialGuessingIsSlowedDown(t *testing.T) {
 	t.Parallel()
 	in := start(t)

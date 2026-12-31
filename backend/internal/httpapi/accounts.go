@@ -246,6 +246,9 @@ func (s *Server) changePassword(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
+	if wait, ok := s.credentials.Allow("session:"+rq.Principal.SessionID, time.Now()); !ok {
+		return tooManyRequests(rq.W, wait)
+	}
 	user, err := s.Accounts.ChangePassword(rq.Context(), rq.Principal, in.CurrentPassword, in.NewPassword)
 	if err != nil {
 		return err
