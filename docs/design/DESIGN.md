@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Normative |
-| Version | 0.45 |
+| Version | 0.46 |
 | Last reviewed | 2026-12-31 |
 | Applies to | `web/`, `packages/ui`, `packages/tokens`, the public download and share pages, the pages the server renders in `backend/internal/publicpage`, and every screenshot used for approval |
 | Related | [Colour contrast report](contrast.md), `packages/brand/BRAND.md`, `packages/brand/design/colors.json`, `packages/tokens/tokens.json`, [engineering feasibility review](reviews/opus-feasibility.md), [visual review](reviews/fable-visual-review.md), [ADR 0007: content moderation](../adr/0007-content-moderation.md), [threat model](../security/threat-model.md), [moderation feasibility review](reviews/opus-feasibility-moderation.md), [review of the public pages](reviews/fable-public-pages-review.md), [guide to Cloudflare's CSAM Scanning Tool](../self-hosting/cloudflare-csam.md), [product requirements, phase 2](../architecture/prd.md#phase-2-storage-product), [ADR 0002: storage](../adr/0002-storage-abstraction.md), [ADR 0004: tenancy and authorization](../adr/0004-tenancy-and-authz.md), [ADR 0008: share links](../adr/0008-sharing.md), [S3 compatibility](../storage/s3-compatibility.md), [security review of the instance audit log](reviews/opus-instance-audit-review-1.md), [visual review of the instance audit log](reviews/fable-instance-audit-review-1.md) |
@@ -6692,17 +6692,23 @@ The instance keeps the events that belong to no organization: what its administr
 | --- | --- |
 | Only an administrator of the instance with a sign-in from the last hour reads it, and never with a key | The five markers of [section 15.18](#1518-instance-administration), and the dialog of [section 15.23](#1523-sign-in-again-for-instance-administration) |
 | Each successful request writes `audit.read` with the administrator and the filters. The next page is a request too, and its event has `older_than` | "One press, one request", below. The page never asks by itself |
-| It has 45 actions, and none of an organization | "Words", below, and one sentence where a person looks for an event that is not here |
+| It has 50 actions, and none of an organization | "Words", below, and one sentence where a person looks for an event that is not here |
 | The filters are `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. `project_id` answers `422` | "Filters", below. The page never sends `project_id` |
 | An event has the names of its actor and its target, so nothing else is asked for | A row and its details need no second request |
-| **0.45.** Events are deleted after 365 days, or after the 30 to 3,650 days that an administrator sets (decision 30). Every page of the log has `retention_days` and `deletion_starts_at` | The page names no age and no limit until the setting has a brief. "No older events." is the whole end of the list |
+| **0.45.** Events are deleted after 365 days, or after the 30 to 3,650 days that an administrator sets (decision 30). Every page of the log has `retention_days` and `deletion_starts_at` | **0.46.** The last sentence names the limit, even on an empty page. While a deletion waits, it names the date too |
+
+**0.46. Retention.** "Retention" in the header opens `/admin/audit/retention`, under "Instance / Audit log". The one field, "Keep events for", takes 30 to 3,650 whole days. The default is 365. Opening this page reads the setting without reading the log. Changing it leaves the loaded rows and filters in place.
+
+"Review change" opens the instance dialog. For fewer days it says "Events older than 90 days will be deleted on 7 Jan 2027." The preview counts seven days from now, in UTC. Shortening again starts the wait again. A longer limit cannot recover deleted events. Restoring at least the limit before the first reduction cancels deletion. A value in between keeps the date. "Save limit" needs a sign-in from the last five minutes ([section 15.23](#1523-sign-in-again-for-instance-administration)). After signing in, press it again.
+
+The answer to `PUT /admin/audit-settings` gives the limit and the pending date for both pages. Without a pending date the log ends with "This log keeps events for 365 days." With one it ends with the deletion sentence above. [ADR 0004](../adr/0004-tenancy-and-authz.md#how-long-events-are-kept) lists the records that stay longer.
 
 **Place and name.** The page is "Audit log", the name that the table of section 15.18 gave it and that an organization uses for its own. The scope bar, the ink buttons and the breadcrumb "Instance / Audit log" keep the two apart. Its sidebar row is the last one, after Authentication, with the icon `activity`, linear, and bold when the page is open: the other rows are places where an administrator works, and this one is where that work is read afterwards. The page title is "Audit log · Instance".
 
 ```text
 ▮ Instance administration · storage.acme.dev                                              Exit admin
 
-Instance / Audit log                                     As of 14:02:11 UTC   [ Load newest events ]
+Instance / Audit log                        Retention    As of 14:02:11 UTC   [ Load newest events ]
 
 Action                    Account                         From (UTC)           Until (UTC)
 [ Sign-ins           v ]  [ Email address ] Find account   [ 2026-12-29 09:00 ] [                ]  [ Apply ]  Clear
@@ -6718,7 +6724,7 @@ gets an event with your name and your filters. Every administrator can read it h
 29 Dec 2026
 23:10:02 UTC  (Z) Zoe Park          Signed in     zoe@acme.dev · passkey                              2001:db8::4f
 
-3 events loaded                                                              No older events match these filters.
+3 events loaded              No older events match these filters.    This log keeps events for 365 days.
 ```
 
 **One press, one request, one event.** This is the rule of People ([section 15.38](#1538-people)), for a list.
@@ -6748,7 +6754,7 @@ gets an event with your name and your filters. Every administrator can read it h
 - **No tone and no rank.** A row has no status colour and no icon for its action. A sign-in is not good news and a suspension is not an alarm here, and the page ranks nothing.
 - **Current row.** The row whose details are open has the ground `accent-subtle`, which is ink in this scope. **0.38.** Its text keeps `text-primary` and `text-secondary`. The ground alone marks it: ink as `accent-text` on that ground makes the row that is being read look disabled.
 
-**Words.** A sentence-case phrase for each of the 45 actions, in the patterns of Activity: a person's act starts with its verb in the past, and an act of Parcel names the thing first, except where the History of a case already has other words. The words go into `web/src/api/audit.ts` beside the others. An action that the interface does not know falls back to its identifier in sentence case, and a value that it does not know is shown as it was sent, in `code-small`.
+**Words.** A sentence-case phrase for each of the 50 actions, in the patterns of Activity: a person's act starts with its verb in the past, and an act of Parcel names the thing first, except where the History of a case already has other words. The words go into `web/src/api/audit.ts` beside the others. An action that the interface does not know falls back to its identifier in sentence case, and a value that it does not know is shown as it was sent, in `code-small`.
 
 *An administrator and a person's account.* The target is the account's email address.
 
@@ -6822,6 +6828,7 @@ gets an event with your name and your filters. Every administrator can read it h
 | `organization.quota_update` | "Quotas allowed for olive Org changed" | Nothing |
 | `organization.uploads_end` | "Ended 14 running uploads of olive Org", "Ended 1 running upload of olive Org" | Nothing |
 | `organization.recount` | "Counted the use of olive Org again" | "2 of 14 buckets were wrong" or "none of 14 buckets was wrong". With `finished` false: "stopped after 6 buckets, 1 was wrong" or "stopped after 6 buckets, none was wrong" |
+| `instance.audit_retention_update` | "Changed how long this log is kept" | "365 days to 90 days". The details give "Before" and "After" |
 | `instance.quota_update` | By `kind`: "Default quotas for organizations changed" (`team`), "Default quotas for personal organizations changed" (`personal`), "Marks of the quota notices changed" (`notices`) | For the marks: "75%, 90%, 100% to 60%, 95%, 100%" |
 | `attachments.endpoints_update` | "Endpoints for attached buckets changed" | Nothing |
 
@@ -6847,10 +6854,10 @@ The applied filters stand as chips under the form, each with a `close` that remo
 | Sign-in providers | "All provider events" | `action_prefix=identity_provider.` | 4 |
 | Moderation | "All moderation events" | `action_prefix=moderation.` | 13 |
 | Organizations | "All organization events" | `action_prefix=organization.` | 3 |
-| Configuration | None | | "Default quotas changed" (`action=instance.quota_update`) and "Endpoints for attached buckets changed" (`action=attachments.endpoints_update`) |
+| Configuration | None | | "Changed how long this log is kept" (`action=instance.audit_retention_update`), "Default quotas changed" (`action=instance.quota_update`) and "Endpoints for attached buckets changed" (`action=attachments.endpoints_update`) |
 | Reads of this log | "All reads of this log" | `action_prefix=audit.` | None. It is one action |
 
-- **"Configuration" has no row for all of it.** The request takes one action or one start, and the three events of the configuration begin with `instance.`, `attachments.` and `moderation.`. The page does not load two lists and merge them, and it never filters a loaded page and shows the rest as complete. "Changed moderation policy" stands under Moderation and finds both the administrators' changes and Parcel's. Question 58 (b).
+- **"Configuration" has no row for all of it.** The request takes one action or one start, and the events of the configuration begin with `instance.`, `attachments.` and `moderation.`. The page does not load two lists and merge them, and it never filters a loaded page and shows the rest as complete. "Changed moderation policy" stands under Moderation and finds both the administrators' changes and Parcel's. Question 58 (b).
 - **A type of target alone is no control.** Each type is one of the groups above.
 
 *A person.* The request wants an ID, and nobody types one. There are two ways to it.
@@ -6934,7 +6941,7 @@ Event ID     8a0f2c44-6d1b-4e0a-8f37-2b9c5d7e1a66
 | Loading older events | The button is pending and keeps its width. "Loading older events" is announced, then "100 older events loaded". The place in the list does not move |
 | Empty | Only a log that has nothing: a 56 px neutral tile with `activity`, "No events yet" in `title-3`, and "Sign-ins, changes by administrators and changes of the configuration appear here." No button. A running instance has the sign-in of the administrator who reads, so this state is captured from a fixture |
 | No results | "No events match these filters." and "Clear filters", which is a read. Under it, in `small`: "Events inside an organization are in that organization's own log." The filters and the chips stay |
-| End of the list | "Load older events" is absent. In its place, in `small`: "No older events.", or "No older events match these filters." The count stays: "1,204 events loaded". The page never says "all" of a number it does not have, and names no age |
+| End of the list | "Load older events" is absent. In its place, in `small`: "No older events.", or "No older events match these filters." The count stays: "1,204 events loaded". The retention sentence comes last. The page gives no total |
 | Error on the first page | In place of the list, as section 13 says: "The events did not load.", the request ID with a copy button, and "Try again". The filters stay |
 | Error on a later page | The rows stay. In the status line: "Older events did not load.", the request ID and "Try again", which asks for that page alone. **0.38.** It is one line of text with a quiet button and not the callout of section 13: the status line keeps its height and the list keeps its rows |
 | A refused filter, `422` | The server's sentence with its fields, and "Clear filters". The pickers send only values that the server takes, so this is a fault of the interface |
@@ -6952,13 +6959,13 @@ One state is this page's own: "The events are not loaded." with "Load events". I
 | | Desktop, 1440 | Tablet, 1024 and 768 | Phone, 390 |
 | --- | --- | --- | --- |
 | Shell | The full sidebar with the row "Audit log" last | The rail, with the row's name as its tooltip | The menu "Instance navigation" in the page header, with "Audit log" last |
-| Page header | The breadcrumb, then "As of 14:02:11 UTC" and "Load newest events" at the right | The same | The breadcrumb is "Audit log" alone. The time and the button stand under it, the button at full width |
+| Page header | The breadcrumb, then "Retention", "As of 14:02:11 UTC" and "Load newest events" at the right | The same | The breadcrumb is "Audit log" alone. "Retention", the time and the button stand under it, the button at full width |
 | Filters | In one row above the list while the list is 73 rem wide. With the details docked the list is narrower, and the row becomes the button "Filters (2)" | The button "Filters (2)", which opens the panel from the right | The button at full width. The panel is a sheet from the bottom edge with "Apply" and "Clear" pinned above the safe area, and every field at full width |
 | Chips | One row under the form | They wrap | They wrap, and each is 44 px high |
 | The line about reading | One or two lines | Two lines | Four lines at most. It is never cut and never behind a "More" |
 | Rows | Five places, also with the details docked. Six, with the browser, where the list is 80 rem wide | Five places at 1024 with the details closed. Below 45 rem of the list's width, which is 768 and 1024 with the details docked, two lines: the time and the actor, then the words and the target. The address is in the details | Two lines, as on the tablet. "You" stays beside the name. A key and an address break anywhere and never push the row wider |
 | Event details | Docked beside the list, which keeps 608 px | Docked at 1024, a sheet from the right over a scrim at 768 | It covers the page, with its close button at the top, and the browser's Back closes it without a change of the address. "Show only" and "Apply these filters" are at full width |
-| Status line | The count at the left, "Load older events" or the end sentence at the right | The same | The count, and under it the button at full width |
+| Status line | The count, "Load older events" or the end of the list, and the retention sentence | The same, wrapping as needed | The count, the button at full width or the end of the list, and the retention sentence below |
 | Skeleton | Eight rows of five places | Eight rows, of two lines below 45 rem | Eight rows of two lines |
 | Empty, no results, not loaded, error on the first page | In the place of the list, left aligned at the gutter, in a column of `--pc-layout-content-form` | The same | The width less the gutters, and the button at full width |
 | Error on a later page, end of the list | In the status line, at the right of the count | The same | Under the count. "Try again" at full width |
@@ -7455,7 +7462,7 @@ The three things version 0.8 left for the owner were decided on 2026-12-27, and 
     - **(a) The names in a read.** `audit.read` has the IDs of its filters and no names, so "which administrator looked at whom" reads as an ID. Asked: the names of the actor and the target of a filter in the event, as `account.recovery_link_use` has `issued_by_name`. Until then the details show a name where an event on screen has that ID, and "Apply these filters" leads to it with a read of the reader's own.
     - **(b) The configuration as one group.** The request takes one `action` or one `action_prefix`, and the events of the configuration begin with `instance.`, `attachments.` and `moderation.`. Asked: nothing that has to change. A start that can be given more than once would allow a row "All configuration events". Until then the picker has the two actions singly, and the policy under Moderation.
     - **(c) The events of Parcel alone.** An actor of the type `system` has no ID, and no parameter takes a type of actor. Asked: a filter for the type of actor, which part (k) of question 52 asked of the organization's log as well. Until then these events are found by their action.
-    - **(d) How long events are kept.** **0.45.** Answered on the server: 365 days, or what an administrator sets with `PUT /admin/audit-settings` (decision 30). A shorter time deletes nothing for seven days, and `deletion_starts_at` has the date. The setting and its sentence on the page need a brief. There is no export.
+    - **(d) How long events are kept.** **0.45.** Answered on the server: 365 days, or what an administrator sets with `PUT /admin/audit-settings` (decision 30). A shorter time deletes nothing for seven days, and `deletion_starts_at` has the date. **0.46.** [Section 15.41](#1541-instance-audit-log) covers the page and the sentence. There is no export.
     - **(e) One ID for a person.** The design sends the `id` of `Account` as `actor_id` and as `resource_id` of the type `account`. The server uses the same ID for both at `a73a2fc`, in `backend/internal/identity/accounts.go`, and the contract does not say so. Asked: one sentence there.
     - **(f) Requests that the app must not send.** For the feasibility review, because the review of the server warns of it: "An endless list that loads all its pages again also writes one event per page." Three places of the app as built reach a list in the shared cache. After a sign-in in the dialog, `web/src/admin/Admin.tsx` invalidates every query under `/admin/` that had failed. "Try again" in `web/src/api/Feedback.tsx` calls the `refetch` of the list. And `usePaged` in `web/src/api/client.ts` gives a list a stale time of 30 seconds. Asked: whether any of the three makes an endless list ask again for the pages it holds, that this list stays out of each one that does, that it is kept while the instance scope is open and dropped with it, that nothing of it reaches the address, and one test that counts. The test opens the page, applies a filter, loads older events twice, opens and closes an event, takes the focus away and gives it back, cuts the connection and restores it, and signs in again after a refused next page. It then finds five `audit.read` events and no more: one for the opening, one for the filter and three for the three older pages.
     - **(g) Back on a phone.** The details close on the browser's Back without a change of the address. Asked: whether the router can hold that in the state of the history. If not, the close button alone closes them.
@@ -7699,9 +7706,9 @@ Major interface decisions need three reviews, as set in `AGENTS.md`: creative di
 - [ ] **0.37.** The audit log of the instance sends one request for one press, and none on focus, on a timer, on reconnecting or after an error. It never asks again for a page that is on screen.
 - [ ] No filter, cursor or event of that page is in the address.
 - [ ] The line about reading is plain text in every state that shows the filters, and nothing asks before a read.
-- [ ] Each of the 45 actions reads in its plain words, and an action or a value that the interface does not know is shown as it was sent.
+- [ ] Each of the 50 actions reads in its plain words, and an action or a value that the interface does not know is shown as it was sent.
 - [ ] The details of a read show every recorded filter and `older_than`, and state no number of events.
-- [ ] The end of the list names no age and no total.
+- [ ] The end of the list names the limit and any pending deletion date, with no total.
 - [ ] No row of that page has a tone, and a user agent stands in the details alone, under "Client".
 - [ ] **0.40.** No page says "resend", "send" or "email" of an invitation, and no control stands in for a message that Parcel cannot send.
 - [ ] An invitation link is shown once, in the shared sheet, and is in no route, toast, log or error report.
@@ -7751,7 +7758,7 @@ A change to `packages/tokens/tokens.json` or to `packages/brand/design/colors.js
 | 24 | The longest lifetime of a link in an organization that has set none. The server's is 30 days, so a new organization has no permanent link until a person with `shares.settings.manage` chooses "No limit". Version 0.8 offered "Never" to everyone | Owner | As the server has it. The create dialog offers nothing beyond the limit and names it |
 | 25 | Limits of the instance above an organization's sharing policy, for an operator who hosts several organizations | Owner | The organization is the top level, and "Parcel's default" is the server's built-in value |
 | 26 | Telling the owner of a link that someone else changed or revoked it | Owner and backend | Nothing is sent. The link's page, its History and Activity show who did it |
-| 30 | How long the events of the instance are kept. They hold the email address, the IP address and the browser of everyone who signed in, and until version 0.44 they never expired | Decided on 31 Dec 2026: an administrator of the instance sets how long its events are kept, with a default | **0.45.** The server deletes them after 365 days, or after the 30 to 3,650 days that an administrator sets. A shorter time deletes nothing for seven days ([ADR 0004](../adr/0004-tenancy-and-authz.md#how-long-events-are-kept)). The web app has no page for the setting yet, so the audit log of the instance names no age and no limit, ends with "No older events.", and has no export ([section 15.41](#1541-instance-audit-log)). A limit, once decided, gets a sentence at the end of the list |
+| 30 | How long the events of the instance are kept. They hold the email address, the IP address and the browser of everyone who signed in, and until version 0.44 they never expired | Decided on 31 Dec 2026: an administrator of the instance sets how long its events are kept, with a default | **0.45.** The server deletes them after 365 days, or after the 30 to 3,650 days that an administrator sets. A shorter time deletes nothing for seven days ([ADR 0004](../adr/0004-tenancy-and-authz.md#how-long-events-are-kept)). **0.46.** The setting opens from the audit log. Its last sentence gives the limit and any pending deletion date ([section 15.41](#1541-instance-audit-log)). There is no export |
 | 31 | Whether an invitation can make a person an administrator of the instance, as issue #65 words it. Recommended: no. An invitation is used with its link alone, for seven days, Parcel never checks that the address belongs to the person, and an administrator can get into every account with a recovery link. The same goal is met in two presses: invite the person, then make the account that exists an administrator on People, with a confirmation, an event and a way to remove it again. If the owner decides for it instead: one box in the dialog, "Make this person an administrator of the instance", a link that lives 24 hours as a recovery link does, and the action that removes an administrator all the same | Decided on 31 Dec 2026: no. No invitation makes an administrator. An administrator is made on People, for an account that exists ([section 15.42](#1542-invitations)), now that its route exists | No invitation carries it. The first account is an administrator, and administrators make every later one with `PUT /admin/accounts/{account_id}/instance-admin`, as ADR 0004 says. [Section 15.42](#1542-invitations) briefs the action on People, and its page is not built yet |
 | 32 | Who may bring a new account onto an instance that is by invitation. Today every member with `member:manage` of any organization can: the invited person creates an account, with a personal workspace and the right to create organizations. Recommended: keep it. It is how a hosted team grows without the operator, each new account is in the audit log of the instance as `account.register`, and the default quotas bound what it can store where the operator set them. Where none is set, such an account stores without a limit. The other choice is that only an address that has an account can be invited to an organization, and that new accounts come from an administrator of the instance alone | Decided on 31 Dec 2026: keep it. Every member with `member:manage` can invite a new person | As the server has it. The invite dialog of an organization says "The person joins with this address" and names no account |
 
@@ -7818,3 +7825,4 @@ Closed:
 | 2026-12-31 | 0.43 | Correction after the [security review of fresh sign-ins](reviews/opus-fresh-sign-in-review-1.md) (issue #76). No new brief, and no new element. A few changes need a sign-in from the last five minutes instead of the hour, and `sign_in_max_age_minutes` says which limit counts: making or removing an administrator, creating a recovery link, resetting the two-step sign-in of a person, the sign-in providers of the instance, and how an administrator signs in to their own account. The dialog of [section 15.23](#1523-sign-in-again-for-instance-administration) then says "from the last 5 minutes" and has "Cancel", which returns to the page. Someone whose provider did not ask again can also use a passkey ([section 15.1](#151-authentication)). The sections 4, 13, 15.18, 15.31, 15.39 and 15.42 follow. |
 | 2026-12-31 | 0.44 | Correction after the [first visual review of invitations to the instance](reviews/fable-instance-invitations-review-1.md) (issue #74, Part B). No new brief, and no new element. [Section 15.42](#1542-invitations) gives the words for an invitation that ended and the rows of the audit log. It says what People does for a disabled account, an account that is gone and the last administrator. The question before leaving a link has no scope line. Section 17.1 names the widths, zoom and density for Part B. |
 | 2026-12-31 | 0.45 | Correction after the [security review of how long the audit log is kept](reviews/opus-audit-retention-review-1.md) (issue #75). No new brief, and no new element. The [section 15.41](#1541-instance-audit-log), the question about the log of the instance and open decision 30 no longer say that events never expire. The sections 15.18 and 15.23 name two more changes that need a sign-in from the last five minutes: how long the audit log is kept, and releasing a legal hold. The page for the setting still needs a brief. |
+| 2026-12-31 | 0.46 | [Section 15.41](#1541-instance-audit-log) adds Retention, its confirmation, the last sentence of the log and the event under Configuration (issue #75). |

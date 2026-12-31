@@ -7,7 +7,7 @@ import { AdminDenied, Offline, Result } from "../api/Feedback";
 import { instanceAppearance } from "../account/preferences";
 import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
-import { adminTitle, authentication, isPeople, moderation as root } from "./access";
+import { adminTitle, authentication, isPeople, moderation as root, retention } from "./access";
 import { AreaNotice } from "./policy/Exposure";
 import { createLog } from "./audit/log";
 import s from "../shell/Shell.module.css";
@@ -17,6 +17,7 @@ const Recent = lazy(() => import("../auth/steps/Recent"));
 const Organizations = lazy(() => import("./organizations/Organizations"));
 const People = lazy(() => import("./people/People"));
 const Audit = lazy(() => import("./audit/Audit"));
+const Retention = lazy(() => import("./audit/Retention"));
 const Authentication = lazy(() => import("./authentication/Authentication"));
 const Queue = lazy(() => import("./queue/Queue"));
 const Case = lazy(() => import("./cases/Case"));
@@ -53,7 +54,8 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const auth = path === authentication || path.startsWith(authentication + "/providers/");
   const provider = auth ? path.split("/")[4] : undefined;
   const people = isPeople(path);
-  const audit = path === "/admin/audit";
+  const settings = path === retention;
+  const audit = path === "/admin/audit" || settings;
   const [log] = useState(createLog);
   const organizations = path === "/admin/organizations";
   const moderation = !auth && !people && !organizations && !audit;
@@ -108,7 +110,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
       </main>
     );
   if (moderation && !id && !tab) return <Navigate to={root} replace />;
-  if (audit && search.size) return <Navigate to="/admin/audit" search={{}} replace />;
+  if (audit && search.size) return <Navigate to={path} search={{}} replace />;
   return (
     <div className={styles.instance}>
       <a className="skip" href="#main">
@@ -216,6 +218,12 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
             <div className={s.breadcrumb + " " + styles.crumb}>
               <span className="wide">Instance</span>
               <span className="wide">/</span>
+              {settings && (
+                <>
+                  <Link to="/admin/audit">Audit log</Link>
+                  <span>/</span>
+                </>
+              )}
               {provider && (
                 <>
                   <Link to={authentication}>Authentication</Link>
@@ -235,6 +243,8 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                   <>
                     Case <code className="mono">{id.slice(0, 8)}</code>
                   </>
+                ) : settings ? (
+                  "Retention"
                 ) : (
                   title
                 )}
@@ -271,7 +281,9 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
               <AreaNotice policy={policy.data} scanners={scanners.data.data} summary={counts} />
             )}
             <Suspense fallback={<Loading />}>
-              {audit ? (
+              {settings ? (
+                <Retention />
+              ) : audit ? (
                 <Audit own={me.user.id} log={log} />
               ) : organizations ? (
                 <Organizations />

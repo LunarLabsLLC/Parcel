@@ -316,7 +316,12 @@ async function interactions({ p, pwd, check, captures, expire }) {
   await button(p, "Apply").click();
   await text(p, "No events match these filters.").first().waitFor();
   await check(p, "audit-no-results");
-  await p.route(endpoint, (r) => r.fulfill({ json: { data: [], next_cursor: null } }), { times: 1 });
+  await p.route(
+    endpoint,
+    (r) =>
+      r.fulfill({ json: { data: [], next_cursor: null, retention_days: 365, deletion_starts_at: null } }),
+    { times: 1 },
+  );
   await button(p, "Clear filters").click();
   await heading(p, "No events yet");
   await check(p, "audit-empty");

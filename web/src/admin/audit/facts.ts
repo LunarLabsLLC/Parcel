@@ -3,7 +3,7 @@ import { actionLabel } from "../../api/audit";
 import { categories, statuses } from "../queue/model";
 import { display, titles, values, type Policy, type Setting } from "../policy/model";
 import type { Event } from "./log";
-import { marks, limit, methods, removed, results, separator, service, stamp } from "./words";
+import { duration, marks, limit, methods, removed, results, separator, service, stamp } from "./words";
 
 const names: Record<string, string> = {
   ...titles,
@@ -161,6 +161,8 @@ export function facts({ action, metadata: m }: Event): Record<string, string | u
           : undefined,
         Size: typeof m.size === "number" ? bytes(m.size) : undefined,
       };
+    case "instance.audit_retention_update":
+      return { Before: duration(Number(m.from)), After: duration(Number(m.to)) };
     case "organization.quota_update":
     case "instance.quota_update":
       return quotas(m);

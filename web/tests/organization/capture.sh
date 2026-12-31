@@ -18,7 +18,10 @@ capture() (
     export PARCEL_OIDC_PRIVATE_ORIGINS=http://127.0.0.1:55556
     export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-instance-invitations"
   fi
-  export CHROMIUM_PATH=/usr/bin/chromium PARCEL_TEST_URL=http://localhost:8080
+  if [[ $1 == audit-retention ]]; then
+    export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-audit-retention"
+  fi
+  export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || command -v google-chrome)}" PARCEL_TEST_URL=http://localhost:8080
   export PARCEL_DATABASE_URL='postgres://parcel:parcel@127.0.0.1:55432/parcel?sslmode=disable'
   export PARCEL_REGISTRATION=open PARCEL_ORGANIZATION_QUOTA_BYTES=1073741824 PARCEL_ORGANIZATION_QUOTA_OBJECTS=5000
   PARCEL_SECRET_KEY=$(openssl rand -hex 32)
@@ -44,12 +47,16 @@ capture() (
   done
   kill -0 "$server"
   bin/parcel-server healthcheck
-  xvfb-run -a -s '-screen 0 1600x1200x24' node web/tests/auth/run.mjs 2>&1 | tee "$PARCEL_SCREENSHOTS/run.log"
+  local runner=()
+  if command -v xvfb-run >/dev/null; then
+    runner=(xvfb-run -a -s '-screen 0 1600x1200x24')
+  fi
+  "${runner[@]}" node web/tests/auth/run.mjs 2>&1 | tee "$PARCEL_SCREENSHOTS/run.log"
 )
 
 for suite in "${@:-invitations}"; do
   case "$suite" in
-    invitations|instance-invitations|recovery) capture "$suite" ;;
+    invitations|instance-invitations|recovery|audit-retention) capture "$suite" ;;
     *) exit 2 ;;
   esac
 done

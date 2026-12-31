@@ -1,5 +1,17 @@
-import { api, ApiError, type Schema } from "../../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { api, ApiError, client, type Schema } from "../../api/client";
 import type { operations } from "../../api/schema";
+
+export const settings = "/admin/audit-settings";
+export function useRetention(enabled: boolean) {
+  return useQuery({
+    queryKey: [settings],
+    queryFn: async ({ signal }) => (await api.GET(settings, { signal })).data!,
+    enabled,
+    staleTime: 0,
+    gcTime: Infinity,
+  });
+}
 
 export type Event = Schema["AuditEvent"];
 type Query = NonNullable<operations["listInstanceAuditEvents"]["parameters"]["query"]>;
@@ -65,6 +77,11 @@ export function createLog() {
       });
       if (signal.aborted) return;
       if (!older) log.position = 0;
+      const { retention_days, deletion_starts_at } = data!;
+      client.setQueryData<Schema["InstanceAuditSettings"]>([settings], {
+        retention_days,
+        deletion_starts_at,
+      });
       const events = older ? state.events.concat(data!.data) : data!.data;
       set({
         events,

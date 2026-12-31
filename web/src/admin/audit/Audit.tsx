@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Button, Copy, date, Empty, Loading, useMedia } from "@parcel/ui";
 import { EventRow } from "../../activity/Events";
 import { ApiError, useOnline } from "../../api/client";
 import { Failure } from "../../api/Feedback";
 import { Header } from "../../shell/Header";
+import { retention } from "../access";
 import { chips, FilterBar } from "./Filters";
 import Details, { line, targetPath } from "./Details";
-import { count, type Event, type Filters, type Log } from "./log";
-import { browserName, stamp } from "./words";
+import { count, type Event, type Filters, type Log, useRetention } from "./log";
+import { browserName, deletion, duration, stamp } from "./words";
 import a from "../../activity/Activity.module.css";
 import s from "./Audit.module.css";
 
@@ -28,6 +29,7 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
     log.snapshot,
   );
   const online = useOnline();
+  const { data: settings } = useRetention(false);
   const phone = useMedia("(max-width:47.9375rem)");
   const short = useMedia("(height < 40rem)");
   const single = phone || short;
@@ -124,16 +126,23 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
     ));
   return (
     <div className={a.layout}>
-      {asOf && (
-        <Header>
-          <small className="term">
-            As of{" "}
-            <time dateTime={asOf}>
-              {asOf.slice(0, 10) === new Date().toISOString().slice(0, 10)
-                ? asOf.slice(11, 19) + " UTC"
-                : stamp(asOf)}
-            </time>
-          </small>
+      <Header>
+        <div className="row between">
+          <Link to={retention} className="small">
+            Retention
+          </Link>
+          {asOf && (
+            <small className="term">
+              As of{" "}
+              <time dateTime={asOf}>
+                {asOf.slice(0, 10) === new Date().toISOString().slice(0, 10)
+                  ? asOf.slice(11, 19) + " UTC"
+                  : stamp(asOf)}
+              </time>
+            </small>
+          )}
+        </div>
+        {asOf && (
           <Button
             icon="refresh-arrow"
             tip={reason}
@@ -142,8 +151,8 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
           >
             Load newest events
           </Button>
-        </Header>
-      )}
+        )}
+      </Header>
       <div className={a.body} ref={body} onScroll={single ? remember : undefined}>
         <FilterBar filters={filters} apply={apply} busy={busy} />
         <span className="sr" role="status">
@@ -179,50 +188,61 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
               ))}
           </div>
         ) : (
-          <>
-            <div className={"scroll " + s.list} ref={list} onScroll={single ? undefined : remember}>
-              {days(events).map(([day, rows]) => (
-                <section key={day}>
-                  <h3 className={a.day}>{date(day)}</h3>
-                  <ul className={s.rows}>
-                    {rows.map((e) => (
-                      <li key={e.id} id={e.id}>
-                        <EventRow
-                          e={e}
-                          current={current === e}
-                          open={() => open(e)}
-                          instance={{
-                            own: e.actor.id === own,
-                            browser: browserName(e.user_agent),
-                            words: line(e),
-                            linked: !!targetPath(e),
-                          }}
-                        />
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </div>
-            <div className={"status " + s.status}>
-              <span>{count(events.length)}</span>
-              {problem ||
-                (cursor ? (
-                  <Button
-                    variant="quiet"
-                    size="sm"
-                    pending={pending === "older"}
-                    tip={reason}
-                    isDisabled={!online || pending === "newest"}
-                    onPress={() => void log.read("older")}
-                  >
-                    Load older events
-                  </Button>
-                ) : (
-                  <small>{filtered ? "No older events match these filters." : "No older events."}</small>
-                ))}
-            </div>
-          </>
+          <div className={"scroll " + s.list} ref={list} onScroll={single ? undefined : remember}>
+            {days(events).map(([day, rows]) => (
+              <section key={day}>
+                <h3 className={a.day}>{date(day)}</h3>
+                <ul className={s.rows}>
+                  {rows.map((e) => (
+                    <li key={e.id} id={e.id}>
+                      <EventRow
+                        e={e}
+                        current={current === e}
+                        open={() => open(e)}
+                        instance={{
+                          own: e.actor.id === own,
+                          browser: browserName(e.user_agent),
+                          words: line(e),
+                          linked: !!targetPath(e),
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+        {asOf && (
+          <div className={"status " + s.status}>
+            {!!events.length && (
+              <>
+                <span>{count(events.length)}</span>
+                {problem ||
+                  (cursor ? (
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      pending={pending === "older"}
+                      tip={reason}
+                      isDisabled={!online || pending === "newest"}
+                      onPress={() => void log.read("older")}
+                    >
+                      Load older events
+                    </Button>
+                  ) : (
+                    <small>{filtered ? "No older events match these filters." : "No older events."}</small>
+                  ))}
+              </>
+            )}
+            {settings && (
+              <small>
+                {settings.deletion_starts_at
+                  ? deletion(settings.retention_days, settings.deletion_starts_at)
+                  : "This log keeps events for " + duration(settings.retention_days) + "."}
+              </small>
+            )}
+          </div>
         )}
       </div>
       {current && (
