@@ -140,7 +140,7 @@ The link works once, for seven days. The new account has a personal workspace an
 
 - A new invitation for the same address replaces the one before.
 - `GET /api/v1/admin/invitations` lists the open ones, without the links. `DELETE /api/v1/admin/invitations/{id}` ends one.
-- A link stops while the administrator who sent it is disabled or no administrator any more.
+- A link ends for good when the administrator who sent it stops being one. It does not work while that person is disabled.
 - `409 account_exists`: this person has an account already. Nothing was created. The audit log has it as `account.look_up`.
 
 **Make an account an administrator, or take the right away:**
@@ -148,13 +148,17 @@ The link works once, for seven days. The new account has a personal workspace an
 1. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
 2. Send `{ "instance_admin": true }` or `{ "instance_admin": false }` to `PUT /api/v1/admin/accounts/{id}/instance-admin`
 
-**An administrator can get into every account** with a [recovery link](#lost-passkey-or-forgotten-password), so give this right only to people you trust with that. It does not work for your own account, for a disabled account, or for the last administrator. Have two administrators, so that one can help the other.
+**An administrator can get into every account** with a [recovery link](#lost-passkey-or-forgotten-password), so give this right only to people you trust with that. It does not work for your own account, you cannot give it to a disabled account, and the last administrator keeps it. Have two administrators, so that one can help the other.
 
-**If somebody else had the session of an administrator**, look for what they left:
+**If somebody else had the session of an administrator**, end it first. Then look for what they left:
 
-1. `GET /api/v1/admin/audit-events?action_prefix=account.instance_admin_` shows who became an administrator or stopped being one. Correct what should not be there. If no administrator of yours is left, use the [command for the database](#lost-passkey-or-forgotten-password).
-2. `GET /api/v1/admin/invitations` shows the open invitations. Delete those that nobody can explain: a new password does not end them.
-3. Do the same for [recovery links](#lost-passkey-or-forgotten-password).
+1. The owner of the session [ends all other sessions](#a-stolen-session) and sets a new password. Until then, the other person can go on.
+2. `GET /api/v1/admin/audit-events?action_prefix=account.instance_admin_` shows who became an administrator or stopped being one. Correct what should not be there. If no administrator of yours is left, use the [command for the database](#lost-passkey-or-forgotten-password).
+3. `GET /api/v1/admin/invitations` shows the open invitations. Delete those that nobody can explain: a new password does not end them.
+4. `GET /api/v1/admin/audit-events?action_prefix=instance_invitation.` shows every invitation that was made, also those that were used and are no longer in the list. Look for the account of each address that nobody can explain: `GET /api/v1/admin/accounts?email={address}`. That account stays when the invitation is gone.
+5. Do the same for [recovery links](#lost-passkey-or-forgotten-password).
+
+Taking the right away from an administrator ends their open invitations and recovery links for good, also when they get the right back later.
 
 ## Sign-in providers
 
@@ -523,7 +527,7 @@ The version with sign-in providers stops at startup when the table `user_identit
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
 | Uploads answer `507` with a code that ends in `quota_exceeded`, or `403 QuotaExceeded` over S3 | The bucket, the project or the organization has used up its quota. The message says which one, and who can raise it. Delete files or [change the limit](#limit-storage) |
 | Registration is closed although `PARCEL_REGISTRATION=open` is set | The default quotas are missing. See [Limit storage](#limit-storage) |
-| `409 last_instance_admin` | Nobody else is an administrator who can sign in. [Make someone else one](#invite-people-and-make-administrators) first |
+| `409 last_instance_admin` | No other administrator has an enabled account. [Make someone else one](#invite-people-and-make-administrators) first |
 | `409 organization_limit_reached` | This person created as many organizations as they may. See [Limit storage](#limit-storage) |
 | A public file answers `503 awaiting_scan` for a long time | The scanner is not reachable. Look at `/api/v1/admin/moderation/scanners` |
 | `403 public_exposure_blocked` | The instance does not share files publicly. See [Share files publicly](#share-files-publicly) |

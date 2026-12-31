@@ -196,3 +196,32 @@ I removed 14 rules, one at a time, on PG18. **A test failed each time**, and all
 - The full suite did not run with the fixes. For S2, the tests of the last administrator and of links at the same moment ran on both versions. Only the check of the old rule failed.
 - **Not checked:** a real server with a browser, because the web app has no page for this yet, and several servers on one database.
 - My extra tests are not on the branch.
+
+## Fixes
+
+Added on 2026-12-31 by the implementer. Nobody has reviewed these changes.
+
+| # | Result | What changed |
+| --- | --- | --- |
+| S1 | Open | Not part of this change. It becomes its own issue |
+| S2 | Fixed | As proposed: taking the right away deletes the open invitations and recovery links of that person, and inviting looks at the right again after its lock. Used recovery links stay, because their accounts can still replace the password. `TestMakingAnInstanceAdministrator`, `TestInstanceInvitationsThatDoNotWork`, `TestUsingAnInstanceInvitationAtTheSameMoment` |
+| S2, the link that is being created | Fixed too | The review left this open. Creating a recovery link now takes the same lock and looks at the right again: `403 instance_admin_required`. `TestAFormerAdministratorLeavesNoLink` |
+| N1 | Fixed | As proposed. `TestAdministratorsRemoveEachOtherAtTheSameMoment` |
+| N2 | Fixed | As proposed. `TestWhoCannotBeMadeAnAdministrator` |
+| N3 | Fixed | As proposed. `TestInvitingAnAddressThatHasAnAccount` |
+| N4 | Fixed | The guide, ADR 0004, the threat model, DESIGN.md as version 0.42, and the readiness page |
+
+- **Two administrators who create links for each other** at the same moment now take turns. `TestAdministratorsRecoverEachOtherAtTheSameMoment` checked that they do not wait for each other, and now checks that both succeed.
+- **When somebody takes the right away by hand in the database, no link is deleted.** The links do not work, but come back with the right. ADR 0004 says so.
+
+The full suite ran with these changes and `-race`, one version after the other:
+
+| | PG18.7 | PG16.16 |
+| --- | --- | --- |
+| `httpapi`, 515 tests | 514 passed, 1 skipped | 514 passed, 1 skipped |
+| The 29 other packages with tests | Passed | Passed |
+| Race reports | 0 | 0 |
+
+- The skipped test is `TestAFinishedFileHidesNoParts`, as before. `golangci-lint`, `go vet` and `gofmt` report nothing, and the generated types match the contract.
+- Each of 19 rules of these changes was removed or moved before its lock, one at a time, on PG18 and without the race detector. A test failed each time, and all passed without a change.
+- **Not checked:** several servers on one database.
