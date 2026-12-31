@@ -83,7 +83,7 @@ A sign-in at a provider opens the same session as a password does. The session r
 - Parcel sends `max_age` with every sign-in, and asks for `auth_time` as an essential claim, because Google [needs that](https://developers.google.com/identity/openid-connect/reference). [The standard](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) then requires `auth_time` in the ID token: when the provider last checked the person. That time counts, not the start of the session.
 - It asks every time, not only when a recent sign-in is needed: every sign-in opens a session that may count as recent, also the first one, and a provider can only be held to a time that Parcel always asks for.
 - A browser that has a session already asks for a check during the last minute. A first sign-in accepts any age, so nobody types a password more often than their provider wants.
-- If the provider still lets the person through, and its last check is more than an hour ago, the sign-in is refused with `sign_in_not_recent` and the session stays as it is. The same goes for a check that is more than five minutes ago and not after the sign-in of the session: such a sign-in brings nothing, and without a reason the person would try again and again. A newer check is accepted, because it can bring back the hour.
+- If the provider still lets the person through, and its last check is more than an hour ago, the sign-in is refused with `sign_in_not_recent` and the session stays as it is. For an administrator, the same goes for a check that is more than five minutes ago and not after the sign-in of the session: such a sign-in brings nothing, and without a reason the person would try again and again. Nobody else ever needs the five minutes, so their sign-in goes on. A newer check is accepted, because it can bring back the hour.
 - Someone who creates an account keeps this time, so a remembered person cannot set its first password. Connecting an account with its password counts as checked at that moment.
 - A second step does not make a sign-in recent. The time of the provider goes with the person through that step.
 - A time that cannot be right, such as one in the future, counts as long ago.
@@ -143,7 +143,7 @@ An owner can require two-step sign-in. No other role can, and no key. Changing i
 
 ### Locked out
 
-An instance administrator can reset the two-step sign-in of an account: `DELETE /admin/accounts/{account_id}/two-step`. That removes every method, ends every session and is in the audit log, like the look-up of the account by its address. The password stays, so an administrator cannot enter the account that way. Administrators cannot reset their own account (`403` `self_reset`): they change their methods in their own settings. Someone with access to the database can do the same with `reset_two_step`.
+An instance administrator can reset the two-step sign-in of an account: `DELETE /admin/accounts/{account_id}/two-step`. That removes every method, ends every session and is in the audit log, like the look-up of the account by its address. It needs a sign-in from the [last five minutes](#changes-that-need-a-fresh-sign-in). The password stays, so an administrator cannot enter the account that way. Administrators cannot reset their own account (`403` `self_reset`): they change their methods in their own settings. Someone with access to the database can do the same with `reset_two_step`.
 
 The person sees the reset in their own settings for 30 days. The notice hides only while two-step sign-in is on, and comes back when it is turned off: otherwise someone who knows the password could remove it by adding a method and removing it again. The web app opens that page by itself only for a notice that is newer than the last one it showed (`notice_pending`). For this it sends the time of the newest notice that it drew (`POST /me/two-step/notices/seen`), so one that arrives meanwhile is not lost. This removes no notice from the page.
 
@@ -155,14 +155,19 @@ Added on 2026-12-31. Someone who copied the session cookie of an administrator c
 | --- | --- |
 | Making an account an [administrator](0004-tenancy-and-authz.md#invitations-to-the-instance-and-its-administrators), and stopping that | Administrators |
 | Creating a [recovery link](#a-recovery-link-for-a-lost-way-in) | Administrators |
-| A new way to sign in to the own account: beginning to add a passkey, connecting a provider, setting a password without the current one | Administrators. For everyone else the hour counts |
+| Adding, changing or removing a sign-in provider of the instance | Administrators |
+| Resetting the [two-step sign-in](#locked-out) of a person | Administrators |
+| How to sign in to the own account: beginning to add a passkey or an authenticator app, removing one, new recovery codes, connecting and disconnecting a provider, setting a password without the current one | Administrators. For everyone else the hour counts |
 
 - **The recovery link and the new ways to sign in are there because they lead around the first rule.** With a link, a thief enters the account of a second administrator. With a passkey of their own on the stolen account, they sign in themselves, and that sign-in is fresh. Both worked in a test before they had the limit.
+- **A sign-in provider leads around it too.** Whoever controls a provider can sign in to every account that is connected to it. A thief could replace the provider of the instance with their own under the same name, and wait until the owner connects it. Removing a provider also locks out the administrators who sign in only there.
+- **Two-step sign-in is there because it protects against somebody who knows the password.** With the hour, an old cookie and the password were enough to remove the app and then sign in without a second step. With the cookie alone, a thief could add their own app and lock the owner out.
 - **Stopping an administrator needs it too.** Otherwise a thief could first remove everyone who can stop them. Another administrator can still end the stolen session at once: `DELETE /admin/accounts/{account_id}/sessions` needs the hour only, and so does cancelling a recovery link.
 - **Why five minutes.** That is enough to sign in with a second step, go back to the page, read the confirmation and press the button. One minute is not, and it would also refuse people whose provider has a clock that is a little behind, because `auth_time` comes from that clock. With 15 minutes, a cookie could be used three times as long, and nobody needs that time.
 - The rest under `/admin/` keeps the hour. Asking every five minutes for reading would teach people to sign in without looking.
 - The answer is `403` `recent_sign_in_required`, as for the hour. `sign_in_max_age_minutes` in it is 60 or 5, so a client can say which limit counts. The limit is checked before the `Idempotency-Key`, so the same request works after signing in again.
-- Adding a passkey is checked when it begins. The end of it needs the challenge that only this session got, so a person who takes their time at the prompt is not refused.
+- Adding a passkey or an app is checked when it begins. The end of it needs the challenge or the key that only this session got, so a person who takes their time at the prompt is not refused.
+- **The server and the database need the same time.** For a password or a passkey, the database writes when the sign-in was, and the server compares that with its own clock. A database that is some minutes ahead makes the five minutes longer, and one that is more than five minutes behind makes every sign-in too old. This matters only when the two run on different machines, and the [guide](../self-hosting/single-node.md#when-a-sign-in-does-not-count) says so.
 
 **A provider that does not ask again gives no fresh sign-in.** The person gets `sign_in_not_recent`, and the web app names the provider and what to do: sign out there and try again, or use the password or a passkey, if the account has one. An administrator without both has to sign out at the provider. If that does not help either, another administrator can make the change.
 
@@ -227,7 +232,7 @@ Added on 2026-12-30. Someone with an old stolen session could end every other se
 
 **By an administrator.** `DELETE /admin/accounts/{account_id}/sessions` ends every session of a person and every sign-in that waits for its second step.
 
-- It needs a sign-in from the last hour, like everything under `/admin/`.
+- It needs a sign-in from the last hour, and not from the last five minutes, so that an administrator can stop a thief at once.
 - Administrators cannot use it for their own account (`403` `self_sessions`). They have `DELETE /me/sessions`, and the choice at sign-in.
 - The audit log has `account.sessions_revoke` with the administrator and the number of sessions.
 - The person sees it for 30 days: `sessions_ended_at` in `GET /me/two-step`, which also counts for `notice_pending`. It is not part of `reset_at`, because no way to sign in changed, and it shows while two-step sign-in is on.
@@ -277,7 +282,7 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 | Never let a passkey be the only way in | It would force a password or a provider on people who chose neither, and a forgotten password would still need a way back |
 | Ask for a recent sign-in before a session can end others | A session stolen within the last hour could still do it, and someone who lost a phone would have to sign in again before they can sign it out |
 | End all other sessions at every sign-in | People use several devices at once |
-| Ask for a fresh sign-in only before making an administrator | A recovery link or a passkey of the thief leads around it, see [above](#changes-that-need-a-fresh-sign-in) |
+| Ask for a fresh sign-in only before making an administrator | A recovery link, a passkey or a sign-in provider of the thief leads around it, see [above](#changes-that-need-a-fresh-sign-in) |
 | Tell the server at the start of a sign-in which limit it is for | One more value to keep with every running sign-in. Comparing with the session gives the same answer |
 | "Remember this device" | A second secret in the browser that skips the second step. Not needed yet. The [device cookie](#known-devices) skips nothing |
 | Limit wrong passwords for each address only | Someone with many addresses could guess the password of one account without a limit |
