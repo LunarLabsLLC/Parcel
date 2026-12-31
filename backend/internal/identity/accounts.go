@@ -523,8 +523,8 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 	}
 	fromLink = fromLink && current == ""
 	if stored == nil || fromLink {
-		if !principal.SignedInRecently() {
-			return User{}, RecentSignInRequired("Sign in again to set a password.")
+		if err := principal.NeedsSignInWithin(principal.SignInChangeLimit()); err != nil {
+			return User{}, err
 		}
 	} else if valid, err := s.hasher.Verify(ctx, stored, current); err != nil {
 		return User{}, err
@@ -585,10 +585,6 @@ func (s *Service) HasPasswordFrom(ctx context.Context, email string, at time.Tim
 		return false, fmt.Errorf("compare password time: %w", err)
 	}
 	return same, nil
-}
-
-func RecentSignInRequired(detail string) error {
-	return problem.Forbidden("recent_sign_in_required", detail)
 }
 
 func recordAccount(ctx context.Context, tx pgx.Tx, action string, user User, metadata map[string]any) error {

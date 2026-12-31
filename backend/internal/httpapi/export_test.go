@@ -16,7 +16,7 @@ type Route struct {
 	Tenant        bool
 	InstanceAdmin bool
 	SessionOnly   bool
-	RecentSignIn  bool
+	RecentSignIn  time.Duration
 	Throttled     bool
 	Idempotent    bool
 	TeamLead      bool

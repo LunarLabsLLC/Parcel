@@ -231,13 +231,15 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	if err != nil {
 		return Return{}, fmt.Errorf("find connected account: %w", err)
 	}
-	if stated := r.identity.AuthenticatedAt; stated != nil && !(authz.Principal{SignedInAt: *stated}).SignedInRecently() {
+	if stated := r.identity.AuthenticatedAt; stated != nil {
 		current, err := r.accounts.Authenticate(ctx, r.currentSession)
-		if err == nil && current.UserID == userID {
-			return r.refuse(ctx, reasonNotRecent, nil)
-		}
 		if err != nil && !errors.Is(err, ErrNoSession) {
 			return Return{}, err
+		}
+		checked := authz.Principal{SignedInAt: *stated}
+		gainsNothing := current.InstanceAdmin && !checked.SignedInWithin(authz.FreshSignIn) && !stated.After(current.SignedInAt)
+		if current.UserID == userID && (gainsNothing || !checked.SignedInWithin(authz.RecentSignIn)) {
+			return r.refuse(ctx, reasonNotRecent, nil)
 		}
 	}
 	var in SignIn

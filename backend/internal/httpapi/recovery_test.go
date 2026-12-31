@@ -439,6 +439,46 @@ func TestAdministratorsRecoverEachOtherAtTheSameMoment(t *testing.T) {
 	}
 }
 
+func TestARecoveryLinkOfASessionThatEnds(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, mira := in.firstAccount(), in.register("mira", nil)
+	thief := func(password string) (*client, func() response) {
+		b := admin.browser()
+		b.want(200, "POST", "/auth/login", object{"email": admin.email, "password": password})
+		return b, func() response { return b.send("POST", recoveryLink(mira.userID), nil) }
+	}
+	changes := func(from, to string) func() response {
+		return func() response {
+			return admin.send("POST", "/me/password", object{"current_password": from, "new_password": to})
+		}
+	}
+	noLinks := func() {
+		t.Helper()
+		if n := in.count(`SELECT count(*) FROM recovery_links`) + in.count(`SELECT count(*) FROM audit_events WHERE action = 'account.recovery_link_create'`); n != 0 {
+			t.Errorf("%d links or events are left", n)
+		}
+	}
+
+	for _, held := range []*client{admin, mira} {
+		stolen, creates := thief(secret)
+		in.changesDuring(creates, held.userID, `DELETE FROM sessions WHERE id = $1`, stolen.sessionID()).is(401, "unauthenticated")
+	}
+	_, creates := thief(secret)
+	answers := in.inTurn(`users WHERE id = $1`, admin.userID, changes(secret, newSecret), creates)
+	answers[0].is(204, "")
+	answers[1].is(401, "unauthenticated")
+	noLinks()
+
+	admin.recovers(mira)
+	_, creates = thief(newSecret)
+	answers = in.inTurn(`recovery_links WHERE user_id = $1`, mira.userID, creates, changes(newSecret, secret))
+	answers[0].is(201, "")
+	answers[1].is(204, "")
+	_, token, _ := strings.Cut(answers[0].str("url"), "#")
+	in.invalid(token)
+}
+
 func TestTheCleanupRemovesOldRecoveryLinks(t *testing.T) {
 	t.Parallel()
 	in := start(t)

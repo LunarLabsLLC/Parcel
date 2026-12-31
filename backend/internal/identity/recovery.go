@@ -45,25 +45,31 @@ func recoveryLinkInvalid() error {
 	return problem.New(http.StatusNotFound, "recovery_link_invalid", "This recovery link has expired, was replaced or revoked, or was already used.")
 }
 
-func (s *Service) CreateRecoveryLink(ctx context.Context, issuerID, accountID string) (RecoveryLink, error) {
+func (s *Service) CreateRecoveryLink(ctx context.Context, issuer authz.Principal, accountID string) (RecoveryLink, error) {
 	link := RecoveryLink{Token: token.New()}
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := tenancy.HoldNewAccounts(ctx, tx); err != nil {
 			return err
 		}
-		if err := authz.StillInstanceAdmin(ctx, tx, issuerID); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = ANY ($1) ORDER BY id FOR NO KEY UPDATE`, []string{issuer.UserID, accountID}); err != nil {
+			return fmt.Errorf("lock accounts: %w", err)
+		}
+		if err := issuer.StillSignedIn(ctx, tx); err != nil {
+			return err
+		}
+		if err := authz.StillInstanceAdmin(ctx, tx, issuer.UserID); err != nil {
 			return err
 		}
 		account := twostep.Account{ID: accountID}
 		var disabled, atProvider bool
 		err := tx.QueryRow(ctx, `
 			SELECT u.email, u.disabled_at IS NOT NULL, `+onlyProviderOpens+`
-			FROM users u WHERE u.id = $1 FOR NO KEY UPDATE`, accountID).Scan(&account.Email, &disabled, &atProvider)
+			FROM users u WHERE u.id = $1`, accountID).Scan(&account.Email, &disabled, &atProvider)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return problem.NotFound("account")
 		case err != nil:
-			return fmt.Errorf("lock account: %w", err)
+			return fmt.Errorf("read account: %w", err)
 		case disabled:
 			return problem.Conflict("account_disabled", "This account is disabled, so a recovery link would not open it.")
 		case atProvider:
@@ -75,7 +81,7 @@ func (s *Service) CreateRecoveryLink(ctx context.Context, issuerID, accountID st
 		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO recovery_links (user_id, selector, token_hash, issued_by, expires_at) VALUES ($1, $2, $3, $4, $5) RETURNING expires_at`,
-			accountID, []byte(link.Token[:recoverySelector]), token.Hash(link.Token), issuerID, time.Now().Add(recoveryLinkLifetime)).Scan(&link.ExpiresAt)
+			accountID, []byte(link.Token[:recoverySelector]), token.Hash(link.Token), issuer.UserID, time.Now().Add(recoveryLinkLifetime)).Scan(&link.ExpiresAt)
 		if err != nil {
 			return fmt.Errorf("create recovery link: %w", err)
 		}

@@ -23,12 +23,14 @@ export default function Recent({
   done,
   admin = false,
   expired = false,
+  minutes = 60,
 }: {
   user: Schema["User"];
   exit: () => void;
   done: () => void;
   admin?: boolean;
   expired?: boolean;
+  minutes?: number;
 }) {
   const [disabled, setDisabled] = useState<ApiError>();
   const [second, setSecond] = useState(false);
@@ -46,7 +48,9 @@ export default function Recent({
   const passkey = canUse && (expired || methods.isError || methods.data?.passkeys.some((k) => k.usable));
   const available = password || passkey || providers.data?.data.some((p) => p.enabled && p.connection);
   const Dialog = admin ? ScopedPanel : Panel;
-  const cancelLabel = admin ? "Exit admin" : expired ? "Go to sign-in" : "Cancel";
+  const limit = minutes < 60 ? `last ${minutes} minutes` : "last hour";
+  const entry = admin && minutes >= 60;
+  const cancelLabel = entry ? "Exit admin" : expired ? "Go to sign-in" : "Cancel";
   async function finish(me: Schema["Me"], method?: Schema["SecondStepMethod"]) {
     if (me.user.id !== user.id) return switched(me);
     client.setQueryData(["/me"], me);
@@ -74,7 +78,7 @@ export default function Recent({
         cancel={exit}
         cancelLabel={cancelLabel}
         dialog={(title, body, dismiss) => (
-          <Dialog compact locked={admin || expired} title={title} close={dismiss ?? exit}>
+          <Dialog compact locked={entry || expired} title={title} close={dismiss ?? exit}>
             <Offline />
             {body}
           </Dialog>
@@ -87,19 +91,19 @@ export default function Recent({
   return (
     <Dialog
       compact
-      locked={admin || expired}
+      locked={entry || expired}
       title="Sign in again"
       close={exit}
       descriptionId="recent-sign-in"
     >
       <p id="recent-sign-in">
-        {admin ? (
+        {entry ? (
           <>Instance administration needs a {signIn} from the last hour.</>
         ) : expired ? (
           "Your session ended. Sign in to continue."
         ) : (
           <>
-            This change needs a {signIn} from the last hour.
+            This change needs a {signIn} from the {limit}.
             {available && " Sign in again, then retry the change."}
           </>
         )}

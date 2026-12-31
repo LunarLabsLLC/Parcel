@@ -150,7 +150,11 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
       void refresh("/auth/config");
     const access = path.startsWith("/admin/") && adminAccess(result.status, p?.code);
     if (access && !input.signal.aborted)
-      window.dispatchEvent(new CustomEvent("parcel-admin-access", { detail: access }));
+      window.dispatchEvent(
+        new CustomEvent("parcel-admin-access", {
+          detail: { access, minutes: p?.sign_in_max_age_minutes },
+        }),
+      );
     throw new ApiError(
       {
         title: "Request failed",

@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import { useIsMutating } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { Button, Field, Form, Notice } from "@parcel/ui/core";
 import {
   ApiError,
@@ -7,6 +7,7 @@ import {
   clearSignIn,
   client,
   dropAttempt,
+  useConfig,
   useGet,
   useOnline,
   useSingleMutation,
@@ -16,6 +17,8 @@ import { Failure, Result } from "../../api/Feedback";
 import { usePage } from "../../shell/location";
 import { Auth, DisabledAccount, LoginForm, Stage } from "../Stage";
 import { signIn } from "../steps/Terms";
+import { PasskeyButton } from "../steps/PasskeyButton";
+import { supportsPasskeys } from "../steps/passkey";
 import { Second } from "../steps/Second";
 import { rememberSignIn, signedIn, twoStep } from "../steps/account";
 import { EndingSessions } from "../steps/Sessions";
@@ -245,6 +248,10 @@ function RepeatSignIn({
 }) {
   const { go } = usePage();
   const session = useGet("/me", (signal) => api.GET("/me", { signal }));
+  const config = useConfig();
+  const canUse = !!config.data?.passkeys && supportsPasskeys();
+  const methods = useQuery({ ...twoStep, enabled: canUse });
+  const passkey = canUse && !!methods.data?.passkeys.some((k) => k.usable);
   const busy = useIsMutating() > 0;
   const cancel = () => go("/account/security", true);
   if (session.error instanceof ApiError && session.error.problem.status === 401)
@@ -256,7 +263,11 @@ function RepeatSignIn({
           <>
             <Notice tone="info">
               {message}
-              {user.password_changed_at && " Or enter your Parcel password."}
+              {user.password_changed_at
+                ? passkey
+                  ? " Or use your Parcel password or a passkey."
+                  : " Or enter your Parcel password."
+                : passkey && " Or use a passkey."}
             </Notice>
             {user.password_changed_at && (
               <LoginForm
@@ -266,6 +277,7 @@ function RepeatSignIn({
                 nextStep={() => void client.invalidateQueries({ queryKey: ["/auth/attempt"] })}
               />
             )}
+            {passkey && <PasskeyButton finish={finish} />}
             <SignInAgain returnTo={returnTo} hasPassword={!!user.password_changed_at} />
             <Button variant="link" isDisabled={busy} onPress={cancel}>
               Cancel

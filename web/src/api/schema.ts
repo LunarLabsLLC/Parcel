@@ -2368,6 +2368,7 @@ export interface components {
                 detail: string;
             }[];
             notice?: string;
+            sign_in_max_age_minutes?: number;
             current_case?: components["schemas"]["ModerationCaseDetail"];
             current_policy?: components["schemas"]["ModerationPolicy"];
             current_role?: components["schemas"]["Role"];

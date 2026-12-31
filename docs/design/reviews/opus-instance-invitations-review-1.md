@@ -203,7 +203,7 @@ Added on 2026-12-31 by the implementer. Nobody has reviewed these changes.
 
 | # | Result | What changed |
 | --- | --- | --- |
-| S1 | Open | Not part of this change. It becomes its own issue |
+| S1 | Fixed later | Issue #76, with five minutes as proposed, also for taking the right away. A passkey, a provider or a first password that a thief adds to the stolen account led around it too, so an administrator needs the five minutes for those as well. `TestAStolenSessionMakesNoAdministrator`, `TestAStolenSessionOfAnAdministratorAddsNoWayIn`, `TestAProviderThatDoesNotAskAgain` |
 | S2 | Fixed | As proposed: taking the right away deletes the open invitations and recovery links of that person, and inviting looks at the right again after its lock. Used recovery links stay, because their accounts can still replace the password. `TestMakingAnInstanceAdministrator`, `TestInstanceInvitationsThatDoNotWork`, `TestUsingAnInstanceInvitationAtTheSameMoment` |
 | S2, the link that is being created | Fixed too | The review left this open. Creating a recovery link now takes the same lock and looks at the right again: `403 instance_admin_required`. `TestAFormerAdministratorLeavesNoLink` |
 | N1 | Fixed | As proposed. `TestAdministratorsRemoveEachOtherAtTheSameMoment` |

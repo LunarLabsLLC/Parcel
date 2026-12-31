@@ -124,7 +124,7 @@ The Compose file passes on the settings listed in `.env.example`. Add others und
 
 ## Invite people and make administrators
 
-With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation. Members of an organization can invite people to it. An instance administrator can also invite someone who belongs to no organization yet. The web app has no page for that yet. Everything here needs a sign-in from the last hour and does not work with an API key.
+With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation. Members of an organization can invite people to it. An instance administrator can also invite someone who belongs to no organization yet. The web app has no page for that yet. Everything here needs a sign-in from the last hour, and changing who is an administrator needs one from the last five minutes. Nothing here works with an API key.
 
 **Invite a person:**
 
@@ -148,15 +148,18 @@ The link works once, for seven days. The new account has a personal workspace an
 1. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
 2. Send `{ "instance_admin": true }` or `{ "instance_admin": false }` to `PUT /api/v1/admin/accounts/{id}/instance-admin`
 
+`403 recent_sign_in_required` means that your sign-in is older than five minutes. Sign in again and repeat the request. If your provider does not ask who you are, see [below](#when-a-sign-in-does-not-count).
+
 **An administrator can get into every account** with a [recovery link](#lost-passkey-or-forgotten-password), so give this right only to people you trust with that. It does not work for your own account, you cannot give it to a disabled account, and the last administrator keeps it. Have two administrators, so that one can help the other.
 
 **If somebody else had the session of an administrator**, end it first. Then look for what they left:
 
-1. The owner of the session [ends all other sessions](#a-stolen-session) and sets a new password. Until then, the other person can go on.
-2. `GET /api/v1/admin/audit-events?action_prefix=account.instance_admin_` shows who became an administrator or stopped being one. Correct what should not be there. If no administrator of yours is left, use the [command for the database](#lost-passkey-or-forgotten-password).
-3. `GET /api/v1/admin/invitations` shows the open invitations. Delete those that nobody can explain: a new password does not end them.
-4. `GET /api/v1/admin/audit-events?action_prefix=instance_invitation.` shows every invitation that was made, also those that were used and are no longer in the list. Look for the account of each address that nobody can explain: `GET /api/v1/admin/accounts?email={address}`. That account stays when the invitation is gone.
-5. Do the same for [recovery links](#lost-passkey-or-forgotten-password).
+1. The owner of the session [ends all other sessions](#a-stolen-session) and sets a new password. Until then, the other person can go on. Then the owner removes every passkey, authenticator app and connected provider of their account that is not theirs: a new password does not end those.
+2. **Check the sign-in providers:** `GET /api/v1/admin/audit-events?action_prefix=identity_provider.` shows who added, changed or removed one. Whoever controls a provider can sign in to every account that is connected to it. Remove a provider that nobody can explain, and one whose settings somebody else changed. That also ends every connection to it. Do this **before** anyone connects their account again, also when the name on the button is the one you know.
+3. `GET /api/v1/admin/audit-events?action_prefix=account.instance_admin_` shows who became an administrator or stopped being one. Correct what should not be there. If no administrator of yours is left, use the [command for the database](#lost-passkey-or-forgotten-password).
+4. `GET /api/v1/admin/invitations` shows the open invitations. Delete those that nobody can explain: a new password does not end them.
+5. `GET /api/v1/admin/audit-events?action_prefix=instance_invitation.` shows every invitation that was made, also those that were used and are no longer in the list. Look for the account of each address that nobody can explain: `GET /api/v1/admin/accounts?email={address}`. That account stays when the invitation is gone.
+6. Do the same for [recovery links](#lost-passkey-or-forgotten-password).
 
 Taking the right away from an administrator ends their open invitations and recovery links for good, also when they get the right back later.
 
@@ -172,6 +175,7 @@ People can sign in with an account at Google, Keycloak, Authentik or another Ope
 
 Things to know:
 
+- Adding, changing and removing a provider needs a sign-in from the last five minutes. Reading and testing one needs a sign-in from the last hour.
 - **The provider must report the email address as verified**, with `email_verified: true` in the ID token. Without it nobody can connect an account.
 - **Accounts are not joined by email address.** The first time, a person proves an existing account with its password, or creates a new one. With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation.
 - **A provider in your own network** is refused at first. List its origin, then restart:
@@ -182,9 +186,26 @@ Things to know:
 
   It needs HTTPS with a certificate that the server trusts. Plain HTTP works on a loopback address only.
 - When a sign-in fails at the provider, the person sees a general message. The log of the server has the cause: look for `sign-in at a provider failed`. When Parcel does not accept a verified email address, look for `reported a verified address`: it has the reason, not the address.
-- Sensitive pages need a sign-in from the last hour. Parcel asks the provider with `max_age` and reads `auth_time` from the ID token. Turn that claim on if your provider leaves it out: without it, a provider that remembers people opens these pages with one click. Once Parcel has seen the claim, a sign-in without it no longer opens them, so leave it on. `requires_auth_time` of the provider in `GET /api/v1/admin/authentication` says whether that is so, and the log says it once.
+- Sensitive pages need a sign-in from the last hour, and a few changes of an administrator one from the [last five minutes](#when-a-sign-in-does-not-count). Parcel asks the provider with `max_age` and reads `auth_time` from the ID token. Turn that claim on if your provider leaves it out: without it, a provider that remembers people opens these pages with one click. Once Parcel has seen the claim, a sign-in without it no longer opens them, so leave it on. `requires_auth_time` of the provider in `GET /api/v1/admin/authentication` says whether that is so, and the log says it once.
 - **If a provider stopped sending `auth_time`, turn it on again there.** The only other way back is to remove the provider and add it again, and that costs every connection to it: people have to connect it again with their password, and those who had no other way to sign in cannot enter their account any more. `accounts_without_another_way` says how many that are. Turning the provider off and on or changing its secret resets nothing.
-- Keep a password for at least one instance administrator, for the day the provider is down.
+- Keep a password for at least one instance administrator, for the day the provider is down or its settings have to change.
+
+### When a sign-in does not count
+
+An administrator needs a sign-in from the last five minutes for these changes:
+
+- who is an administrator
+- a recovery link for a person, and resetting their two-step sign-in
+- the sign-in providers of the instance
+- how they sign in to their own account: passkeys, the authenticator app, recovery codes, connected providers and a first password
+
+Some providers let a person through without asking again, and Google is one of them. Parcel then says that the provider did not ask, and nothing changes. Do one of these:
+
+1. Sign in with your password or a passkey instead.
+2. If you have neither, sign out at the provider, then sign in to Parcel again. After that, add a passkey within five minutes, so you do not need this the next time.
+3. If the provider still reports an old time, ask another administrator to make the change.
+
+**If Parcel asks again right after every sign-in**, also with a password, look at the clocks. When PostgreSQL runs on another machine, both machines need the same time, for example with NTP. A database that is more than five minutes behind makes every sign-in too old. One that is ahead makes the five minutes longer, and nobody notices.
 
 [ADR 0009](../adr/0009-sign-on.md) explains the rules.
 
@@ -200,7 +221,7 @@ Everyone can add an authenticator app or a passkey to their own account, in the 
 **When someone is locked out**, make sure that the person is who they say. Then find the account and reset it, as an instance administrator. In the web app, this is under **Instance administration**, **People**. With the API:
 
 1. `GET /api/v1/admin/accounts?email=mira@example.com`
-2. `DELETE /api/v1/admin/accounts/{id}/two-step`
+2. `DELETE /api/v1/admin/accounts/{id}/two-step`. It needs a sign-in from the last five minutes.
 
 The person signs in with the password or provider alone and sets it up again. Both steps are in the [audit log of the instance](#the-audit-log-of-the-instance), and `reset_at` in `GET /api/v1/me/two-step` tells the person. If you are the only administrator, use the database:
 
@@ -246,7 +267,7 @@ The reset answers `409 last_sign_in_method` when a passkey is the only way in. I
 
 1. Make sure that the person is who they say. **Whoever has the link can take the account.**
 2. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
-3. Create the link: `POST /api/v1/admin/accounts/{id}/recovery-link`. The answer has `url` once. Parcel does not send it.
+3. Create the link: `POST /api/v1/admin/accounts/{id}/recovery-link`. It needs a sign-in from the last five minutes. The answer has `url` once. Parcel does not send it.
 4. Hand it over in a way that only this person can read. The link works once, for 24 hours.
 
 The person sets a new password with it. This also removes their authenticator app, passkeys and recovery codes, and signs them out everywhere. API keys and connected providers stay. Tell the person to do this **right away**:
@@ -476,7 +497,7 @@ From then on:
 - Public files above 100 MiB wait for your decision. Set `oversize_action` to `allow` if you accept the risk, or raise the limits here and in `clamav/clamd.conf`.
 - Someone has to read the queue. It is in the web app under **Moderation** for instance administrators, and in the API at `/api/v1/admin/moderation/cases`. The most severe cases come first.
 - Anyone can report a file at `/report` on your app address, without an account. Publish that address, for example in your terms.
-- Administration asks you to sign in again when your last sign-in is older than one hour.
+- Administration asks you to sign in again when your last sign-in is older than one hour. [A few changes](#when-a-sign-in-does-not-count) ask after five minutes.
 
 To use a hash list, mount the file into the `parcel` container and set its path in `PARCEL_HASH_LIST_FILE`. Keep it out of images, backups and repositories that others can read. Never use a list without the permission of its provider.
 
@@ -535,11 +556,11 @@ The version with sign-in providers stops at startup when the table `user_identit
 | `409 policy_changed`, `409 case_changed` | Someone changed the policy or the case after you read it. Nothing was done. The answer contains the current state: look at it, then send the request again with its `updated_at` |
 | `409 attestation_forbidden` | `PARCEL_CLOUDFLARE_ATTESTATION` is not `permitted`. See [Tell Parcel](cloudflare-csam.md#5-tell-parcel) |
 | `403 object_quarantined` | A scanner or an administrator blocked the file |
-| `403 recent_sign_in_required` | Administration needs a sign-in from the last hour. Sign in again |
+| `403 recent_sign_in_required` | The request needs a newer sign-in: `sign_in_max_age_minutes` says how old it can be. Sign in again. If that does not help, see [When a sign-in does not count](#when-a-sign-in-does-not-count) |
 | `403 two_step_required` | The organization requires two-step sign-in, and this member does not use it |
 | `409 passkeys_unavailable` | `PARCEL_PUBLIC_URL` has an IP address or no `https`. See [Two-step sign-in](#two-step-sign-in) |
 | Every code of an authenticator app is wrong | The clock of the server or the phone is wrong, or `PARCEL_SECRET_KEY` changed. The second gives a `500` and an error in the log |
-| `sign_in_not_recent` after signing in at a provider | The provider let you through without checking who you are. Sign out there first, or sign in with a password. If that does not help, the provider stopped sending `auth_time`: turn it on again there |
+| `sign_in_not_recent` after signing in at a provider | The provider let you through without checking who you are. Sign out there first, or sign in with a password or a passkey, see [above](#when-a-sign-in-does-not-count). If that does not help, the provider stopped sending `auth_time`: turn it on again there |
 | S3 clients get `SignatureDoesNotMatch` | The secret is wrong, or the proxy changes the host, path or query |
 | S3 clients get `RequestTimeTooSkewed` | A clock is wrong |
 | A presigned S3 URL gets `AccessDenied` | The message says why: the instance does not allow signed links, see [Share files publicly](#share-files-publicly), the person who made the key may not share files, or the sharing policy does not allow [this URL](../storage/s3-compatibility.md#presigned-urls) |
