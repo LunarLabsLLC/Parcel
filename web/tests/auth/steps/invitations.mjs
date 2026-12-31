@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { button, heading, text } from "../../sharing/fixture.mjs";
 import { api, register } from "./fixture.mjs";
-import { hold } from "./recovery.mjs";
+import { hold, lose } from "./recovery.mjs";
 
 export async function acceptance({ page, check, sql, owner, invite, org }) {
   const visitor = await page();
@@ -43,11 +43,21 @@ export async function acceptance({ page, check, sql, owner, invite, org }) {
   await visitor.waitForURL(/\/(acme\/|welcome|\?org=acme)/);
   const guest = await page();
   const request = await invite("riley@example.org");
-  await guest.route(checkPath, (route) => route.abort(), { times: 1 });
+  await guest.route(checkPath, lose, { times: 1 });
   await guest.goto(request.url);
   await heading(guest, "Cannot reach the server");
+  const probe = await hold(guest, "**/api/v1/auth/config");
+  await guest.context().setOffline(true);
+  await guest.waitForFunction(() => !navigator.onLine);
+  await guest.context().setOffline(false);
+  const retry = guest.getByRole("button", { name: "Try again", disabled: false });
+  await retry.waitFor();
+  assert.ok(await guest.evaluate(() => navigator.onLine));
   await check(guest, "accept-no-answer");
+  await retry.click();
   await heading(guest, "Join Acme");
+  await probe.sent;
+  probe.release();
   await guest.locator("input[name=name]").fill("Riley Clark");
   await guest.locator("input[name=password]").fill(randomUUID());
   await api(owner, "/orgs/" + org + "/invitations/" + request.invitation.id, undefined, "DELETE");

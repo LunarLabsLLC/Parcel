@@ -6,8 +6,11 @@ import { join } from "node:path";
 const directory =
   process.env.PARCEL_SCREENSHOTS ??
   fileURLToPath(new URL("../../../../docs/design/reviews/screens/phase2-sharing/", import.meta.url));
+const suite = process.env.PARCEL_TEST_TWO_STEP;
+const invitationReview =
+  suite === "invitations" || (suite === "recovery" && process.env.PARCEL_RECOVERY_CASE === "manage");
 export const sizes = [
-  [1440, 960],
+  [1440, invitationReview ? 900 : 960],
   [1024, 900],
   [768, 1024],
   [390, 844],
@@ -206,7 +209,7 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
         await trigger.click();
         await page.getByRole("listbox").waitFor();
       }
-      for (const colorScheme of compact ? ["light"] : ["light", "dark"]) {
+      for (const colorScheme of compact && !invitationReview ? ["light"] : ["light", "dark"]) {
         await page.emulateMedia({ colorScheme });
         if (name === "closed-link-stopped")
           await page.waitForFunction(
