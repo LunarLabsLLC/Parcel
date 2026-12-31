@@ -28,7 +28,7 @@ export async function authorize(p, pwd) {
   await role(p, "heading", "Sign in again").waitFor({ state: "hidden" });
 }
 
-function seed(sql) {
+export function seed(sql) {
   sql(`INSERT INTO audit_events (actor_type, actor_id, actor_name, action, resource_type, resource_id, resource_name, metadata, ip, user_agent, request_id, created_at)
     SELECT 'user', u.id, u.name, 'account.login', 'account', u.id, u.email,
       (ARRAY['{"method":"password"}','{"method":"password","second_step":"authenticator_app"}','{"method":"passkey"}','{"method":"provider","provider":"Keycloak"}'])[1+i%4]::jsonb,

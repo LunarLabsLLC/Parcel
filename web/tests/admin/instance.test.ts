@@ -23,7 +23,7 @@ test("the instance picker covers every action the server records and every fixtu
 test("a retention change shows both limits in the row and the inspector", () => {
   const event = sample("instance.audit_retention_update");
   expect(words(event)).toMatchObject({
-    label: "Changed how long this log is kept",
+    label: "Changed log retention",
     sentence: true,
     extra: "365 days to 90 days",
   });

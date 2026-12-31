@@ -188,7 +188,10 @@ async function check(p, label, session, view) {
       "security",
     ].includes(label);
     if (process.env.PARCEL_TEST_TWO_STEP === "audit-retention") {
-      const views = sizes.filter(([width]) => width !== 1024);
+      const views =
+        label === "retention-focus"
+          ? [...sizes, ...variants.filter(([, , name]) => name === "zoom-200")]
+          : sizes;
       return capture(
         p,
         label,

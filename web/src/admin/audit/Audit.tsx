@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Button, Copy, date, Empty, Loading, useMedia } from "@parcel/ui";
+import { Button, Copy, date, Empty, Loading, Notice, useMedia } from "@parcel/ui";
 import { EventRow } from "../../activity/Events";
 import { ApiError, useOnline } from "../../api/client";
 import { Failure } from "../../api/Feedback";
@@ -11,6 +11,7 @@ import Details, { line, targetPath } from "./Details";
 import { count, type Event, type Filters, type Log, useRetention } from "./log";
 import { browserName, deletion, duration, stamp } from "./words";
 import a from "../../activity/Activity.module.css";
+import admin from "../Admin.module.css";
 import s from "./Audit.module.css";
 
 function days(events: Event[]) {
@@ -29,7 +30,9 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
     log.snapshot,
   );
   const online = useOnline();
-  const { data: settings } = useRetention(false);
+  const { data: settings } = useRetention(online);
+  const warning =
+    settings?.deletion_starts_at && deletion(settings.retention_days, settings.deletion_starts_at);
   const phone = useMedia("(max-width:47.9375rem)");
   const short = useMedia("(height < 40rem)");
   const single = phone || short;
@@ -127,11 +130,8 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
   return (
     <div className={a.layout}>
       <Header>
-        <div className="row between">
-          <Link to={retention} className="small">
-            Retention
-          </Link>
-          {asOf && (
+        {asOf && (
+          <>
             <small className="term">
               As of{" "}
               <time dateTime={asOf}>
@@ -140,20 +140,33 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
                   : stamp(asOf)}
               </time>
             </small>
-          )}
-        </div>
-        {asOf && (
-          <Button
-            icon="refresh-arrow"
-            tip={reason}
-            isDisabled={disabled}
-            onPress={() => void log.read("newest")}
-          >
-            Load newest events
-          </Button>
+            <Button
+              icon="refresh-arrow"
+              tip={reason}
+              isDisabled={disabled}
+              onPress={() => void log.read("newest")}
+            >
+              Load newest events
+            </Button>
+          </>
         )}
+        <Button variant="quiet" size="sm" onPress={() => void navigate({ to: retention })}>
+          Retention
+        </Button>
       </Header>
       <div className={a.body} ref={body} onScroll={single ? remember : undefined}>
+        {warning && (
+          <div className={admin.inset}>
+            <Notice tone="caution">
+              <div className="row between wrap">
+                <strong>{warning}</strong>
+                <Link className={s.review} to={retention}>
+                  Review retention
+                </Link>
+              </div>
+            </Notice>
+          </div>
+        )}
         <FilterBar filters={filters} apply={apply} busy={busy} />
         <span className="sr" role="status">
           {announcement}
@@ -237,9 +250,7 @@ export default function Audit({ log, own }: { log: Log; own: string }) {
             )}
             {settings && (
               <small>
-                {settings.deletion_starts_at
-                  ? deletion(settings.retention_days, settings.deletion_starts_at)
-                  : "This log keeps events for " + duration(settings.retention_days) + "."}
+                {warning || "This log keeps events for " + duration(settings.retention_days) + "."}
               </small>
             )}
           </div>

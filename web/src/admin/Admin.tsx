@@ -1,7 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Actions, Button, Icon, Loading, Tile, useMedia } from "@parcel/ui";
+import { Actions, Button, Icon, Loading, Status, Tile, useMedia } from "@parcel/ui";
 import { api, client, useGet, useOnline, type Schema } from "../api/client";
 import { AdminDenied, Offline, Result } from "../api/Feedback";
 import { instanceAppearance } from "../account/preferences";
@@ -9,7 +9,7 @@ import { parseQuery } from "../shell/search";
 import { usePage, useTitle } from "../shell/location";
 import { adminTitle, authentication, isPeople, moderation as root, retention } from "./access";
 import { AreaNotice } from "./policy/Exposure";
-import { createLog } from "./audit/log";
+import { createLog, useRetention } from "./audit/log";
 import s from "../shell/Shell.module.css";
 import styles from "./Admin.module.css";
 
@@ -56,6 +56,9 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
   const people = isPeople(path);
   const settings = path === retention;
   const audit = path === "/admin/audit" || settings;
+  const { data: limit } = useRetention(!denied && !access && online && !audit);
+  const waiting = limit?.deletion_starts_at;
+  const auditLabel = waiting ? "Audit log · Deletion waiting" : "Audit log";
   const [log] = useState(createLog);
   const organizations = path === "/admin/organizations";
   const moderation = !auth && !people && !organizations && !audit;
@@ -185,12 +188,18 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
               </Link>
               <Link
                 to="/admin/audit"
-                aria-label="Audit log"
+                aria-label={auditLabel}
                 data-current={audit || undefined}
-                title={rail ? "Audit log" : undefined}
+                title={rail || waiting ? auditLabel : undefined}
+                className={rail ? styles.auditRail : undefined}
               >
                 <Icon name="activity" variant={audit ? "bold" : "linear"} size="md" />
-                {!rail && "Audit log"}
+                {!rail && <span className="grow">Audit log</span>}
+                {waiting && (
+                  <Status tone="caution">
+                    <span className="sr">Deletion waiting</span>
+                  </Status>
+                )}
               </Link>
             </div>
           </nav>
@@ -209,7 +218,7 @@ export default function Admin({ me, previous }: { previous: string; me: Schema["
                   },
                   { label: "People", icon: "people", run: () => go("/admin/people") },
                   { label: "Authentication", icon: "security-user", run: () => go(authentication) },
-                  { label: "Audit log", icon: "activity", run: () => go("/admin/audit") },
+                  { label: auditLabel, icon: "activity", run: () => go("/admin/audit") },
                 ]}
               >
                 <Button variant="quiet" icon="sidebar-left" tip="Instance navigation" />

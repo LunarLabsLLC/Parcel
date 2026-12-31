@@ -181,6 +181,7 @@ export function Result<T>({
   permission,
   inline = false,
   layout,
+  lines,
   ...errors
 }: {
   query: Query<T>;
@@ -188,6 +189,7 @@ export function Result<T>({
   permission?: string;
   inline?: boolean;
   layout?: ComponentProps<typeof Loading>["layout"];
+  lines?: number;
   failure?: string;
   clearFilters?: () => void;
 }) {
@@ -211,7 +213,7 @@ export function Result<T>({
       {query.data != null &&
       (waiting || !(query.error instanceof ApiError && [403, 404].includes(query.error.problem.status)))
         ? children(query.data)
-        : (!online || !query.error || waiting) && <Loading layout={layout} />}
+        : (!online || !query.error || waiting) && <Loading layout={layout} lines={lines} />}
     </>
   );
 }

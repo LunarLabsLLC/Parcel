@@ -6,10 +6,11 @@ import { parameters, type Event, type Filters } from "./log";
 import { display } from "../policy/model";
 
 export const separator = "\u00a0· ";
-const calendarDate = (value: string) => date(value).replaceAll(" ", "\u00a0");
+export const calendarDate = (value: string, time = false) =>
+  date(value, time).replaceAll(" ", "\u00a0").replace(",\u00a0", ", ");
 export const duration = (days: number) => display("retention_days", days);
-export const deletion = (days: number, at: string) =>
-  "Events older than " + duration(days) + " will be deleted on " + calendarDate(at) + ".";
+export const deletion = (days: number, at: string, time = false) =>
+  "Events older than " + duration(days) + " will be deleted on " + calendarDate(at, time) + ".";
 export const groups: Record<string, string> = {
   "account.": "All account events",
   "account.recovery_link_": "All recovery link events",

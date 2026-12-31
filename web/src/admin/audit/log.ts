@@ -77,10 +77,11 @@ export function createLog() {
       });
       if (signal.aborted) return;
       if (!older) log.position = 0;
-      const { retention_days, deletion_starts_at } = data!;
+      const { retention_days, deletion_starts_at, replaced_days } = data!;
       client.setQueryData<Schema["InstanceAuditSettings"]>([settings], {
         retention_days,
         deletion_starts_at,
+        replaced_days,
       });
       const events = older ? state.events.concat(data!.data) : data!.data;
       set({

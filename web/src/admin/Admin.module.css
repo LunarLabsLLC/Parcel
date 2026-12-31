@@ -58,6 +58,16 @@
 .instance .crumb a {
   max-width: 45%;
 }
+.auditRail {
+  position: relative;
+}
+.auditRail [data-tone="caution"] {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--pc-space-1));
+  inset-inline-end: 0;
+  background: var(--pc-caution-subtle);
+  border-radius: var(--pc-radius-sm);
+}
 .instance main > :global(.scroll) {
   position: relative;
   gap: 0;

@@ -526,13 +526,20 @@ test("Reload policy reconciles a saved draft without issuing another write", asy
   expect(requests.map((r) => r.method)).toEqual(["POST", "POST", "PATCH", "GET"]);
 });
 
+const annual = { retention_days: 365, deletion_starts_at: null, replaced_days: null };
+const reduction = { retention_days: 30, deletion_starts_at: "2027-01-07T00:03:00Z", replaced_days: 365 };
+
 test("audit retention accepts only changed whole days in range and requires confirmation", async () => {
-  answers.push(Response.json({ retention_days: 365, deletion_starts_at: null }));
+  answers.push(Response.json(annual));
   await mount(<Retention />, retention);
   const review = await until(() => button("Review change"));
   expect(review.disabled).toBe(true);
   for (const value of ["", "29", "3651", "90.5", "1e2"]) {
+    const input = document.querySelector<HTMLInputElement>('input[name="retention_days"]')!;
+    input.focus();
     await fill("retention_days", value);
+    await until(() => !document.body.textContent?.includes("Enter a whole number"));
+    input.blur();
     await shows("Enter a whole number from 30 to 3,650.");
     expect(review.disabled).toBe(true);
   }
@@ -546,7 +553,7 @@ test("audit retention accepts only changed whole days in range and requires conf
   await fill("retention_days", "3650");
   await press("Review change");
   await shows("The longer limit applies immediately.");
-  answers.push(Response.json({ retention_days: 3650, deletion_starts_at: null }));
+  answers.push(Response.json({ ...annual, retention_days: 3650 }));
   await press("Save limit");
   await shows("This log now keeps events for 3,650 days.");
   expect(await requests[1].json()).toEqual({ retention_days: 3650 });
@@ -554,33 +561,53 @@ test("audit retention accepts only changed whole days in range and requires conf
 });
 
 test("an intermediate limit keeps the server date until a save cancels deletion", async () => {
-  const pending = { retention_days: 30, deletion_starts_at: "2027-01-07T00:03:00Z" };
   const log = createLog();
   answers.push(
-    Response.json({ retention_days: 365, deletion_starts_at: null, data: [], next_cursor: "more" }),
-    Response.json({ ...pending, data: [], next_cursor: null }),
+    Response.json({ ...annual, data: [], next_cursor: "more" }),
+    Response.json({ ...reduction, data: [], next_cursor: null }),
   );
   await log.read("first");
   await log.read("older");
-  expect(client.getQueryData([settings])).toEqual(pending);
-  answers.push(Response.json(pending));
+  expect(client.getQueryData([settings])).toEqual(reduction);
+  answers.push(Response.json(reduction));
   await mount(<Retention />, retention);
-  await shows("Events older than 30 days will be deleted on 7\u00a0Jan\u00a02027.");
+  await shows("Events older than 30 days will be deleted on 7\u00a0Jan\u00a02027, 00:03\u00a0UTC.");
   await fill("retention_days", "90");
   await until(() => !button("Review change")?.disabled);
   await press("Review change");
-  answers.push(Response.json({ ...pending, retention_days: 90 }));
+  await shows("The date does not change. To cancel the deletion, set 365 days or more.");
+  answers.push(Response.json({ ...reduction, retention_days: 90 }));
   await press("Save limit");
-  await shows("Events older than 90 days will be deleted on 7\u00a0Jan\u00a02027.");
-  expect(document.body.textContent).not.toContain("Scheduled deletion canceled");
-  await fill("retention_days", "365");
-  await until(() => !button("Review change")?.disabled);
-  await press("Review change");
-  answers.push(Response.json({ retention_days: 365, deletion_starts_at: null }));
+  await shows("The limit is now 90 days. The date did not change.");
+  await press("Restore 365 days");
+  await shows("This cancels the deletion scheduled for 7\u00a0Jan\u00a02027. No event is deleted.");
+  answers.push(Response.json(annual));
   await press("Save limit");
-  await shows("Scheduled deletion canceled.");
+  await shows("Scheduled deletion cancelled.");
   expect(document.body.textContent).not.toContain("7\u00a0Jan\u00a02027");
   expect(requests.map((r) => r.method)).toEqual(["GET", "GET", "GET", "PUT", "PUT"]);
+});
+
+test.each([true, false])("an unanswered limit change reads the setting once (saved %s)", async (saved) => {
+  answers.push(
+    Response.json(annual),
+    new Response(null, { status: 500 }),
+    Response.json(saved ? reduction : annual),
+  );
+  await mount(<Retention />, retention);
+  await fill("retention_days", "30");
+  await until(() => !button("Review change")?.disabled);
+  await press("Review change");
+  await press("Save limit");
+  if (saved) {
+    await shows("To cancel the deletion, set 365 days or more.");
+    await until(() => !dialog());
+  } else {
+    await shows("Parcel got no answer. The limit is still 365 days.");
+    expect(button("Save limit")?.disabled).toBe(false);
+  }
+  expect(requests.map((r) => r.method)).toEqual(["GET", "PUT", "GET"]);
+  expect(requests.every((r) => r.url.endsWith(settings))).toBe(true);
 });
 
 test("focus checks /me in admin and a changed identity clears the session", async () => {
