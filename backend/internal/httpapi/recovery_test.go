@@ -98,7 +98,7 @@ func TestARecoveryLinkForALostPasskey(t *testing.T) {
 			t.Errorf("a password of %d bytes = %s", len(weak), r.body)
 		}
 	}
-	if r := b.want(204, "POST", useRecovery, recovering(token, newSecret)); len(r.body) != 0 || len(r.Cookies()) != 0 {
+	if r := b.want(204, "POST", useRecovery, recovering(token, newSecret)); len(r.body) != 0 || len(r.Cookies()) != 1 || r.Cookies()[0].Name != "parcel_device" {
 		t.Errorf("using it = %s %v", r.body, r.Cookies())
 	}
 

@@ -220,6 +220,10 @@ paths:
         With `end_other_sessions` the sign-in also ends every other session of the account, at the same moment as it opens the
         new one. Someone with an old session can therefore not end the new one first. Parcel keeps the choice until the second
         step is done, and ends nothing before that.
+
+        Above 10 tries a minute for a client address or an account, the answer is `429` `rate_limited`, also with the right
+        password. A complete sign-in, a new password and a used recovery link also set a device cookie. Tries that send it for
+        its account count on their own, so wrong passwords from elsewhere do not block them.
       security: []
       requestBody:
         required: true
@@ -383,6 +387,9 @@ paths:
         Only in the step `second_step`. `401` `invalid_code` means that the code is wrong or was used before. After 5 wrong codes
         of an authenticator app in a row the account has to wait, longer each time: `429` with `Retry-After`. Recovery codes and
         passkeys work meanwhile. `403` `account_disabled` comes only after the right code.
+
+        The three routes of the second step share 10 tries a minute for each running sign-in, and do not count the client address.
+        Without its cookie they do. Above that, the answer is `429` `rate_limited`.
       security: []
       requestBody:
         required: true
@@ -573,6 +580,8 @@ paths:
         hour for it: `403` `recent_sign_in_required`. The same goes for an account with `password_from_recovery_link`, because
         whoever used the link may not have been its owner. Providers stay connected, see `GET /me/providers`. A recovery link
         that was not used stops working.
+
+        Above 10 tries a minute for a session or a client address, the answer is `429` `rate_limited`.
       security:
         - session: []
       requestBody:

@@ -60,6 +60,7 @@ func (s *Server) returnFromProvider(rq *transport.Request) error {
 	if back.Session != nil {
 		s.clearCookie(rq.W, attemptCookie)
 		s.setCookie(rq.W, sessionCookie, back.Session.Token, back.Session.ExpiresAt)
+		s.rememberDevice(rq.W, back.User)
 	}
 	path := continuePath
 	if back.Connecting {

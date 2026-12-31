@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,5 +152,39 @@ func TestUnlockToken(t *testing.T) {
 		if works {
 			t.Errorf("%s token works", name)
 		}
+	}
+}
+
+func TestDeviceToken(t *testing.T) {
+	s := signer(t, secret, "")
+	d := Device{ID: "laptop", Email: "mira@example.test", PasswordSetAt: now.Add(-time.Hour + 123*time.Microsecond), ExpiresAt: now.Add(time.Minute)}
+	token := s.DeviceToken(d)
+	if strings.Contains(token, "mira") {
+		t.Errorf("the token names its account: %s", token)
+	}
+	for name, by := range map[string]*Signer{"same key": s, "previous key": signer(t, other, secret)} {
+		if got, ok := by.VerifyDevice(token, d.Email, now); !ok || got.ID != d.ID || !got.PasswordSetAt.Equal(d.PasswordSetAt) || !got.ExpiresAt.Equal(d.ExpiresAt) {
+			t.Errorf("%s: %+v, %v", name, got, ok)
+		}
+	}
+	fields := strings.Split(token, ".")
+	changed := func(i int, value string) string {
+		copied := slices.Clone(fields)
+		copied[i] = value
+		return strings.Join(copied, ".")
+	}
+	for name, forged := range map[string]string{
+		"empty": "", "no signature": changed(3, ""), "another device": changed(0, "phone"), "another password": changed(1, "1"), "longer lifetime": changed(2, "1900000000"),
+		"extra field": token + ".x", "other key": signer(t, other, "").DeviceToken(d), "viewer token": s.ViewerToken("laptop", d.ExpiresAt),
+	} {
+		if _, ok := s.VerifyDevice(forged, d.Email, now); ok {
+			t.Errorf("%s works", name)
+		}
+	}
+	if _, ok := s.VerifyDevice(token, "zoe@example.test", now); ok {
+		t.Error("the token works for another account")
+	}
+	if _, ok := s.VerifyDevice(token, d.Email, d.ExpiresAt); ok {
+		t.Error("the token works after its end")
 	}
 }

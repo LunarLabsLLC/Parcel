@@ -15,8 +15,6 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/identity"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/idempotency"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/problem"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/ratelimit"
-	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/reqctx"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/publicpage"
 	"github.com/LunarLabsLLC/Parcel/packages/contracts"
 )
@@ -126,8 +124,8 @@ func (s *Server) handle(pattern string, a guard, h transport.Handler, options ..
 
 func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req *http.Request) error {
 	if r.throttled {
-		if wait, ok := s.credentials.Allow("ip:"+ratelimit.ClientKey(reqctx.From(req.Context()).ClientIP), time.Now()); !ok {
-			return tooManyRequests(w, wait)
+		if err := s.limitAddress(w, req); err != nil {
+			return err
 		}
 	}
 	if len(req.Header.Values("Authorization")) == 0 {
@@ -240,7 +238,7 @@ func (s *Server) register() {
 
 	s.handle("GET /auth/config", public, s.authConfig)
 	s.handle("POST /auth/register", public, s.registerAccount, throttled)
-	s.handle("POST /auth/login", public, s.login, throttled)
+	s.handle("POST /auth/login", public, s.login)
 	s.handle("POST /auth/logout", sessionUser, s.logout)
 	s.handle("POST /auth/invitations/preview", public, s.previewInvitation, throttled)
 	s.handle("POST /auth/invitations/accept", sessionUser, s.acceptInvitation, throttled)
@@ -252,11 +250,11 @@ func (s *Server) register() {
 	s.handle("GET "+provider+"/callback", public, s.returnFromProvider)
 	s.handle("GET /auth/attempt", public, s.getSignInAttempt)
 	s.handle("DELETE /auth/attempt", public, s.dropSignInAttempt)
-	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword, throttled)
+	s.handle("POST /auth/attempt/connect", public, s.connectWithPassword)
 	s.handle("POST /auth/attempt/register", public, s.registerWithProvider, throttled)
-	s.handle("POST /auth/attempt/code", public, s.finishSignInWithCode, throttled)
-	s.handle("POST /auth/attempt/passkey", public, s.finishSignInWithPasskey, throttled)
-	s.handle("POST /auth/attempt/passkey/challenge", public, s.startSecondStepWithPasskey, throttled)
+	s.handle("POST /auth/attempt/code", public, s.limitAttempt(s.finishSignInWithCode))
+	s.handle("POST /auth/attempt/passkey", public, s.limitAttempt(s.finishSignInWithPasskey))
+	s.handle("POST /auth/attempt/passkey/challenge", public, s.limitAttempt(s.startSecondStepWithPasskey))
 	s.handle("POST /auth/passkey/challenge", public, s.startPasskeySignIn, throttled)
 
 	s.handle("GET /me", anyCaller, s.getMe)

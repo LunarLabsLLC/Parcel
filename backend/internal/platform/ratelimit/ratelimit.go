@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"crypto/sha256"
 	"net/netip"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ type Limiter struct {
 	perSecond rate.Limit
 	burst     int
 	refill    time.Duration
-	tracked   map[string]*bucket
+	tracked   map[[sha256.Size]byte]*bucket
 	nextSweep time.Time
 }
 
@@ -29,17 +30,18 @@ type bucket struct {
 
 func New(perSecond float64, burst int) *Limiter {
 	refill := time.Duration(float64(burst) / perSecond * float64(time.Second))
-	return &Limiter{perSecond: rate.Limit(perSecond), burst: burst, refill: max(refill, idleAfter), tracked: map[string]*bucket{}}
+	return &Limiter{perSecond: rate.Limit(perSecond), burst: burst, refill: max(refill, idleAfter), tracked: map[[sha256.Size]byte]*bucket{}}
 }
 
 func (l *Limiter) Allow(key string, now time.Time) (retryAfter time.Duration, ok bool) {
+	id := sha256.Sum256([]byte(key))
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.sweep(now)
-	b, found := l.tracked[key]
+	b, found := l.tracked[id]
 	if !found {
 		b = &bucket{limiter: rate.NewLimiter(l.perSecond, l.burst)}
-		l.tracked[key] = b
+		l.tracked[id] = b
 	}
 	b.lastSeen = now
 	reservation := b.limiter.ReserveN(now, 1)
@@ -55,9 +57,9 @@ func (l *Limiter) sweep(now time.Time) {
 		return
 	}
 	l.nextSweep = now.Add(time.Minute)
-	for key, b := range l.tracked {
+	for id, b := range l.tracked {
 		if now.Sub(b.lastSeen) > l.refill {
-			delete(l.tracked, key)
+			delete(l.tracked, id)
 		}
 	}
 	if len(l.tracked) >= maxTracked {

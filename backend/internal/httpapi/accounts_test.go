@@ -176,6 +176,25 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 }
 
+func TestAStolenSessionCannotGuessThePassword(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	mira := in.register("mira", nil)
+	thief, tried := mira.signsIn(), 0
+	for ; tried < 30; tried++ {
+		thief.ip = in.visitor().ip
+		r := thief.send("POST", "/me/password", object{"current_password": wrongSecret, "new_password": newSecret})
+		if r.StatusCode == http.StatusTooManyRequests {
+			break
+		}
+	}
+	if tried < 10 || tried == 30 {
+		t.Errorf("a session was limited after %d wrong passwords", tried)
+	}
+	mira.want(204, "POST", "/me/password", object{"current_password": secret, "new_password": newSecret})
+}
+
 func TestCredentialGuessingIsSlowedDown(t *testing.T) {
 	t.Parallel()
 	in := start(t)
@@ -223,9 +242,10 @@ func TestSecureCookieOnHTTPS(t *testing.T) {
 	t.Parallel()
 	in := start(t, "PARCEL_PUBLIC_URL=https://parcel.test")
 	r := in.visitor().want(201, "POST", "/auth/register", object{"email": "a@example.test", "password": secret, "name": "A", "setup_token": setupToken})
-	cookie := r.Cookies()[0]
-	if cookie.Name != "__Host-parcel_session" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
-		t.Errorf("https cookie = %+v", cookie)
+	for i, name := range []string{"__Host-parcel_session", "__Host-parcel_device"} {
+		if cookie := r.Cookies()[i]; cookie.Name != name || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
+			t.Errorf("https cookie = %+v", cookie)
+		}
 	}
 }
 

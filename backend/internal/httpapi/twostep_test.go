@@ -374,6 +374,24 @@ func TestEveryStepIsLimited(t *testing.T) {
 	}
 }
 
+func TestTheSecondStepIsLimitedForEachSignIn(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	app := in.register("mira", nil).setsUpApp()
+	guesser, tried := app.reachesSecondStep(), 0
+	for ; tried < 30; tried++ {
+		guesser.ip = in.visitor().ip
+		if guesser.send("POST", "/auth/attempt/code", with("recovery_code", "0000-0000-0000-0000")).StatusCode == 429 {
+			break
+		}
+	}
+	if tried < 10 || tried == 30 {
+		t.Errorf("a sign-in was limited after %d wrong codes", tried)
+	}
+	app.entersWith("recovery_code", app.codes[0])
+}
+
 func TestRecoveryCodesWorkOnce(t *testing.T) {
 	t.Parallel()
 	in := start(t)
