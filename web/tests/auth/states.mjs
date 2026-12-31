@@ -72,12 +72,23 @@ export async function repeatSignIn(page, check, password) {
   assert.equal(await text(page, "Connected Dex to your account.").count(), 0);
 }
 
-export async function availability(page, path, endpoint, name, ready, check) {
+export async function availability(
+  page,
+  path,
+  endpoint,
+  name,
+  ready,
+  check,
+  failure = "Parcel could not finish this request.",
+) {
   const pattern = "**/api/v1" + endpoint;
   const gate = Promise.withResolvers();
   await page.route(pattern, async (route) => {
     await gate.promise;
-    await route.fulfill({ status: 503, json: { title: "Service unavailable", status: 503 } });
+    await route.fulfill({
+      status: 503,
+      json: { title: "Service unavailable", status: 503, request_id: "request-9384" },
+    });
   });
   const request = page.waitForRequest(pattern);
   await page.goto(path);
@@ -85,7 +96,7 @@ export async function availability(page, path, endpoint, name, ready, check) {
   await role(page, "status", "Loading").first().waitFor();
   await check(page, name + "-loading");
   gate.resolve();
-  await text(page, "Parcel could not finish this request.").waitFor();
+  await text(page, failure).waitFor();
   await check(page, name + "-error");
   await page.unroute(pattern);
   await button(page, "Try again").click();

@@ -23,7 +23,7 @@ export function sessionToast(
         date(ended, true).replaceAll(" ", "\u00a0") +
         ". Sign-in and security has more.",
     );
-  else if (endOthers) messages.push("Sign-in and security says what to check next.");
+  else if (endOthers) messages.push("Sessions, in your account, says what to check next.");
   if (recovery && state?.recovery_codes) messages.push(recoveryMessage(state.recovery_codes));
   if (messages.length) window.dispatchEvent(new CustomEvent("parcel-toast", { detail: messages.join(" ") }));
 }

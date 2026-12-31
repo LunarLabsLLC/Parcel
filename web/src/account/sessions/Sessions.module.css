@@ -1,0 +1,88 @@
+.sessions {
+  composes: table from "../../../../packages/ui/src/table/Table.module.css";
+  table-layout: auto;
+}
+.sessions tbody th {
+  font: var(--pc-text-small);
+  font-weight: var(--pc-weight-semibold);
+  color: var(--pc-text-primary);
+  background: transparent;
+  position: static;
+  height: var(--pc-row);
+}
+.sessions thead th,
+.sessions tr:first-child td:last-child,
+.sessions time {
+  white-space: nowrap;
+}
+.sessions tr:first-child td:last-child {
+  text-align: end;
+}
+.sessions tbody tr:has(+ tr) > * {
+  border-block-end: none;
+}
+.sessions td[colspan] {
+  padding-block: var(--pc-space-1) var(--pc-space-2);
+}
+.sessions tbody:last-child tr:last-child > * {
+  border-block-end: none;
+}
+.details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--pc-space-1) var(--pc-space-4);
+}
+.details dt {
+  color: var(--pc-text-secondary);
+}
+.details + p {
+  margin-block-start: var(--pc-space-2);
+}
+.action:has([role="alert"]) {
+  padding-block: var(--pc-space-2);
+  text-wrap: balance;
+}
+.page [data-layout="table"] > div:nth-child(n + 4) {
+  display: none;
+}
+.result {
+  padding: var(--pc-space-4) var(--pc-gutter);
+}
+.steps {
+  margin-block-start: var(--pc-space-8);
+  border-block-start: var(--pc-border-hairline) solid var(--pc-border-subtle);
+  gap: var(--pc-space-3);
+}
+.steps h2 {
+  font: var(--pc-text-title-3);
+  letter-spacing: var(--pc-tracking-title-3);
+}
+.steps ol {
+  padding-inline-start: var(--pc-space-5);
+  max-width: 72ch;
+  gap: var(--pc-space-2);
+  text-wrap: pretty;
+}
+@media (max-width: 63.9375rem) {
+  .sessions tr > :is(th, td) {
+    padding-inline: var(--pc-space-1);
+  }
+  .sessions tr > :first-child {
+    padding-inline-start: var(--pc-space-2);
+  }
+  .sessions thead th:first-child,
+  .sessions td[colspan] {
+    padding-inline-start: var(--pc-space-4);
+  }
+  .sessions tr > :last-child {
+    padding-inline-end: var(--pc-space-4);
+  }
+}
+@media (max-width: 47.9375rem) {
+  .sessions tbody th {
+    padding-block: var(--pc-space-1);
+  }
+  .result {
+    padding: 0 var(--pc-space-4) var(--pc-space-4);
+  }
+}

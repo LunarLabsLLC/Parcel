@@ -186,7 +186,7 @@ async function check(p, label, session, view) {
       "register-providers",
       "security",
     ].includes(label);
-    if (label.startsWith("audit-")) {
+    if (label.startsWith("audit-") || label.startsWith("account-sessions-")) {
       await capture(
         p,
         label,
@@ -224,6 +224,7 @@ try {
         "revoked",
         "recovery",
         "sessions",
+        "account-sessions",
       ].includes(suite),
     );
     if (suite === "passkeys" || suite === "revoked") assert.equal(engine.name(), "chromium");

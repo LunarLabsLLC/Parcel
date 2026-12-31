@@ -23,6 +23,7 @@ const routes = [
   "/recover",
   "/account/appearance",
   "/account/security",
+  "/account/sessions",
   "/welcome",
   "/orgs",
   "/admin",

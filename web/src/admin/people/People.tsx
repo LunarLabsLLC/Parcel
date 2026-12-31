@@ -219,7 +219,8 @@ export default function People({ own }: { own: string }) {
             {mine ? (
               <p>
                 This is your account. Change your own password and {twoStepSignIn} in{" "}
-                <Link to="/account/security">Sign-in and security</Link>.
+                <Link to="/account/security">Sign-in and security</Link>, and sign out your other sessions in{" "}
+                <Link to="/account/sessions">Sessions</Link>.
               </p>
             ) : (
               <div className={"row wrap " + s.actions}>

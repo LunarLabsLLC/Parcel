@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { device } from "../../../src/account/security/device";
+import { device, deviceName } from "../../../src/account/security/device";
 import {
   newestNotice,
   sessionAdvice,
@@ -17,6 +17,11 @@ test("only recognized device names reach the security notice", () => {
     system: "Windows",
   });
   expect(device("Sign in now at example.org")).toEqual({ browser: undefined, system: undefined });
+});
+test("session rows only name a recognized browser and system together", () => {
+  expect(deviceName("Firefox/99 (Linux) <unsafe>")).toBe("Firefox on Linux");
+  for (const agent of ["", "Macintosh", "Chrome/100", "<unsafe>"])
+    expect(deviceName(agent)).toBe("An unknown browser");
 });
 test("session counts and sign-in methods describe the remaining choices", () => {
   expect(sessions(0)).toBe("");
