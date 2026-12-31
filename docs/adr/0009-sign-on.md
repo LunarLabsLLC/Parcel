@@ -1,7 +1,7 @@
 # ADR 0009: Sign-on
 
 - Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server; its pages in the web app are not.
-- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session), on the server only, and [known devices](#known-devices).
+- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session) and [known devices](#known-devices).
 
 ## Context
 
@@ -223,14 +223,16 @@ A complete sign-in, in any way, gives the browser a cookie that makes it a known
 
 | Tries with a password | Limit |
 | --- | --- |
-| With the cookie of this account | 10 for each cookie, and one more every 6 minutes. 30 a minute for all known devices of the account together |
-| Without it, or above that limit | 10 a minute for each client address, and 10 a minute for each account |
+| With the cookie of this account | 10 for each cookie, and one more every 6 minutes. 60 a minute for all known devices at one client address. 30 a minute for all known devices of the account together |
+| Without it, or above one of these limits | 10 a minute for each client address, and 10 a minute for each account |
 
 - **The cookie is no way in.** The password and the second step are needed as before. Someone who copies it can try 10 passwords, and then 10 an hour.
 - **What is in it:** a random ID, the time when the password was set, the time when the cookie ends, and a signature over these and the email address. It does not show the address. It is `HttpOnly` and `SameSite=Lax`, has the `__Host-` prefix on HTTPS, and lasts a year from the last sign-in.
 - **Every sign-in gives a new cookie with new tries.** The limit for all known devices together exists because of that: otherwise people could sign in to their own account without end, and each time costs a password hash. It is higher than the limit of one cookie, so one copied cookie cannot use it up.
 - **A known device above its limit counts like any other browser.** It is not refused for that alone.
-- **The limit of the client address does not count for a known device.** So nobody in the same network can use it up.
+- **The strict limit of the client address does not count for a known device.** Someone in the same network who only sends wrong passwords cannot keep it out.
+- **Known devices at one address have a higher limit together.** Every check of a password costs a hash, and only a few run at the same time. Without this limit, one address with many accounts could make everyone else wait. Two or more accounts of a neighbour can use it up. Above it, a known device counts like any other browser there.
+- **The second step does not count the address either.** The two routes for a passkey and the one for a code allow 10 tries a minute for each sign-in that waits, by the hash of its cookie. Such a sign-in needs the right password or provider first, and wrong codes of an authenticator app make the account wait. Requests without this cookie count for the address.
 - **A new password ends every device cookie of the account.** The browser that set it gets a new one, also after a recovery link, because the person signs in there next.
 - An account without a password gets no cookie, because there is nothing to guess.
 
@@ -274,6 +276,7 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 - Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first.
 - Passwords cannot be turned off yet.
 - A browser that is new to the account, or was not used for a year, is still refused while wrong passwords for this account arrive from many addresses. The person needs a known device, a passkey, a provider or a recovery link.
+- A browser that signed in before the update to this version is known only after its next sign-in. An open session gives it no device cookie.
 - A browser remembers one account: the last one that signed in. Someone with two accounts in one browser is protected for that one only.
 - Another host name in `PARCEL_PUBLIC_URL` makes every passkey useless. People then need their password or provider with a code of the app or a recovery code. Who had only a passkey cannot sign in until the old name is back, or needs a recovery link.
 - Without the old `PARCEL_SECRET_KEY`, authenticator apps stop working. Passkeys and recovery codes do not depend on it. Device cookies end too, and the next sign-in gives a new one.

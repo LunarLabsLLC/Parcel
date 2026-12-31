@@ -175,7 +175,7 @@ This is not in the audit log. Do not use it for an account without a password an
 
 ### A stolen session
 
-If someone else is signed in to an account, for example with a copied cookie, the owner signs in with the choice to end all other sessions. The web app does not have this choice yet. With the API it is `end_other_sessions`:
+If someone else is signed in to an account, for example with a copied cookie, the owner signs in with the choice to end all other sessions. In the web app, this is **Sign out all other sessions** on the sign-in page. With the API it is `end_other_sessions`:
 
 ```json
 { "email": "mira@example.com", "password": "...", "end_other_sessions": true }
@@ -191,7 +191,7 @@ With two-step sign-in, the answer is `401 second_step_required`, and **no sessio
 
 For a recovery code, the method is `recovery_code`. The other sessions end when the code is accepted.
 
-If the owner cannot sign in at the moment, end every session as an instance administrator:
+If the owner cannot sign in at the moment, end every session as an instance administrator. In the web app, this is **Sign out everywhere** under **Instance administration**, **People**. With the API:
 
 1. `GET /api/v1/admin/accounts?email=mira@example.com`
 2. `DELETE /api/v1/admin/accounts/{id}/sessions`
@@ -482,7 +482,7 @@ The version with sign-in providers stops at startup when the table `user_identit
 | `421 unknown_host` | The host name is not in `PARCEL_PUBLIC_URL`, `PARCEL_CONTENT_URL` or `PARCEL_ALLOWED_HOSTS`, or the proxy changes `Host` |
 | `403 cross_origin_request` | The address in the browser is not `PARCEL_PUBLIC_URL` |
 | Everyone shares one rate limit | `PARCEL_TRUSTED_PROXIES` is missing |
-| `429 rate_limited` at sign-in, although the password is right | Wrong passwords for this account from elsewhere used up its 10 tries a minute. Sign in with a browser that signed in to the account during the last year, with a passkey or with a provider. If none is left, an administrator can create a [recovery link](#lost-passkey-or-forgotten-password). These limits cannot be configured |
+| `429 rate_limited` at sign-in, although the password is right | Wrong passwords for this account from elsewhere used up its 10 tries a minute. Sign in with a browser that signed in to the account during the last year, with a passkey or with a provider. A browser knows only the last account that signed in there, and one from before the update to this version is known only after its next sign-in. If none is left, an administrator can create a [recovery link](#lost-passkey-or-forgotten-password). These limits cannot be configured |
 | `403 preview_session_required` | A preview URL was opened by someone else, in another browser, or after sign-out. If all previews fail, the browser refused the cookie, or the address in the browser is not `PARCEL_PUBLIC_URL` |
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
 | Uploads answer `507` with a code that ends in `quota_exceeded`, or `403 QuotaExceeded` over S3 | The bucket, the project or the organization has used up its quota. The message says which one, and who can raise it. Delete files or [change the limit](#limit-storage) |

@@ -224,3 +224,30 @@ Scripts on the page could not see the cookie, and it stayed after the sign-out. 
 - `TestSumsOfDeletedFilesHoldUnderLoad` failed once with `408` while three suites ran at the same time. It passed alone and in both full runs. It has nothing to do with this branch.
 - The full suite did not run with the fixes.
 - **Not checked:** several servers on one database.
+
+## Fixes
+
+Added on 2026-12-30 by the implementer. Nobody has reviewed these changes.
+
+| # | Result | What changed |
+| --- | --- | --- |
+| S1 | Fixed | As proposed: all known devices at one client address share 60 tries a minute. Above that, a known device counts like any other browser. `TestKnownDevicesOfOneAddressAreLimitedTogether` |
+| S2 | Fixed, in another place | The limiter itself keeps a SHA-256 of each key. So no caller can store a long key, now or later. `TestLongKeysDoNotStayInMemory` |
+| S3 | Fixed in the code | The two passkey routes and the code route of the second step allow 10 tries a minute for each running sign-in, not for the address. Requests without the cookie of a sign-in still count for the address. The ADR now also says what a neighbour can still do: use up the limit of S1 with two or more accounts. `TestAKnownDeviceDoesNotShareTheLimitOfItsAddress`, `TestTheSecondStepIsLimitedForEachSignIn` |
+| S4 | Fixed | As proposed: `POST /me/password` allows 10 tries a minute for each session, next to the limit of the address. `TestAStolenSessionCannotGuessThePassword` |
+| N1 | Documented | In the guide, the ADR and the threat model. The guide also says that a browser knows only the last account |
+| N2 | Fixed | A used-up cookie is tried again at set times. The test for the neighbour also covers the connect step. `TestOneAddressCannotTryManyAccounts` signs in without a cookie |
+| N3 | Documented | In the gaps of the threat model. A fix would have to tell the cookies of the owner from those of a thief with full access |
+| N4 | Fixed | The three pages and the date line of the ADR. Read in the web app: the choice at sign-in, **Sign out everywhere** under **People**, and the notice |
+
+The full suite ran with these changes and `-race`, on both versions at the same time:
+
+| | PG18.7 | PG16.16 |
+| --- | --- | --- |
+| `httpapi` | 499 passed, 1 skipped | 499 passed, 1 skipped |
+| The 29 other packages with tests | Passed | Passed |
+| Race reports | 0 | 0 |
+
+- The skipped test is `TestAFinishedFileHidesNoParts`, as before. `golangci-lint` reports nothing.
+- Each of 11 rules of these changes was removed, on PG18. A test failed each time, also for the three changes of N2.
+- Not repeated: the waiting times of S1, and the attempts in Chromium.
