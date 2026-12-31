@@ -264,9 +264,6 @@ input.mono {
   cursor: default;
   color: var(--pc-text-disabled);
 }
-.option[data-disabled] > .stack small {
-  color: inherit;
-}
 .option[data-divider] {
   border-block-start: var(--pc-border-hairline) solid var(--pc-border-default);
 }

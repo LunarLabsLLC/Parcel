@@ -1,5 +1,4 @@
 import { Button, Choose, Field, Form, Name, Notice, Loading, Segments, Status, Tile, Time } from "@parcel/ui";
-import { Table } from "@parcel/ui/table";
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useState, type ComponentProps } from "react";
 import {
@@ -24,6 +23,7 @@ import { policyErrors, useRules, type Rules } from "../rules";
 import { projectPath, type UploadOptions } from "../model";
 import s from "../../access/Access.module.css";
 import styles from "./Tools.module.css";
+const Table = lazy(() => import("@parcel/ui/table").then((m) => ({ default: m.Table<Key> })));
 const Rotate = lazy(() => import("./Rotate"));
 type Key = Schema["ApiKey"];
 type Props = { w: Workspace; closed: boolean };

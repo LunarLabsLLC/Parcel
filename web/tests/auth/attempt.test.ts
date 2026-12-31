@@ -51,3 +51,10 @@ test("changing account in another tab stops password and connection writes", asy
     client.clear();
   }
 });
+
+test("provider returns explain replaced links and signing in as the invited address", () => {
+  expect(refusal({ ...attempt, reason: "invitation_invalid" })).toContain("was replaced or revoked");
+  expect(refusal({ ...attempt, reason: "invitation_for_another_email" })).toBe(
+    "Open your invitation again and sign in with the invited email address.",
+  );
+});

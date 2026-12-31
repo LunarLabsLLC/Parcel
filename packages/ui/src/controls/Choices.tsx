@@ -69,7 +69,7 @@ export function Choose({
         <SelectValue className="truncate">{({ selectedText }) => selectedText || placeholder}</SelectValue>
         <Icon name="arrow-down4" />
       </Trigger>
-      <Popover className="popup">
+      <Popover className="popup" style={{ minInlineSize: "var(--trigger-width)" }}>
         <ListBox items={options}>
           {(item) => (
             <ListBoxItem

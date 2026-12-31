@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Check, Copy, Notice, Time, visibleName } from "@parcel/ui";
+import { Button, Notice, Time, visibleName } from "@parcel/ui";
 import {
   api,
   ApiError,
@@ -13,9 +13,8 @@ import { Failure } from "../../api/Feedback";
 import { ProviderEmail } from "../../auth/providers/Providers";
 import { waitMessage } from "../../auth/steps/Code";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
-import { LeaveSecret } from "../../shell/Submit";
+import { Reveal } from "../../shell/Reveal";
 import { ScopedPanel } from "../Scope";
-import s from "./People.module.css";
 
 const route = "/admin/accounts/{account_id}/recovery-link";
 export const disabledReason = "This account is disabled, so a recovery link would not open it.";
@@ -71,10 +70,27 @@ export default function Recovery({
   if (link)
     return (
       <Reveal
-        account={account}
-        link={link}
+        panel={ScopedPanel}
+        title={
+          <>
+            Recovery link for <ProviderEmail email={account.email} />
+          </>
+        }
+        url={link.url}
+        copy="Copy recovery link"
+        facts={
+          <>
+            <span>Expires</span>
+            <Time absolute value={link.expires_at} />
+          </>
+        }
         done={() => update({ ...account, recovery_link_expires_at: link.expires_at }, "created")}
-      />
+      >
+        <p>
+          Give it to <bdi>{visibleName(account.name)}</bdi> alone, where you know that it is them: in person,
+          on a call or in a chat that you both use already. It works once.
+        </p>
+      </Reveal>
     );
   const issue = send.error instanceof ApiError ? send.error : undefined;
   const code = issue?.problem.code;
@@ -167,68 +183,6 @@ export default function Recovery({
           </Button>
         )}
       </div>
-    </ScopedPanel>
-  );
-}
-
-function Reveal({
-  account,
-  link,
-  done,
-}: {
-  account: Schema["Account"];
-  link: Schema["CreatedRecoveryLink"];
-  done: () => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const [shown, show] = useState(false);
-  return (
-    <ScopedPanel
-      locked
-      silent
-      title={
-        <>
-          Recovery link for <ProviderEmail email={account.email} />
-        </>
-      }
-      close={done}
-      descriptionId="link-description"
-    >
-      <p id="link-description">Copy this link now. It cannot be shown again.</p>
-      <div className={s.secret}>
-        <span id="link-label">Link</span>
-        <output aria-labelledby="link-label" aria-live="off">
-          {shown ? (
-            link.url
-          ) : (
-            <>
-              <span aria-hidden="true">
-                {link.url.split("#")[0]}#<span className="term">••••••••</span>
-              </span>
-              <span className="sr">Hidden</span>
-            </>
-          )}
-        </output>
-        <Button size="sm" variant="quiet" aria-pressed={shown} onPress={() => show(!shown)}>
-          {shown ? "Hide" : "Show"}
-        </Button>
-        <Copy value={link.url} label="Copy recovery link" />
-        <span>Expires</span>
-        <Time absolute value={link.expires_at} />
-      </div>
-      <p>
-        Give it to <bdi>{visibleName(account.name)}</bdi> alone, where you know that it is them: in person, on
-        a call or in a chat that you both use already. It works once.
-      </p>
-      <div className="actions">
-        <Check style={{ marginInlineEnd: "auto" }} isSelected={copied} onChange={setCopied}>
-          I have copied the link.
-        </Check>
-        <Button isDisabled={!copied} variant="primary" onPress={done}>
-          Done
-        </Button>
-      </div>
-      <LeaveSecret saved={false} link />
     </ScopedPanel>
   );
 }

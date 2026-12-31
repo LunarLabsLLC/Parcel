@@ -130,7 +130,10 @@ export async function providerStates({ page, admin, existing, check, adminPath, 
     ["provider_failed", "Dex did not answer. Try again, or sign in another way."],
     ["email_unverified", "Verify your email address at Dex and try again."],
     ["already_connected", "This account is already connected to another sign-in at Dex."],
-    ["invitation_invalid", "This invitation expired or was already used. Ask the owner for a new link."],
+    [
+      "invitation_invalid",
+      "This invitation does not work. It has expired, was replaced or revoked, or was already used. Ask whoever sent it for a new one.",
+    ],
     [
       "invitation_for_another_email",
       "Open your invitation again and sign in with the invited email address.",

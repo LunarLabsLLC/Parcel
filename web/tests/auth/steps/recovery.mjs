@@ -37,7 +37,7 @@ export async function hold(p, url) {
   return { release: pending.resolve, sent };
 }
 
-async function lose(route) {
+export async function lose(route) {
   const response = await route.fetch();
   assert.ok(response.ok());
   await response.dispose();
@@ -198,11 +198,18 @@ async function manage({ p, person, check, pwd, route, expire, focus, captures })
   await confirm(p, "Show").waitFor();
   assert.ok(await confirm(p, "Done").isDisabled());
   await p.keyboard.press("Escape");
+  const sheet = dialog(p);
+  assert.equal(await sheet.getAttribute("aria-describedby"), "link-description");
+  assert.equal(await sheet.locator("output").getAttribute("aria-labelledby"), "link-label");
+  assert.equal(await sheet.locator("output").getByText("Hidden").count(), 1);
+  assert.ok((await sheet.innerText()).includes("Instance administration"));
+  assert.equal(await confirm(p, "Show").getAttribute("aria-pressed"), "false");
   await check(p, "link-hidden");
   await focus("link-focus-show", confirm(p, "Show"));
   await focus("link-focus-copy", confirm(p, "Copy recovery link"), true);
   await focus("link-focus-acknowledge", dialog(p).getByRole("checkbox"));
   await confirm(p, "Show").click();
+  assert.equal(await confirm(p, "Hide").getAttribute("aria-pressed"), "true");
   const link = await dialog(p).locator("output").textContent();
   assert.ok(link.startsWith(process.env.PARCEL_TEST_URL + "/recover#"));
   await api(p, route, undefined, "DELETE");

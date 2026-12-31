@@ -186,7 +186,12 @@ async function check(p, label, session, view) {
       "register-providers",
       "security",
     ].includes(label);
-    if (label.startsWith("audit-") || label.startsWith("account-sessions-")) {
+    if (process.env.PARCEL_TEST_TWO_STEP === "invitations") {
+      const views = [...sizes];
+      if (label.startsWith("link-") || label.endsWith("-long")) views.push(variants[0]);
+      else if (label === "pending") views.push(...variants);
+      await capture(p, label, view?.prepare, session, views);
+    } else if (label.startsWith("audit-") || label.startsWith("account-sessions-")) {
       await capture(
         p,
         label,
@@ -209,7 +214,10 @@ async function check(p, label, session, view) {
 }
 try {
   const suite = process.env.PARCEL_TEST_TWO_STEP;
-  if (suite === "audit") {
+  if (suite === "invitations") {
+    const { run } = await import("../organization/invitations.mjs");
+    await run({ page, setup, check, sql, captures });
+  } else if (suite === "audit") {
     const { run } = await import("../admin/instance.mjs");
     await run({ page, setup, check, expire, sql, captures });
   } else if (suite) {

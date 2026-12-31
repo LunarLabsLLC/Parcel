@@ -21,6 +21,10 @@ export function useAttempt(enabled = true) {
   });
 }
 
+export const wrongInvitationEmail = "Open your invitation again and sign in with the invited email address.";
+export const deadInvitation =
+  "It has expired, was replaced or revoked, or was already used. Ask whoever sent it for a new one.";
+
 export function refusal(attempt: Schema["SignInAttempt"], connecting = false) {
   const name = attempt.provider?.name ?? "the provider";
   if (!attempt.reason) return "This sign-in was stopped. Start again.";
@@ -37,7 +41,7 @@ export function refusal(attempt: Schema["SignInAttempt"], connecting = false) {
     already_connected: `This account is already connected to another sign-in at ${name}.`,
     signed_out: "Your session ended. Sign in and try again.",
     sign_in_not_recent: `${name} did not ask you to sign in again. Sign out of ${name}, then try again.`,
-    invitation_invalid: "This invitation expired or was already used. Ask the owner for a new link.",
-    invitation_for_another_email: "Open your invitation again and sign in with the invited email address.",
+    invitation_invalid: "This invitation does not work. " + deadInvitation,
+    invitation_for_another_email: wrongInvitationEmail,
   }[attempt.reason];
 }

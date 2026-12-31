@@ -54,7 +54,7 @@ function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
 }
 export function StageHeading({ title, sub, focus }: { title: string; sub?: ReactNode; focus?: boolean }) {
-  useTitle(title || "Recovery link");
+  useTitle(title || (location.pathname === "/invite" ? "Invitation" : "Recovery link"));
   return (
     <div className={s.heading}>
       <h1 key={title} tabIndex={focus ? -1 : undefined} ref={focus ? focusHeading : undefined}>
@@ -68,6 +68,7 @@ export function Stage({
   title,
   sub,
   children,
+  footer,
   welcome = false,
   recovery = false,
   login = false,
@@ -76,6 +77,7 @@ export function Stage({
   title?: string;
   sub?: ReactNode;
   children: ReactNode;
+  footer?: ReactNode;
   welcome?: boolean;
   recovery?: boolean;
   login?: boolean;
@@ -104,6 +106,7 @@ export function Stage({
             Connection lost.
           </p>
         )}
+        {footer}
       </section>
     </main>
   );

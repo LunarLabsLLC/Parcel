@@ -50,23 +50,6 @@
 .link button {
   margin-inline-start: auto;
 }
-.secret {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) auto auto;
-  gap: var(--pc-space-3) var(--pc-space-2);
-  align-items: center;
-}
-.secret > output {
-  font: var(--pc-text-code);
-  padding: var(--pc-space-2);
-  border-radius: var(--pc-radius-md);
-  background: var(--pc-bg-sunken);
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-.secret > time {
-  grid-column: 2 / -1;
-}
 @media (max-width: 47.9375rem) {
   .search {
     grid-template-columns: 1fr;
@@ -107,12 +90,5 @@
   }
   .actions > button {
     width: 100%;
-  }
-  .secret > button:first-of-type {
-    grid-column: 3;
-  }
-  .secret > output {
-    grid-column: 1 / -1;
-    grid-row: 2;
   }
 }

@@ -42,6 +42,7 @@ export function RoleChoice({
   onChange,
   kind,
   disabled,
+  error,
   label = "Role",
 }: {
   roles: Role[];
@@ -50,6 +51,7 @@ export function RoleChoice({
   onChange: (id: string) => void;
   kind: "member" | "service_account" | "project";
   disabled?: boolean;
+  error?: string;
   label?: string;
 }) {
   const selected = roles.find((r) => r.id === value);
@@ -72,6 +74,7 @@ export function RoleChoice({
     <div className="stack tight form">
       <Choose
         label={label}
+        error={error}
         value={value}
         onChange={onChange}
         options={options}

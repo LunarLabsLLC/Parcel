@@ -1,4 +1,4 @@
-import { useContextMenu, useKeyboard } from "react-aria";
+import { mergeProps, useContextMenu, useKeyboard } from "react-aria";
 import { Button } from "../controls/Button";
 import { Check } from "../controls/Fields";
 import { ActionMenu, type Action } from "../layout/Layers";
@@ -32,6 +32,7 @@ type Props<T> = {
   rows: T[];
   id: (item: T) => string;
   columns: Field<T>[];
+  initialSort?: SortingState;
   rowHeader?: string;
   rowName?: (item: T) => string;
   open?: (item: T) => void;
@@ -49,6 +50,7 @@ export function Table<T>({
   id,
   columns,
   open,
+  initialSort,
   rowHeader,
   rowName,
   selection,
@@ -87,8 +89,9 @@ export function Table<T>({
       const item = rows.find((r) => id(r) === row?.dataset.key);
       if (!row || !item || !actions(item).some(Boolean)) return;
       e.preventDefault();
-      anchor.current = row;
-      setMenu({ item, rect: row.getBoundingClientRect() });
+      const trigger = row.querySelector('[role="gridcell"]:last-child button') ?? row;
+      anchor.current = trigger;
+      setMenu({ item, rect: trigger.getBoundingClientRect() });
     },
   });
   const { contextMenuProps } = useContextMenu({
@@ -115,7 +118,7 @@ export function Table<T>({
             ? size.width >= 42.5 * size.rem
             : true,
     );
-  const [sorting, setSort] = useState<SortingState>([]);
+  const [sorting, setSort] = useState<SortingState>(initialSort ?? []);
   const table = useReactTable({
     data: rows,
     columns: columns.map((c) => ({ id: c.label, accessorFn: c.sort })),
@@ -186,7 +189,7 @@ export function Table<T>({
         {actions && (
           <Column
             id="actions"
-            style={virtual ? undefined : { width: "3.75rem" }}
+            style={virtual ? undefined : { width: "4rem" }}
             minWidth={2.5 * size.rem}
             width={(narrow ? 2.75 : 3.75) * size.rem}
           >
@@ -230,9 +233,8 @@ export function Table<T>({
   if (!virtual && !actions) return grid;
   return (
     <div
-      {...keyboardProps}
       className={virtual ? s.viewport : undefined}
-      {...(matchMedia("(pointer:coarse)").matches ? {} : contextMenuProps)}
+      {...mergeProps(keyboardProps, matchMedia("(pointer:coarse)").matches ? {} : contextMenuProps)}
     >
       {virtual ? (
         <>
