@@ -56,6 +56,7 @@ export function Clear({ noun, param = "q" }: { noun: string; param?: string }) {
   );
 }
 export function Confirm({
+  panel: Dialog = Panel,
   title,
   action,
   run,
@@ -70,6 +71,7 @@ export function Confirm({
   progress,
   compact,
 }: {
+  panel?: typeof Panel;
   title: ReactNode;
   progress?: string;
   compact?: boolean;
@@ -90,7 +92,7 @@ export function Confirm({
   const stopped = job.error && stop?.(job.error);
   const blocked = !online || disabled || (!!match && value !== match);
   return (
-    <Panel title={title} compact={compact} close={close} locked={job.isPending}>
+    <Dialog title={title} compact={compact} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {
@@ -124,7 +126,7 @@ export function Confirm({
           )}
         </div>
       </Form>
-    </Panel>
+    </Dialog>
   );
 }
 export function ListStatus({

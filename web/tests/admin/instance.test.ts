@@ -15,6 +15,7 @@ test("the instance picker covers every action the server records and every fixtu
     expect(words(event).label).toBeTruthy();
     expect(JSON.stringify([words(event), facts(event)])).not.toMatch(/undefined|NaN|\[object Object\]/);
   }
+  expect(actionName("instance_invitation.")).toBe("All invitation events");
   expect(actionName("account.login")).toBe("Sign-ins");
   expect(actionName("account.recovery_link_")).toBe("All recovery link events");
   expect(words({ ...events[0], action: "account.new_action" }).label).toBe("Account new action");
@@ -65,6 +66,11 @@ test("rows distinguish first accounts, reports and empty results", () => {
   expect(words(sample("account.register")).extra).toBe(
     "password\u00a0· first account, administrator of the instance",
   );
+  const metadata = { method: "password", instance_invitation: { invited_by_name: "Mira Okafor" } };
+  expect(words({ ...sample("account.register"), metadata }).extra).toBe(
+    "password\u00a0· invited by Mira Okafor",
+  );
+  expect(words({ ...sample("account.login"), metadata }).extra).toBe("password");
   expect(words(sample("moderation.case_open")).extra).toBe("from a report\u00a0· Other");
   expect(words({ ...sample("account.two_step_reset"), metadata: { methods: [] } }).extra).toBe(
     "nothing was set up",

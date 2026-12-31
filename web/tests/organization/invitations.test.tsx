@@ -14,13 +14,15 @@ test("expiry switches from date to UTC warning to expired exactly at each bounda
   expect(render(0)).toContain("Expired");
 });
 
-test("the invitation count covers all cursors in server order", async () => {
+test.each(["acme", undefined])("the invitation count covers all cursors for %s", async (org) => {
   const original = fetch;
   const cursors: (string | null)[] = [];
   try {
     Object.assign(globalThis, {
       fetch: async (request: Request) => {
-        const cursor = new URL(request.url).searchParams.get("cursor");
+        const url = new URL(request.url);
+        expect(url.pathname).toBe("/api/v1/" + (org ? "orgs/" + org : "admin") + "/invitations");
+        const cursor = url.searchParams.get("cursor");
         cursors.push(cursor);
         return Response.json({
           data: [{ id: cursor ? "older" : "newest" }],
@@ -28,7 +30,7 @@ test("the invitation count covers all cursors in server order", async () => {
         });
       },
     });
-    expect((await client.fetchQuery(invitations("acme"))).map((row) => row.id)).toEqual(["newest", "older"]);
+    expect((await client.fetchQuery(invitations(org))).map((row) => row.id)).toEqual(["newest", "older"]);
     expect(cursors).toEqual([null, "next"]);
   } finally {
     Object.assign(globalThis, { fetch: original });

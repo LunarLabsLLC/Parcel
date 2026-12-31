@@ -8,6 +8,7 @@ export const separator = "\u00a0· ";
 export const groups: Record<string, string> = {
   "account.": "All account events",
   "account.recovery_link_": "All recovery link events",
+  "instance_invitation.": "All invitation events",
   "identity_provider.": "All provider events",
   "moderation.": "All moderation events",
   "organization.": "All organization events",
@@ -15,6 +16,7 @@ export const groups: Record<string, string> = {
 };
 const targets: Record<string, string> = {
   account: "account",
+  instance_invitation: "instance invitation",
   identity_provider: "provider",
   moderation_case: "case",
   organization: "organization",
@@ -137,12 +139,15 @@ export function words(e: Event) {
         extra = "suspension of " + organization + (action === "account.enable" ? " lifted" : "");
       break;
     case "account.register":
-    case "account.login":
+    case "account.login": {
       extra =
         String(m.provider ?? m.method) +
         (m.second_step ? ", then " + (methods[String(m.second_step)] ?? m.second_step) : "") +
         (m.instance_admin ? separator + "first account, administrator of the instance" : "");
+      const inviter = (m.instance_invitation as { invited_by_name: string } | undefined)?.invited_by_name;
+      if (action === "account.register" && inviter) extra += separator + "invited by " + inviter;
       break;
+    }
     case "account.password_change":
       if (m.replaced_recovery_link_password) extra = "replaced the password from a recovery link";
       break;

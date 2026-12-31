@@ -33,14 +33,14 @@ export default function Pending({
   act,
   created,
 }: {
-  member: Membership;
+  member?: Membership;
   rows: Invitation[];
   button: ReactNode;
   act: (row: Invitation, revoke: boolean) => void;
   created?: string;
 }) {
   const online = useOnline();
-  const roles = useRoles(member.organization.id, !!rows.length);
+  const roles = useRoles(member?.organization.id ?? "", !!member && !!rows.length);
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     if (!rows.length) return;
@@ -59,13 +59,14 @@ export default function Pending({
   if (!rows.length)
     return (
       <Empty icon="people" title="No pending invitations" action={button}>
-        An invitation is a link that lets one email address join {member.organization.name} with a role.
-        Parcel sends no email, so you hand the link over yourself.
+        An invitation is a link that lets one email address{" "}
+        {member ? <>join {member.organization.name} with a role</> : "create an account"}. Parcel sends no
+        email, so you hand the link over yourself.
       </Empty>
     );
   return (
     <>
-      <Failure error={roles.error} retry={roles.refetch} failure="Could not check roles." />
+      {member && <Failure error={roles.error} retry={roles.refetch} failure="Could not check roles." />}
       <Table
         label="Pending invitations"
         rows={rows}
@@ -80,19 +81,29 @@ export default function Pending({
               <div className={s.address}>
                 <ProviderEmail email={row.email} />
                 <small>
-                  <bdi>{visibleName(row.role.name)}</bdi> · invited by{" "}
+                  {row.role ? (
+                    <>
+                      <bdi>{visibleName(row.role.name)}</bdi> · invited by
+                    </>
+                  ) : (
+                    "Invited by"
+                  )}{" "}
                   <bdi>{visibleName(row.invited_by)}</bdi>
                 </small>
               </div>
             ),
           },
-          {
-            label: "Role",
-            hide: "phone",
-            width: "15%",
-            sort: (row) => row.role.name,
-            render: (row) => <bdi>{visibleName(row.role.name)}</bdi>,
-          },
+          ...(member
+            ? [
+                {
+                  label: "Role",
+                  hide: "phone" as const,
+                  width: "15%",
+                  sort: (row: Invitation) => row.role!.name,
+                  render: (row: Invitation) => <bdi>{visibleName(row.role!.name)}</bdi>,
+                },
+              ]
+            : []),
           {
             label: "Invited by",
             hide: "phone",
@@ -115,15 +126,17 @@ export default function Pending({
           },
         ]}
         actions={(row) => {
-          const role = roles.data?.find((r) => r.id === row.role.id);
+          const role = roles.data?.find((r) => r.id === row.role?.id);
           const offline = online ? undefined : "Connection lost.";
           const reason =
             offline ??
-            (!role || roles.error
-              ? "Role permissions unavailable."
-              : !holds(member.permissions, role)
-                ? "The " + visibleName(role.name) + " role has permissions you do not have."
-                : undefined);
+            (!member
+              ? undefined
+              : !role || roles.error
+                ? "Role permissions unavailable."
+                : !holds(member.permissions, role)
+                  ? "The " + visibleName(role.name) + " role has permissions you do not have."
+                  : undefined);
           return [
             {
               label: "Replace link",
@@ -145,15 +158,24 @@ export default function Pending({
       />
       <div className="content">
         <small className="muted">
-          An invitation leaves this list when it is accepted, revoked or expired.{" "}
-          {member.permissions.includes("audit:read") && (
+          {member ? (
             <>
-              <Link to={orgRoot(member) + "/activity"} search={{ resource_type: "invitation" }}>
-                Activity has each one.
-              </Link>{" "}
+              An invitation leaves this list when it is accepted, revoked or expired.{" "}
+              {member.permissions.includes("audit:read") && (
+                <>
+                  <Link to={orgRoot(member) + "/activity"} search={{ resource_type: "invitation" }}>
+                    Activity has each one.
+                  </Link>{" "}
+                </>
+              )}
+              Its link works only while the person who invited can still invite with that role.
+            </>
+          ) : (
+            <>
+              An invitation leaves this list when its account is created, or when it is revoked or expired.
+              Its link works only while the administrator who invited is one.
             </>
           )}
-          Its link works only while the person who invited can still invite with that role.
         </small>
       </div>
     </>

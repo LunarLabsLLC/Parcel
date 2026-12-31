@@ -15,13 +15,13 @@ const first = (p) => p.locator("main li button").first();
 const ready = (p) => count(p, 100);
 const disconnected = (p) => p.getByText(/Connection lost\./).first();
 
-async function action(p, name) {
+export async function action(p, name) {
   const input = role(p, "combobox", "Action");
   await input.fill(name);
   await role(p, "option", name).click();
 }
 
-async function authorize(p, pwd) {
+export async function authorize(p, pwd) {
   await heading(p, "Sign in again");
   await field(dialog(p), "Password").fill(pwd);
   await button(dialog(p), "Sign in").click();

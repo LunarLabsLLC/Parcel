@@ -16,6 +16,7 @@ const accounts = group("account.");
 accounts.splice(2, 0, choice("account.recovery_link_"));
 const sections = {
   Accounts: accounts,
+  "Instance invitations": group("instance_invitation."),
   "Sign-in providers": group("identity_provider."),
   Moderation: group("moderation."),
   Organizations: group("organization."),

@@ -29,6 +29,7 @@ const routes = [
   "/admin",
   "/admin/organizations",
   "/admin/people",
+  "/admin/people/invitations",
   "/admin/audit",
   "/admin/authentication",
   "/admin/authentication/providers/$provider",

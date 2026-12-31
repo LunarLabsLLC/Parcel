@@ -14,6 +14,8 @@ export async function auditPage(page, label, problems) {
     });
     return report.violations.map((v) => [v.id, v.nodes[0]?.target, v.nodes[0]?.failureSummary]);
   });
+  if (process.env.PARCEL_TEST_TWO_STEP === "instance-invitations")
+    console.log("axe", label, issues.length, "violations");
   if (issues.length) {
     console.error(label, JSON.stringify(issues));
     problems.push(label);

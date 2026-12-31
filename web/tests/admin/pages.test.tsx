@@ -12,7 +12,10 @@ import {
 } from "@tanstack/react-router";
 import { createRoot, type Root } from "react-dom/client";
 import type { ReactNode } from "react";
-import { client } from "../../src/api/client";
+import { client, type Schema } from "../../src/api/client";
+import People from "../../src/admin/people/People";
+import Administrator from "../../src/admin/people/Administrator";
+import InviteMember from "../../src/organization/invitations/InviteMember";
 import CasePage from "../../src/admin/cases/Case";
 import { Decisions } from "../../src/admin/cases/Decision";
 import { available } from "../../src/admin/cases/decisions";
@@ -132,6 +135,127 @@ async function mountFileCase(checksum: string | null) {
   await shows("SHA-256");
   return c;
 }
+
+test("opening Accounts does not look up accounts or load invitations", async () => {
+  await mount(<People own="admin" />, "/admin/people");
+  await shows("Find an account");
+  expect(requests).toHaveLength(0);
+  expect(document.querySelector('a[href="/admin/people/invitations"]')?.textContent?.trim()).toBe(
+    "Invitations",
+  );
+});
+
+const person = {
+  id: "kai",
+  email: "kai@example.org",
+  name: "Kai Brandt",
+  instance_admin: false,
+  created_at: version,
+} as Schema["Account"];
+
+async function lookup(account: Schema["Account"]) {
+  await mount(<People own="admin" />, "/admin/people");
+  const field = await until(() => document.querySelector<HTMLInputElement>('input[name="email"]'));
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, account.email);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  answers.push(Response.json({ data: [account] }));
+  await press("Find account");
+  await shows(account.name);
+}
+
+test.each([false, true])("a missing account clears the confirmation and result (admin %s)", async (admin) => {
+  await lookup({ ...person, instance_admin: admin });
+  await press(admin ? "Remove instance administrator" : "Make instance administrator");
+  await until(dialog);
+  answers.push(Response.json({ status: 404, code: "not_found" }, { status: 404 }));
+  await press(admin ? "Remove administrator" : "Make instance administrator");
+  await shows("This account no longer exists.");
+  expect(dialog()).toBeNull();
+  expect(document.body.textContent).not.toContain(person.name);
+  expect(button("Sign out everywhere")).toBeUndefined();
+});
+
+test.each([false, true])("a disabled account can only lose administrator access (admin %s)", async (admin) => {
+  await lookup({ ...person, disabled: true, instance_admin: admin });
+  const action = button(admin ? "Remove instance administrator" : "Make instance administrator")!;
+  expect(action.disabled).toBe(!admin);
+  const reason = action.getAttribute("aria-describedby");
+  if (admin) expect(reason).toBeNull();
+  else {
+    expect(reason).toBe(button("Create recovery link")!.getAttribute("aria-describedby"));
+    expect(document.getElementById(reason!)?.textContent).toContain("This account is disabled");
+  }
+});
+
+test("an unanswered invitation and its unreplayable retry never claim someone has the link", async () => {
+  const row = {
+    id: "pending",
+    email: person.email,
+    invited_by: "Mira Okafor",
+    created_at: version,
+    expires_at: new Date(Date.now() + 60000).toISOString(),
+  };
+  answers.push(Response.json({ defaults: { personal: {} }, organizations_per_account: 5 }));
+  await mount(<InviteMember initial={row.email} pending={[row]} close={() => {}} done={() => {}} />);
+  await shows("personal workspace");
+  await press("Create invitation");
+  await shows("Replace invitation");
+  const hint = "the link they have stops working";
+  expect(dialog()?.textContent).toContain(hint);
+  answers.push(Response.json({ code: "internal_error" }, { status: 500 }));
+  await press("Replace invitation");
+  await shows("The request got no answer.");
+  expect(dialog()?.textContent).not.toContain(hint);
+  answers.push(Response.json({ code: "idempotency_secret_not_replayable" }, { status: 409 }));
+  await press("Try again");
+  await shows("Replace link");
+  expect(dialog()?.textContent).not.toContain(hint);
+});
+
+test.each([
+  [403, "self_instance_admin"],
+  [409, "account_disabled"],
+  [409, "last_instance_admin"],
+] as const)("a %i %s refusal leaves only Close", async (status, code) => {
+  const remove = code === "last_instance_admin";
+  const account = { ...person, instance_admin: remove };
+  const action = remove ? "Remove administrator" : "Make instance administrator";
+  await mount(<Administrator account={account} close={() => {}} done={() => {}} />);
+  await shows(action);
+  expect(dialog()?.textContent?.includes("password alone")).toBe(!remove);
+  answers.push(Response.json({ status, code, detail: "Refused by the server." }, { status }));
+  await press(action);
+  await shows("Nothing was changed.");
+  if (remove) expect(dialog()?.textContent).toContain("Make another account an administrator first.");
+  expect(dialog()?.textContent).toContain("Refused by the server.");
+  expect(button(action, dialog()!)).toBeUndefined();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].method).toBe("PUT");
+  expect(new URL(requests[0].url).pathname).toBe("/api/v1/admin/accounts/kai/instance-admin");
+  expect(await requests[0].json()).toEqual({ instance_admin: !remove });
+});
+
+test("making an administrator with two-step sign-in omits the password warning", async () => {
+  const account = { ...person, two_step: true };
+  const updated = { ...account, instance_admin: true };
+  let result: Schema["Account"] | undefined;
+  await mount(
+    <Administrator
+      account={account}
+      close={() => {}}
+      done={(next) => {
+        result = next;
+      }}
+    />,
+  );
+  await shows("Make instance administrator");
+  expect(dialog()?.textContent).not.toContain("password alone");
+  answers.push(Response.json(updated));
+  await press("Make instance administrator");
+  await until(() => result);
+  expect(result).toEqual(updated);
+  expect(requests).toHaveLength(1);
+});
 
 test("a missing checksum is shown as a dash without a copy button", async () => {
   await mountFileCase(null);

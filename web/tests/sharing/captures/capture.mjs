@@ -8,7 +8,9 @@ const directory =
   fileURLToPath(new URL("../../../../docs/design/reviews/screens/phase2-sharing/", import.meta.url));
 const suite = process.env.PARCEL_TEST_TWO_STEP;
 const invitationReview =
-  suite === "invitations" || (suite === "recovery" && process.env.PARCEL_RECOVERY_CASE === "manage");
+  suite === "invitations" ||
+  suite === "instance-invitations" ||
+  (suite === "recovery" && process.env.PARCEL_RECOVERY_CASE === "manage");
 export const sizes = [
   [1440, invitationReview ? 900 : 960],
   [1024, 900],
@@ -245,25 +247,31 @@ export async function capture(page, name, prepare, activeSession, views = sizes)
                 ? '[role="dialog"] code { visibility: hidden !important }'
                 : undefined,
             mask:
-              name.startsWith("account-secret-") && name !== "account-secret-leave"
-                ? [page.getByRole("dialog").locator("code")]
-                : name === "signed-url-created"
-                  ? [page.getByRole("dialog").locator(".well code")]
-                  : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
-                    ? [
-                        page
-                          .locator('[role="dialog"]')
-                          .locator(
-                            'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
-                          ),
-                      ]
-                    : [],
+              name === "invitation-link-shown"
+                ? [page.getByRole("dialog").locator("output")]
+                : name.startsWith("account-secret-") && name !== "account-secret-leave"
+                  ? [page.getByRole("dialog").locator("code")]
+                  : name === "signed-url-created"
+                    ? [page.getByRole("dialog").locator(".well code")]
+                    : name !== "codes-leave" && /^(setup-|codes-|replace-|app-)/.test(name)
+                      ? [
+                          page
+                            .locator('[role="dialog"]')
+                            .locator(
+                              'img[alt="Code to scan for an authenticator app"],li code,div:has(> button[aria-label="Copy key"]) > code',
+                            ),
+                        ]
+                      : [],
             maskColor: "#746675",
             animations: "disabled",
             caret: "hide",
           });
         await snap(name);
         if (name === "links" && width === 1440) await mouse(page, snap);
+      }
+      if (suite === "instance-invitations" && name === "menu") {
+        await page.keyboard.press("Escape");
+        await page.getByRole("menu").waitFor({ state: "hidden" });
       }
       if (compact)
         await page.evaluate(() => {
