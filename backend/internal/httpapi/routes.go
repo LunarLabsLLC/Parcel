@@ -154,7 +154,7 @@ func (s *Server) serve(r route, h transport.Handler, w http.ResponseWriter, req 
 		return problem.Forbidden("bucket_key", "This API key only works on one bucket.")
 	}
 	if r.access.audience == administrators && !principal.InstanceAdmin {
-		return problem.Forbidden("instance_admin_required", "Only an administrator of this instance can do this.")
+		return identity.InstanceAdminRequired()
 	}
 	rq.Principal = principal
 	rq.Request = req.WithContext(authz.WithPrincipal(req.Context(), principal))
@@ -424,6 +424,11 @@ func (s *Server) register() {
 	s.handle("POST /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.createRecoveryLink, throttled, returnsSecretOnce)
 	s.handle("DELETE /admin/accounts/{account_id}/recovery-link", instanceAdmin, s.revokeRecoveryLink)
 	s.handle("PUT /admin/accounts/{account_id}/organization-limit", instanceAdmin, s.setOrganizationLimit)
+	s.handle("PUT /admin/accounts/{account_id}/instance-admin", instanceAdmin, s.setInstanceAdmin)
+
+	s.handle("GET /admin/invitations", instanceAdmin, s.listInstanceInvitations)
+	s.handle("POST /admin/invitations", instanceAdmin, s.createInstanceInvitation, returnsSecretOnce)
+	s.handle("DELETE /admin/invitations/{invitation_id}", instanceAdmin, s.revokeInstanceInvitation)
 
 	s.handle("GET /admin/audit-events", instanceAdmin, s.listInstanceAuditEvents)
 

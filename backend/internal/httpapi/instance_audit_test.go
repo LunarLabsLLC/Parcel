@@ -286,6 +286,13 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 	admin.want(200, "GET", "/admin/accounts?email=nobody@example.test", nil)
 	admin.want(200, "PUT", "/admin/accounts/"+mira.userID+"/organization-limit", object{"organization_limit": 2})
 	admin.want(200, "DELETE", "/admin/accounts/"+mira.userID+"/sessions", nil)
+	admin.makes(mira, true)
+	admin.makes(mira, false)
+	private["a used invitation"] = second(admin.invitesPerson("kai@example.test"))
+	in.visitor().registersWith(private["a used invitation"])
+	revoked, link := admin.invitesPerson("ivo@example.test")
+	private["a revoked invitation"] = link
+	admin.want(204, "DELETE", instanceInvitations+"/"+revoked, nil)
 	idp.as("subject-zoe", zoe.email, true).joins(zoe)
 	coded := zoe.setsUpApp()
 	coded.entersWith("authenticator_app", coded.fresh())

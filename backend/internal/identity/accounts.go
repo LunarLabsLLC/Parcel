@@ -29,11 +29,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/tenancy"
 )
 
-const (
-	firstAccountLock = 7230418852
-
-	RegistrationSetup = "setup"
-)
+const RegistrationSetup = "setup"
 
 type User struct {
 	ID            string    `json:"id"`
@@ -173,12 +169,18 @@ func (s *Service) createAccount(ctx context.Context, tx pgx.Tx, in newAccount, b
 	if _, err := s.organizations.CreatePersonalWorkspace(ctx, tx, user.ID, user.Name, user.Email); err != nil {
 		return User{}, NewSession{}, err
 	}
-	if in.invitation != nil {
+	registered := by.describe()
+	origin, err := tenancy.UseInstanceInvitation(ctx, tx, in.invitation, user.Email)
+	if err != nil {
+		return User{}, NewSession{}, err
+	}
+	if origin != nil {
+		registered["instance_invitation"] = origin
+	} else if in.invitation != nil {
 		if _, err := tenancy.AcceptInvitation(ctx, tx, in.invitation, user.ID, user.Email); err != nil {
 			return User{}, NewSession{}, err
 		}
 	}
-	registered := by.describe()
 	if user.InstanceAdmin {
 		registered["instance_admin"] = true
 	}
@@ -220,8 +222,8 @@ func (s *Service) mayRegister(ctx context.Context, in newAccount) error {
 }
 
 func (s *Service) insertUser(ctx context.Context, tx pgx.Tx, in newAccount) (User, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, firstAccountLock); err != nil {
-		return User{}, fmt.Errorf("lock registration: %w", err)
+	if err := tenancy.HoldNewAccounts(ctx, tx); err != nil {
+		return User{}, err
 	}
 	var first bool
 	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT 1 FROM users)`).Scan(&first); err != nil {
@@ -311,12 +313,9 @@ func (s *Service) SetOrganizationLimit(ctx context.Context, accountID string, li
 		if err != nil {
 			return fmt.Errorf("read organization limit: %w", err)
 		}
-		rows, err := tx.Query(ctx, `UPDATE users SET organization_limit = $3, updated_at = now() WHERE id = $2 RETURNING `+accountColumns, s.organizations.PerAccount(), accountID, limit)
+		account, err = oneAccount(tx.Query(ctx, `UPDATE users SET organization_limit = $3, updated_at = now() WHERE id = $2 RETURNING `+accountColumns, s.organizations.PerAccount(), accountID, limit))
 		if err != nil {
-			return fmt.Errorf("set organization limit: %w", err)
-		}
-		if account, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Account]); err != nil {
-			return fmt.Errorf("set organization limit: %w", err)
+			return err
 		}
 		return audit.Record(ctx, tx, audit.Entry{
 			Action: "account.organization_limit_update", Resource: audit.Resource{Type: "account", ID: &account.ID, Name: account.Email},
@@ -324,6 +323,17 @@ func (s *Service) SetOrganizationLimit(ctx context.Context, accountID string, li
 		})
 	})
 	return account, err
+}
+
+func oneAccount(rows pgx.Rows, err error) (Account, error) {
+	if err != nil {
+		return Account{}, fmt.Errorf("query account: %w", err)
+	}
+	account, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[Account])
+	if err != nil {
+		return Account{}, fmt.Errorf("query account: %w", err)
+	}
+	return account, nil
 }
 
 type SignIn struct {

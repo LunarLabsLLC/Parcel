@@ -3,6 +3,8 @@ instance account.authenticator_app_add | user zoe | account zoe@example.test | {
 instance account.authenticator_app_remove | user mira | account mira@example.test | {}
 instance account.disable | user admin | account olive@example.test | {"case_id":"*","organization":{"id":"*","name":"olive Org","type":"organization"}}
 instance account.enable | user admin | account olive@example.test | {"case_id":"*","organization":{"id":"*","name":"olive Org","type":"organization"}}
+instance account.instance_admin_grant | user admin | account mira@example.test | {}
+instance account.instance_admin_revoke | user admin | account mira@example.test | {}
 instance account.login | user mira | account mira@example.test | {"method":"password"}
 instance account.login | user noor | account noor@provider.test | {"method":"provider","provider":"Keycloak","provider_id":"*"}
 instance account.login | user olive | account olive@example.test | {"method":"password"}
@@ -26,6 +28,7 @@ instance account.recovery_link_expire | system Parcel | account zoe@example.test
 instance account.recovery_link_revoke | user admin | account zoe@example.test | {}
 instance account.recovery_link_use | user zoe | account zoe@example.test | {"issued_by":"*","issued_by_name":"admin","methods":[]}
 instance account.register | user admin | account admin@example.test | {"instance_admin":true,"method":"password"}
+instance account.register | user Kai | account kai@example.test | {"instance_invitation":{"id":"*","invited_by":"*","invited_by_name":"admin"},"method":"password"}
 instance account.register | user mira | account mira@example.test | {"method":"password"}
 instance account.register | user noor | account noor@provider.test | {"method":"provider","provider":"Keycloak","provider_id":"*"}
 instance account.register | user olive | account olive@example.test | {"method":"password"}
@@ -47,6 +50,9 @@ instance identity_provider.update | user admin | identity_provider Keycloak | {"
 instance instance.quota_update | system Parcel | instance Default quotas | {"from":[75,90,100],"kind":"notices","to":[60,95,100]}
 instance instance.quota_update | system Parcel | instance Default quotas | {"from":{"quota_bytes":null,"quota_objects":null},"kind":"personal","to":{"quota_bytes":1125899906842624,"quota_objects":1000000000}}
 instance instance.quota_update | system Parcel | instance Default quotas | {"from":{"quota_bytes":null,"quota_objects":null},"kind":"team","to":{"quota_bytes":1125899906842624,"quota_objects":1000000000}}
+instance instance_invitation.create | user admin | instance_invitation ivo@example.test | {}
+instance instance_invitation.create | user admin | instance_invitation kai@example.test | {}
+instance instance_invitation.revoke | user admin | instance_invitation ivo@example.test | {}
 instance moderation.case_open | system Parcel | moderation_case changed | {"category":"other","findings":[],"source":"report"}
 instance moderation.case_open | system Parcel | moderation_case dismissed | {"category":"other","findings":[],"source":"report"}
 instance moderation.case_open | system Parcel | moderation_case infected | {"category":"malware","findings":[{"found_at":"*","label":"Parcel.Synthetic","scanner":"clamav"}],"source":"scanner"}
