@@ -10,10 +10,10 @@ import { usePage } from "../../shell/location";
 import { Details, Identity, problem, refused, toast, useChange } from "../Actions";
 import { accountList, amount, directory, orgRoot, useNotices, useRoles, type Scope } from "../data";
 import { HolderProjects } from "../grants/Grants";
-import { ChangeRole } from "../grants/MemberAccess";
 import { RoleChoice } from "../roles/Permissions";
 
 import nav from "../../admin/Admin.module.css";
+const ChangeRole = lazy(() => import("../grants/MemberAccess").then((m) => ({ default: m.ChangeRole })));
 const AccountAction = lazy(() => import("./AccountAction"));
 const KeyForm = lazy(() => import("./KeyForm"));
 const Keys = lazy(() => import("./Keys"));
