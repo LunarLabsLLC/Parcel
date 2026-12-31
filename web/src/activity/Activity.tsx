@@ -22,10 +22,14 @@ import { EventFields, EventRow, keyFields } from "./Events";
 import s from "./Activity.module.css";
 
 const filters = ["action", "actor_id", "resource_type", "since", "until"];
-export function Activity({ w }: { w: Workspace }) {
+export function Activity({
+  w,
+}: {
+  w: Pick<Workspace, "org" | "root" | "can"> & { project?: Workspace["project"] };
+}) {
   const { search, update } = usePage();
   const [filtering, showFilters] = useState(false);
-  const org = search.get("scope") === "org";
+  const org = !w.project || search.get("scope") === "org";
   const people = useCollection(members(w.org), w.can("member:read"));
   const credentials = useCollection(keys(w.org), w.can("api_key:read"));
   const projects = useCollection(projectList(w.org));
@@ -35,7 +39,7 @@ export function Activity({ w }: { w: Workspace }) {
   ];
   const params = Object.fromEntries([...search].filter(([key]) => filters.includes(key)));
   const count = Object.keys(params).length;
-  const q = usePages(w.org, org ? params : { ...params, project_id: w.project.id });
+  const q = usePages(w.org, org ? params : { ...params, project_id: w.project!.id });
   const events = q.data?.pages.flatMap((p) => p.data) ?? [];
   const current = events.find((e) => e.id === search.get("event"));
   const changes = current && sharingChanges(current);
@@ -49,15 +53,17 @@ export function Activity({ w }: { w: Workspace }) {
       <div className={s.body}>
         <div className="content" style={{ gap: "var(--pc-space-4)" }}>
           <div className="row between wrap">
-            <Segments
-              label="Scope"
-              value={org ? "org" : "project"}
-              options={[
-                { id: "project", label: "This project" },
-                { id: "org", label: "Organization" },
-              ]}
-              onChange={(scope) => update({ scope, event: undefined })}
-            />
+            {w.project && (
+              <Segments
+                label="Scope"
+                value={org ? "org" : "project"}
+                options={[
+                  { id: "project", label: "This project" },
+                  { id: "org", label: "Organization" },
+                ]}
+                onChange={(scope) => update({ scope, event: undefined })}
+              />
+            )}
             <Button className={s.trigger} onPress={() => showFilters(true)}>
               {count ? `Filters (${count})` : "Filters"}
             </Button>

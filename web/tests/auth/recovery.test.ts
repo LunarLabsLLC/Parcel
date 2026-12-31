@@ -1,29 +1,32 @@
 import { afterEach, expect, test } from "bun:test";
-import { captureRecoveryLink, takeRecoveryLink } from "../../src/auth/recovery/link";
+import { captureLink, takeLink } from "../../src/auth/link";
 import { orgPath } from "../../src/shell/location";
 
 afterEach(() => {
-  takeRecoveryLink();
+  takeLink("/recover");
+  takeLink("/invite");
   history.replaceState(null, "", "/");
 });
 
 test("recovery clears the fragment before routing and hands it to the form once", () => {
   history.replaceState({ index: 3 }, "", "/recover#one-time");
-  captureRecoveryLink();
+  captureLink();
   expect(location.hash).toBe("");
   expect(location.pathname).toBe("/recover");
   expect(history.state).toEqual({ index: 3 });
-  expect(takeRecoveryLink()).toBe("one-time");
-  expect(takeRecoveryLink()).toBe("");
-  captureRecoveryLink();
-  expect(takeRecoveryLink()).toBe("");
+  expect(takeLink("/recover")).toBe("one-time");
+  expect(takeLink("/recover")).toBe("");
+  captureLink();
+  expect(takeLink("/recover")).toBe("");
 });
 
-test("recovery leaves invitation fragments for the invitation page", () => {
+test("invitations are cleared before routing and only handed to the invitation page", () => {
   history.replaceState(null, "", "/invite#invitation");
-  captureRecoveryLink();
-  expect(location.hash).toBe("#invitation");
-  expect(takeRecoveryLink()).toBe("");
+  captureLink();
+  expect(location.hash).toBe("");
+  expect(takeLink("/recover")).toBe("");
+  expect(takeLink("/invite")).toBe("invitation");
+  expect(takeLink("/invite")).toBe("");
 });
 
 test("an organization called recover stays reachable by its id", () => {

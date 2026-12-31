@@ -77,7 +77,7 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
   const path = new URL(input.url).pathname.slice(7);
   const method = input.method;
   const sensitive =
-    /^\/orgs\/[^/]+\/(roles|members|teams|key-notices|service-account-settings|service-accounts|projects\/[^/]+\/access)(\/|$)/.test(
+    /^\/orgs\/[^/]+\/(roles|members|invitations|teams|key-notices|service-account-settings|service-accounts|projects\/[^/]+\/access)(\/|$)/.test(
       path,
     ) ||
     path.startsWith("/admin/") ||

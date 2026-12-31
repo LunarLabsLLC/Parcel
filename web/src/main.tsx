@@ -7,12 +7,12 @@ import { client } from "./api/client";
 import { PageFailure } from "./api/Feedback";
 import { parseQuery, encodeQuery } from "./shell/search";
 import { App } from "./shell/App";
-import { captureRecoveryLink } from "./auth/recovery/link";
+import { captureLink } from "./auth/link";
 import "./shell/main.css";
 
-captureRecoveryLink();
-window.addEventListener("popstate", captureRecoveryLink);
-window.addEventListener("hashchange", captureRecoveryLink);
+captureLink();
+window.addEventListener("popstate", captureLink);
+window.addEventListener("hashchange", captureLink);
 const root = createRootRoute({ component: App, errorComponent: PageFailure });
 const routes = [
   "/",
@@ -46,6 +46,7 @@ const routes = [
   "/$org/$project/activity",
   "/$org/$project/access/people",
   "/$org/-/members",
+  "/$org/-/members/invitations",
   "/$org/-/roles",
   "/$org/-/roles/$role",
   "/$org/-/teams",

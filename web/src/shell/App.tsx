@@ -161,13 +161,18 @@ export function App() {
     body = <Organizations me={me} />;
   else if (member.organization.kind === "personal" && project === "-" && path.endsWith("/security"))
     body = <Navigate to="/account/security" replace />;
-  else if (member.organization.kind === "personal" && project === "-" && path.endsWith("/members"))
+  else if (
+    member.organization.kind === "personal" &&
+    project === "-" &&
+    /\/members(\/invitations)?$/.test(path)
+  )
     body = <Organizations me={me} />;
   else if (
     account ||
     member.organization.suspended ||
     member.two_step_setup_needed ||
-    (project === "-" && /\/-\/(sharing|members|security|usage|teams|roles|service-accounts)(\/|$)/.test(path))
+    (project === "-" &&
+      /\/-\/(sharing|members|activity|security|usage|teams|roles|service-accounts)(\/|$)/.test(path))
   )
     body = <Shell key={member.organization.id} workspace={{ me, member }} />;
   else if (path === "/welcome") body = <Welcome member={member} />;

@@ -1,0 +1,32 @@
+.address {
+  display: grid;
+  align-items: center;
+  padding-block: var(--pc-space-1);
+}
+.address small {
+  color: var(--pc-text-secondary);
+  font-weight: var(--pc-weight-regular);
+}
+.soon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--pc-space-1);
+  padding-block: var(--pc-space-1);
+}
+.soon time {
+  white-space: nowrap;
+}
+.expired {
+  color: var(--pc-text-tertiary);
+}
+@container table (min-width: 42.5625rem) {
+  .address small {
+    display: none;
+  }
+}
+@container table (min-width: 60rem) {
+  .soon time::before {
+    content: "· ";
+  }
+}

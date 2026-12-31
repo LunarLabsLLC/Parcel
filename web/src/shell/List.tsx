@@ -67,8 +67,12 @@ export function Confirm({
   plain,
   disabled,
   stop,
+  progress,
+  compact,
 }: {
-  title: string;
+  title: ReactNode;
+  progress?: string;
+  compact?: boolean;
   action: string;
   run: () => Promise<unknown>;
   close: () => void;
@@ -86,7 +90,7 @@ export function Confirm({
   const stopped = job.error && stop?.(job.error);
   const blocked = !online || disabled || (!!match && value !== match);
   return (
-    <Panel title={title} close={close} locked={job.isPending}>
+    <Panel title={title} compact={compact} close={close} locked={job.isPending}>
       <Form
         className="stack"
         onSubmit={(e) => {
@@ -97,7 +101,13 @@ export function Confirm({
         {!stopped && children}
         {match && <Field label={"Type " + match + " to confirm"} value={value} onChange={set} isRequired />}
         {failure && job.error ? failure(job.error) : <Failure error={job.error} />}
+        {job.isPending && progress && (
+          <span className="sr" role="status">
+            {progress}
+          </span>
+        )}
         <div className="actions">
+          {!online && <small>Connection lost.</small>}
           <Button onPress={close} isDisabled={job.isPending}>
             {stopped ? "Close" : "Cancel"}
           </Button>

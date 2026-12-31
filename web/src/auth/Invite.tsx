@@ -1,38 +1,60 @@
-import { lazy, Suspense, useLayoutEffect, useState } from "react";
-import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Button, Loading, Notice } from "@parcel/ui/core";
-import { ApiError, api, client, useConfig, useOnline, type Schema } from "../api/client";
+import { ApiError, api, client, useConfig, useOnline, useSingleMutation, type Schema } from "../api/client";
 import { Failure, Result } from "../api/Feedback";
 import { orgPath, usePage } from "../shell/location";
-import { Providers } from "./providers/Providers";
+import { wrongInvitationEmail, deadInvitation } from "./providers/attempt";
+import { ProviderEmail, Providers } from "./providers/Providers";
 import { twoStepSignIn } from "./steps/Terms";
 import { signedIn } from "./steps/account";
 import { LoginForm, Stage } from "./Stage";
+import { useOneTimeLink } from "./link";
 
 const Challenge = lazy(() => import("./steps/Second").then((m) => ({ default: m.Challenge })));
-export function Invite({ session }: { session: UseQueryResult<Schema["Me"] | null> }) {
+type Props = { session: UseQueryResult<Schema["Me"] | null> };
+export function Invite({ session }: Props) {
+  const { attempt, token } = useOneTimeLink("/invite");
+  return <Accept key={attempt} session={session} attempt={attempt} token={token} />;
+}
+function Accept({ session, attempt, token }: Props & { attempt: number; token: string }) {
+  const [slow, show] = useState(false);
+  const [refusal, refuse] = useState<string>();
   const [second, setSecond] = useState(false);
-  const [token] = useState(() => location.hash.slice(1));
-  useLayoutEffect(() => {
-    history.replaceState(history.state, "", location.pathname);
-  }, []);
   const config = useConfig();
   const online = useOnline();
   const { go } = usePage();
   const preview = useQuery({
-    queryKey: ["invitation"],
+    queryKey: ["invitation", attempt],
     enabled: !!token,
     gcTime: 0,
     queryFn: async ({ signal }) =>
       (await api.POST("/auth/invitations/preview", { body: { token }, signal })).data!,
   });
-  const join = useMutation({
+  const checking = !!token && !preview.data && preview.isFetching;
+  useEffect(() => {
+    if (!checking) {
+      show(false);
+      return;
+    }
+    const timer = setTimeout(() => show(true), 400);
+    return () => clearTimeout(timer);
+  }, [checking]);
+  const join = useSingleMutation({
+    onError: handle,
     mutationFn: async (destination: string) => {
       const { data } = await api.POST("/auth/invitations/accept", { body: { token } });
       await client.invalidateQueries({ queryKey: ["/me"] });
       if (data) await go(destination || "/?org=" + orgPath(data), true);
     },
   });
+  function handle(error: Error) {
+    if (!(error instanceof ApiError)) return;
+    const code = error.problem.code;
+    if (code === "invitation_invalid" || code === "invitation_for_another_email" || code === "already_member")
+      refuse(code);
+    if (code === "already_member") void session.refetch();
+  }
   async function resume(me: Schema["Me"]) {
     const next = await signedIn(me, "");
     if (preview.data?.account_exists) {
@@ -46,64 +68,115 @@ export function Invite({ session }: { session: UseQueryResult<Schema["Me"] | nul
         <Challenge finish={resume} cancel={() => setSecond(false)} />
       </Suspense>
     );
-  const invalid =
-    !token || (preview.error instanceof ApiError && preview.error.problem.code === "invitation_invalid");
+  const invite = preview.data;
+  const issue = preview.error instanceof ApiError ? preview.error.problem : undefined;
+  const invalid = !token || issue?.code === "invitation_invalid" || refusal === "invitation_invalid";
+  const title = invalid
+    ? "This invitation does not work"
+    : invite
+      ? "Join " + invite.organization_name
+      : checking
+        ? slow
+          ? "Checking your invitation"
+          : ""
+        : "Cannot reach the server";
+  const account = session.data?.user.email;
+  const matches = session.data?.organizations.filter(
+    (m) => m.organization.name === invite?.organization_name,
+  );
   return (
     <Stage
-      title={preview.data ? "Join " + preview.data.organization_name : "Organization invitation"}
+      recovery
+      title={title}
       sub={<code>{location.host}</code>}
+      footer={
+        !checking && (
+          <Button variant="quiet" onPress={() => go("/", true)}>
+            Back to Parcel
+          </Button>
+        )
+      }
     >
       {invalid ? (
-        <Notice>
-          This invitation is missing, expired or already used. Ask the organization owner for a new link.
-        </Notice>
+        <>
+          <p>{deadInvitation}</p>
+          <p>If you copied the link by hand, check that it is complete.</p>
+        </>
+      ) : checking ? null : !invite ? (
+        <>
+          {issue?.status === 429 && <Notice>{preview.error?.message}</Notice>}
+          <Button size="lg" variant="stage" isDisabled={!online} onPress={() => void preview.refetch()}>
+            Try again
+          </Button>
+        </>
+      ) : refusal === "already_member" ? (
+        <>
+          <p>You are a member of {invite.organization_name} already.</p>
+          <Button
+            size="lg"
+            variant="stage"
+            isDisabled={!online}
+            pending={session.isFetching}
+            onPress={() =>
+              go(matches?.length === 1 ? "/?org=" + orgPath(matches[0].organization) : "/orgs", true)
+            }
+          >
+            Open {invite.organization_name}
+          </Button>
+        </>
+      ) : refusal === "invitation_for_another_email" ? (
+        <Notice>{wrongInvitationEmail}</Notice>
       ) : (
-        <Result query={preview}>
-          {(invite) => (
-            <>
-              <p>
-                {invite.email} has been invited as {invite.role_name}.
-              </p>
-              {invite.requires_two_step && (
-                <Notice tone="info">
-                  {invite.organization_name} requires {twoStepSignIn}. You will set it up after you join.
-                </Notice>
-              )}
-              <Result query={config}>
-                {(cfg) =>
-                  session.data?.user.email === invite.email ? (
-                    <Button
-                      variant="stage"
-                      size="lg"
-                      isDisabled={!online}
-                      pending={join.isPending}
-                      onPress={() => join.mutate("")}
-                    >
-                      Accept invitation
-                    </Button>
-                  ) : (
-                    <>
-                      <LoginForm
-                        email={invite.email}
-                        invitation={token}
-                        registration={!invite.account_exists}
-                        minimum={cfg.password_min_length}
-                        nextStep={() => setSecond(true)}
-                        resume={resume}
-                      />
-                      <Providers providers={cfg.oidc_providers} invitation={token} />
-                    </>
-                  )
-                }
-              </Result>
-              <Failure error={join.error} />
-            </>
+        <>
+          <p>
+            <ProviderEmail email={invite.email} /> has been invited as {invite.role_name}.
+          </p>
+          {invite.requires_two_step && (
+            <Notice tone="info">
+              {invite.organization_name} requires {twoStepSignIn}. You will set it up after you join.
+            </Notice>
           )}
-        </Result>
+          {account === invite.email ? (
+            <Button
+              variant="stage"
+              size="lg"
+              isDisabled={!online}
+              pending={join.isPending}
+              onPress={() => join.mutate("")}
+            >
+              Accept invitation
+            </Button>
+          ) : session.isPending ? (
+            <Loading />
+          ) : session.error && !session.data ? (
+            <Failure error={session.error} retry={session.refetch} />
+          ) : (
+            <Result inline query={config}>
+              {(cfg) => (
+                <>
+                  {account && (
+                    <p>
+                      This browser is signed in as <ProviderEmail email={account} />. Continuing below ends
+                      that session in this browser.
+                    </p>
+                  )}
+                  <LoginForm
+                    email={invite.email}
+                    invitation={token}
+                    registration={!invite.account_exists}
+                    minimum={cfg.password_min_length}
+                    nextStep={() => setSecond(true)}
+                    onError={handle}
+                    resume={resume}
+                  />
+                  <Providers providers={cfg.oidc_providers} invitation={token} onError={handle} />
+                </>
+              )}
+            </Result>
+          )}
+          <Failure error={join.error} />
+        </>
       )}
-      <Button variant="quiet" onPress={() => go("/", true)}>
-        Back to Parcel
-      </Button>
     </Stage>
   );
 }

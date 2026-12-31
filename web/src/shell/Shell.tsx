@@ -127,7 +127,9 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
     { id: "security", label: "Security", icon: "password-check" },
     { id: "usage", label: "Usage and quotas", icon: "driver", permission: "bucket:read" },
   ];
-  const page = (account ? accountPages : organization ? orgPages : navigation).find((n) => n.id === area);
+  const page = (account ? accountPages : organization && area !== "activity" ? orgPages : navigation).find(
+    (n) => n.id === area,
+  );
   const allowed = (item: Area) =>
     !item.permission ||
     !!can?.(item.permission) ||
@@ -498,6 +500,12 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
               >
                 <Owners organization={read ? org : ""} />
               </Empty>
+            ) : organization && area === "activity" ? (
+              member.permissions.includes("audit:read") ? (
+                <Activity w={{ org, root, can: (permission) => member.permissions.includes(permission) }} />
+              ) : (
+                <Denied permission="audit:read" />
+              )
             ) : organization && !page ? (
               <Notice>Page unavailable.</Notice>
             ) : !project && member.organization.kind === "team" && area === "security" ? (
