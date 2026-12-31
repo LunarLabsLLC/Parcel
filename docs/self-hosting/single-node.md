@@ -122,6 +122,40 @@ The `PARCEL_S3_…` settings in this table say where Parcel keeps its files. The
 
 The Compose file passes on the settings listed in `.env.example`. Add others under `environment`.
 
+## Invite people and make administrators
+
+With `PARCEL_REGISTRATION=invite_only`, a new account needs an invitation. Members of an organization can invite people to it. An instance administrator can also invite someone who belongs to no organization yet. The web app has no page for that yet. Everything here needs a sign-in from the last hour and does not work with an API key.
+
+**Invite a person:**
+
+1. Send the address to `POST /api/v1/admin/invitations`, with a new `Idempotency-Key` of 8 to 128 characters:
+
+   ```json
+   { "email": "mira@example.com" }
+   ```
+
+2. The answer has `url` once. Parcel sends no email, so hand the link over yourself, in a way that only this person can read. **Whoever has the link can create the account.**
+
+The link works once, for seven days. The new account has a personal workspace and belongs to no organization. It is never an administrator.
+
+- A new invitation for the same address replaces the one before.
+- `GET /api/v1/admin/invitations` lists the open ones, without the links. `DELETE /api/v1/admin/invitations/{id}` ends one.
+- A link stops while the administrator who sent it is disabled or no administrator any more.
+- `409 account_exists`: this person has an account already. Nothing was created. The audit log has it as `account.look_up`.
+
+**Make an account an administrator, or take the right away:**
+
+1. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
+2. Send `{ "instance_admin": true }` or `{ "instance_admin": false }` to `PUT /api/v1/admin/accounts/{id}/instance-admin`
+
+**An administrator can get into every account** with a [recovery link](#lost-passkey-or-forgotten-password), so give this right only to people you trust with that. It does not work for your own account, for a disabled account, or for the last administrator. Have two administrators, so that one can help the other.
+
+**If somebody else had the session of an administrator**, look for what they left:
+
+1. `GET /api/v1/admin/audit-events?action_prefix=account.instance_admin_` shows who became an administrator or stopped being one. Correct what should not be there. If no administrator of yours is left, use the [command for the database](#lost-passkey-or-forgotten-password).
+2. `GET /api/v1/admin/invitations` shows the open invitations. Delete those that nobody can explain: a new password does not end them.
+3. Do the same for [recovery links](#lost-passkey-or-forgotten-password).
+
 ## Sign-in providers
 
 People can sign in with an account at Google, Keycloak, Authentik or another OpenID Connect provider. An instance administrator adds the provider in the web app, under **Instance administration**, **Authentication**. The same with the API:
@@ -234,14 +268,14 @@ The events of recovery links are in the [audit log of the instance](#the-audit-l
 
 Until the page exists, the person sends `token`, the part of `url` after `#`, and `new_password` to `POST /api/v1/auth/recovery-links/use`.
 
-You cannot create a link for your own account. If you are the only administrator and lost your passkey, make a second person administrator for a moment:
+You cannot create a link for your own account: another administrator does it. If you are the only administrator and cannot sign in, make a second person administrator in the database for a moment. This is not in the audit log:
 
 ```sh
 docker compose exec -T postgres psql -U parcel parcel \
   -c "UPDATE users SET instance_admin = true WHERE email = 'zoe@example.com'"
 ```
 
-They create the link for you. Use it first, then take the right away again with `instance_admin = false`: the link stops working when its creator is no longer an administrator.
+They create the link for you. Use it first, then [take the right away again](#invite-people-and-make-administrators): the link stops working when its creator is no longer an administrator.
 
 **If somebody else had the session of an administrator**, they may have created links with it. These stop when that administrator changes the password. Signing out the other sessions does not stop them, and an administrator who signs in with a provider only has no password to change. Then delete the open links of that administrator:
 
@@ -260,6 +294,8 @@ What administrators do, and what people do with their own accounts, belongs to n
 | --- | --- |
 | Everything about one account | `?resource_type=account&resource_id={id}` |
 | Everything that one administrator did | `?actor_id={id}` |
+| Who became an administrator, or stopped being one | `?action_prefix=account.instance_admin_` |
+| Invitations to the instance | `?action_prefix=instance_invitation.` |
 | Accounts that were disabled or enabled | `?action=account.disable`, `?action=account.enable` |
 | Who read this log, and what they searched for | `?action=audit.read` |
 | Decisions, reports and the policy of moderation | `?action_prefix=moderation.` |
@@ -487,6 +523,7 @@ The version with sign-in providers stops at startup when the table `user_identit
 | Files download and never display | `PARCEL_CONTENT_URL` is missing or equal to the app address |
 | Uploads answer `507` with a code that ends in `quota_exceeded`, or `403 QuotaExceeded` over S3 | The bucket, the project or the organization has used up its quota. The message says which one, and who can raise it. Delete files or [change the limit](#limit-storage) |
 | Registration is closed although `PARCEL_REGISTRATION=open` is set | The default quotas are missing. See [Limit storage](#limit-storage) |
+| `409 last_instance_admin` | Nobody else is an administrator who can sign in. [Make someone else one](#invite-people-and-make-administrators) first |
 | `409 organization_limit_reached` | This person created as many organizations as they may. See [Limit storage](#limit-storage) |
 | A public file answers `503 awaiting_scan` for a long time | The scanner is not reachable. Look at `/api/v1/admin/moderation/scanners` |
 | `403 public_exposure_blocked` | The instance does not share files publicly. See [Share files publicly](#share-files-publicly) |
