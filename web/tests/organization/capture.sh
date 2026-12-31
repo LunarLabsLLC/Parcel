@@ -18,8 +18,8 @@ capture() (
     export PARCEL_OIDC_PRIVATE_ORIGINS=http://127.0.0.1:55556
     export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-instance-invitations"
   fi
-  if [[ $1 == audit-retention ]]; then
-    export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-audit-retention"
+  if [[ $1 == audit || $1 == audit-retention ]]; then
+    export PARCEL_SCREENSHOTS="$PWD/docs/design/reviews/screens/phase2-$1"
   fi
   export CHROMIUM_PATH="${CHROMIUM_PATH:-$(command -v chromium || command -v google-chrome)}" PARCEL_TEST_URL=http://localhost:8080
   export PARCEL_DATABASE_URL='postgres://parcel:parcel@127.0.0.1:55432/parcel?sslmode=disable'
@@ -56,7 +56,7 @@ capture() (
 
 for suite in "${@:-invitations}"; do
   case "$suite" in
-    invitations|instance-invitations|recovery|audit-retention) capture "$suite" ;;
+    invitations|instance-invitations|recovery|audit|audit-retention) capture "$suite" ;;
     *) exit 2 ;;
   esac
 done

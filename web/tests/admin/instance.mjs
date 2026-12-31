@@ -64,6 +64,19 @@ async function requests({ p, check, pwd, sql, expire }) {
   const picker = role(p, "combobox", "Action");
   await picker.fill("provider");
   await role(p, "option", "Changed sign-in provider").waitFor();
+  await picker.press("ArrowDown");
+  await check(p, "audit-picker-filtered", undefined, { sizes: [[1440, 960]] });
+  assert.ok(
+    await picker.evaluate((input) => {
+      const option = document.getElementById(input.getAttribute("aria-activedescendant"));
+      return input === document.activeElement && option?.matches('[role="option"]');
+    }),
+  );
+  await p.keyboard.press("Escape");
+  await p.getByRole("listbox").waitFor({ state: "hidden" });
+  assert.ok(await picker.evaluate((input) => input === document.activeElement));
+  await picker.fill("provider");
+  await role(p, "option", "Changed sign-in provider").waitFor();
   const focus = await p.evaluateHandle(() => {
     const path = [];
     const record = (event) => path.push(!event.target.closest("[aria-hidden=true]"));
