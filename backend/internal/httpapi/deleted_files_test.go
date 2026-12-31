@@ -250,6 +250,7 @@ func TestLargeDeletedFilesWaitAnHourAtMost(t *testing.T) {
 		waits   int
 	}{{180 << 20, 52, 1}, {1 << 40, 54, 1}, {1 << 40, 55, 0}} {
 		in.exec(`UPDATE storage_cleanup SET bytes = $1, created_at = now() - make_interval(mins => $2), not_before = now()`, age.bytes, age.minutes)
+		in.exec(`UPDATE buckets SET deleting_bytes = $1`, age.bytes)
 		in.sweep()
 		if waiting := in.count(`SELECT count(*) FROM storage_cleanup`); waiting != age.waits {
 			t.Errorf("%d files of %d MiB wait after %d minutes, want %d", waiting, age.bytes>>20, age.minutes, age.waits)

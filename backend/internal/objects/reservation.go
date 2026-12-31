@@ -220,7 +220,7 @@ func (r *reservation) release(ctx context.Context, failed ...leftover) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
 	err := database.InTx(ctx, r.service.pool, func(tx pgx.Tx) error {
-		if err := buckets.Lock(ctx, tx, r.loc.BucketID); err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+		if err := buckets.LockAlsoDeleted(ctx, tx, r.loc.OrgID, r.loc.ProjectID, r.loc.BucketID); err != nil {
 			return err
 		}
 		freed, _, err := r.drop(ctx, tx)
@@ -235,11 +235,13 @@ func (r *reservation) release(ctx context.Context, failed ...leftover) {
 			freed.Reserved += unsaved
 		}
 		for _, l := range failed {
-			if err := enqueueCleanup(ctx, tx, r.loc, l); err != nil {
+			deleting, err := enqueueCleanup(ctx, tx, r.loc, l)
+			if err != nil {
 				return err
 			}
+			freed.Deleting += deleting
 		}
-		return buckets.AdjustUsage(ctx, tx, r.loc.BucketID, freed)
+		return buckets.RecordUsage(ctx, tx, r.loc.BucketID, freed)
 	})
 	if err != nil {
 		r.service.log.WarnContext(ctx, "the space of a failed upload stays reserved until its lease ends", "error", err)
@@ -247,25 +249,37 @@ func (r *reservation) release(ctx context.Context, failed ...leftover) {
 }
 
 func (s *Service) ExpireReservations(ctx context.Context) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM upload_reservations WHERE bucket_id IS NULL AND expires_at <= now()`); err != nil {
+	if _, err := s.pool.Exec(ctx, `
+		DELETE FROM upload_reservations r WHERE bucket_id IS NULL AND expires_at <= now()
+			AND NOT EXISTS (SELECT 1 FROM storage_cleanup c WHERE c.reservation_id = r.id)`); err != nil {
 		return fmt.Errorf("drop expired reservations: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT bucket_id::text FROM upload_reservations WHERE bucket_id IS NOT NULL AND expires_at <= now()`)
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT r.organization_id::text, r.project_id::text, coalesce(r.bucket_id, c.bucket_id)::text
+		FROM upload_reservations r LEFT JOIN storage_cleanup c ON c.reservation_id = r.id
+		WHERE r.expires_at <= now() AND num_nonnulls(r.bucket_id, c.bucket_id) > 0`)
 	if err != nil {
 		return fmt.Errorf("find expired reservations: %w", err)
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[place])
 	if err != nil {
 		return fmt.Errorf("find expired reservations: %w", err)
 	}
-	for _, bucketID := range found {
+	for _, in := range found {
 		err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			if err := buckets.Lock(ctx, tx, bucketID); err != nil {
+			if err := buckets.LockAlsoDeleted(ctx, tx, in.OrgID, in.ProjectID, in.BucketID); err != nil {
 				return err
 			}
 			rows, err := tx.Query(ctx, `
-				DELETE FROM upload_reservations WHERE bucket_id = $1 AND expires_at <= now()
-				RETURNING bytes, objects, coalesce(storing_upload_id::text, ''), coalesce(part_number, 0)`, bucketID)
+				WITH expired AS (
+					DELETE FROM upload_reservations r WHERE r.expires_at <= now() AND (r.bucket_id = $1
+						OR r.bucket_id IS NULL AND EXISTS (SELECT 1 FROM storage_cleanup c WHERE c.reservation_id = r.id AND c.bucket_id = $1))
+					RETURNING id, bytes, objects, storing_upload_id, part_number
+				), stored AS (
+					UPDATE storage_cleanup c SET reservation_id = NULL FROM expired e WHERE c.reservation_id = e.id RETURNING e.id, c.bytes
+				)
+				SELECT e.bytes, e.objects, coalesce(e.storing_upload_id::text, ''), coalesce(e.part_number, 0), coalesce(s.bytes, 0)
+				FROM expired e LEFT JOIN stored s USING (id)`, in.BucketID)
 			if err != nil {
 				return fmt.Errorf("drop expired reservations: %w", err)
 			}
@@ -273,6 +287,7 @@ func (s *Service) ExpireReservations(ctx context.Context) error {
 				Bytes, Objects int64
 				StoringIn      string
 				Part           int
+				Stored         int64
 			}
 			gone, err := pgx.CollectRows(rows, pgx.RowToStructByPos[expired])
 			if err != nil {
@@ -282,6 +297,7 @@ func (s *Service) ExpireReservations(ctx context.Context) error {
 			for _, e := range gone {
 				freed.Reserved -= e.Bytes
 				freed.ReservedObjects -= e.Objects
+				freed.Deleting += e.Stored
 				if e.StoringIn == "" {
 					continue
 				}
@@ -291,9 +307,9 @@ func (s *Service) ExpireReservations(ctx context.Context) error {
 				}
 				freed.Reserved += unsaved
 			}
-			return buckets.AdjustUsage(ctx, tx, bucketID, freed)
+			return buckets.RecordUsage(ctx, tx, in.BucketID, freed)
 		})
-		if err != nil && !errors.Is(err, problem.NotFound("bucket")) {
+		if err != nil {
 			return err
 		}
 	}

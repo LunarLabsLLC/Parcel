@@ -469,6 +469,8 @@ The version with sign-in providers stops at startup when the table `user_identit
 - Only owners and admins can change the quota of a bucket now. Developers, custom roles with `bucket:update` and API keys no longer can. A custom role can get `quota:manage`.
 - Everyone can create five organizations. Those who have more keep them.
 
+**If several servers share the database,** stop all of them before the upgrade. An older one that keeps running leaves wrong numbers for deleted files. If that happened, stop it and [count the organizations again](#limit-storage).
+
 **Signed URLs after the version with service accounts.** From this version on, a signed URL that an API key makes stops when the key is revoked, ends or loses access. URLs that keys made before the upgrade do not know their key. They keep working until they expire, for up to 7 days after the upgrade, **also after you revoke the key**. If a key leaked, or you revoke one in that week, set **Signed URLs** to **Not allowed** in the sharing settings of the organization or the project (`require_revocable_links` in the API). That stops every signed and presigned URL there at once, also the ones you want to keep. Share links keep working. You can allow signed URLs again 7 days after the upgrade.
 
 ## Problems
