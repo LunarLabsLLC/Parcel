@@ -3,6 +3,7 @@ import {
   Heading,
   Modal,
   ModalOverlay,
+  type ModalOverlayProps,
   Menu,
   MenuItem,
   MenuTrigger,
@@ -20,6 +21,7 @@ type PanelProps = {
   locked?: boolean;
   eyebrow?: ReactNode;
   descriptionId?: string;
+  restoreFocus?: ModalOverlayProps["restoreFocus"];
   compact?: boolean;
   large?: boolean;
   side?: "left" | "right";
@@ -53,6 +55,7 @@ export function Panel({
   compact,
   large,
   descriptionId,
+  restoreFocus,
   side,
   silent,
   logo,
@@ -77,6 +80,7 @@ export function Panel({
   return (
     <ModalOverlay
       isOpen
+      restoreFocus={restoreFocus}
       isDismissable={!locked}
       isKeyboardDismissDisabled={locked}
       onOpenChange={(open) => {
