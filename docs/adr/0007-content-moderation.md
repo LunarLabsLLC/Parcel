@@ -275,7 +275,7 @@ The most severe cases come first, and inside a severity the one that waits longe
 - Severity is an order of work, not a legal ranking. **Operator must confirm with counsel.**
 - A later, more severe report raises a case. A weaker one never lowers it.
 - Each case says in `reach` what members, the public link and signed links get right now. The value comes from the same function that serves files.
-- An administrator needs a sign-in from the last hour, for reading too. Signing in again ends the old session.
+- An administrator needs a sign-in from the last hour, for reading too. `release_hold` needs one from the [last five minutes](0009-sign-on.md#changes-that-need-a-fresh-sign-in). Signing in again ends the old session.
 
 | Action | Effect |
 | --- | --- |
@@ -303,7 +303,7 @@ Two administrators can work at the same time, and a page can be old. A decision 
 - It applies to every decision, also to stricter ones. Whoever has to close sharing at once sends the change again with the `updated_at` from the answer.
 - A database trigger moves `updated_at` forward with every write to a case or to the policy, by at least a microsecond. New code cannot forget it.
 
-**What gives a case a new version:** a decision, a report, a finding, a legal hold, a suspension from this case, and the file leaving the bucket. When a suspension is lifted, every open or quarantined case of the organization whose file is still in its bucket gets one too. Otherwise a page that says "closed, because the organization is suspended" could release a file to everyone.
+**What gives a case a new version:** a decision, a report, a finding, a legal hold, a suspension from this case, and the file leaving the bucket. When a suspension is lifted, the case that it came from gets one, and so does every open or quarantined case of the organization whose file is still in its bucket. Otherwise a page that says "closed, because the organization is suspended" could release a file to everyone.
 
 **What does not:** the visibility of the bucket and the policy. A dismissal says that the file is acceptable, not who may see it, and the owner can publish the bucket a minute later.
 
@@ -338,7 +338,7 @@ Anyone can report a file at `/report`, without an account and without JavaScript
 
 ### The history of a case
 
-The history is made of events of the instance, and those [expire](0004-tenancy-and-authz.md#how-long-events-are-kept). Added on 2026-12-31: the events of a case stay while it is open or quarantined, while it is on legal hold, and while Parcel keeps its file. After that they are deleted when they are as old as the setting says. The case itself stays, with its status and its reports.
+The history is made of events of the instance, and those [expire](0004-tenancy-and-authz.md#how-long-events-are-kept). Added on 2026-12-31: the events of a case stay while it is open or quarantined, while it is on legal hold, while Parcel keeps its file, while an organization is suspended from it, and for 30 days after its last change. After that they are deleted when they are as old as the setting says. The case itself stays, with its status and its reports.
 
 ### Appeals and transparency
 

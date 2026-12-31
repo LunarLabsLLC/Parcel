@@ -220,3 +220,43 @@ Everything ran on `parcel-build` with F1 on the branch, one version of PostgreSQ
 - The skipped test is `TestAFinishedFileHidesNoParts`, which needs `PARCEL_TEST_S3_DISK`.
 - **Not checked:** two real servers on one database, a cleanup of millions of events, and a page in the browser, because there is none for this setting yet.
 - My tests are not on the branch. The test services are down, and the sandbox is suspended.
+
+## Fixes
+
+Added on 2026-12-31 by the implementer. Nobody has reviewed these changes.
+
+| # | Result | What changed |
+| --- | --- | --- |
+| S1 | Fixed, the lead decided yes | A shorter time deletes nothing for seven days. `deletion_starts_at` in the setting and on each page of the log has the date, and is null when nothing waits. `TestAShorterTimeWaitsSevenDays` |
+| S2 | Fixed | As proposed: the history stays for 30 days after the last change of the case. Releasing a legal hold also needs a sign-in from the last five minutes, see below. `TestTheHistoryOfARunningCaseStays`, `TestAStolenSessionReleasesNoLegalHold` |
+| S3 | Fixed | As proposed: the history stays while an organization is suspended from the case. `TestTheHistoryOfASuspensionStays` |
+| N1 | Fixed | As proposed, for the setting and for the record of a change. The seven and the 30 days are hours too. `TestDaysAreAlwaysTwentyFourHours` runs in Berlin and Sydney, so one of them always has the clock change that matters |
+| N2 | Fixed | The threat model, the guide, ADR 0004 and ADR 0007, and DESIGN.md as version 0.45. The guide also said that the web app has no page for the log |
+
+**Where the fix of S1 differs from the proposal.** The proposal remembered only when the time was shortened. The setting now also remembers the days from before, so:
+
+- Setting the old time again, or more, ends the wait at once. The cleanup goes on as before, and no date is shown any more.
+- After two shorter times in a row, the days from before the first one count as the old time.
+- A value between the old and the new time keeps the date. Otherwise 30 and then 31 days would delete at once.
+- An even shorter time begins the seven days again.
+
+**The sign-in for S2.** Only `release_hold` needs the five minutes, the other actions keep the hour:
+
+- When the retention time of the file is over, releasing the hold deletes the file within a minute. The 30 days protect the history and not the file, so an old copied cookie could still destroy evidence for good.
+- A hold is often there because of a legal duty, and it is released rarely. The web app already asks for the new sign-in for every action under `/admin/`.
+- Dismissing is daily work in the queue. A case on hold cannot be dismissed, and its history now stays for 30 days. **What stays open:** dismissing a case whose file the owner deleted also deletes the kept file, with the hour. The threat model lists it.
+
+**One gap of S3 that the review did not name:** lifting a suspension did not change a case that was already closed, so its history would have gone at the next cleanup. It changes the case now, and the history stays for 30 more days.
+
+The full suite ran with these changes and `-race`, one version after the other:
+
+| | PG18.7 | PG16.16 |
+| --- | --- | --- |
+| `httpapi`, 536 tests | Passed | 535 passed, 1 skipped |
+| The 29 other packages with tests | Passed | Passed |
+| Race reports | 0 | 0 |
+
+- The skipped test is `TestAFinishedFileHidesNoParts`, as before. `golangci-lint`, `go vet` and `gofmt` report nothing.
+- In the web app, the generated types match the contract, and `lint`, all 121 tests, the build with `tsc` and the size budget pass.
+- Each of 20 rules of these changes was removed or changed, one at a time, on PG18 and without the race detector. A test failed each time, and all passed without a change.
+- **Not checked:** the speed of the cleanup with the new conditions, several servers on one database, and the new sign-in for a legal hold in the browser.
