@@ -1,6 +1,6 @@
 # ADR 0009: Sign-on
 
-- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server; its pages in the web app are not.
+- Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server and in the web app.
 - Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session) and [known devices](#known-devices).
 
 ## Context

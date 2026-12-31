@@ -204,7 +204,7 @@ Their browsers stay [known devices](../adr/0009-sign-on.md#known-devices), so wr
 
 ### Lost passkey or forgotten password
 
-The reset answers `409 last_sign_in_method` when a passkey is the only way in. If that passkey is lost, or if someone forgot their password, create a recovery link. The web app has no page for this yet, neither for you nor for the person. Both use the API.
+The reset answers `409 last_sign_in_method` when a passkey is the only way in. If that passkey is lost, or if someone forgot their password, create a recovery link. In the web app, an administrator does this on the person's row in People. The API steps are below.
 
 1. Make sure that the person is who they say. **Whoever has the link can take the account.**
 2. Find the account: `GET /api/v1/admin/accounts?email=mira@example.com`
