@@ -1,7 +1,7 @@
 # ADR 0009: Sign-on
 
 - Status: accepted. Sign-in with OpenID Connect providers and two-step sign-in are implemented on the server and in the web app. The [recovery link](#a-recovery-link-for-a-lost-way-in) is implemented on the server and in the web app.
-- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session) and [known devices](#known-devices).
+- Date: 2026-12-27. Added on 2026-12-29: the recovery link. Added on 2026-12-30: [ending a stolen session](#ending-a-stolen-session) and [known devices](#known-devices). Added on 2026-12-31: [changes that need a fresh sign-in](#changes-that-need-a-fresh-sign-in).
 
 ## Context
 
@@ -39,7 +39,7 @@ An instance administrator adds providers under `/admin/authentication`. An organ
 | Someone new with a verified email address | Asks: connect an account, or create one |
 | Someone new without a verified address | Refuses |
 
-- **Connecting an account needs its password**, or a signed-in session with a sign-in from the last hour. An equal email address changes nothing: the person sees the same question, and the answer does not say that an account exists.
+- **Connecting an account needs its password**, or a signed-in session with a sign-in from the last hour, for an administrator from the [last five minutes](#changes-that-need-a-fresh-sign-in). An equal email address changes nothing: the person sees the same question, and the answer does not say that an account exists.
 - **Creating an account** follows the registration rules. With `invite_only`, the person needs an invitation for the address that the provider reports. If an account with this address exists, creating is refused and the person can connect it with its password.
 - "Verified" means that `email_verified` in the ID token is `true`. Everything else counts as not verified, also a missing value and the text `"true"`. An account that is connected keeps working when the value changes later, because `sub` decides.
 - **An address with look-alike letters is refused** where Parcel saves one: at registration, for invitations and from a provider. It must be in the Unicode form [NFKC](https://www.unicode.org/reports/tr15/), and no letter may turn into an ASCII one in lower case. Otherwise an address with the Kelvin sign (U+212A) in place of the `k` would become the address of another person. Replacing such letters would cause exactly that collision, so Parcel refuses them. Letters that stay different, such as a Cyrillic а, are allowed and make a different address. Characters that nobody can see, such as a soft hyphen or a zero-width space, are refused too. That includes the zero-width joiner and non-joiner (U+200D and U+200C), although Persian and Indian scripts use them in spelling: an address with one before the `@` cannot be used, while a domain works in its `xn--` form.
@@ -83,7 +83,7 @@ A sign-in at a provider opens the same session as a password does. The session r
 - Parcel sends `max_age` with every sign-in, and asks for `auth_time` as an essential claim, because Google [needs that](https://developers.google.com/identity/openid-connect/reference). [The standard](https://openid.net/specs/openid-connect-core-1_0.html#IDToken) then requires `auth_time` in the ID token: when the provider last checked the person. That time counts, not the start of the session.
 - It asks every time, not only when a recent sign-in is needed: every sign-in opens a session that may count as recent, also the first one, and a provider can only be held to a time that Parcel always asks for.
 - A browser that has a session already asks for a check during the last minute. A first sign-in accepts any age, so nobody types a password more often than their provider wants.
-- If the provider still lets the person through, the sign-in is refused with `sign_in_not_recent` and the session stays as it is.
+- If the provider still lets the person through, and its last check is more than an hour ago, the sign-in is refused with `sign_in_not_recent` and the session stays as it is. The same goes for a check that is more than five minutes ago and not after the sign-in of the session: such a sign-in brings nothing, and without a reason the person would try again and again. A newer check is accepted, because it can bring back the hour.
 - Someone who creates an account keeps this time, so a remembered person cannot set its first password. Connecting an account with its password counts as checked at that moment.
 - A second step does not make a sign-in recent. The time of the provider goes with the person through that step.
 - A time that cannot be right, such as one in the future, counts as long ago.
@@ -125,7 +125,7 @@ A person can add an authenticator app and passkeys. The first one turns two-step
 - A challenge works once, for five minutes, and in one browser.
 - Some devices count how often a passkey was used. If the count does not go up, someone may have copied the passkey: it is refused, and the log says so.
 
-**Changing the methods** needs a recent sign-in. Turning two-step sign-in on ends all other sessions, because they had no second step. The only way to sign in cannot be removed.
+**Changing the methods** needs a recent sign-in, and for an administrator who adds a passkey a [fresh one](#changes-that-need-a-fresh-sign-in). Turning two-step sign-in on ends all other sessions, because they had no second step. The only way to sign in cannot be removed.
 
 A session remembers the passkey or app that finished it, and every one that it adds. Removing one of them ends the session, like disconnecting a provider does. So someone who signed in with a stolen recovery code and added a method of their own loses that session when the owner removes that method. Confirming a new app removes the old one. Sessions of other methods and the session that makes the change go on.
 
@@ -147,11 +147,30 @@ An instance administrator can reset the two-step sign-in of an account: `DELETE 
 
 The person sees the reset in their own settings for 30 days. The notice hides only while two-step sign-in is on, and comes back when it is turned off: otherwise someone who knows the password could remove it by adding a method and removing it again. The web app opens that page by itself only for a notice that is newer than the last one it showed (`notice_pending`). For this it sends the time of the newest notice that it drew (`POST /me/two-step/notices/seen`), so one that arrives meanwhile is not lost. This removes no notice from the page.
 
+### Changes that need a fresh sign-in
+
+Added on 2026-12-31. Someone who copied the session cookie of an administrator could make their own account an administrator during the hour after the sign-in, and then take the right away from the owner. A new password did not undo that. So these need a sign-in from the last **five minutes**:
+
+| Change | Who |
+| --- | --- |
+| Making an account an [administrator](0004-tenancy-and-authz.md#invitations-to-the-instance-and-its-administrators), and stopping that | Administrators |
+| Creating a [recovery link](#a-recovery-link-for-a-lost-way-in) | Administrators |
+| A new way to sign in to the own account: beginning to add a passkey, connecting a provider, setting a password without the current one | Administrators. For everyone else the hour counts |
+
+- **The recovery link and the new ways to sign in are there because they lead around the first rule.** With a link, a thief enters the account of a second administrator. With a passkey of their own on the stolen account, they sign in themselves, and that sign-in is fresh. Both worked in a test before they had the limit.
+- **Stopping an administrator needs it too.** Otherwise a thief could first remove everyone who can stop them. Another administrator can still end the stolen session at once: `DELETE /admin/accounts/{account_id}/sessions` needs the hour only, and so does cancelling a recovery link.
+- **Why five minutes.** That is enough to sign in with a second step, go back to the page, read the confirmation and press the button. One minute is not, and it would also refuse people whose provider has a clock that is a little behind, because `auth_time` comes from that clock. With 15 minutes, a cookie could be used three times as long, and nobody needs that time.
+- The rest under `/admin/` keeps the hour. Asking every five minutes for reading would teach people to sign in without looking.
+- The answer is `403` `recent_sign_in_required`, as for the hour. `sign_in_max_age_minutes` in it is 60 or 5, so a client can say which limit counts. The limit is checked before the `Idempotency-Key`, so the same request works after signing in again.
+- Adding a passkey is checked when it begins. The end of it needs the challenge that only this session got, so a person who takes their time at the prompt is not refused.
+
+**A provider that does not ask again gives no fresh sign-in.** The person gets `sign_in_not_recent`, and the web app names the provider and what to do: sign out there and try again, or use the password or a passkey, if the account has one. An administrator without both has to sign out at the provider. If that does not help either, another administrator can make the change.
+
 ### A recovery link for a lost way in
 
 Added on 2026-12-29. The reset refuses an account whose only way in is a passkey (`409` `last_sign_in_method`), because it would leave no way in at all. If that passkey is lost, the account needs a new way in. The same goes for a forgotten password.
 
-An instance administrator with a recent sign-in creates a link for the account: `POST /admin/accounts/{account_id}/recovery-link`. The answer has the link once, and the administrator hands it over. Parcel sends no email.
+An instance administrator with a sign-in from the last five minutes creates a link for the account: `POST /admin/accounts/{account_id}/recovery-link`. The answer has the link once, and the administrator hands it over. Parcel sends no email.
 
 | Rule | Detail |
 | --- | --- |
@@ -180,7 +199,7 @@ An instance administrator with a recent sign-in creates a link for the account: 
 | `account.recovery_link_revoke` | Cancelled by an administrator, or by the person with a new password |
 | `account.recovery_link_expire` | Not used in time. Recorded by the cleanup, or earlier by a new link or a new password |
 
-**The owner can replace a password that a link set.** An account with a password and a provider can get a link. If somebody else uses it, the owner still gets in with the provider, but does not know the new password. So `POST /me/password` takes a new password without the current one, as for an account without a password: it needs a sign-in during the last hour, ends every other session, and is in the audit log with `replaced_recovery_link_password`. This ends with the first sign-in with the password, or after 7 days. `password_from_recovery_link` in `GET /me` says whether it applies.
+**The owner can replace a password that a link set.** An account with a password and a provider can get a link. If somebody else uses it, the owner still gets in with the provider, but does not know the new password. So `POST /me/password` takes a new password without the current one, as for an account without a password: it needs a sign-in during the last hour, for an administrator during the [last five minutes](#changes-that-need-a-fresh-sign-in), ends every other session, and is in the audit log with `replaced_recovery_link_password`. This ends with the first sign-in with the password, or after 7 days. `password_from_recovery_link` in `GET /me` says whether it applies.
 
 There is no check of how the session signed in, because none is needed. Using a link ends every session, and the first sign-in with the password ends this rule in the same transaction. So a session that exists while the rule applies signed in another way. The password can be replaced and not removed, as everywhere else in Parcel. If somebody has already signed in with the password, the owner needs a new link.
 
@@ -258,6 +277,8 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 | Never let a passkey be the only way in | It would force a password or a provider on people who chose neither, and a forgotten password would still need a way back |
 | Ask for a recent sign-in before a session can end others | A session stolen within the last hour could still do it, and someone who lost a phone would have to sign in again before they can sign it out |
 | End all other sessions at every sign-in | People use several devices at once |
+| Ask for a fresh sign-in only before making an administrator | A recovery link or a passkey of the thief leads around it, see [above](#changes-that-need-a-fresh-sign-in) |
+| Tell the server at the start of a sign-in which limit it is for | One more value to keep with every running sign-in. Comparing with the session gives the same answer |
 | "Remember this device" | A second secret in the browser that skips the second step. Not needed yet. The [device cookie](#known-devices) skips nothing |
 | Limit wrong passwords for each address only | Someone with many addresses could guess the password of one account without a limit |
 | Slow down instead of refusing | Every waiting request holds a connection, and the owner waits behind the wrong passwords |
@@ -273,7 +294,8 @@ A sign-in that ends other sessions takes the account for itself, so other sign-i
 - Where registration is open, someone can create a password account with an address that is not theirs. The real owner of the address can then not register with a provider. They are not at risk, but they need the operator.
 - With a provider that keeps people signed in and has never sent `auth_time`, "a recent sign-in" says less than with a password: someone at an unlocked computer gets it with one click.
 - A provider that stops sending `auth_time` gives no recent sign-in any more. People who have no password then cannot manage the instance until it sends the time again.
-- Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first.
+- Google sends `auth_time` only for [verified apps that turn it on](https://developers.google.com/identity/siwg/security-bundle), and does not check a person again on request. With the claim on, someone who signed in to Google more than an hour ago has to sign out there first, or use the password or a passkey. For the [changes that need a fresh sign-in](#changes-that-need-a-fresh-sign-in), that begins after five minutes.
+- With a provider that has never sent `auth_time`, every sign-in counts as fresh. Someone who has only the cookie of Parcel still cannot sign in there.
 - Passwords cannot be turned off yet.
 - A browser that is new to the account, or was not used for a year, is still refused while wrong passwords for this account arrive from many addresses. The person needs a known device, a passkey, a provider or a recovery link.
 - A browser that signed in before the update to this version is known only after its next sign-in. An open session gives it no device cookie.

@@ -154,6 +154,7 @@ Added on 2026-12-31. An administrator can invite a person who belongs to no orga
 | Answer | When |
 | --- | --- |
 | `403 self_instance_admin` | It is the own account. Another administrator has to do it |
+| `403 recent_sign_in_required` | The sign-in of the caller is older than five minutes, for giving and for taking away. [ADR 0009](0009-sign-on.md#changes-that-need-a-fresh-sign-in) says why, and what else needs it |
 | `409 last_instance_admin` | No other administrator would be left whose account is enabled. The server does not check whether such a person can still sign in: one who lost every way in counts too |
 | `409 account_disabled` | The account is disabled and would get the right. Taking the right away works, so the account does not have it when somebody enables it |
 | `404 not_found` | There is no such account |
@@ -174,7 +175,7 @@ Every change writes an audit event in the same transaction, so there is no chang
 
 Added on 2026-12-30. An event has an organization or it has none. Those without one are the log of the instance: `GET /admin/audit-events`. It has the filters, pages and answer of `/orgs/{org}/audit-events`, from the same code. Only `project_id` is refused with `422`, because no event of the instance has a project.
 
-**It needs an instance administrator who signed in during the last hour, and never works with a key.** That is the rule of every path under `/admin`, and there is a reason to keep it for reading. The log has the email address of everyone who signed in, with the IP address and the browser. An old copied cookie of an administrator must not be enough to read that. The right is checked at each request, so someone who is no longer an administrator cannot turn to the next page either.
+**It needs an instance administrator who signed in during the last hour, and never works with a key.** That is the rule of every path under `/admin`, and [two of them](0009-sign-on.md#changes-that-need-a-fresh-sign-in) ask for less than an hour. There is a reason to keep it for reading. The log has the email address of everyone who signed in, with the IP address and the browser. An old copied cookie of an administrator must not be enough to read that. The right is checked at each request, so someone who is no longer an administrator cannot turn to the next page either.
 
 **Events of organizations are not in it.** An instance administrator has no access to tenant content, and those events name projects, buckets, files, share links and members. The administration shows how much an organization stores and leaves these names out on purpose. Nothing is missing about the administrators themselves: when one of them acts on an organization, there are two events. The one of the instance names the administrator. The one of the organization says "Instance operator".
 
