@@ -353,6 +353,7 @@ func TestEveryEventOfTheInstance(t *testing.T) {
 	admin.want(204, "DELETE", admin.suspension(owner.org), nil)
 	admin.setPolicy(object{"hash_scan_attestation": object{"service": "cloudflare_csam", "statement": "Turned on for this zone."}})
 	admin.setPolicy(object{"hash_scan_attestation": nil})
+	admin.want(200, "PUT", auditSettings, keeping(90))
 	in.boot("PARCEL_QUOTA_NOTICE_PERCENTAGES=95,60", "PARCEL_CLAMAV_ADDR="+clamavtest.Start(t).Addr)
 	owner.want(200, "POST", "/auth/login", owner.credentials())
 	owner.put("infected", clamavtest.Marker)

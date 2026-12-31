@@ -42,6 +42,28 @@ func (s *Server) listInstanceAuditEvents(rq *transport.Request) error {
 	return rq.JSON(http.StatusOK, list)
 }
 
+func (s *Server) getAuditSettings(rq *transport.Request) error {
+	current, err := audit.CurrentSettings(rq.Context(), s.Pool)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, current)
+}
+
+func (s *Server) setAuditSettings(rq *transport.Request) error {
+	in, err := transport.Decode[struct {
+		RetentionDays int `json:"retention_days"`
+	}](rq)
+	if err != nil {
+		return err
+	}
+	current, err := audit.Change(rq.Context(), s.Pool, in.RetentionDays)
+	if err != nil {
+		return err
+	}
+	return rq.JSON(http.StatusOK, current)
+}
+
 func auditSearch(rq *transport.Request) (audit.Filter, paging.Page, error) {
 	page, err := rq.Page()
 	if err != nil {

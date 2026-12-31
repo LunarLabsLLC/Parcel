@@ -123,6 +123,7 @@ export const instanceActions: Record<string, string> = {
   "organization.uploads_end": "Ended running uploads",
   "organization.recount": "Counted organization use again",
   "instance.quota_update": "Default quotas changed",
+  "instance.audit_retention_update": "Changed how long this log is kept",
   "attachments.endpoints_update": "Endpoints for attached buckets changed",
   "audit.read": "Read the audit log",
 };

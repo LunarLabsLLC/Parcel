@@ -447,6 +447,8 @@ func (s *Server) register() {
 	s.handle("DELETE /admin/invitations/{invitation_id}", instanceAdmin, s.revokeInstanceInvitation)
 
 	s.handle("GET /admin/audit-events", instanceAdmin, s.listInstanceAuditEvents)
+	s.handle("GET /admin/audit-settings", instanceAdmin, s.getAuditSettings)
+	s.handle("PUT /admin/audit-settings", instanceAdmin.withFreshSignIn(), s.setAuditSettings)
 
 	const organizations = "/admin/organizations"
 	s.handle("GET "+organizations, instanceAdmin, s.listOrganizationQuotas)

@@ -192,18 +192,28 @@ func List(ctx context.Context, db database.Querier, orgID string, f Filter, page
 		) ORDER BY created_at DESC, id DESC LIMIT $1`, f, page, orgID)
 }
 
-func ReadInstance(ctx context.Context, pool *pgxpool.Pool, f Filter, page paging.Page) (list paging.List[Event], err error) {
+type InstanceEvents struct {
+	paging.List[Event]
+	Settings
+}
+
+var instanceLog = Resource{Type: "audit_log", Name: "Audit log of the instance"}
+
+func ReadInstance(ctx context.Context, pool *pgxpool.Pool, f Filter, page paging.Page) (found InstanceEvents, err error) {
 	err = database.InTx(ctx, pool, func(tx pgx.Tx) error {
-		if list, err = search(ctx, tx, `WHERE organization_id IS NULL`+matching, f, page); err != nil {
+		if found.List, err = search(ctx, tx, `WHERE organization_id IS NULL`+matching, f, page); err != nil {
+			return err
+		}
+		if found.Settings, err = CurrentSettings(ctx, tx); err != nil {
 			return err
 		}
 		read := map[string]any{"filters": f}
 		if at, _, err := page.After(); err == nil && at.Valid {
 			read["older_than"] = at.Time
 		}
-		return Record(ctx, tx, Entry{Action: "audit.read", Resource: Resource{Type: "audit_log", Name: "Audit log of the instance"}, Metadata: read})
+		return Record(ctx, tx, Entry{Action: "audit.read", Resource: instanceLog, Metadata: read})
 	})
-	return list, err
+	return found, err
 }
 
 func search(ctx context.Context, db database.Querier, events string, f Filter, page paging.Page, scope ...any) (paging.List[Event], error) {

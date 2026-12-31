@@ -461,3 +461,32 @@ func TestTheUpgradeCountsAFileThatIsBeingDeleted(t *testing.T) {
 		t.Errorf("%d bytes are counted, %v", waiting, err)
 	}
 }
+
+func TestTheServerRemembersItsTrustedEndpointsAfterTheUpgrade(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ events, want string }{
+		"nothing listed": {want: `{} true`},
+		"listed": {
+			events: `INSERT INTO audit_events (organization_id, action, actor_type, actor_name, resource_type, metadata, created_at) VALUES
+				(NULL, 'attachments.endpoints_update', 'system', 'Parcel', 'server_config', '{"after": {"endpoints": ["https://old.example.com"], "only_trusted": true}}', now() - interval '2 days'),
+				(NULL, 'attachments.endpoints_update', 'system', 'Parcel', 'server_config', '{"after": {"endpoints": ["http://a.internal:9000", "https://b.example.com"], "only_trusted": false}}', now() - interval '1 day'),
+				(gen_random_uuid(), 'attachments.endpoints_update', 'user', 'Mallory', 'server_config', '{"after": {"endpoints": ["https://mallory.example.com"], "only_trusted": true}}', now())`,
+			want: `{http://a.internal:9000,https://b.example.com} false`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := upgradedTo(t, "0037")
+			if _, err := pool.Exec(t.Context(), tc.events); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := database.Migrate(t.Context(), pool); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			if err := pool.QueryRow(t.Context(), `SELECT trusted_endpoints::text || ' ' || CASE WHEN only_trusted THEN 'true' ELSE 'false' END FROM attachment_settings`).Scan(&got); err != nil || got != tc.want {
+				t.Errorf("settings = %s %v, want %s", got, err, tc.want)
+			}
+		})
+	}
+}

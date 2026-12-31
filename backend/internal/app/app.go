@@ -18,6 +18,7 @@ import (
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/apikeys/notices"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/attached"
+	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/buckets"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi"
@@ -58,6 +59,7 @@ type App struct {
 	API         *httpapi.Server
 	SetupToken  string
 	log         *slog.Logger
+	pool        *pgxpool.Pool
 	accounts    *identity.Service
 	objects     *objects.Service
 	policy      *policy.Store
@@ -131,6 +133,7 @@ func Build(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, driver st
 	a := &App{
 		SetupToken:  setupToken,
 		log:         log,
+		pool:        pool,
 		accounts:    identity.New(pool, organizations, cfg.Registration, setupToken, cfg.SessionTTL, identityProviders, signOn, twoStep, keyStore, log),
 		objects:     objects.New(pool, bucketService, policyStore, driver, contentURL, cfg.MaxUploadBytes, log),
 		policy:      policyStore,
@@ -222,6 +225,7 @@ func (a *App) Maintain(ctx context.Context) {
 		"delete expired sessions":  a.accounts.DeleteExpired,
 		"delete idempotency keys":  a.idempotency.DeleteExpired,
 		"note keys that end soon":  a.keyNotices.Give,
+		"delete old audit events":  func(ctx context.Context) error { return audit.DeleteExpired(ctx, a.pool) },
 	} {
 		if err := task(ctx); err != nil && ctx.Err() == nil {
 			a.log.ErrorContext(ctx, "maintenance task failed", "task", name, "error", err)

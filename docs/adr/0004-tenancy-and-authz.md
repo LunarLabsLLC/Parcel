@@ -1,7 +1,7 @@
 # ADR 0004: Tenancy and authorization
 
 - Status: accepted and implemented. [ADR 0010](0010-roles-teams-service-accounts.md) adds custom roles, teams, access to single projects and service accounts.
-- Date: 2026-12-27. Added on 2026-12-30: [the log of the instance](#the-log-of-the-instance), on the server only. Added on 2026-12-31: [invitations to the instance and its administrators](#invitations-to-the-instance-and-its-administrators), on the server only.
+- Date: 2026-12-27. Added on 2026-12-30: [the log of the instance](#the-log-of-the-instance), on the server only. Added on 2026-12-31: [invitations to the instance and its administrators](#invitations-to-the-instance-and-its-administrators) and [how long events are kept](#how-long-events-are-kept), on the server only.
 
 ## Context
 
@@ -169,7 +169,7 @@ Added on 2026-12-31. An administrator can invite a person who belongs to no orga
 
 ### Audit
 
-Every change writes an audit event in the same transaction, so there is no change without a record. The database refuses updates to audit events.
+Every change writes an audit event in the same transaction, so there is no change without a record. The database refuses updates to audit events. Parcel deletes events of the instance [when they are too old](#how-long-events-are-kept), and no others.
 
 ### The log of the instance
 
@@ -191,6 +191,7 @@ Added on 2026-12-30. An event has an organization or it has none. Those without 
 | Moderation, policy | `moderation.policy_update`, `moderation.hash_scan_attest`, `moderation.hash_scan_withdraw` |
 | Moderation, by Parcel | `moderation.report`, `moderation.case_open`, `moderation.file_changed` |
 | Organizations | `organization.quota_update`, `organization.uploads_end`, `organization.recount` |
+| How long this log is kept | `instance.audit_retention_update` |
 | Configuration, at the start of the server | `instance.quota_update`, `attachments.endpoints_update`, `moderation.policy_update` |
 
 These also tell the organization, as "Instance operator" unless the table says otherwise:
@@ -211,6 +212,41 @@ These also tell the organization, as "Instance operator" unless the table says o
 - **Reading this log is recorded.** Each successful request writes `audit.read` with the administrator and the filters: `action`, `action_prefix`, `actor_id`, `resource_type`, `resource_id`, `since` and `until`. The next page is a request too, and its event has `older_than`, the time in the cursor. A cursor is not signed, so an administrator can write one for any moment. Without `older_than` that would be a filter that nobody sees. The event is written in the transaction of the read, so events that cannot be recorded as read are not shown. It is in this log like any other event, so administrators see who read it. Reading the log of an organization still writes no event.
 - The query orders by the organization first, although it is always null here. Without that, PostgreSQL 16 and 18 do not use the index for the order. With 600,000 events, the newest page took 0.05 ms, and 61 to 77 ms without it. A search for a rare action reads all events, and took 60 ms.
 
+### How long events are kept
+
+Added on 2026-12-31, for [issue #75](https://github.com/LunarLabsLLC/Parcel/issues/75). The owner decided that an administrator of the instance sets how long its events are kept, with a default. Until then they never expired.
+
+| | Days | Why |
+| --- | --- | --- |
+| Default | 365 | An event of a sign-in has the email address, the IP address and the browser of a person. That is a reason to delete it. An intrusion is often noticed months later, and then the log is the only evidence. That is a reason to keep it. The French data protection authority, CNIL, weighs the same two and [recommends six months to one year](https://www.cnil.fr/sites/cnil/files/atoms/files/recommandation_-_journalisation.pdf) for such logs. Parcel takes the end of that range, because a year also shows what happens once a year. Files of moderation cases are kept for 365 days too |
+| Shortest | 30 | People see for [30 days](0009-sign-on.md#locked-out) that an administrator reset their two-step sign-in or ended their sessions. These notices are read from this log. It is also the time in which somebody can still find out what a stolen session did |
+| Longest | 3,650 | The same limit as for files of moderation cases. Enough for an operator with a legal duty |
+
+- **There is no "forever".** These are personal data, and "forever" is the state that the owner wanted to end. Who needs more than ten years can copy the events from `GET /admin/audit-events`.
+- **The setting** is `retention_days` in `GET` and `PUT /admin/audit-settings`. It is in the database and not in the configuration of the server, because the owner wants an administrator to set it, and a change needs a name in the log.
+- **Changing it needs a sign-in from the last five minutes,** like the other [changes that need a fresh sign-in](0009-sign-on.md#changes-that-need-a-fresh-sign-in). A shorter time deletes evidence for good, and an old copied cookie must not be enough for that. Reading the setting needs the hour, like everything under `/admin`.
+- **A shorter time waits seven days.** Until then the cleanup deletes nothing. Otherwise one request with a stolen session would, within a minute, delete the evidence of how the thief came in, and 30 typed instead of 300 could not be undone. Seven days cover a weekend and a holiday.
+  - `deletion_starts_at` says when the wait ends, in the setting and on each page of the log. It is null when nothing waits.
+  - Setting at least the days from before ends the wait, and nothing is lost. Several shorter times in a row count as one here: the days from before the first of them.
+  - A value between the old and the new one keeps the date. An even shorter one begins the seven days again.
+  - The price: personal data stays up to a week longer. An administrator who sets a shorter time again and again stops the cleanup for as long as they do that. Each time is in the log.
+- **Each change is an event:** `instance.audit_retention_update` with the days before and after, in the same transaction. It has its own name and does not begin with `audit.`, because that prefix finds the reads of this log. The value that is set already changes nothing and writes no event.
+- **Each page of the log says the limit,** as `retention_days`, so a client can explain why there are no older events.
+- **A day is 24 hours,** in every time zone of the database. With calendar days, 30 of them can be an hour short when the clocks change, and a [notice](0009-sign-on.md#locked-out) would end early.
+- **What still happens to somebody who shortens it to hide something:** the last 30 days stay, with the change and the name. The change stays longer, see below.
+
+**The cleanup** is one more task of the loop that runs once a minute. It deletes at most 1,000 events in one transaction, the oldest first, and goes on until none is left. It locks only the rows that it deletes, so sign-ins, reads and new events do not wait for it. Two servers skip the rows of each other. It reads the setting again for each batch, so a change also reaches a cleanup that is running: a longer time limits it, and a shorter one stops it. Measured once on Postgres 18.7 with 930,000 events, of which 404,000 were too old: 2.1 seconds in 405 batches, the longest 9 ms. New events written at the same time took 0.54 ms (median) and 3.0 ms (99th percentile), against 0.55 and 2.5 ms without the cleanup. That database was in memory, so a disk is slower.
+
+**What is not deleted:**
+
+- **Events of a moderation case that is not over:** while it is open or quarantined, on legal hold, or while Parcel keeps its file. They are the history of the case: who decided, and why. A legal hold that kept the file and lost the history would be worth little.
+- **Events of a case for 30 days after its last change.** Otherwise dismissing an old case or releasing a hold would delete its history within a minute, also after a wrong click. The deletion of a kept file is a change too.
+- **Events of a case from which an organization is suspended,** for as long as the suspension lasts. They are the only record of who suspended it. Lifting the suspension is a change of the case, so its history stays for 30 more days. The event `account.disable` of an owner is not part of the case and goes when it is too old. `moderation.suspend_owner` says that accounts were disabled.
+- **A change of this setting,** for as many days as were set before it. After a change from 365 to 30 days, the change stays for 365. With 30 days, nobody could see a month later who deleted the older events. An event of a change to more days stays for as long as the setting says.
+- **Events of organizations.** They are out of scope and still never expire. They belong to the organization, so an administrator of the instance should not decide about them alone, and nobody has asked the organizations. There is one effect on them: `instance.quota_update` is an event of the instance that an organization [also reads](0011-organization-quotas.md#a-changed-default-in-the-activity-of-organizations). It goes when it is too old for the instance.
+
+**The log must not be the memory of the server.** Parcel compared the trusted endpoints for attached buckets with the last event about them. Without that event, each start after its expiry would have recorded a change that nobody made. The last state is now in `attachment_settings`, and the migration takes it from the log.
+
 ## Consequences
 
 - Each request costs one or two extra queries. They use primary keys and unique indexes. Caching permissions would delay revocation, so it is not done.
@@ -219,4 +255,4 @@ These also tell the organization, as "Instance operator" unless the table says o
 
 ## Evidence
 
-`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table. `shares_test.go` covers keys for one bucket: `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareaccess_test.go` covers own and foreign share links, for people, keys and a custom role: `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`. [ADR 0010](0010-roles-teams-service-accounts.md#evidence) lists the tests for roles, teams and service accounts. `instance_invitations_test.go` and `administrators_test.go` cover the invitations to the instance and its administrators, also two requests at the same moment.
+`backend/internal/httpapi/isolation_test.go` calls every tenant route as an anonymous visitor, as a member of another organization, with another organization's key, with foreign IDs under the caller's own organization, with each role and with each single scope. New routes are covered automatically, because the test reads the server's route table. `shares_test.go` covers keys for one bucket: `TestShareXKeyOnlyAddsFilesToItsBucket`. `shareaccess_test.go` covers own and foreign share links, for people, keys and a custom role: `TestShareLinksBelongToTheirOwner`, `TestKeysReachOnlyWhatTheirOwnerCan`. [ADR 0010](0010-roles-teams-service-accounts.md#evidence) lists the tests for roles, teams and service accounts. `audit_retention_test.go` covers how long events are kept, and `TestTheServerRemembersItsTrustedEndpointsAfterTheUpgrade` the migration. `instance_invitations_test.go` and `administrators_test.go` cover the invitations to the instance and its administrators, also two requests at the same moment.

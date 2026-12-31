@@ -10,7 +10,7 @@ const sample = (action: string) => events.find((e) => e.action === action)!;
 
 test("the instance picker covers every action the server records and every fixture renders", () => {
   expect(new Set(events.map((e) => e.action))).toEqual(new Set(Object.keys(instanceActions)));
-  expect(Object.keys(instanceActions)).toHaveLength(49);
+  expect(Object.keys(instanceActions)).toHaveLength(50);
   for (const event of events) {
     expect(words(event).label).toBeTruthy();
     expect(JSON.stringify([words(event), facts(event)])).not.toMatch(/undefined|NaN|\[object Object\]/);

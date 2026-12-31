@@ -107,7 +107,7 @@ Files are served from a separate origin, so a script in an uploaded file cannot 
 
 ## Background work
 
-Once a minute the server ends old multipart uploads, deletes files that are due, removes expired sessions and idempotency keys, and gives notice of keys of service accounts that end soon. It also deletes kept evidence when its retention time is over and no legal hold is set. Scans run in their own loop. Several servers can do this at the same time without conflict, because each takes different rows.
+Once a minute the server ends old multipart uploads, deletes files that are due, removes expired sessions and idempotency keys, gives notice of keys of service accounts that end soon, and deletes events of the instance that are [too old](../adr/0004-tenancy-and-authz.md#how-long-events-are-kept). It also deletes kept evidence when its retention time is over and no legal hold is set. Scans run in their own loop. Several servers can do this at the same time without conflict, because each takes different rows.
 
 ## Watching it
 

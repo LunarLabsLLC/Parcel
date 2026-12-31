@@ -197,6 +197,8 @@ An administrator needs a sign-in from the last five minutes for these changes:
 - who is an administrator
 - a recovery link for a person, and resetting their two-step sign-in
 - the sign-in providers of the instance
+- how long the audit log of the instance is kept
+- releasing a legal hold
 - how they sign in to their own account: passkeys, the authenticator app, recovery codes, connected providers and a first password
 
 Some providers let a person through without asking again, and Google is one of them. Parcel then says that the provider did not ask, and nothing changes. Do one of these:
@@ -313,7 +315,7 @@ This is not in the audit log.
 
 ### The audit log of the instance
 
-What administrators do, and what people do with their own accounts, belongs to no organization. Instance administrators read it with `GET /api/v1/admin/audit-events`. The web app has no page for it yet. It needs a sign-in from the last hour and does not work with an API key.
+What administrators do, and what people do with their own accounts, belongs to no organization. Instance administrators read it in the web app under **Audit log**, or with `GET /api/v1/admin/audit-events`. It needs a sign-in from the last hour and does not work with an API key.
 
 | To find | Add |
 | --- | --- |
@@ -326,12 +328,13 @@ What administrators do, and what people do with their own accounts, belongs to n
 | Decisions, reports and the policy of moderation | `?action_prefix=moderation.` |
 | Changes of the sign-in providers | `?action_prefix=identity_provider.` |
 | Changes of your configuration | `?action=instance.quota_update`, `?action=attachments.endpoints_update` |
+| Who changed how long events are kept | `?action=instance.audit_retention_update` |
 | A period | `?since=2026-12-01T00:00:00Z&until=2027-01-01T00:00:00Z` |
 
 `limit` goes up to 200, and `cursor` takes `next_cursor` from the page before. [ADR 0004](../adr/0004-tenancy-and-authz.md#the-log-of-the-instance) lists every action.
 
 - **It has personal data:** the email address, IP address and browser of everyone who signs in. Tell the people who use your instance.
-- **Events are kept forever, including the IP addresses.** Parcel never deletes an event, and there is no setting for an expiry. That is also true for the logs of organizations. Your backups of the database have them too.
+- **Events are deleted after 365 days,** or after the time that you set, see [below](#how-long-events-are-kept).
 - **Reading it is recorded.** Each request writes an event with the administrator and the filters, also for the next page. `older_than` in the event says where that page started.
 - Events of an organization are not in it. Its own members read those under **Activity**.
 - What you change by hand in the database is in no log.
@@ -341,6 +344,31 @@ What administrators do, and what people do with their own accounts, belongs to n
   docker compose exec -T postgres psql -U parcel parcel \
     -c "SELECT created_at, actor_name, resource_name AS organization, ip FROM audit_events WHERE action = 'organization.delete' ORDER BY created_at DESC LIMIT 50"
   ```
+
+#### How long events are kept
+
+| Events | Kept for |
+| --- | --- |
+| Of the instance: sign-ins, changes of accounts, what administrators do, changes of the configuration | 365 days, or 30 to 3,650 days when you set it |
+| Of a moderation case | The same, but at least while the case is open or quarantined, on legal hold, while Parcel keeps its file, while an organization is suspended from it, and for 30 days after its last change |
+| Of organizations | Forever. There is no setting for them. They have IP addresses too, for example of members who upload files |
+
+Read the time with `GET /api/v1/admin/audit-settings`, and change it with a sign-in from the last five minutes:
+
+```http
+PUT /api/v1/admin/audit-settings
+Content-Type: application/json
+
+{ "retention_days": 180 }
+```
+
+- **A shorter time deletes nothing for seven days.** `deletion_starts_at` in the answer says when Parcel begins to delete the older events. After that they are gone for good. Copy what you still need first.
+- **To undo it, set the old time again within the seven days.** Then nothing is lost. Look at this date if you did not make the change yourself.
+- A longer time counts at once, but does not bring deleted events back.
+- Choose it with your data protection rules in mind. The French authority CNIL [recommends six months to one year](https://www.cnil.fr/sites/cnil/files/atoms/files/recommandation_-_journalisation.pdf) for logs of access. If you need them for longer, write down why.
+- **Your backups keep the events for as long as you keep the backups.** After you restore one, Parcel deletes what is too old within about a minute. **If you restore a backup to find deleted events, read the database before you start Parcel with it.**
+- The change is in the log with the name of the administrator and both values. After a shorter time it stays for as many days as you kept events before.
+- Organizations see a change of the default quotas in their Activity. That event belongs to the instance and disappears there at the same time.
 
 ## S3 endpoint
 
