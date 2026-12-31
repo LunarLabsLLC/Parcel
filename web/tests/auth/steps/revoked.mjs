@@ -29,7 +29,17 @@ export async function run({ page, setup, check }) {
   await button(dialog(other), "Remove").click();
   await other.getByText(/1 other session was signed out/).waitFor();
   await text(other, "Then change your password and create new recovery codes.").waitFor();
+  const advice = other.locator("p").filter({ hasText: "Sessions shows where you are signed in." });
+  const sessions = role(advice, "link", "Sessions");
+  await sessions.waitFor();
   await check(other, "passkey-removed-one");
+  await button(other, "Sign out all other sessions").click();
+  await text(other, "No other session was signed in.").waitFor();
+  await sessions.waitFor();
+  await check(other, "passkey-removed-signed-out");
+  await sessions.click();
+  await other.waitForURL("**/account/sessions");
+  await text(other, "No other session is signed in.").waitFor();
   await p.bringToFront();
   const stale = p.waitForResponse((r) => r.url().endsWith("/api/v1/me") && r.status() === 401);
   let requests = 0;

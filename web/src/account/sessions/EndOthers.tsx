@@ -1,9 +1,25 @@
 import { Button } from "@parcel/ui";
 import { useEffect } from "react";
-import { api, client, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import {
+  api,
+  ApiError,
+  client,
+  NotSent,
+  refresh,
+  useOnline,
+  useSingleMutation,
+  type Schema,
+} from "../../api/client";
+import { Header } from "../../shell/Header";
 import { sessions } from "../security/description";
+import s from "./Sessions.module.css";
 
 export const path = "/me/sessions";
+
+export function sessionFailure(error: Error | null) {
+  const reason = error instanceof NotSent ? error.cause : error;
+  return !!error && !(reason instanceof ApiError && reason.problem.status === 401);
+}
 
 export async function removeSessions(id?: string) {
   await client.cancelQueries({ queryKey: [path] });
@@ -31,19 +47,20 @@ export function useEndOthers() {
 
 export function EndOthers({
   action,
-  primary,
+  placement,
   disabled,
 }: {
   action: ReturnType<typeof useEndOthers>;
-  primary?: boolean;
+  placement?: "header" | "page";
   disabled?: boolean;
 }) {
   const online = useOnline();
-  return (
-    <div className="stack tight">
+  const controls = (
+    <>
       <Button
+        data-session-action
         icon="logout"
-        variant={primary ? "primary" : "secondary"}
+        variant={placement ? "primary" : "secondary"}
         pending={action.isPending}
         isDisabled={!online || disabled}
         tip={!online ? "Connection lost." : undefined}
@@ -56,11 +73,26 @@ export function EndOthers({
           Signing out other sessions
         </span>
       )}
-      {action.isError && (
-        <p className="error" role="alert" style={{ contain: "inline-size" }}>
-          The other sessions were not signed out. Try again.
-        </p>
-      )}
+    </>
+  );
+  const failure = sessionFailure(action.error) && (
+    <p
+      className={placement === "header" ? "error " + s.failure : "error"}
+      role="alert"
+      style={{ contain: "inline-size" }}
+    >
+      The other sessions were not signed out. Try again.
+    </p>
+  );
+  return placement === "header" ? (
+    <>
+      <Header>{controls}</Header>
+      {failure}
+    </>
+  ) : (
+    <div className={placement === "page" ? "content " + s.action : "stack tight"}>
+      {controls}
+      {failure}
     </div>
   );
 }

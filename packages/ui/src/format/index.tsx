@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+
 export const byteUnits = ["B", "KiB", "MiB", "GiB", "TiB"];
 export function exactUnit(size: number) {
   return byteUnits.findLastIndex((_, i) => size % 1024 ** i === 0);
@@ -59,6 +61,14 @@ export function visibleName(value: string) {
       return c;
     return "[U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "]";
   });
+}
+export function breakable(value: string, parts: RegExp) {
+  return Array.from(visibleName(value).matchAll(parts), (part) => (
+    <Fragment key={part.index}>
+      {part[0]}
+      <wbr />
+    </Fragment>
+  ));
 }
 export function titleName(value: string) {
   const key = Array.from(visibleName(value));

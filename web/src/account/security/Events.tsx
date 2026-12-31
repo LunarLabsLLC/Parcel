@@ -195,7 +195,9 @@ export function Removed({ result, password }: { result: Removal; password: boole
             {advice && <p>Then {advice}.</p>}
           </>
         )}
-        <Link to="/account/sessions">Sessions</Link>
+        <p>
+          <Link to="/account/sessions">Sessions</Link> shows where you are signed in.
+        </p>
       </div>
       {!signOut.isSuccess && <EndOthers action={signOut} />}
     </div>

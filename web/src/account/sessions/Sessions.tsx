@@ -1,33 +1,31 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Button, Notice, Tag, Time, date, useMedia } from "@parcel/ui";
+import { Button, Notice, Tag, Time, breakable, date, useMedia } from "@parcel/ui";
 import { api, ApiError, useOnline, useSingleMutation, type Schema } from "../../api/client";
 import { Result } from "../../api/Feedback";
 import { signIn } from "../../auth/steps/Terms";
 import { toast } from "../../organization/Actions";
-import { Header } from "../../shell/Header";
 import { deviceName } from "../security/device";
-import { EndOthers, path, removeSessions, useEndOthers } from "./EndOthers";
+import { EndOthers, path, removeSessions, sessionFailure, useEndOthers } from "./EndOthers";
 import s from "./Sessions.module.css";
 
 function SessionRow({
   session,
   phone,
   compact,
-  busy,
 }: {
   session: Schema["Session"];
   phone: boolean;
   compact: boolean;
-  busy: boolean;
 }) {
   const online = useOnline();
+  const buttonId = useId();
   const [expanded, expand] = useState(false);
   const { id, ip, user_agent, created_at, expires_at, last_seen_at, current } = session;
   const name = deviceName(user_agent, "an unknown browser");
   const label = name + (ip ? ", " + ip : "") + ", signed in " + date(created_at, true);
-  const address = ip ? <code>{ip}</code> : "–";
+  const address = ip ? <code>{breakable(ip, /[^:]+:?|:/g)}</code> : "–";
   const signedIn = <Time absolute value={created_at} />;
   const expires = <Time day value={expires_at} />;
   const revoke = useSingleMutation({
@@ -40,17 +38,24 @@ function SessionRow({
       }
       return true;
     },
-    onSuccess: (ended) => {
+    onSuccess: async (ended) => {
       if (ended) toast("Signed out " + name + ".");
-      return removeSessions(id);
+      await removeSessions(id);
+      if (document.activeElement?.id === buttonId) {
+        const actions = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-session-action]"));
+        const index = actions.findIndex((button) => button.id === buttonId);
+        const next = actions[index + 1] ?? actions[index - 1];
+        requestAnimationFrame(() => next?.focus());
+      }
     },
   });
   const details = compact && expanded;
+  const failed = sessionFailure(revoke.error);
   return (
     <tbody>
       <tr>
         <th scope="row">
-          <div className="row tight">
+          <div className="row">
             {compact && (
               <Button
                 size="sm"
@@ -66,20 +71,21 @@ function SessionRow({
         </th>
         {!phone && <td>{address}</td>}
         {!phone && <td>{signedIn}</td>}
-        <td>
-          <Time value={last_seen_at} />
-        </td>
+        <td>{current ? "Just now" : <Time value={last_seen_at} />}</td>
         {!compact && <td>{expires}</td>}
         <td>
           {current ? (
             <Tag>This browser</Tag>
           ) : (
             <Button
+              id={buttonId}
+              data-session-action
               size="sm"
               variant="quiet"
               aria-label={"Sign out " + label}
+              aria-describedby={failed ? buttonId + "-error" : undefined}
               tip={!online ? "Connection lost." : undefined}
-              isDisabled={!online || busy}
+              isDisabled={!online}
               pending={revoke.isPending}
               onPress={() => revoke.mutate()}
             >
@@ -88,7 +94,7 @@ function SessionRow({
           )}
         </td>
       </tr>
-      {(details || revoke.isError) && (
+      {(details || failed) && (
         <tr>
           <td colSpan={phone ? 3 : compact ? 5 : 6}>
             {details && (
@@ -105,8 +111,8 @@ function SessionRow({
                 <dd>{expires}</dd>
               </dl>
             )}
-            {revoke.isError && (
-              <p className="error" role="alert">
+            {failed && (
+              <p id={buttonId + "-error"} className="error" role="alert">
                 This session was not signed out. Try again.
               </p>
             )}
@@ -117,7 +123,7 @@ function SessionRow({
   );
 }
 
-export default function Sessions({ email }: { email: string }) {
+export default function Sessions({ user }: { user: Schema["User"] }) {
   const list = useQuery({
     queryKey: [path],
     queryFn: async ({ signal }) => (await api.GET(path, { signal })).data!,
@@ -127,16 +133,9 @@ export default function Sessions({ email }: { email: string }) {
   const phone = useMedia("(max-width: 47.9375rem)");
   const compact = useMedia("(max-width: 63.9375rem)");
   const denied = list.error instanceof ApiError && list.error.problem.status === 403;
-  const action = <EndOthers action={end} primary disabled={denied} />;
   return (
     <div className={"scroll " + s.page}>
-      {phone ? (
-        <div className="content">{action}</div>
-      ) : (
-        <Header>
-          <div className={s.action}>{action}</div>
-        </Header>
-      )}
+      <EndOthers action={end} placement={phone ? "page" : "header"} disabled={denied} />
       {end.isSuccess && (
         <div className={s.result}>
           <Notice tone="success">
@@ -149,7 +148,7 @@ export default function Sessions({ email }: { email: string }) {
           <>
             {data.length > 0 && (
               <table className={s.sessions}>
-                <caption className="sr">Sessions of {email}</caption>
+                <caption className="sr">Sessions of {user.email}</caption>
                 <thead>
                   <tr>
                     <th>Browser</th>
@@ -163,17 +162,11 @@ export default function Sessions({ email }: { email: string }) {
                   </tr>
                 </thead>
                 {data.map((session) => (
-                  <SessionRow
-                    key={session.id}
-                    session={session}
-                    phone={phone}
-                    compact={compact}
-                    busy={end.isPending}
-                  />
+                  <SessionRow key={session.id} session={session} phone={phone} compact={compact} />
                 ))}
               </table>
             )}
-            <div className="status">
+            <div className={data.length ? "status" : "status " + s.empty}>
               {data.length === 0 ? (
                 "No sessions to show."
               ) : data.length === 1 && data[0].current ? (
@@ -190,8 +183,9 @@ export default function Sessions({ email }: { email: string }) {
         <ol className="stack">
           <li>Sign out all other sessions, with the button above.</li>
           <li>
-            In <Link to="/account/security">Sign-in and security</Link>, change your password. Remove any
-            passkey, authenticator app or {signIn} provider that you did not add.
+            In <Link to="/account/security">Sign-in and security</Link>,{" "}
+            {user.password_changed_at ? "change your password. Remove" : "remove"} any passkey, authenticator
+            app or {signIn} provider that you did not add.
           </li>
           <li>Revoke any API key and S3 access key that you did not create. Signing out ends no key.</li>
           <li>

@@ -1,6 +1,16 @@
 .sessions {
   composes: table from "../../../../packages/ui/src/table/Table.module.css";
-  table-layout: auto;
+}
+.sessions thead th:first-child {
+  width: 22%;
+}
+.sessions thead th:nth-child(2),
+.sessions thead th:nth-child(3) {
+  width: 20%;
+}
+.sessions thead th:nth-child(4),
+.sessions thead th:nth-child(5) {
+  width: 11%;
 }
 .sessions tbody th {
   font: var(--pc-text-small);
@@ -38,9 +48,16 @@
 .details + p {
   margin-block-start: var(--pc-space-2);
 }
-.action:has([role="alert"]) {
-  padding-block: var(--pc-space-2);
-  text-wrap: balance;
+.page .action {
+  gap: var(--pc-space-1);
+}
+.page .failure {
+  max-width: none;
+  justify-content: flex-end;
+  padding: var(--pc-space-2) var(--pc-gutter);
+}
+.page .empty {
+  border-block-start: none;
 }
 .page [data-layout="table"] > div:nth-child(n + 4) {
   display: none;
@@ -64,21 +81,48 @@
   text-wrap: pretty;
 }
 @media (max-width: 63.9375rem) {
+  .sessions thead th:first-child {
+    width: 29%;
+  }
+  .sessions thead th:nth-child(2) {
+    width: 17%;
+  }
+  .sessions thead th:nth-child(3) {
+    width: 25%;
+  }
+  .sessions thead th:nth-child(4) {
+    width: 12%;
+  }
+  .sessions thead th:last-child {
+    width: auto;
+  }
   .sessions tr > :is(th, td) {
     padding-inline: var(--pc-space-1);
   }
   .sessions tr > :first-child {
-    padding-inline-start: var(--pc-space-2);
+    padding-inline-start: calc(var(--pc-gutter) - var(--pc-space-2));
   }
   .sessions thead th:first-child,
   .sessions td[colspan] {
-    padding-inline-start: var(--pc-space-4);
+    padding-inline-start: var(--pc-gutter);
   }
   .sessions tr > :last-child {
-    padding-inline-end: var(--pc-space-4);
+    padding-inline-end: var(--pc-gutter);
   }
 }
 @media (max-width: 47.9375rem) {
+  .sessions {
+    --pc-gutter: var(--pc-space-4);
+  }
+  .sessions thead th:first-child {
+    width: auto;
+  }
+  .sessions thead th:nth-child(2) {
+    width: 4.75rem;
+  }
+  .sessions thead th:last-child {
+    width: 6.75rem;
+  }
   .sessions tbody th {
     padding-block: var(--pc-space-1);
   }

@@ -457,7 +457,7 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
             {account && area === "security" ? (
               <Security user={me.user} />
             ) : account && area === "sessions" ? (
-              <Sessions email={me.user.email} />
+              <Sessions user={me.user} />
             ) : account ? (
               <Settings />
             ) : blocked ? (

@@ -5,6 +5,7 @@ import {
   Name,
   Notice,
   Time,
+  breakable,
   bytes,
   date,
   visibleName,
@@ -12,7 +13,7 @@ import {
   initials,
 } from "@parcel/ui";
 import { Link } from "@tanstack/react-router";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, useGet, type Schema } from "../../api/client";
 import { Result, Unavailable } from "../../api/Feedback";
 import { actor } from "../../activity/Actor";
@@ -30,14 +31,6 @@ import { isAttached } from "./decisions";
 import s from "./Case.module.css";
 
 type Detail = Schema["ModerationCaseDetail"];
-function breakable(value: string, parts: RegExp) {
-  return Array.from(visibleName(value).matchAll(parts), (part) => (
-    <Fragment key={part.index}>
-      {part[0]}
-      <wbr />
-    </Fragment>
-  ));
-}
 function Fact({ name, value, children }: { name: string; value?: string | null; children?: ReactNode }) {
   return (
     <div className={s.fact}>
