@@ -89,8 +89,9 @@ export function Table<T>({
       const item = rows.find((r) => id(r) === row?.dataset.key);
       if (!row || !item || !actions(item).some(Boolean)) return;
       e.preventDefault();
-      anchor.current = row;
-      setMenu({ item, rect: row.getBoundingClientRect() });
+      const trigger = row.querySelector('[role="gridcell"]:last-child button') ?? row;
+      anchor.current = trigger;
+      setMenu({ item, rect: trigger.getBoundingClientRect() });
     },
   });
   const { contextMenuProps } = useContextMenu({
