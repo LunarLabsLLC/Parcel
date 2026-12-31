@@ -488,3 +488,28 @@ func TestAWrongSumOnlyStopsTheCleanupOfItsBucket(t *testing.T) {
 	owner.deleting(0)
 	in.addsUp()
 }
+
+func TestABusyBucketDoesNotStopTheCleanupOfOthers(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	busy, other := in.tenant("olive"), in.tenant("nora")
+	for _, place := range []tenant{busy, other} {
+		place.put("a", "x")
+		place.want(204, "DELETE", place.at("/objects?key=a"), nil)
+	}
+	in.exec(`UPDATE storage_cleanup SET not_before = now()`)
+	release := in.holds(`buckets WHERE id = $1`, busy.bucket)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	in.app.Maintain(ctx)
+	if ctx.Err() != nil {
+		t.Error("the cleanup waited for the busy bucket")
+	}
+	other.deleting(0)
+	busy.deleting(1)
+	release()
+	in.sweep()
+	busy.deleting(0)
+	in.addsUp()
+}

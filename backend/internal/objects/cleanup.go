@@ -138,6 +138,9 @@ func (s *Service) finish(ctx context.Context, in place, files []cleanup) error {
 		keys[i], claims[i] = file.StorageKey, file.NotBefore
 	}
 	err := database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL lock_timeout = '1s'`); err != nil {
+			return err
+		}
 		if in.BucketID != "" {
 			if err := buckets.LockAlsoDeleted(ctx, tx, in.OrgID, in.ProjectID, in.BucketID); err != nil {
 				return err
