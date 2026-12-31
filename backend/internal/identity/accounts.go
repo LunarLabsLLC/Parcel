@@ -501,31 +501,31 @@ func (s *Service) Rename(ctx context.Context, userID, name string) (User, error)
 
 const passwordRule = "must have at least 12 characters and at most 256 bytes"
 
-func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal, current, next string) error {
+func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal, current, next string) (user User, err error) {
 	userID := principal.UserID
 	if !password.Acceptable(next) {
-		return problem.InvalidField("new_password", passwordRule)
+		return User{}, problem.InvalidField("new_password", passwordRule)
 	}
 	var stored *string
 	var fromLink bool
 	if err := s.pool.QueryRow(ctx, `SELECT password_hash, `+passwordFromLink+` FROM users WHERE id = $1`, userID).Scan(&stored, &fromLink); err != nil {
-		return fmt.Errorf("read password: %w", err)
+		return User{}, fmt.Errorf("read password: %w", err)
 	}
 	fromLink = fromLink && current == ""
 	if stored == nil || fromLink {
 		if !principal.SignedInRecently() {
-			return RecentSignInRequired("Sign in again to set a password.")
+			return User{}, RecentSignInRequired("Sign in again to set a password.")
 		}
 	} else if valid, err := s.hasher.Verify(ctx, stored, current); err != nil {
-		return err
+		return User{}, err
 	} else if !valid {
-		return problem.InvalidField("current_password", "is wrong")
+		return User{}, problem.InvalidField("current_password", "is wrong")
 	}
 	hash, err := s.hasher.Hash(ctx, next)
 	if err != nil {
-		return err
+		return User{}, err
 	}
-	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		account, err := twostep.LockOwn(ctx, tx, principal)
 		if err != nil {
 			return err
@@ -557,7 +557,7 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 				return err
 			}
 		}
-		user, err := oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
+		user, err = oneUser(tx.Query(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
 		if err != nil {
 			return err
 		}
@@ -567,6 +567,14 @@ func (s *Service) ChangePassword(ctx context.Context, principal authz.Principal,
 		}
 		return recordAccount(ctx, tx, "account.password_change", user, replaced)
 	})
+	return user, err
+}
+
+func (s *Service) HasPasswordFrom(ctx context.Context, email string, at time.Time) (same bool, err error) {
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND password_changed_at = $2)`, email, at).Scan(&same); err != nil {
+		return false, fmt.Errorf("compare password time: %w", err)
+	}
+	return same, nil
 }
 
 func RecentSignInRequired(detail string) error {

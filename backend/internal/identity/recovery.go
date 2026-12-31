@@ -162,19 +162,19 @@ func (s *Service) CheckRecoveryLink(ctx context.Context, secret string) (account
 	return accountID, nil
 }
 
-func (s *Service) UseRecoveryLink(ctx context.Context, secret, next string) error {
+func (s *Service) UseRecoveryLink(ctx context.Context, secret, next string) (user User, err error) {
 	if !password.Acceptable(next) {
-		return problem.InvalidField("new_password", passwordRule)
+		return User{}, problem.InvalidField("new_password", passwordRule)
 	}
 	accountID, err := s.CheckRecoveryLink(ctx, secret)
 	if err != nil {
-		return err
+		return User{}, err
 	}
 	hash, err := s.hasher.Hash(ctx, next)
 	if err != nil {
-		return err
+		return User{}, err
 	}
-	return database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		account, err := twostep.Lock(ctx, tx, accountID)
 		if err != nil {
 			return err
@@ -192,11 +192,12 @@ func (s *Service) UseRecoveryLink(ctx context.Context, secret, next string) erro
 		if err != nil {
 			return err
 		}
-		user, err := oneUser(tx.Query(ctx, `
+		user, err = oneUser(tx.Query(ctx, `
 			UPDATE users SET password_hash = $2, password_changed_at = now(), updated_at = now() WHERE id = $1 RETURNING `+userColumns, account.ID, hash))
 		if err != nil {
 			return err
 		}
 		return recordAccount(ctx, tx, twostep.RecoveryLinkUsed, user, map[string]any{"issued_by": issuerID, "issued_by_name": issuerName, "methods": methods})
 	})
+	return user, err
 }

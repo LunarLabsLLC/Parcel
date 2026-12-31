@@ -173,6 +173,41 @@ func (s *Signer) Unlocks(token, link, linkKey string, now time.Time) bool {
 	})
 }
 
+type Device struct {
+	ID            string
+	Email         string
+	PasswordSetAt time.Time
+	ExpiresAt     time.Time
+}
+
+func (s *Signer) DeviceToken(d Device) string {
+	passwordSetAt, expires := strconv.FormatInt(d.PasswordSetAt.UnixMicro(), 10), strconv.FormatInt(d.ExpiresAt.Unix(), 10)
+	signature := sum(s.keys[0], "device/v1", d.ID, passwordSetAt, expires, strconv.Quote(d.Email))
+	return strings.Join([]string{d.ID, passwordSetAt, expires, base64.RawURLEncoding.EncodeToString(signature)}, ".")
+}
+
+func (s *Signer) VerifyDevice(token, email string, now time.Time) (Device, bool) {
+	fields := strings.Split(token, ".")
+	if len(fields) != 4 {
+		return Device{}, false
+	}
+	signature, err := base64.RawURLEncoding.DecodeString(fields[3])
+	if err != nil || !slices.ContainsFunc(s.keys, func(key []byte) bool {
+		return hmac.Equal(signature, sum(key, "device/v1", fields[0], fields[1], fields[2], strconv.Quote(email)))
+	}) {
+		return Device{}, false
+	}
+	passwordSetAt, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return Device{}, false
+	}
+	expires, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || !now.Before(time.Unix(expires, 0)) {
+		return Device{}, false
+	}
+	return Device{ID: fields[0], Email: email, PasswordSetAt: time.UnixMicro(passwordSetAt), ExpiresAt: time.Unix(expires, 0)}, true
+}
+
 func sum(key []byte, fields ...string) []byte {
 	h := hmac.New(sha256.New, key)
 	h.Write([]byte(strings.Join(fields, "\n")))

@@ -61,8 +61,10 @@ func (s *Server) useRecoveryLink(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Accounts.UseRecoveryLink(rq.Context(), in.Token, in.NewPassword); err != nil {
+	user, err := s.Accounts.UseRecoveryLink(rq.Context(), in.Token, in.NewPassword)
+	if err != nil {
 		return err
 	}
+	s.rememberDevice(rq.W, user)
 	return rq.NoContent()
 }

@@ -133,6 +133,7 @@ func (s *Service) leaveForProvider(ctx context.Context, providerID string, sessi
 
 type Return struct {
 	Connecting bool
+	User       User
 	Session    *NewSession
 	Attempt    *NewAttempt
 }
@@ -274,7 +275,7 @@ func (r returning) signIn(ctx context.Context) (Return, error) {
 	if err != nil || in.SecondStep != nil {
 		return Return{Attempt: in.SecondStep}, err
 	}
-	return Return{Session: &in.Session}, nil
+	return Return{User: in.User, Session: &in.Session}, nil
 }
 
 func (r returning) offer(ctx context.Context) (Return, error) {

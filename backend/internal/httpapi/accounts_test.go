@@ -223,9 +223,10 @@ func TestSecureCookieOnHTTPS(t *testing.T) {
 	t.Parallel()
 	in := start(t, "PARCEL_PUBLIC_URL=https://parcel.test")
 	r := in.visitor().want(201, "POST", "/auth/register", object{"email": "a@example.test", "password": secret, "name": "A", "setup_token": setupToken})
-	cookie := r.Cookies()[0]
-	if cookie.Name != "__Host-parcel_session" || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
-		t.Errorf("https cookie = %+v", cookie)
+	for i, name := range []string{"__Host-parcel_session", "__Host-parcel_device"} {
+		if cookie := r.Cookies()[i]; cookie.Name != name || !cookie.Secure || !cookie.HttpOnly || cookie.Path != "/" || cookie.Domain != "" {
+			t.Errorf("https cookie = %+v", cookie)
+		}
 	}
 }
 

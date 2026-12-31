@@ -3,7 +3,6 @@ package httpapi
 import (
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
@@ -161,6 +160,7 @@ func (s *Server) welcome(rq *transport.Request, status int, user identity.User, 
 		s.clearCookie(rq.W, attemptCookie)
 	}
 	s.setCookie(rq.W, sessionCookie, session.Token, session.ExpiresAt)
+	s.rememberDevice(rq.W, user)
 	return s.writeMe(rq, status, user, authz.Principal{UserID: user.ID})
 }
 
@@ -182,8 +182,8 @@ func (s *Server) withPassword(rq *transport.Request, check func(in passwordSignI
 	if err != nil {
 		return err
 	}
-	if wait, ok := s.credentials.Allow("account:"+strings.ToLower(strings.TrimSpace(in.Email)), time.Now()); !ok {
-		return tooManyRequests(rq.W, wait)
+	if err := s.limitPassword(rq, in.Email); err != nil {
+		return err
 	}
 	signedIn, err := check(in, s.cookieValue(rq.Request, sessionCookie))
 	return s.enter(rq, signedIn, err)
@@ -246,9 +246,11 @@ func (s *Server) changePassword(rq *transport.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := s.Accounts.ChangePassword(rq.Context(), rq.Principal, in.CurrentPassword, in.NewPassword); err != nil {
+	user, err := s.Accounts.ChangePassword(rq.Context(), rq.Principal, in.CurrentPassword, in.NewPassword)
+	if err != nil {
 		return err
 	}
+	s.rememberDevice(rq.W, user)
 	return rq.NoContent()
 }
 
