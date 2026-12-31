@@ -20,7 +20,11 @@ const sections = {
   "Sign-in providers": group("identity_provider."),
   Moderation: group("moderation."),
   Organizations: group("organization."),
-  Configuration: [choice("instance.quota_update"), choice("attachments.endpoints_update")],
+  Configuration: [
+    choice("instance.audit_retention_update"),
+    choice("instance.quota_update"),
+    choice("attachments.endpoints_update"),
+  ],
   "Reads of this log": [choice("audit.")],
 };
 

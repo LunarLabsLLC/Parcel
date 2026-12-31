@@ -3681,15 +3681,18 @@ export interface components {
             next_cursor: components["schemas"]["NextCursor"];
             retention_days: components["schemas"]["AuditRetentionDays"];
             deletion_starts_at: components["schemas"]["AuditDeletionStartsAt"];
+            replaced_days: components["schemas"]["AuditReplacedDays"];
         };
         InstanceAuditSettings: {
             retention_days: components["schemas"]["AuditRetentionDays"];
             deletion_starts_at: components["schemas"]["AuditDeletionStartsAt"];
+            replaced_days: components["schemas"]["AuditReplacedDays"];
         };
         InstanceAuditSettingsRequest: {
             retention_days: components["schemas"]["AuditRetentionDays"];
         };
         AuditRetentionDays: number;
+        AuditReplacedDays: number | null;
         AuditDeletionStartsAt: string | null;
         ModerationState: "unscanned" | "pending" | "clean" | "flagged" | "quarantined" | "error";
         ContentTypePattern: string;

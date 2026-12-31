@@ -187,6 +187,23 @@ async function check(p, label, session, view) {
       "register-providers",
       "security",
     ].includes(label);
+    if (process.env.PARCEL_TEST_TWO_STEP === "audit-retention") {
+      const views =
+        label === "retention-focus"
+          ? [...sizes, ...variants.filter(([, , name]) => name === "zoom-200")]
+          : sizes;
+      return capture(
+        p,
+        label,
+        async () => {
+          await view?.prepare?.(p);
+          const theme = await p.evaluate(() => document.documentElement.dataset.theme);
+          await auditPage(p, label + "-" + p.viewportSize().width + "-" + theme, problems);
+        },
+        session,
+        views,
+      );
+    }
     if (process.env.PARCEL_TEST_TWO_STEP === "invitations") {
       const views = [...sizes];
       if (label.startsWith("link-") || label.endsWith("-long")) views.push(variants[0]);
@@ -232,6 +249,9 @@ try {
   } else if (suite === "instance-invitations") {
     const { run } = await import("../admin/invitations.mjs");
     await run({ page, setup, check, expire, sql, dex });
+  } else if (suite === "audit-retention") {
+    const { run } = await import("../admin/audit/retention.mjs");
+    await run({ page, setup, check, sql });
   } else if (suite === "audit") {
     const { run } = await import("../admin/instance.mjs");
     await run({ page, setup, check, expire, sql, captures });

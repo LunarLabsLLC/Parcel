@@ -1,3 +1,6 @@
+:global([data-audit] ~ .scroll > [data-layout="form"][data-lines]) {
+  padding: var(--pc-gutter);
+}
 .filters {
   padding: var(--pc-space-4) var(--pc-gutter);
   display: flex;
@@ -106,6 +109,31 @@
 .status > [role="alert"] {
   max-width: var(--pc-layout-content-form);
 }
+@media (min-width: 48rem) {
+  .status.status {
+    justify-content: flex-end;
+  }
+  .status > span:first-child {
+    margin-inline-end: auto;
+  }
+  .limit {
+    display: grid;
+    grid-template-columns: 8rem max-content;
+    gap: var(--pc-space-1) var(--pc-space-3);
+  }
+  .limit > div {
+    display: contents;
+  }
+  .limit > div > * {
+    grid-column: 1 / -1;
+  }
+  .limit > div > div {
+    grid-column: 1;
+  }
+  .limit > button {
+    grid-area: 2 / 2;
+  }
+}
 @container audit (max-width: 45rem) {
   .skeleton [data-layout="table"] div:nth-child(n) {
     height: auto;
@@ -132,12 +160,24 @@
   }
   :global([data-audit] #head-actions:not(:empty)) {
     width: 100%;
-    flex-direction: column;
-    align-items: stretch;
+    display: grid;
+    grid-template-columns: 1fr auto;
     padding: 0 var(--pc-space-2) var(--pc-space-3);
+  }
+  :global([data-audit] #head-actions button:last-child) {
+    grid-area: 1 / 2;
+    min-block-size: 44px;
+  }
+  :global([data-audit] #head-actions button:not(:last-child)) {
+    grid-column: 1 / -1;
   }
   :global([data-audit] #head-actions:empty) {
     display: none;
+  }
+  .review {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
   }
   .filters > button,
   .status > button,

@@ -155,6 +155,35 @@ func TestChangingHowLongEventsAreKept(t *testing.T) {
 	says(30)
 }
 
+func TestAuditSettingsNameTheLimitThatCancelsDeletion(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin := in.firstAccount()
+	check := func(days int, want any) {
+		t.Helper()
+		changed := admin.want(200, "PUT", auditSettings, keeping(days))
+		before := in.count("SELECT count(*) FROM audit_events")
+		current := admin.want(200, "GET", auditSettings, nil)
+		if in.count("SELECT count(*) FROM audit_events") != before {
+			t.Error("reading the settings wrote an event")
+		}
+		page := admin.want(200, "GET", instanceAudit+"?limit=1", nil)
+		for _, answer := range []response{changed, current, page} {
+			if got := answer.value("replaced_days"); got != want {
+				t.Errorf("after setting %d days, replaced_days = %v, want %v", days, got, want)
+			}
+		}
+	}
+	check(730, nil)
+	check(90, 730.0)
+	check(30, 730.0)
+	check(365, 730.0)
+	check(730, nil)
+	check(30, 730.0)
+	in.waited("7 days")
+	check(30, nil)
+}
+
 func TestAShorterTimeWaitsSevenDays(t *testing.T) {
 	t.Parallel()
 	in := start(t)

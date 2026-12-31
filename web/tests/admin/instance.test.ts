@@ -20,6 +20,15 @@ test("the instance picker covers every action the server records and every fixtu
   expect(actionName("account.recovery_link_")).toBe("All recovery link events");
   expect(words({ ...events[0], action: "account.new_action" }).label).toBe("Account new action");
 });
+test("a retention change shows both limits in the row and the inspector", () => {
+  const event = sample("instance.audit_retention_update");
+  expect(words(event)).toMatchObject({
+    label: "Changed log retention",
+    sentence: true,
+    extra: "365 days to 90 days",
+  });
+  expect(facts(event)).toEqual({ Before: "365 days", After: "90 days" });
+});
 test("reads resolve names only from loaded events and replay only supported filters", () => {
   const e = sample("audit.read");
   const metadata = {

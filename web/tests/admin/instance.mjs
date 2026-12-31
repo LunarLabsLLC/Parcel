@@ -28,7 +28,7 @@ export async function authorize(p, pwd) {
   await role(p, "heading", "Sign in again").waitFor({ state: "hidden" });
 }
 
-function seed(sql) {
+export function seed(sql) {
   sql(`INSERT INTO audit_events (actor_type, actor_id, actor_name, action, resource_type, resource_id, resource_name, metadata, ip, user_agent, request_id, created_at)
     SELECT 'user', u.id, u.name, 'account.login', 'account', u.id, u.email,
       (ARRAY['{"method":"password"}','{"method":"password","second_step":"authenticator_app"}','{"method":"passkey"}','{"method":"provider","provider":"Keycloak"}'])[1+i%4]::jsonb,
@@ -316,7 +316,12 @@ async function interactions({ p, pwd, check, captures, expire }) {
   await button(p, "Apply").click();
   await text(p, "No events match these filters.").first().waitFor();
   await check(p, "audit-no-results");
-  await p.route(endpoint, (r) => r.fulfill({ json: { data: [], next_cursor: null } }), { times: 1 });
+  await p.route(
+    endpoint,
+    (r) =>
+      r.fulfill({ json: { data: [], next_cursor: null, retention_days: 365, deletion_starts_at: null } }),
+    { times: 1 },
+  );
   await button(p, "Clear filters").click();
   await heading(p, "No events yet");
   await check(p, "audit-empty");
