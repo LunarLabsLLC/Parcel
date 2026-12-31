@@ -87,9 +87,9 @@ async function transport(input: Request, deadline?: AbortSignal): Promise<Respon
     const account = client.getQueryData<Schema["Me"]>(["/me"])?.user.id;
     await client
       .refetchQueries({ queryKey: ["/me"], exact: true }, { throwOnError: true, cancelRefetch: false })
-      .catch(() => {
+      .catch((cause) => {
         if (deadline) throw new Error("No response");
-        throw new NotSent("Parcel could not verify your account. Nothing was sent.");
+        throw new NotSent("Parcel could not verify your account. Nothing was sent.", { cause });
       });
     deadline?.throwIfAborted();
     if (!account || client.getQueryData<Schema["Me"]>(["/me"])?.user.id !== account)

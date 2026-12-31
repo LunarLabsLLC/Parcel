@@ -1,9 +1,11 @@
 import { Button, Notice, date } from "@parcel/ui";
 import { useEffect, useRef } from "react";
-import { api, client, refresh, useOnline, useSingleMutation, type Schema } from "../../api/client";
+import { Link } from "@tanstack/react-router";
+import { api, client, type Schema } from "../../api/client";
 import { recoveryMessage, twoStep } from "../../auth/steps/account";
 import { signIn, twoStepSignIn } from "../../auth/steps/Terms";
-import { device } from "./device";
+import { EndOthers, useEndOthers } from "../sessions/EndOthers";
+import { deviceName } from "./device";
 import { newestNotice, sessionAdvice, sessions } from "./description";
 
 export function Events({
@@ -43,7 +45,6 @@ export function Events({
       })
       .catch(() => {});
   }, [state.notice_pending, through, wrong?.at, reset, ended]);
-  const { browser, system } = device(wrong?.user_agent ?? "");
   const password = !!user.password_changed_at;
   const names = providers.length
     ? new Intl.ListFormat("en", { type: "disjunction" }).format(providers)
@@ -108,8 +109,7 @@ export function Events({
         <Notice tone="caution">
           <strong>Someone entered wrong codes for your account</strong>
           <p>
-            On {date(wrong.at, true)}, from{" "}
-            {browser && system ? browser + " on " + system : "an unknown browser"}
+            On {date(wrong.at, true)}, from {deviceName(wrong.user_agent, "an unknown browser")}
             {wrong.ip && (
               <>
                 {" "}
@@ -151,15 +151,11 @@ export type Removal = { passkey?: string; last: boolean; ended: number };
 
 export function Removed({ result, password }: { result: Removal; password: boolean }) {
   const { passkey, last, ended } = result;
-  const online = useOnline();
+  const signOut = useEndOthers();
   const callout = useRef<HTMLDivElement>(null);
   useEffect(() => {
     callout.current?.scrollIntoView({ block: "nearest" });
   }, []);
-  const signOut = useSingleMutation({
-    mutationFn: async () => (await api.DELETE("/me/sessions")).data!.ended_sessions,
-    onSuccess: () => refresh("/me/sessions"),
-  });
   const condition = "If you did not add this " + (passkey ? "passkey" : "authenticator app") + " yourself, ";
   const advice = [password && "change your password", !last && "create new recovery codes"]
     .filter(Boolean)
@@ -180,7 +176,7 @@ export function Removed({ result, password }: { result: Removal; password: boole
         </strong>
         {signOut.isSuccess ? (
           <>
-            <p>{signOut.data ? sessions(signOut.data) : "No other session was signed in."}</p>
+            <p>{signOut.data}</p>
             {advice && (
               <p>
                 {condition}
@@ -199,24 +195,11 @@ export function Removed({ result, password }: { result: Removal; password: boole
             {advice && <p>Then {advice}.</p>}
           </>
         )}
+        <p>
+          <Link to="/account/sessions">Sessions</Link> shows where you are signed in.
+        </p>
       </div>
-      {!signOut.isSuccess && (
-        <div className="stack tight">
-          <Button
-            icon="logout"
-            pending={signOut.isPending}
-            isDisabled={!online}
-            onPress={() => signOut.mutate()}
-          >
-            Sign out all other sessions
-          </Button>
-          {signOut.isError && (
-            <p className="error" role="alert" style={{ contain: "inline-size" }}>
-              The other sessions were not signed out. Try again.
-            </p>
-          )}
-        </div>
-      )}
+      {!signOut.isSuccess && <EndOthers action={signOut} />}
     </div>
   );
 }

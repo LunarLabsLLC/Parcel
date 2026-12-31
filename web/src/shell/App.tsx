@@ -39,7 +39,7 @@ function Opening() {
 }
 
 export function App() {
-  const { path, search, org, project } = usePage();
+  const { path, search, org, project, account } = usePage();
   const [connected, setConnected] = useState("");
   useEffect(() => {
     const toast = (e: Event) => setConnected((e as CustomEvent<string>).detail);
@@ -148,7 +148,6 @@ export function App() {
     return <Navigate to="/login" search={path === "/" ? {} : { next: path + location.search }} replace />;
   const me = session.data;
   const last = localStorage.getItem("parcel.last." + me.user.id)?.split("/");
-  const account = path === "/account/appearance" || path === "/account/security";
   const selected =
     account || admin ? last?.[0] : (org ?? search.get("org") ?? ((path === "/" && last?.[0]) || undefined));
   const member =

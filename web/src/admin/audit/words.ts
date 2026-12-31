@@ -1,6 +1,6 @@
 import { bytes, date, iso } from "@parcel/ui";
 import { actionLabel, instanceActions } from "../../api/audit";
-import { device } from "../../account/security/device";
+import { deviceName } from "../../account/security/device";
 import { categories } from "../queue/model";
 import { parameters, type Event, type Filters } from "./log";
 
@@ -59,9 +59,7 @@ export const limit = (value: unknown, fallback: unknown) =>
 export const stamp = (value: string) =>
   date(value).replaceAll(" ", "\u00a0") + ", " + iso(value).slice(11, 19) + "\u00a0UTC";
 export function browserName(agent: string) {
-  if (!agent) return "";
-  const { browser, system } = device(agent);
-  return browser && system ? browser + " on " + system : "An unknown browser";
+  return agent && deviceName(agent);
 }
 export function actionName(id: string) {
   if (id === "account.login") return "Sign-ins";

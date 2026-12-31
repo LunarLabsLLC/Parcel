@@ -38,6 +38,7 @@ const ServiceAccounts = lazy(() => import("../organization/accounts/Accounts"));
 const Members = lazy(() => import("../organization/Members"));
 const Blocked = lazy(() => import("../organization/Blocked"));
 const Security = lazy(() => import("../account/security/Security"));
+const Sessions = lazy(() => import("../account/sessions/Sessions"));
 const Settings = lazy(() => import("../account/Settings").then((m) => ({ default: m.Settings })));
 const Access = lazy(() => import("../organization/grants/Project"));
 const Browser = lazy(() => import("../storage/browser/Browser").then((m) => ({ default: m.Browser })));
@@ -55,6 +56,7 @@ const navigation: Area[] = [
 ];
 const accountPages: Area[] = [
   { id: "security", label: "Sign-in and security", icon: "lock" },
+  { id: "sessions", label: "Sessions", icon: "monitor" },
   { id: "appearance", label: "Appearance", icon: "setting-2" },
 ];
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -76,15 +78,13 @@ export type OrganizationScope = Pick<Workspace, "member" | "me"> & {
 };
 
 export function Shell({ workspace: w }: { workspace: Workspace | OrganizationScope }) {
-  const { path, go, bucket } = usePage();
+  const { path, go, bucket, account } = usePage();
   const { member, project, me, can } = w;
   const blocked = member.two_step_setup_needed && !member.organization.suspended;
   const suspended = member.organization.suspended || blocked;
   const organization = !project && !suspended;
   const root = w.root ?? (organization ? "/" + orgPath(member.organization) + "/-" : "/orgs");
   const switchLabel = !project ? "Switch organization" : "Switch project";
-  const security = path === "/account/security";
-  const account = security || path === "/account/appearance";
   const adminDenied = path === "/admin" || path.startsWith("/admin/");
   const area =
     organization && !account && !path.startsWith(root + "/")
@@ -454,8 +454,10 @@ export function Shell({ workspace: w }: { workspace: Workspace | OrganizationSco
         <Failure error={logout.error} retry={logout.mutate} />
         <CatchBoundary getResetKey={() => path} errorComponent={PageFailure}>
           <Suspense fallback={<Loading />}>
-            {security ? (
+            {account && area === "security" ? (
               <Security user={me.user} />
+            ) : account && area === "sessions" ? (
+              <Sessions user={me.user} />
             ) : account ? (
               <Settings />
             ) : blocked ? (

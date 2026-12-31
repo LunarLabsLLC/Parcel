@@ -25,3 +25,8 @@ export function device(agent: string) {
                 : undefined;
   return { browser, system };
 }
+
+export function deviceName(agent: string, unknown = "An unknown browser") {
+  const { browser, system } = device(agent);
+  return browser && system ? browser + " on " + system : unknown;
+}

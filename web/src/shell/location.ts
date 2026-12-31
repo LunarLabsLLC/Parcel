@@ -49,6 +49,7 @@ export function usePage() {
     go,
     update,
     path: location.pathname,
+    account: ["/account/appearance", "/account/security", "/account/sessions"].includes(location.pathname),
     org: project ? workspace : undefined,
     project,
     bucket: area === "storage" ? bucket : undefined,
