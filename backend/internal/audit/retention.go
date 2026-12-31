@@ -79,9 +79,9 @@ func DeleteExpired(ctx context.Context, pool *pgxpool.Pool) error {
 		gone, err := pool.Exec(ctx, `
 			DELETE FROM audit_events WHERE id = ANY (ARRAY(
 				SELECT e.id FROM audit_events e
-				WHERE e.organization_id IS NULL AND e.created_at < now() - make_interval(days => (SELECT retention_days FROM audit_settings))
+				WHERE e.organization_id IS NULL AND e.created_at < now() - make_interval(hours => 24 * (SELECT retention_days FROM audit_settings))
 					AND (SELECT coalesce(deletion_starts_at <= now(), true) FROM audit_settings)
-					AND e.created_at < now() - make_interval(days => CASE e.action WHEN $2 THEN (e.metadata->>'from')::integer ELSE 0 END)
+					AND e.created_at < now() - make_interval(hours => 24 * CASE e.action WHEN $2 THEN (e.metadata->>'from')::integer ELSE 0 END)
 					AND NOT EXISTS (
 						SELECT 1 FROM moderation_cases c WHERE c.id = e.resource_id
 							AND (c.status IN ('open', 'quarantined') OR c.legal_hold OR (c.detached_at IS NOT NULL AND c.content_deleted_at IS NULL)))

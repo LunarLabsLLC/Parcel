@@ -194,6 +194,35 @@ func TestAShorterTimeWaitsSevenDays(t *testing.T) {
 	set(60, 0, "back to the time after the deletion")
 }
 
+func TestDaysAreAlwaysTwentyFourHours(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	in.firstAccount()
+	for _, zone := range []string{"Europe/Berlin", "Australia/Sydney"} {
+		in.exec(`ALTER ROLE CURRENT_USER IN DATABASE ` + in.pool.Config().ConnConfig.Database + ` SET timezone = '` + zone + `'`)
+		in.pool.Reset()
+		days := in.count(`SELECT coalesce(min(d), 0) FROM generate_series(40, 730) d
+			WHERE extract(epoch FROM now() - (now() - make_interval(days => d))) <> d * 86400`)
+		if days == 0 {
+			t.Fatalf("every day in %s has 24 hours", zone)
+		}
+		in.exec(`UPDATE audit_settings SET retention_days = $1`, days)
+		in.happened("a.inside", nil, strconv.Itoa(24*days*60-30)+" minutes")
+		in.happened("b.outside", nil, strconv.Itoa(24*days*60+30)+" minutes")
+		in.keeps("a.inside", zone)
+
+		in.exec(`UPDATE audit_settings SET retention_days = 30`)
+		in.exec(`INSERT INTO audit_events (action, actor_type, actor_name, resource_type, resource_name, metadata, created_at)
+			SELECT 'instance.audit_retention_update', 'user', 'Changed', 'test', name, jsonb_build_object('from', $1::integer, 'to', 30), now() - make_interval(mins => 24 * 60 * $1::integer + minutes)
+			FROM (VALUES ('inside', -30), ('outside', 30)) changed (name, minutes)`, days)
+		in.keeps("", "with 30 days")
+		if got := in.text(`SELECT coalesce(string_agg(resource_name, ' '), '') FROM audit_events WHERE actor_name = 'Changed'`); got != "inside" {
+			t.Errorf("%s: of the changes %q is left", zone, got)
+		}
+		in.exec(`DELETE FROM audit_events WHERE actor_name = 'Changed'`)
+	}
+}
+
 func TestTheRecordOfAShorterTimeStaysAsLongAsWhatItDeleted(t *testing.T) {
 	t.Parallel()
 	in := start(t)

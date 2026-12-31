@@ -3727,7 +3727,7 @@ paths:
       summary: Read how long the audit log of the instance is kept
       description: |
         Once a minute Parcel deletes the events of the instance that are older than `retention_days`. A new instance keeps
-        them for 365 days.
+        them for 365 days. A day is 24 hours.
 
         After a change to fewer days, Parcel deletes nothing for seven days. `deletion_starts_at` has the end of that time, so
         a client can say "Events older than 30 days will be deleted on 7 January". Otherwise it is null.
