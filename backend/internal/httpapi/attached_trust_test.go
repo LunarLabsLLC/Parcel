@@ -41,22 +41,31 @@ func TestChangesOfTheTrustedEndpointsAreRecorded(t *testing.T) {
 	in.boot(trusting("http://minio.internal:9000,https://S3.example.com,https://s3.example.com"))
 	recorded(1, "the same endpoints in another order")
 
+	in.exec(`DELETE ` + endpointChanges)
+	in.boot()
+	recorded(0, "the same endpoints after their event expired")
+
 	in.boot(trusting("https://s3.example.com"))
-	recorded(2, "one endpoint removed")
+	recorded(1, "one endpoint removed")
 	if before, after := newest(`metadata->>'before'`), newest(`metadata->>'after'`); before != first || strings.Contains(after, "minio") {
 		t.Errorf("before = %s, after = %s", before, after)
 	}
 	in.boot("PARCEL_ATTACH_ENDPOINTS=public")
-	recorded(3, "other endpoints allowed")
+	recorded(2, "other endpoints allowed")
 	if after := newest(`metadata->'after'->>'only_trusted'`); after != "false" {
 		t.Errorf("only_trusted = %s", after)
 	}
+	in.boot()
+	recorded(2, "the same setting after a restart")
 
 	in.boot("PARCEL_ATTACH_ENDPOINTS=", trusting("https://s3.example.com,http://minio.internal:9000"))
-	recorded(4, "back to the first setting")
+	recorded(3, "back to the first setting")
 	if again := newest(`metadata->>'revision'`); again != revision {
 		t.Errorf("the same setting has revisions %s and %s", revision, again)
 	}
+	in.whileLocked(`SELECT 1 FROM attachment_settings FOR UPDATE`, nil, func() { in.boot(trusting("https://s3.example.com")) },
+		`UPDATE attachment_settings SET trusted_endpoints = '{https://s3.example.com}'`)
+	recorded(3, "another server that starts at the same moment")
 	seen := owner.want(200, "GET", "/orgs/"+owner.org+"/audit-events?limit=100", nil)
 	if strings.Contains(string(seen.body), "minio") || strings.Contains(string(seen.body), "endpoints_update") {
 		t.Errorf("an organization sees the settings of the instance: %s", seen.body)

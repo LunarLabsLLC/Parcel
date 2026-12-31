@@ -2031,6 +2031,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/audit-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getInstanceAuditSettings"];
+        put: operations["setInstanceAuditSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/authentication": {
         parameters: {
             query?: never;
@@ -3660,6 +3676,15 @@ export interface components {
             data: components["schemas"]["AuditEvent"][];
             next_cursor: components["schemas"]["NextCursor"];
         };
+        InstanceAuditEventList: {
+            data: components["schemas"]["AuditEvent"][];
+            next_cursor: components["schemas"]["NextCursor"];
+            retention_days: components["schemas"]["AuditRetentionDays"];
+        };
+        InstanceAuditSettings: {
+            retention_days: components["schemas"]["AuditRetentionDays"];
+        };
+        AuditRetentionDays: number;
         ModerationState: "unscanned" | "pending" | "clean" | "flagged" | "quarantined" | "error";
         ContentTypePattern: string;
         AbuseReportRequest: {
@@ -7996,7 +8021,51 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AuditEventList"];
+                    "application/json": components["schemas"]["InstanceAuditEventList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getInstanceAuditSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceAuditSettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setInstanceAuditSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstanceAuditSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceAuditSettings"];
                 };
             };
             default: components["responses"]["Problem"];

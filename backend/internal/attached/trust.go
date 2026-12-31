@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -13,11 +12,6 @@ import (
 
 	"github.com/LunarLabsLLC/Parcel/backend/internal/audit"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/platform/database"
-)
-
-const (
-	trustLock       = 7230418854
-	endpointsUpdate = "attachments.endpoints_update"
 )
 
 type trust struct {
@@ -42,26 +36,23 @@ func (s *Service) applyTrust(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	before := trust{Endpoints: []string{}, OnlyTrusted: true}
+	var before trust
 	changed := false
 	err = database.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, trustLock); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT trusted_endpoints, only_trusted FROM attachment_settings FOR UPDATE`).Scan(&before.Endpoints, &before.OnlyTrusted); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE bucket_attachments SET trusted = endpoint = ANY ($1) WHERE trusted <> (endpoint = ANY ($1))`, after.Endpoints); err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `
-			SELECT metadata->'after' FROM audit_events WHERE organization_id IS NULL AND action = $1
-			ORDER BY created_at DESC, id DESC LIMIT 1`, endpointsUpdate).Scan(&before)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
 		if changed = !slices.Equal(before.Endpoints, after.Endpoints) || before.OnlyTrusted != after.OnlyTrusted; !changed {
 			return nil
 		}
+		if _, err := tx.Exec(ctx, `UPDATE attachment_settings SET trusted_endpoints = $1, only_trusted = $2`, after.Endpoints, after.OnlyTrusted); err != nil {
+			return err
+		}
 		return audit.Record(ctx, tx, audit.Entry{
-			Action: endpointsUpdate, Resource: audit.Resource{Type: "server_config", Name: "PARCEL_ATTACH_TRUSTED_ENDPOINTS"},
+			Action: "attachments.endpoints_update", Resource: audit.Resource{Type: "server_config", Name: "PARCEL_ATTACH_TRUSTED_ENDPOINTS"},
 			Metadata: map[string]any{"revision": revision, "before": before, "after": after},
 		})
 	})
