@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/LunarLabsLLC/Parcel/backend/internal/authz"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/httpapi/transport"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/cases"
 	"github.com/LunarLabsLLC/Parcel/backend/internal/moderation/policy"
@@ -136,6 +137,11 @@ func (s *Server) actOnModerationCase(rq *transport.Request) error {
 	}](rq)
 	if err != nil {
 		return err
+	}
+	if in.Action == cases.ReleaseHold {
+		if err := rq.Principal.NeedsSignInWithin(authz.FreshSignIn); err != nil {
+			return err
+		}
 	}
 	detail, err := s.Cases.Act(rq.Context(), rq.PathValue("case_id"), cases.Action{
 		ExpectedUpdatedAt: in.ExpectedUpdatedAt, Kind: in.Action, Note: in.Note, OwnerNotice: in.OwnerNotice, DisableAccounts: in.DisableAccounts,

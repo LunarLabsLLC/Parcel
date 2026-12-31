@@ -132,7 +132,8 @@ info:
     somebody copied cannot be turned into lasting access, and cannot delete old events. The answer is the same `403`, and
     `sign_in_max_age_minutes` says which of the two limits counts. For an administrator, the shorter limit also counts for
     changing how they sign in to their own account: beginning to add a passkey or an authenticator app, removing one, new
-    recovery codes, connecting and disconnecting a provider, and setting a password without the current one.
+    recovery codes, connecting and disconnecting a provider, and setting a password without the current one. It also counts
+    for `release_hold` of `POST /admin/moderation/cases/{case_id}/actions`, and not for the other actions there.
 
     **Sign-in providers.** `POST /auth/providers/{provider_id}/start` returns the provider's address and sets a cookie that
     binds this sign-in to this browser for 10 minutes. Send the browser to that address. The provider sends it back to
@@ -4133,6 +4134,8 @@ paths:
         - `suspend_owner` blocks the whole organization. `disable_accounts` also disables the accounts of its owners,
           except instance administrators.
         - `place_hold` keeps the bytes until `release_hold`, whatever the retention time says.
+        - `release_hold` needs a sign-in from the last five minutes, otherwise `403` `recent_sign_in_required`. If the
+          retention time is over, Parcel deletes the bytes within about a minute, and nothing brings them back.
 
         Every action is written to the audit log with its note. The owner sees `owner_notice` and never the note.
 

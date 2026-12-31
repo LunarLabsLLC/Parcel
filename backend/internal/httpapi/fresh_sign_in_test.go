@@ -61,6 +61,40 @@ func TestAStolenSessionMakesNoAdministrator(t *testing.T) {
 	admin.want(201, "POST", recoveryLink(zoe.userID), nil, key)
 }
 
+func TestAStolenSessionReleasesNoLegalHold(t *testing.T) {
+	t.Parallel()
+	in := start(t)
+	admin, owner := in.firstAccount(), in.tenant("olive")
+	owner.publish()
+	owner.put("a.txt", harmless)
+	in.report(owner.publicURL("a.txt"), "other")
+	id := admin.onlyCase("")
+	admin.act(id, object{"action": "place_hold"})
+	admin.act(id, object{"action": "remove"})
+	in.exec(`UPDATE moderation_cases SET retain_until = now() - interval '1 second'`)
+	stored, release, key := in.storedFiles(), admin.decision(id, object{"action": "release_hold"}), "Idempotency-Key: one-release"
+
+	admin.signedInAgo(10)
+	admin.needsSignIn(5, "POST", decisions(id), release, key)
+	in.sweep()
+	in.sweep()
+	if n := in.storedFiles(); n != stored || in.events("moderation.release_hold") != 0 {
+		t.Errorf("%d of %d files are left after a refused release", n, stored)
+	}
+	admin.signedInAgo(4)
+	if r := admin.want(200, "POST", decisions(id), release, key); r.value("legal_hold") != false {
+		t.Errorf("case = %s", r.body)
+	}
+
+	admin.signedInAgo(10)
+	owner.put("b.txt", harmless)
+	in.report(owner.publicURL("b.txt"), "other")
+	other := in.text(`SELECT id::text FROM moderation_cases WHERE object_key = 'b.txt'`)
+	for _, action := range []string{"quarantine", "dismiss", "place_hold"} {
+		admin.act(other, object{"action": action})
+	}
+}
+
 func TestAStolenSessionOfAnAdministratorAddsNoWayIn(t *testing.T) {
 	t.Parallel()
 	in, _, idp := startWithProvider(t, "PARCEL_PUBLIC_URL="+localOrigin)
