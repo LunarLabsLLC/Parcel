@@ -58,10 +58,10 @@ afterEach(() => {
   client.clear();
 });
 
-async function mount(content: ReactNode) {
+async function mount(content: ReactNode, at = "/admin/people") {
   const router = createRouter({
     routeTree: createRootRoute(),
-    history: createMemoryHistory({ initialEntries: ["/admin/people"] }),
+    history: createMemoryHistory({ initialEntries: [at] }),
   });
   await router.load();
   root.render(
@@ -143,6 +143,30 @@ test("cancelling a change that needs five minutes stays in the administration", 
   expect(document.querySelector("nav")).not.toBeNull();
   asks(60);
   await shows("Instance administration needs a sign-in from the last hour.");
+});
+
+test("a provider that needs a newer sign-in keeps what was typed", async () => {
+  const me = { user: { ...user, instance_admin: true }, organizations: [] } as unknown as Schema["Me"];
+  await client.fetchQuery({ queryKey: ["/me"], queryFn: async () => me });
+  const provider = { id: "dex", name: "Dex", kind: "oidc", issuer: "https://dex.test", client_id: "parcel" };
+  const saved = { ...provider, enabled: true, accounts: 0, redirect_url: "https://parcel.test/callback" };
+  let sent = 0;
+  answers["/admin/authentication/providers/dex"] = () => (sent++ ? refused() : Response.json(saved));
+  await mount(<Admin me={me} previous="/" />, "/admin/authentication/providers/dex");
+  const name = await until("the form", () =>
+    Array.from(document.querySelectorAll("input")).find((i) => i.value === "Dex"),
+  );
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(name, "Dex at work");
+  name.dispatchEvent(new Event("input", { bubbles: true }));
+  await press("Save provider");
+  await shows("This change needs a sign-in from the last 5 minutes.");
+  Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button'))
+    .find((b) => b.textContent === "Cancel")
+    ?.click();
+  await until("a closed dialog", () => !document.querySelector('[role="dialog"]'));
+  expect(sent).toBe(2);
+  expect(name.isConnected).toBe(true);
+  expect(name.value).toBe("Dex at work");
 });
 
 test("a new way to sign in names the limit that the server asks for", async () => {
