@@ -40,7 +40,7 @@ pre-commit:
 pre-push:
   jobs:
     - name: go-checks
-      run: instabox-build 'go vet ./... && go test -short -race ./...'
+      run: boat-build 'go vet ./... && go test -short -race ./...'
 
 commit-msg:
   jobs:
